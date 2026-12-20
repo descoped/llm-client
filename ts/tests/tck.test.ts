@@ -107,6 +107,7 @@ import {
   type EmbeddingResponse,
   type TranscriptionResponse,
   type ImageResponse,
+  type SpeechChunk,
   type SpeechResponse,
   type LlmResponse,
   type ModelInfo,
@@ -1751,6 +1752,7 @@ async function executeWireScenario(
   let transcribed: TranscriptionResponse | undefined;
   let drawn: ImageResponse | undefined;
   let spoken: SpeechResponse | undefined;
+  const heard: SpeechChunk[] = [];
   let caughtErr: LlmClientError | undefined;
 
   try {
@@ -1788,6 +1790,28 @@ async function executeWireScenario(
         return;
       }
       spoken = await speechGenerator.generateSpeech(parseSpeechRequest(sc["request"]), ac.signal);
+    } else if (mode === "generate_speech_stream") {
+      if (speechGenerator === undefined) {
+        throw new Error("no speech generator");
+      }
+      const stream = await speechGenerator.generateSpeechStream(
+        parseSpeechRequest(sc["request"]),
+        ac.signal,
+      );
+      const abandonAfter = sc["abandon_after_chunks"];
+      const iterator = stream[Symbol.asyncIterator]();
+      while (true) {
+        if (typeof abandonAfter === "number" && heard.length >= abandonAfter) {
+          await iterator.return?.();
+          abandoned = true;
+          break;
+        }
+        const next = await iterator.next();
+        if (next.done === true) {
+          break;
+        }
+        heard.push(next.value);
+      }
     } else if (mode === "unary") {
       const request = parseLlmRequest(sc["request"]);
       response = await provider.dispatch(request, ac.signal);
@@ -1850,6 +1874,39 @@ async function executeWireScenario(
   if (!deepEqual(received, expChunks)) {
     throw new Error(
       `chunks mismatch\ngot: ${JSON.stringify(received)}\nexp: ${JSON.stringify(expChunks)}`,
+    );
+  }
+  // The pieces a reader gets from a body depend on the transport (spec §8.2): adjacent audio of one
+  // media type is joined before it is compared.
+  const joined: Array<Record<string, unknown>> = [];
+  for (const chunk of heard) {
+    const last = joined.at(-1);
+    switch (chunk.type) {
+      case "audio": {
+        const data = Buffer.from(chunk.data);
+        if (last?.["type"] === "audio" && last["media_type"] === chunk.media_type) {
+          last["data"] = Buffer.concat([last["data"] as Buffer, data]);
+        } else {
+          joined.push({ type: "audio", data, media_type: chunk.media_type });
+        }
+        break;
+      }
+      case "end":
+        joined.push({ ...chunk });
+        break;
+      default:
+        assertNever(chunk);
+    }
+  }
+  const gotSpeech = joined.map((chunk) =>
+    chunk["type"] === "audio"
+      ? { ...chunk, data: (chunk["data"] as Buffer).toString("base64") }
+      : chunk,
+  );
+  const expSpeech = (exp["speech_chunks"] as unknown[] | undefined) ?? [];
+  if (!deepEqual(gotSpeech, expSpeech)) {
+    throw new Error(
+      `speech chunks mismatch\ngot: ${JSON.stringify(gotSpeech)}\nexp: ${JSON.stringify(expSpeech)}`,
     );
   }
   const outcome = String(exp["outcome"]);
@@ -1946,6 +2003,8 @@ async function executeWireScenario(
           `speech response mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp["speech_response"])}`,
         );
       }
+    } else if (mode === "generate_speech_stream") {
+      // The chunks, compared above, are the answer.
     } else if (mode === "transcribe") {
       if (!deepEqual(transcribed, exp["transcription_response"])) {
         throw new Error(

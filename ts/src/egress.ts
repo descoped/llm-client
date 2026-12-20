@@ -12,7 +12,14 @@ import {
 } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { AttemptOutcome, CallInfo, Limiter, Permit } from "./limiter.js";
-import { contain, reportAttemptEnd, type Operation, type RetryWait } from "./observer.js";
+import {
+  CHAT_CHUNKS,
+  contain,
+  reportAttemptEnd,
+  type ChunkReading,
+  type Operation,
+  type RetryWait,
+} from "./observer.js";
 import type { ProviderKind, ProviderProfile } from "./profile.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
 import type { RetryContext } from "./retry.js";
@@ -653,6 +660,10 @@ export class CallSpec {
     return new CallSpec("generate_speech", model);
   }
 
+  static generateSpeechStream(model: string): CallSpec {
+    return new CallSpec("generate_speech_stream", model);
+  }
+
   /** The most bytes a `2xx` body of this call may have (spec §6.1). */
   get bodyLimit(): number {
     switch (this.operation) {
@@ -664,6 +675,7 @@ export class CallSpec {
       case "embed":
       case "generate_image":
       case "generate_speech":
+      case "generate_speech_stream":
         return MAX_DATA_RESPONSE_BODY_BYTES;
       default:
         return assertNever(this.operation, "unhandled Operation");
@@ -747,6 +759,41 @@ export class PermitGuard {
       ...(usage !== undefined ? { usage } : {}),
     };
     contain(() => permit.release(outcome));
+  }
+}
+
+/**
+ * Turns the bytes of a response body into chunks. Each method adds the chunks it reads to `out` as it reads
+ * them, so that the chunks before an error reach the caller before the error.
+ */
+export interface StreamDecoder<C> {
+  /** The chunks the next bytes of the body complete. */
+  push(bytes: Uint8Array, out: C[]): void;
+  /** The last chunks, once the body ended. */
+  finish(out: C[]): void;
+}
+
+/** Reads `text/event-stream`, each event through `translate`. */
+export class SseDecoder<C> implements StreamDecoder<C> {
+  readonly #parser = new SseParser();
+  readonly #translate: (event: SseEvent) => readonly C[];
+
+  constructor(translate: (event: SseEvent) => readonly C[]) {
+    this.#translate = translate;
+  }
+
+  push(bytes: Uint8Array, out: C[]): void {
+    this.#translateAll(this.#parser.pushBytes(bytes), out);
+  }
+
+  finish(out: C[]): void {
+    this.#translateAll(this.#parser.finish(), out);
+  }
+
+  #translateAll(events: readonly SseEvent[], out: C[]): void {
+    for (const event of events) {
+      out.push(...this.#translate(event));
+    }
   }
 }
 
@@ -1218,10 +1265,39 @@ export class HttpEgress {
   }
 
   /**
-   * Drives an HTTP SSE response stream with raw-byte `streamIdleMs` liveness, biased cancel, and
-   * prompt teardown when the consumer stops iterating. The permit is released when the stream ends
-   * (with the latest `message_delta` usage), fails (before the error reaches the consumer), or is
-   * closed, cancelled or garbage-collected first (as `cancelled`).
+   * Reads the whole body of a stream's `2xx` head that the call refuses, within the call's body limit and
+   * `streamIdleMs`, and returns the error `refuse` makes of it. The permit is released with that error.
+   */
+  async refuseStream(
+    signal: AbortSignal | undefined,
+    call: CallSpec,
+    head: StreamHead,
+    refuse: (body: Uint8Array) => LlmClientError,
+  ): Promise<LlmClientError> {
+    const { response, controller, permit } = head;
+    let error: LlmClientError;
+    try {
+      const body = await readBodyBounded(
+        response,
+        controller,
+        signal,
+        this.#options.streamIdleMs,
+        "stream_idle",
+        call.bodyLimit + 1,
+      );
+      error =
+        body.length > call.bodyLimit
+          ? LlmClientError.parse(`response body exceeds ${call.bodyLimit} bytes`)
+          : refuse(body);
+    } catch (err) {
+      error = asClientError(err, "response handling failed");
+    }
+    permit.release(error.error, undefined, undefined);
+    return error;
+  }
+
+  /**
+   * Drives an HTTP SSE response stream of `dispatch_stream`, as `createStream` drives any stream.
    */
   createSseStream(
     head: StreamHead,
@@ -1229,14 +1305,30 @@ export class HttpEgress {
     signal: AbortSignal | undefined,
     translate: (event: SseEvent) => readonly StreamingChunk[],
   ): ChunkStream {
+    return this.createStream(head, initialChunks, signal, new SseDecoder(translate), CHAT_CHUNKS);
+  }
+
+  /**
+   * Drives an HTTP response stream whose body `decoder` reads, with raw-byte `streamIdleMs` liveness, biased
+   * cancel, and prompt teardown when the consumer stops iterating. The permit is released when the stream
+   * ends (with the latest usage a chunk stated), fails (before the error reaches the consumer), or is
+   * closed, cancelled or garbage-collected first (as `cancelled`).
+   */
+  createStream<C>(
+    head: StreamHead,
+    initialChunks: readonly C[],
+    signal: AbortSignal | undefined,
+    decoder: StreamDecoder<C>,
+    reading: ChunkReading<C>,
+  ): AsyncIterable<C> {
     const idleMs = this.#options.streamIdleMs;
     const { response, controller, permit } = head;
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let readerDone = false;
     let teardownPromise: Promise<void> | undefined;
-    // The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
-    let usage: TokenUsage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+    // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
+    let usage = reading.noUsage;
 
     const onAbort = (): void => {
       void teardown();
@@ -1275,95 +1367,64 @@ export class HttpEgress {
       signal?.addEventListener("abort", onAbort, { once: true });
     }
 
-    const noteUsage = (chunk: StreamingChunk): StreamingChunk => {
-      if (chunk.kind === "message_delta" && chunk.usage !== undefined) {
-        usage = chunk.usage;
-      }
-      return chunk;
-    };
-
-    async function* events(): AsyncGenerator<StreamingChunk, void, void> {
-      if (signal?.aborted) {
-        throw LlmClientError.cancelled();
-      }
-
-      for (const chunk of initialChunks) {
+    /** Yields the chunks in order, noting the latest usage, then throws what decoding them threw. */
+    async function* deliver(
+      chunks: readonly C[],
+      failure: { readonly error: unknown } | undefined,
+    ): AsyncGenerator<C, void, void> {
+      for (const chunk of chunks) {
         if (signal?.aborted) {
           throw LlmClientError.cancelled();
         }
-        yield noteUsage(chunk);
+        usage = reading.usage(chunk) ?? usage;
+        yield chunk;
       }
-
-      const body = response.body;
-      const parser = new SseParser();
-      if (body === null) {
-        for (const ev of parser.finish()) {
-          for (const c of translate(ev)) {
-            if (signal?.aborted) {
-              throw LlmClientError.cancelled();
-            }
-            yield noteUsage(c);
-          }
-        }
-        return;
-      }
-
-      reader = body.getReader();
-
-      while (true) {
-        if (signal?.aborted) {
-          throw LlmClientError.cancelled();
-        }
-
-        const readResult = await readChunkWithIdleAndCancel(reader, controller, idleMs, signal);
-        if (readResult.done) {
-          readerDone = true;
-          break;
-        }
-
-        let parsed: SseEvent[];
-        try {
-          parsed = parser.pushBytes(readResult.value);
-        } catch (err) {
-          if (err instanceof SseParserError) {
-            throw err.toLlmClientError();
-          }
-          throw err;
-        }
-
-        for (const ev of parsed) {
-          for (const c of translate(ev)) {
-            if (signal?.aborted) {
-              throw LlmClientError.cancelled();
-            }
-            yield noteUsage(c);
-          }
-        }
-      }
-
-      let finalEvents: SseEvent[];
-      try {
-        finalEvents = parser.finish();
-      } catch (err) {
-        if (err instanceof SseParserError) {
-          throw err.toLlmClientError();
-        }
-        throw err;
-      }
-
-      for (const ev of finalEvents) {
-        for (const c of translate(ev)) {
-          if (signal?.aborted) {
-            throw LlmClientError.cancelled();
-          }
-          yield noteUsage(c);
-        }
+      if (failure !== undefined) {
+        throw failure.error instanceof SseParserError
+          ? failure.error.toLlmClientError()
+          : failure.error;
       }
     }
 
-    async function* generate(): AsyncGenerator<StreamingChunk, void, void> {
+    /** Runs one step of the decoder, keeping the chunks it read before any error. */
+    function decode(step: (out: C[]) => void): AsyncGenerator<C, void, void> {
+      const out: C[] = [];
       try {
-        yield* events();
+        step(out);
+      } catch (error) {
+        return deliver(out, { error });
+      }
+      return deliver(out, undefined);
+    }
+
+    async function* chunks(): AsyncGenerator<C, void, void> {
+      if (signal?.aborted) {
+        throw LlmClientError.cancelled();
+      }
+      yield* deliver(initialChunks, undefined);
+
+      const body = response.body;
+      if (body !== null) {
+        reader = body.getReader();
+        while (true) {
+          if (signal?.aborted) {
+            throw LlmClientError.cancelled();
+          }
+          const readResult = await readChunkWithIdleAndCancel(reader, controller, idleMs, signal);
+          if (readResult.done) {
+            readerDone = true;
+            break;
+          }
+          const bytes = readResult.value;
+          yield* decode((out) => decoder.push(bytes, out));
+        }
+      }
+      yield* decode((out) => decoder.finish(out));
+    }
+
+    async function* generate(): AsyncGenerator<C, void, void> {
+      try {
+        yield* chunks();
         permit.release(undefined, undefined, usage);
       } catch (err) {
         // Released before the error reaches the consumer.
@@ -1374,25 +1435,25 @@ export class HttpEgress {
       }
     }
 
-    const stream: ChunkStream = {
-      [Symbol.asyncIterator](): AsyncIterator<StreamingChunk> {
+    const stream: AsyncIterable<C> = {
+      [Symbol.asyncIterator](): AsyncIterator<C> {
         const inner = generate();
         let started = false;
         // The iterator keeps the stream reachable, so a stream is only collected when no iterator of it is.
         const owner = stream;
         return {
-          next(): Promise<IteratorResult<StreamingChunk>> {
+          next(): Promise<IteratorResult<C>> {
             void owner;
             started = true;
             return inner.next();
           },
-          async return(value?: unknown): Promise<IteratorResult<StreamingChunk>> {
+          async return(value?: unknown): Promise<IteratorResult<C>> {
             if (!started) {
               await teardown();
             }
             return inner.return(value as undefined);
           },
-          async throw(err?: unknown): Promise<IteratorResult<StreamingChunk>> {
+          async throw(err?: unknown): Promise<IteratorResult<C>> {
             if (!started) {
               await teardown();
             }

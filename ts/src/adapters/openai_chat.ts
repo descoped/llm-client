@@ -90,7 +90,13 @@ import {
   refusedPrompt,
   refusedPromptIn,
 } from "./images.js";
-import { HttpSpeechGenerator, openAiSpeechBody, readAudio } from "./speech.js";
+import {
+  AudioDecoder,
+  audioType,
+  HttpSpeechGenerator,
+  openAiSpeechBody,
+  readAudio,
+} from "./speech.js";
 import type { CallBody } from "./call_body.js";
 import {
   HttpTranscriber,
@@ -195,6 +201,10 @@ export class OpenAiChatProvider implements LlmProvider {
         readAudio(raw, contentType, format, (error) =>
           classifyChatErrorObject(error, raw, model, dialect === "openrouter"),
         ),
+      decoder: (contentType, { format }) => {
+        const mediaType = audioType(contentType, format);
+        return mediaType === undefined ? undefined : new AudioDecoder(mediaType);
+      },
     });
   }
 

@@ -12,6 +12,7 @@ import type {
   EmbeddingResponse,
   ImageRequest,
   ImageResponse,
+  SpeechChunk,
   SpeechRequest,
   SpeechResponse,
   TranscriptionRequest,
@@ -30,6 +31,12 @@ import type {
 } from "./types.js";
 
 export type ChunkStream = AsyncIterable<StreamingChunk>;
+
+/**
+ * The chunks of `SpeechGenerator.generateSpeechStream`. Leaving the iteration early (`break` in `for await`,
+ * or the iterator's `return()`) ends the call, as for a `ChunkStream`.
+ */
+export type SpeechStream = AsyncIterable<SpeechChunk>;
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 export const DEFAULT_UNARY_DEADLINE_MS = 600_000;
@@ -267,6 +274,8 @@ export interface ImageGenerator {
  */
 export interface SpeechGenerator {
   generateSpeech(request: SpeechRequest, signal?: AbortSignal): Promise<SpeechResponse>;
+  /** Gives the same audio as it is made; leaving the stream early ends the call. */
+  generateSpeechStream(request: SpeechRequest, signal?: AbortSignal): Promise<SpeechStream>;
 }
 
 /** An image media type (RFC 6838). */
