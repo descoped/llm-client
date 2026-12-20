@@ -323,6 +323,38 @@ fmt.Println(speech.MediaType)
 audio/wav
 ```
 
+`GenerateSpeechStream` gives the same audio as it is made, as a `*SpeechStream` of `SpeechAudioChunk` and
+`SpeechEndChunk`. `Close` ends the call early.
+
+```go
+stream, err := generator.GenerateSpeechStream(ctx, llmclient.SpeechRequest{
+    Model:  "gemini-3.8-flash-lite-tts",
+    Input:  "Your order has shipped.",
+    Format: llmclient.SpeechFormatPCM,
+})
+if err != nil {
+    return err
+}
+defer stream.Close()
+var audio []byte
+for chunk, err := range stream.All() {
+    if err != nil {
+        return err
+    }
+    switch c := chunk.(type) {
+    case llmclient.SpeechAudioChunk:
+        audio = append(audio, c.Data...)
+    case llmclient.SpeechEndChunk:
+        fmt.Println(len(audio), "bytes")
+    }
+}
+return os.WriteFile("shipped.pcm", audio, 0o644)
+```
+
+```text
+86880 bytes
+```
+
 ## Streaming
 
 See [Streaming](streaming.md) for chunk types and aggregation semantics.
