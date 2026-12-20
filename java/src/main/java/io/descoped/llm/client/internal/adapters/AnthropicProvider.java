@@ -939,7 +939,8 @@ public final class AnthropicProvider implements LlmProvider {
                                         name,
                                         input,
                                         null,
-                                        AdapterSupport.nonEmpty(b, "toolset_name").orElse(null)));
+                                        AdapterSupport.nonEmpty(b, "toolset_name").orElse(null),
+                                        null));
                     }
                     default -> {
                         if (isProviderToolBlock(ty)) {
@@ -1087,7 +1088,8 @@ public final class AnthropicProvider implements LlmProvider {
                                                             cb.getString("name").orElse(""),
                                                             AdapterSupport.nonEmpty(
                                                                             cb, "toolset_name")
-                                                                    .orElse(null)));
+                                                                    .orElse(null),
+                                                            null));
                                         } else if ("redacted_thinking".equals(kind)) {
                                             cb.getString("data")
                                                     .ifPresent(

@@ -313,17 +313,7 @@ public sealed interface StreamingChunk
             this(id, name, null, null);
         }
 
-        /**
-         * Starts a call without a namespace, which only OpenAI's tool search gives.
-         *
-         * @param id tool call ID
-         * @param name tool name
-         * @param toolset optional mark of a call that belongs to the provider's computer use
-         */
-        public ToolUseStart(String id, String name, @Nullable String toolset) {
-            this(id, name, toolset, null);
-        }
-    }
+            }
 
     /**
      * Partial JSON arguments fragment for the open tool invocation.

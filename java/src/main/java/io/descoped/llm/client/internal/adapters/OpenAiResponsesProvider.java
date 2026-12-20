@@ -938,7 +938,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         COMPUTER,
                                         input.get(),
                                         null,
-                                        AdapterSupport.OPENAI_COMPUTER_CALL));
+                                        AdapterSupport.OPENAI_COMPUTER_CALL,
+                                        null));
                     }
                     case "refusal" -> {
                         sawRefusal = true;
@@ -1181,7 +1182,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                 new StreamingChunk.ToolUseStart(
                                         item.getString("call_id").orElse(""),
                                         COMPUTER,
-                                        AdapterSupport.OPENAI_COMPUTER_CALL));
+                                        AdapterSupport.OPENAI_COMPUTER_CALL,
+                                        null));
                         Optional<JsonValue.JsonObject> input = computerInput(item);
                         if (input.isPresent()) {
                             sawToolCall = true;

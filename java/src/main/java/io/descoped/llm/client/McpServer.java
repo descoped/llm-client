@@ -58,22 +58,7 @@ public record McpServer(
         this(name, url, null, null, null);
     }
 
-    /**
-     * A server with a token and a set of allowed tools, loaded at once.
-     *
-     * @param name the caller's name for the server, unique in the request
-     * @param url the server's absolute {@code https://} URL
-     * @param authorization the OAuth access token the server takes, of kind {@code oauth_bearer}
-     * @param allowedTools the only tools of the server the model may call; all when {@code null}
-     */
-    public McpServer(
-            String name,
-            String url,
-            @Nullable ProviderCredential authorization,
-            @Nullable List<String> allowedTools) {
-        this(name, url, authorization, allowedTools, null);
-    }
-
+    
     /**
      * Returns a copy with {@link #authorization()} set. The credential stays the caller's.
      *

@@ -525,25 +525,7 @@ public sealed interface ContentBlock
             this(id, name, input, signature, null, null);
         }
 
-        /**
-         * Creates a call without a namespace, which only OpenAI's tool search gives.
-         *
-         * @param id tool call identifier
-         * @param name tool name
-         * @param input JSON object arguments
-         * @param signature optional opaque vendor signature (round-tripped verbatim)
-         * @param toolset optional mark, in the provider's own word, of a call that belongs to its
-         *     computer use and not to the request's tools
-         */
-        public ToolUse(
-                String id,
-                String name,
-                JsonValue.JsonObject input,
-                @Nullable String signature,
-                @Nullable String toolset) {
-            this(id, name, input, signature, toolset, null);
-        }
-    }
+            }
 
     /**
      * Tool execution result block.

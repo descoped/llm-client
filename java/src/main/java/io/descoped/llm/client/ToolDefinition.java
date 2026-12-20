@@ -45,20 +45,7 @@ public record ToolDefinition(
         this(name, description, inputSchema, null, null);
     }
 
-    /**
-     * Creates a tool that is loaded at once.
-     *
-     * @param name unique tool name
-     * @param description human-readable tool description
-     * @param inputSchema JSON Schema describing tool arguments
-     * @param strict whether the provider must hold the arguments to the schema (spec §5.3); {@code
-     *     null} leaves the choice to the adapter
-     */
-    public ToolDefinition(
-            String name, String description, JsonValue inputSchema, @Nullable Boolean strict) {
-        this(name, description, inputSchema, strict, null);
-    }
-
+    
     /**
      * Returns a copy with {@link #deferLoading()} set.
      *
