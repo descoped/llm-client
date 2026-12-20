@@ -121,39 +121,68 @@ func (o ClientOptions) withDefaults() ClientOptions {
 	return o
 }
 
-type streamItem struct {
-	chunk StreamingChunk
+// chunkItem is what a stream's channel carries: a chunk, or the error that ends the stream.
+type chunkItem[C any] struct {
+	chunk C
 	err   error
 }
 
-// ChunkStream is a typed streaming iterator with Close() and range-over-func support.
-type ChunkStream struct {
+type streamItem = chunkItem[StreamingChunk]
+
+// chunkKind is what the egress and the observer read of the chunks of one kind of stream.
+type chunkKind[C any] struct {
+	// noUsage is the usage of a stream before any chunk has stated one.
+	noUsage func() *TokenUsage
+	// isOutput is whether a chunk is output, for the time to the first one.
+	isOutput func(C) bool
+	// usage is the usage a chunk states, nil when it states none; the last one stated is the stream's.
+	usage func(C) *TokenUsage
+}
+
+// chatChunks is the kind of DispatchStream: its usage is that of the latest message_delta chunk with one, what
+// StreamAggregator keeps, and zero when none states one.
+var chatChunks = chunkKind[StreamingChunk]{
+	noUsage:  func() *TokenUsage { return &TokenUsage{} },
+	isOutput: isOutputChunk,
+	usage: func(chunk StreamingChunk) *TokenUsage {
+		if delta, ok := chunk.(MessageDeltaChunk); ok && delta.Usage != nil {
+			usage := *delta.Usage
+			return &usage
+		}
+		return nil
+	},
+}
+
+// chunkReader is the consumer's side of a stream: what ChunkStream and SpeechStream share.
+type chunkReader[C any] struct {
 	ctx       context.Context // the caller's: once done, nothing but cancelled is delivered
 	done      bool            // the stream ended (EOF, an error or cancelled)
-	ch        <-chan streamItem
+	ch        <-chan chunkItem[C]
 	closeOnce sync.Once
 	closeFn   func()
+	kind      chunkKind[C]
 	watch     *streamWatch // set only by an observed provider
 }
 
-func newChunkStream(ctx context.Context, ch <-chan streamItem, closeFn func()) *ChunkStream {
+func newChunkReader[C any](ctx context.Context, ch <-chan chunkItem[C], closeFn func(), kind chunkKind[C]) *chunkReader[C] {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &ChunkStream{
-		ctx:     ctx,
-		ch:      ch,
-		closeFn: closeFn,
-	}
+	return &chunkReader[C]{ctx: ctx, ch: ch, closeFn: closeFn, kind: kind}
+}
+
+// observe reports the stream's call to call's observer: once, when it ends, fails, or is closed early.
+func (s *chunkReader[C]) observe(call *observedCall) {
+	s.watch = &streamWatch{call: call, usage: s.kind.noUsage()}
 }
 
 // receive takes the next item, biased towards the caller's cancellation: once the caller's context is done, it
 // returns cancelled instead of a chunk already buffered or another error (spec §1.7). After the end it stays ended.
-func (s *ChunkStream) receive() (streamItem, bool) {
+func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
 	if s.done {
-		return streamItem{}, false
+		return chunkItem[C]{}, false
 	}
-	cancelled := streamItem{err: NewCancelledError()}
+	cancelled := chunkItem[C]{err: NewCancelledError()}
 	if s.ctx.Err() != nil {
 		s.done = true
 		return cancelled, true
@@ -172,41 +201,39 @@ func (s *ChunkStream) receive() (streamItem, bool) {
 	}
 }
 
-// Next pulls the next StreamingChunk from the stream.
-// Returns (nil, false, nil) on clean EOF, or (nil, false, err) on stream error.
-func (s *ChunkStream) Next() (StreamingChunk, bool, error) {
+func (s *chunkReader[C]) next() (C, bool, error) {
+	var none C
 	item, ok := s.receive()
 	if !ok {
 		s.ended(CallOutcomeOK, nil)
-		return nil, false, nil
+		return none, false, nil
 	}
 	if item.err != nil {
 		s.ended(CallOutcomeError, item.err)
-		_ = s.Close()
-		return nil, false, item.err
+		_ = s.close()
+		return none, false, item.err
 	}
 	s.sawChunk(item.chunk)
 	return item.chunk, true, nil
 }
 
-func (s *ChunkStream) sawChunk(chunk StreamingChunk) {
+func (s *chunkReader[C]) sawChunk(chunk C) {
 	if s.watch != nil {
-		s.watch.chunk(chunk)
+		s.watch.saw(s.kind.isOutput(chunk), s.kind.usage(chunk))
 	}
 }
 
 // ended reports the end of an observed stream's call; the first report wins, so a Close() after the
 // stream ended does not turn it into an abandoned one.
-func (s *ChunkStream) ended(outcome CallOutcome, err error) {
+func (s *chunkReader[C]) ended(outcome CallOutcome, err error) {
 	if s.watch != nil {
 		s.watch.finish(outcome, err)
 	}
 }
 
-// All returns an iter.Seq2[StreamingChunk, error] suitable for Go range-over-func iteration.
-func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] {
-	return func(yield func(StreamingChunk, error) bool) {
-		defer func() { _ = s.Close() }()
+func (s *chunkReader[C]) all() iter.Seq2[C, error] {
+	return func(yield func(C, error) bool) {
+		defer func() { _ = s.close() }()
 		for {
 			item, ok := s.receive()
 			if !ok {
@@ -214,7 +241,8 @@ func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] {
 			}
 			if item.err != nil {
 				s.ended(CallOutcomeError, item.err)
-				yield(nil, item.err)
+				var none C
+				yield(none, item.err)
 				return
 			}
 			s.sawChunk(item.chunk)
@@ -226,8 +254,7 @@ func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] {
 	}
 }
 
-// Close promptly terminates the underlying stream and releases resources.
-func (s *ChunkStream) Close() error {
+func (s *chunkReader[C]) close() error {
 	s.closeOnce.Do(func() {
 		if s.closeFn != nil {
 			s.closeFn()
@@ -236,6 +263,25 @@ func (s *ChunkStream) Close() error {
 	s.ended(CallOutcomeAbandoned, nil)
 	return nil
 }
+
+// ChunkStream is a typed streaming iterator with Close() and range-over-func support.
+type ChunkStream struct {
+	r *chunkReader[StreamingChunk]
+}
+
+func newChunkStream(ctx context.Context, ch <-chan streamItem, closeFn func()) *ChunkStream {
+	return &ChunkStream{r: newChunkReader(ctx, ch, closeFn, chatChunks)}
+}
+
+// Next pulls the next StreamingChunk from the stream.
+// Returns (nil, false, nil) on clean EOF, or (nil, false, err) on stream error.
+func (s *ChunkStream) Next() (StreamingChunk, bool, error) { return s.r.next() }
+
+// All returns an iter.Seq2[StreamingChunk, error] suitable for Go range-over-func iteration.
+func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] { return s.r.all() }
+
+// Close promptly terminates the underlying stream and releases resources.
+func (s *ChunkStream) Close() error { return s.r.close() }
 
 // LlmProvider is the uniform provider boundary implemented by all wire adapters and test doubles.
 type LlmProvider interface {

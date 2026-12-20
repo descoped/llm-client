@@ -549,6 +549,8 @@ func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 		read: func(contentType string, raw []byte, req SpeechRequest) (*SpeechResponse, error) {
 			return readAudio(contentType, raw, req, p.dialect == chatDialectOpenRouter)
 		},
+		streamURL:     func(SpeechRequest) (string, error) { return p.endpointURL("audio/speech") },
+		streamDecoder: openAIAudioDecoder,
 	}, true
 }
 

@@ -3,7 +3,9 @@ package llmclient
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"iter"
 	"math"
 	"net/http"
 	"strings"
@@ -15,10 +17,104 @@ import (
 type SpeechGenerator interface {
 	// GenerateSpeech returns the audio of req.Input read aloud.
 	GenerateSpeech(ctx context.Context, req SpeechRequest) (*SpeechResponse, error)
+	// GenerateSpeechStream gives the same audio as it is made. Cancelling ctx or closing the stream ends the call.
+	GenerateSpeechStream(ctx context.Context, req SpeechRequest) (*SpeechStream, error)
 }
 
-// SpeechGenerator reports that the provider has none.
+// SpeechGenerator reports that the provider has none. Only this library's providers make a SpeechStream, so a
+// provider of your own has no SpeechGenerator.
 func (ChatOnly) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
+
+// SpeechChunk is a chunk of SpeechGenerator.GenerateSpeechStream (spec §7.5), a closed sum type (2 variants)
+// sealed by an unexported marker method: SpeechAudioChunk and SpeechEndChunk. Its JSON form has the bytes as
+// base64.
+type SpeechChunk interface {
+	isSpeechChunk()
+	SpeechChunkKind() string
+}
+
+// SpeechAudioChunk is a piece of the audio, never empty; the pieces joined in order are the audio.
+type SpeechAudioChunk struct {
+	Data []byte
+	// MediaType is as the provider states it for this piece, with its parameters.
+	MediaType string
+}
+
+// SpeechEndChunk is the last chunk of a stream that ended well, once, after at least one SpeechAudioChunk.
+type SpeechEndChunk struct {
+	// Model is the model the provider names in its answer, nil when it names none.
+	Model *string
+	// Usage is nil when the provider reports no count.
+	Usage *SpeechUsage
+}
+
+func (SpeechAudioChunk) isSpeechChunk() {}
+func (SpeechEndChunk) isSpeechChunk()   {}
+
+func (SpeechAudioChunk) SpeechChunkKind() string { return "audio" }
+func (SpeechEndChunk) SpeechChunkKind() string   { return "end" }
+
+func (c SpeechAudioChunk) String() string {
+	return fmt.Sprintf("{%s <%d bytes>}", c.MediaType, len(c.Data))
+}
+
+func (c SpeechAudioChunk) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type      string `json:"type"`
+		Data      []byte `json:"data"`
+		MediaType string `json:"media_type"`
+	}{Type: "audio", Data: c.Data, MediaType: c.MediaType})
+}
+
+func (c SpeechEndChunk) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type  string       `json:"type"`
+		Model *string      `json:"model,omitempty"`
+		Usage *SpeechUsage `json:"usage,omitempty"`
+	}{Type: "end", Model: c.Model, Usage: c.Usage})
+}
+
+// speechChunks is the kind of GenerateSpeechStream: its output is the audio, and its usage that of the end chunk.
+var speechChunks = chunkKind[SpeechChunk]{
+	noUsage: func() *TokenUsage { return nil },
+	isOutput: func(chunk SpeechChunk) bool {
+		switch chunk.(type) {
+		case SpeechAudioChunk:
+			return true
+		case SpeechEndChunk:
+			return false
+		}
+		return false
+	},
+	usage: func(chunk SpeechChunk) *TokenUsage {
+		switch c := chunk.(type) {
+		case SpeechAudioChunk:
+			return nil
+		case SpeechEndChunk:
+			if c.Usage == nil {
+				return nil
+			}
+			return countedTokens(c.Usage.InputTokens, c.Usage.OutputTokens)
+		}
+		return nil
+	},
+}
+
+// SpeechStream is the audio of SpeechGenerator.GenerateSpeechStream as it is made, with Close() and
+// range-over-func support, as ChunkStream. An error ends it after the chunks before it.
+type SpeechStream struct {
+	r *chunkReader[SpeechChunk]
+}
+
+// Next pulls the next SpeechChunk from the stream.
+// Returns (nil, false, nil) after the end chunk, or (nil, false, err) on stream error.
+func (s *SpeechStream) Next() (SpeechChunk, bool, error) { return s.r.next() }
+
+// All returns an iter.Seq2[SpeechChunk, error] suitable for Go range-over-func iteration.
+func (s *SpeechStream) All() iter.Seq2[SpeechChunk, error] { return s.r.all() }
+
+// Close promptly terminates the underlying stream and releases resources.
+func (s *SpeechStream) Close() error { return s.r.close() }
 
 // SpeechFormat is the audio format of a speech request.
 type SpeechFormat string
@@ -128,6 +224,13 @@ type httpSpeechGenerator struct {
 	classifyError func(r errorResponse, model string) *LlmProviderError
 	// read reads the answer; contentType is its header, empty when it has none.
 	read func(contentType string, raw []byte, req SpeechRequest) (*SpeechResponse, error)
+	// streamURL is the URL of GenerateSpeechStream.
+	streamURL func(req SpeechRequest) (string, error)
+	// streamEvents is whether the stream is text/event-stream.
+	streamEvents bool
+	// streamDecoder reads the body of a stream whose 2xx head has contentType; nil when the head says the answer
+	// is not audio, which read then reads whole.
+	streamDecoder func(contentType string, req SpeechRequest) chunkDecoder[SpeechChunk]
 }
 
 func (g *httpSpeechGenerator) GenerateSpeech(ctx context.Context, req SpeechRequest) (*SpeechResponse, error) {
@@ -164,6 +267,55 @@ func (g *httpSpeechGenerator) GenerateSpeech(ctx context.Context, req SpeechRequ
 		func(contentType string, raw []byte) (*SpeechResponse, error) { return g.read(contentType, raw, req) },
 		speechCallUsage,
 	)
+}
+
+func (g *httpSpeechGenerator) GenerateSpeechStream(ctx context.Context, req SpeechRequest) (*SpeechStream, error) {
+	if err := g.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := checkSpeechStreamRequest(g.kind, req); err != nil {
+		return nil, err
+	}
+	payload, err := g.body(req)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := g.streamURL(req)
+	if err != nil {
+		return nil, err
+	}
+	call := generateSpeechStreamCall(req.Model)
+	head, err := g.egress.stream(ctx, call,
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload.content))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := g.applyHeaders(httpReq, g.streamEvents); err != nil {
+				return nil, err
+			}
+			httpReq.Header.Set("Content-Type", payload.contentType)
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
+	)
+	if err != nil {
+		return nil, err
+	}
+	contentType := head.resp.Header.Get("Content-Type")
+	decoder := g.streamDecoder(contentType, req)
+	if decoder == nil {
+		return nil, g.egress.refuseStream(ctx, call, head, func(body []byte) error {
+			if _, err := g.read(contentType, body, req); err != nil {
+				return err
+			}
+			return NewParseError("the answer is not audio")
+		})
+	}
+	return &SpeechStream{r: spawnStream(g.egress, ctx, head, nil, decoder, speechChunks)}, nil
 }
 
 // speechCallUsage is the tokens of a GenerateSpeech call as an event and a limiter get them, nil when the provider
@@ -210,6 +362,18 @@ func checkSpeechRequest(kind ProviderKind, req SpeechRequest) error {
 		if !utf8.ValidString(text) {
 			return NewConfigurationError(errNotWellFormed)
 		}
+	}
+	return nil
+}
+
+// checkSpeechStreamRequest is checkSpeechRequest, and wav on Gemini, whose pieces do not join into one file.
+func checkSpeechStreamRequest(kind ProviderKind, req SpeechRequest) error {
+	if err := checkSpeechRequest(kind, req); err != nil {
+		return err
+	}
+	if kind == ProviderKindGemini && req.Format == SpeechFormatWAV {
+		return NewConfigurationError("this provider cannot stream wav: the first piece of its stream is a whole " +
+			"WAV file and every later piece raw samples; ask for pcm or mp3")
 	}
 	return nil
 }
@@ -280,31 +444,68 @@ func geminiSpeechBody(req SpeechRequest) (callBody, error) {
 // A body not stated as audio that is a JSON object with a top-level error object is the upstream
 // failure of spec §7, classified as on every other call of the dialect.
 func readAudio(contentType string, raw []byte, req SpeechRequest, isOpenRouter bool) (*SpeechResponse, error) {
-	format := req.Format
-	stated := strings.TrimSpace(contentType)
-	essence, _, _ := strings.Cut(stated, ";")
-	essence = strings.ToLower(strings.TrimSpace(essence))
-	if !strings.HasPrefix(essence, "audio/") {
+	if essence := mediaEssence(contentType); !strings.HasPrefix(essence, "audio/") {
 		if answer, err := readAnswer(raw, "speech"); err == nil {
 			if errObj, ok := jsonMap(answer, "error"); ok {
 				return nil, classifyChatStreamError(answer, errObj, req.Model, isOpenRouter)
 			}
 		}
 	}
-	var mediaType string
-	switch {
-	// RFC 9110 §8.3: what a recipient assumes without a type.
-	case essence == "" || essence == "application/octet-stream":
-		mediaType = speechFormatType(format)
-	case strings.HasPrefix(essence, "audio/"):
-		mediaType = stated
-	default:
-		return nil, NewParseError("the answer is " + essence + ", not audio")
+	mediaType, ok := speechAudioType(contentType, req.Format)
+	if !ok {
+		return nil, NewParseError("the answer is " + mediaEssence(contentType) + ", not audio")
 	}
 	if len(raw) == 0 {
 		return nil, NewParseError("the answer has no audio")
 	}
 	return &SpeechResponse{Audio: raw, MediaType: mediaType}, nil
+}
+
+// mediaEssence is the type and subtype of a media type, in lower case (RFC 9110 §8.3.1); empty when there is none.
+func mediaEssence(contentType string) string {
+	essence, _, _ := strings.Cut(strings.TrimSpace(contentType), ";")
+	return strings.ToLower(strings.TrimSpace(essence))
+}
+
+// speechAudioType is the media type the head of an answer of OpenAI's dialect gives the audio, or false when the head
+// says the answer is not audio.
+func speechAudioType(contentType string, format SpeechFormat) (string, bool) {
+	switch essence := mediaEssence(contentType); {
+	// RFC 9110 §8.3: what a recipient assumes without a type.
+	case essence == "" || essence == "application/octet-stream":
+		return speechFormatType(format), true
+	case strings.HasPrefix(essence, "audio/"):
+		return strings.TrimSpace(contentType), true
+	}
+	return "", false
+}
+
+// openAIAudioDecoder is the stream decoder of OpenAI's dialect: the body is the audio, of the type its head
+// states.
+func openAIAudioDecoder(contentType string, req SpeechRequest) chunkDecoder[SpeechChunk] {
+	mediaType, ok := speechAudioType(contentType, req.Format)
+	if !ok {
+		return nil
+	}
+	return &audioDecoder{mediaType: mediaType}
+}
+
+// audioDecoder reads a body that is audio of one media type: each piece of bytes is one audio chunk.
+type audioDecoder struct {
+	mediaType string
+	heard     bool
+}
+
+func (d *audioDecoder) push(data []byte) ([]SpeechChunk, error) {
+	d.heard = true
+	return []SpeechChunk{SpeechAudioChunk{Data: data, MediaType: d.mediaType}}, nil
+}
+
+func (d *audioDecoder) finish() ([]SpeechChunk, error) {
+	if !d.heard {
+		return nil, NewParseError("the answer has no audio")
+	}
+	return []SpeechChunk{SpeechEndChunk{}}, nil
 }
 
 // parseGeminiSpeech reads an answer of Gemini.
@@ -317,6 +518,24 @@ func parseGeminiSpeech(raw []byte) (*SpeechResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	files := geminiInlineData(candidate)
+	if len(files) != 1 {
+		return nil, NewParseError(fmt.Sprintf("the answer has %d parts with audio, not one", len(files)))
+	}
+	mediaType, audio, err := readGeminiAudio(files[0])
+	if err != nil {
+		return nil, err
+	}
+	return &SpeechResponse{
+		Audio:     audio,
+		MediaType: mediaType,
+		Model:     nonEmptyString(answer, "modelVersion"),
+		Usage:     geminiSpeechUsage(answer),
+	}, nil
+}
+
+// geminiInlineData is the inlineData of each part of a Gemini candidate.
+func geminiInlineData(candidate map[string]any) []map[string]any {
 	content, _ := jsonMap(candidate, "content")
 	var files []map[string]any
 	for _, part := range jsonObjects(content, "parts") {
@@ -324,21 +543,108 @@ func parseGeminiSpeech(raw []byte) (*SpeechResponse, error) {
 			files = append(files, file)
 		}
 	}
-	if len(files) != 1 {
-		return nil, NewParseError(fmt.Sprintf("the answer has %d parts with audio, not one", len(files)))
-	}
-	mediaType := nonEmptyString(files[0], "mimeType")
+	return files
+}
+
+// readGeminiAudio reads the media type and the bytes of one Gemini inlineData part.
+func readGeminiAudio(file map[string]any) (string, []byte, error) {
+	mediaType := nonEmptyString(file, "mimeType")
 	if mediaType == nil {
-		return nil, NewParseError("the answer does not say what type the audio is")
+		return "", nil, NewParseError("the answer does not say what type the audio is")
 	}
-	text, _ := jsonString(files[0], "data")
+	text, _ := jsonString(file, "data")
 	audio, ok := decodeBase64(text)
 	if !ok {
-		return nil, NewParseError("the audio of the answer is missing, empty or not base64")
+		return "", nil, NewParseError("the audio of the answer is missing, empty or not base64")
 	}
-	resp := &SpeechResponse{Audio: audio, MediaType: *mediaType, Model: nonEmptyString(answer, "modelVersion")}
-	if inputTokens, outputTokens := geminiTokenCounts(answer); inputTokens != nil || outputTokens != nil {
-		resp.Usage = &SpeechUsage{InputTokens: inputTokens, OutputTokens: outputTokens}
+	return *mediaType, audio, nil
+}
+
+// geminiSpeechUsage is the tokens of a Gemini answer, nil when it counts none.
+func geminiSpeechUsage(answer map[string]any) *SpeechUsage {
+	inputTokens, outputTokens := geminiTokenCounts(answer)
+	if inputTokens == nil && outputTokens == nil {
+		return nil
 	}
-	return resp, nil
+	return &SpeechUsage{InputTokens: inputTokens, OutputTokens: outputTokens}
+}
+
+// geminiSpeechDecoder reads Gemini's streamGenerateContent events: each inlineData part is a piece of the audio,
+// and the last modelVersion and usageMetadata of the stream are the end chunk's.
+type geminiSpeechDecoder struct {
+	parser      *SSEParser
+	model       string
+	answerModel *string
+	usage       *SpeechUsage
+	heard       bool
+}
+
+func newGeminiSpeechDecoder(_ string, req SpeechRequest) chunkDecoder[SpeechChunk] {
+	return &geminiSpeechDecoder{parser: NewSSEParser(), model: req.Model}
+}
+
+func (d *geminiSpeechDecoder) push(data []byte) ([]SpeechChunk, error) {
+	events, err := d.parser.PushBytes(data)
+	if err != nil {
+		return nil, sseErrorToProviderError(err)
+	}
+	return d.events(events)
+}
+
+func (d *geminiSpeechDecoder) finish() ([]SpeechChunk, error) {
+	events, err := d.parser.Finish()
+	if err != nil {
+		return nil, sseErrorToProviderError(err)
+	}
+	out, err := d.events(events)
+	if err != nil {
+		return out, err
+	}
+	if !d.heard {
+		return out, NewParseError("the answer has no audio")
+	}
+	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: d.usage}), nil
+}
+
+// events reads events as an answer of generate_speech is read; an event that the answer's rules refuse ends the
+// stream with that error, after the audio before it.
+func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
+	var out []SpeechChunk
+	for _, ev := range events {
+		data := strings.TrimSpace(ev.Data)
+		if data == "" {
+			continue
+		}
+		val, err := decodeJSONMap([]byte(data))
+		if err != nil {
+			return out, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
+		}
+		if errObj, ok := jsonMap(val, "error"); ok {
+			return out, geminiStreamError(errObj, data, d.model)
+		}
+		if model := nonEmptyString(val, "modelVersion"); model != nil {
+			d.answerModel = model
+		}
+		if _, ok := val["usageMetadata"]; ok {
+			d.usage = geminiSpeechUsage(val)
+		}
+		_, hasCandidates := val["candidates"]
+		_, hasFeedback := val["promptFeedback"]
+		if !hasCandidates && !hasFeedback {
+			continue
+		}
+		candidate, err := finishedGeminiCandidate(val, "speech")
+		if err != nil {
+			return out, err
+		}
+		for _, file := range geminiInlineData(candidate) {
+			mediaType, audio, err := readGeminiAudio(file)
+			if err != nil {
+				return out, err
+			}
+			d.heard = true
+			out = append(out, SpeechAudioChunk{Data: audio, MediaType: mediaType})
+		}
+	}
+	return out, nil
 }

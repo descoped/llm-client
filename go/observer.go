@@ -34,6 +34,8 @@ const (
 	OperationTranscribe     Operation = "transcribe"
 	OperationGenerateImage  Operation = "generate_image"
 	OperationGenerateSpeech Operation = "generate_speech"
+	// OperationGenerateSpeechStream is SpeechGenerator.GenerateSpeechStream.
+	OperationGenerateSpeechStream Operation = "generate_speech_stream"
 )
 
 // RetryWait is the wait the retry policy decided on after an attempt (spec §6.2).
@@ -206,21 +208,19 @@ type streamWatch struct {
 	mu          sync.Mutex
 	finished    bool
 	firstOutput *time.Duration
-	usage       TokenUsage // the latest non-null usage of a message_delta chunk: what StreamAggregator keeps
+	// usage is the latest usage a chunk stated: for dispatch_stream the latest non-null usage of a message_delta
+	// chunk, what StreamAggregator keeps.
+	usage *TokenUsage
 }
 
-func (w *streamWatch) chunk(chunk StreamingChunk) {
-	if delta, ok := chunk.(MessageDeltaChunk); ok && delta.Usage != nil {
-		w.mu.Lock()
-		w.usage = *delta.Usage
-		w.mu.Unlock()
-	}
-	if !isOutputChunk(chunk) {
-		return
-	}
+// saw notes a chunk the caller received: whether it is output, and the usage it states (nil for none).
+func (w *streamWatch) saw(output bool, usage *TokenUsage) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.firstOutput == nil && !w.finished {
+	if usage != nil {
+		w.usage = usage
+	}
+	if output && w.firstOutput == nil && !w.finished {
 		elapsed := time.Since(w.call.started)
 		w.firstOutput = &elapsed
 	}
@@ -235,8 +235,8 @@ func (w *streamWatch) finish(outcome CallOutcome, err error) {
 	w.finished = true
 	ttft := w.firstOutput
 	var usage *TokenUsage
-	if outcome == CallOutcomeOK {
-		u := w.usage
+	if outcome == CallOutcomeOK && w.usage != nil {
+		u := *w.usage
 		usage = &u
 	}
 	w.mu.Unlock()
@@ -311,7 +311,7 @@ func (p *observedProvider) DispatchStream(ctx context.Context, req LlmRequest) (
 		call.finish(CallOutcomeError, err, nil, nil)
 		return stream, err
 	}
-	stream.watch = &streamWatch{call: call}
+	stream.r.observe(call)
 	return stream, nil
 }
 
@@ -399,6 +399,17 @@ func (g *observedSpeechGenerator) GenerateSpeech(ctx context.Context, req Speech
 	}
 	call.finishResult(nil, speechCallUsage(resp))
 	return resp, nil
+}
+
+func (g *observedSpeechGenerator) GenerateSpeechStream(ctx context.Context, req SpeechRequest) (*SpeechStream, error) {
+	ctx, call := g.provider.begin(ctx, OperationGenerateSpeechStream, req.Model)
+	stream, err := g.inner.GenerateSpeechStream(ctx, req)
+	if err != nil {
+		call.finish(CallOutcomeError, err, nil, nil)
+		return nil, err
+	}
+	stream.r.observe(call)
+	return stream, nil
 }
 
 func (p *observedProvider) ImageGenerator() (ImageGenerator, bool) {

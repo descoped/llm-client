@@ -387,6 +387,9 @@ func (p *GeminiProvider) SpeechGenerator() (SpeechGenerator, bool) {
 		read: func(_ string, raw []byte, _ SpeechRequest) (*SpeechResponse, error) {
 			return parseGeminiSpeech(raw)
 		},
+		streamURL:     func(req SpeechRequest) (string, error) { return p.endpointURL(req.Model, true), nil },
+		streamEvents:  true,
+		streamDecoder: newGeminiSpeechDecoder,
 	}, true
 }
 
@@ -902,6 +905,16 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	}, nil
 }
 
+// geminiStreamError is an error event after the 2xx head: it ends the stream as that body would end a non-2xx
+// response whose status is its code (spec §7), without a delay hint; nothing is retried.
+func geminiStreamError(errObj map[string]any, data, model string) *LlmProviderError {
+	status := http.StatusInternalServerError
+	if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
+		status = int(code)
+	}
+	return classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, model)
+}
+
 type geminiStreamTranslator struct {
 	model     string
 	grounding geminiGrounding
@@ -920,11 +933,7 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 	// An error after the 2xx head ends the stream as that body would end a non-2xx response whose status
 	// is its code (spec §7), without a delay hint; nothing is retried.
 	if errObj, ok := jsonMap(val, "error"); ok {
-		status := http.StatusInternalServerError
-		if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
-			status = int(code)
-		}
-		return nil, classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, t.model)
+		return nil, geminiStreamError(errObj, data, t.model)
 	}
 
 	var chunks []StreamingChunk

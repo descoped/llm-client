@@ -165,7 +165,7 @@ func (o *Observer) OnCallEnd(ctx context.Context, event llmclient.CallEndEvent) 
 	o.span(ctx, event, attributes, end)
 	switch event.Operation {
 	case llmclient.OperationDispatch, llmclient.OperationDispatchStream, llmclient.OperationTranscribe,
-		llmclient.OperationGenerateImage, llmclient.OperationGenerateSpeech:
+		llmclient.OperationGenerateImage, llmclient.OperationGenerateSpeech, llmclient.OperationGenerateSpeechStream:
 		o.measure(ctx, event, attributes)
 	case llmclient.OperationEmbed:
 		o.measureEmbeddings(ctx, event, attributes)
@@ -305,7 +305,7 @@ func operationName(operation llmclient.Operation, kind llmclient.ProviderKind) s
 			return "generate_content"
 		}
 		return "image_generation"
-	case llmclient.OperationGenerateSpeech:
+	case llmclient.OperationGenerateSpeech, llmclient.OperationGenerateSpeechStream:
 		if kind == llmclient.ProviderKindGemini {
 			return "generate_content"
 		}
