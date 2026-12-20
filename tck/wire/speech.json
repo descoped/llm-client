@@ -272,7 +272,7 @@
         "error": {
           "kind": "transient",
           "status": 500,
-          "message": "model is loading"
+          "detail": "model is loading"
         }
       }
     },
