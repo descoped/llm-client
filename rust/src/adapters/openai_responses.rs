@@ -1,5 +1,5 @@
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, extract_single_system_text,
+    DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
     is_openai_quota_code, media_url, non_empty, parse_openai_error, parse_openai_models_list, put,
     tool_result_output, url_citation, wire_location,
 };
@@ -10,26 +10,34 @@ use crate::egress::{
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, LlmProvider, OPENAI_COMPUTER_CALL, preflight_check, toolsets_by_id,
+    ChunkStream, ClientOptions, Embedder, LlmProvider, OPENAI_COMPUTER_CALL, preflight_check,
+    toolsets_by_id,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
-    ProviderCapability, ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk,
-    TokenUsage, ToolChoice,
+    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest,
+    LlmResponse, MediaSource, ModelInfo, ProviderCapability, ProviderTool, ResponseFormat, Role,
+    SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com";
 
-pub struct OpenAiResponsesProvider {
+/// What every call needs: where the provider is, the credential and the egress. Chat and the embedder share
+/// one, so there is one copy of the secret, wiped when the last of them is dropped.
+struct Connection {
     profile: ProviderProfile,
     credential: ProviderCredential,
     egress: HttpEgress,
+}
+
+pub struct OpenAiResponsesProvider {
+    connection: Arc<Connection>,
     capabilities: BTreeSet<ProviderCapability>,
 }
 
@@ -48,7 +56,7 @@ impl OpenAiResponsesProvider {
             LlmProviderError::configuration("openai provider requires an api_key credential")
         })?;
         // Validate credential kind and header syntax eagerly without caching secret bytes.
-        Self::materialize_auth_header(&cred)?;
+        Connection::materialize_auth_header(&cred)?;
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -65,13 +73,17 @@ impl OpenAiResponsesProvider {
         });
         let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
-            profile,
-            credential: cred,
-            egress,
+            connection: Arc::new(Connection {
+                profile,
+                credential: cred,
+                egress,
+            }),
             capabilities,
         })
     }
+}
 
+impl Connection {
     fn materialize_auth_header(
         cred: &ProviderCredential,
     ) -> Result<reqwest::header::HeaderValue, LlmProviderError> {
@@ -87,6 +99,11 @@ impl OpenAiResponsesProvider {
     fn endpoint_url(&self) -> String {
         let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
         format!("{base}/v1/responses")
+    }
+
+    fn embeddings_url(&self) -> String {
+        let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
+        format!("{base}/v1/embeddings")
     }
 
     fn models_url(&self) -> String {
@@ -120,7 +137,7 @@ impl OpenAiResponsesProvider {
 #[async_trait::async_trait]
 impl LlmProvider for OpenAiResponsesProvider {
     fn name(&self) -> &str {
-        self.profile.id()
+        self.connection.profile.id()
     }
 
     fn kind(&self) -> ProviderKind {
@@ -128,11 +145,15 @@ impl LlmProvider for OpenAiResponsesProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.credential.auth_mode()
+        self.connection.credential.auth_mode()
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
         self.capabilities.clone()
+    }
+
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        Some(self.connection.clone())
     }
 
     fn min_output_tokens(&self) -> u32 {
@@ -146,14 +167,20 @@ impl LlmProvider for OpenAiResponsesProvider {
     ) -> Result<LlmResponse, LlmProviderError> {
         preflight_check(self, &request, false, cancel)?;
         let body = build_responses_body(&request, false)?;
-        let url = self.endpoint_url();
+        let url = self.connection.endpoint_url();
 
         let model = request.model.as_str();
-        self.egress
+        self.connection
+            .egress
             .unary(
                 cancel,
                 &CallSpec::dispatch(model),
-                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |client| {
+                    Ok(self
+                        .connection
+                        .apply_headers(client.post(&url), false)?
+                        .json(&body))
+                },
                 |resp| classify_openai_error(resp, model),
                 |raw_body| {
                     let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
@@ -173,14 +200,20 @@ impl LlmProvider for OpenAiResponsesProvider {
     ) -> Result<ChunkStream, LlmProviderError> {
         preflight_check(self, &request, true, cancel)?;
         let body = build_responses_body(&request, true)?;
-        let url = self.endpoint_url();
+        let url = self.connection.endpoint_url();
 
         let head = self
+            .connection
             .egress
             .stream(
                 cancel,
                 &CallSpec::dispatch_stream(&request.model),
-                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |client| {
+                    Ok(self
+                        .connection
+                        .apply_headers(client.post(&url), true)?
+                        .json(&body))
+                },
                 |resp| classify_openai_error(resp, &request.model),
             )
             .await?;
@@ -193,6 +226,7 @@ impl LlmProvider for OpenAiResponsesProvider {
             ..Default::default()
         };
         Ok(self
+            .connection
             .egress
             .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
@@ -206,15 +240,42 @@ impl LlmProvider for OpenAiResponsesProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        let url = self.models_url();
-        self.egress
+        let url = self.connection.models_url();
+        self.connection
+            .egress
             .unary(
                 cancel,
                 &CallSpec::list_models(),
-                |client| self.apply_auth_header(client.get(&url)),
+                |client| self.connection.apply_auth_header(client.get(&url)),
                 |resp| classify_openai_error(resp, ""),
                 |raw_body| parse_openai_models_list(raw_body, false),
                 |_| None,
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl Embedder for Connection {
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        embeddings::preflight(ProviderKind::Openai, &request, cancel)?;
+        let body = embeddings::openai_body(&request, "base64", None);
+        let url = self.embeddings_url();
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::embed(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| {
+                    embeddings::openai_text_too_long(resp, &request.model)
+                        .unwrap_or_else(|| classify_openai_error(resp, &request.model))
+                },
+                |raw_body| embeddings::parse_openai(raw_body, &request, false),
+                |response| response.usage.map(Into::into),
             )
             .await
     }

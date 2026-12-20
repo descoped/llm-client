@@ -38,6 +38,7 @@ export {
 export { bodyDelayHint, rateLimitReason } from "./adapters/shared.js";
 export {
   captureSafeHeaders,
+  MAX_DATA_RESPONSE_BODY_BYTES,
   MAX_ERROR_BODY_BYTES,
   MAX_RESPONSE_BODY_BYTES,
   parseDelayHint,
@@ -108,6 +109,7 @@ export {
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
+  type Embedder,
   type LlmProvider,
   type ResolvedClientOptions,
 } from "./provider.js";
@@ -177,6 +179,7 @@ export {
   parseCitation,
   parseComputerUse,
   parseContentBlock,
+  parseEmbeddingRequest,
   parseFinishReason,
   parseLlmRequest,
   parseLlmResponse,
@@ -211,6 +214,8 @@ export {
   type ComputerEnvironment,
   type ComputerUse,
   type ContentBlock,
+  type EmbeddingRequest,
+  type EmbeddingResponse,
   type FinishReason,
   type JsonArray,
   type JsonObject,

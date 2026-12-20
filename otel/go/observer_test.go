@@ -139,6 +139,10 @@ func (m recordingMeter) Float64Histogram(name string, options ...metric.Float64H
 	return histogram{provider: m.provider, name: name, unit: metric.NewFloat64HistogramConfig(options...).Unit()}, nil
 }
 
+func (m recordingMeter) Int64Histogram(name string, options ...metric.Int64HistogramOption) (metric.Int64Histogram, error) {
+	return intHistogram{provider: m.provider, name: name, unit: metric.NewInt64HistogramConfig(options...).Unit()}, nil
+}
+
 func (m recordingMeter) Int64Counter(name string, options ...metric.Int64CounterOption) (metric.Int64Counter, error) {
 	return counter{provider: m.provider, name: name, unit: metric.NewInt64CounterConfig(options...).Unit()}, nil
 }
@@ -152,6 +156,17 @@ type histogram struct {
 func (h histogram) Record(_ context.Context, value float64, options ...metric.RecordOption) {
 	set := metric.NewRecordConfig(options).Attributes()
 	h.provider.log = append(h.provider.log, measurement{h.name, "histogram", h.unit, value, values(set.ToSlice())})
+}
+
+type intHistogram struct {
+	noop.Int64Histogram
+	provider   *recordingProvider
+	name, unit string
+}
+
+func (h intHistogram) Record(_ context.Context, value int64, options ...metric.RecordOption) {
+	set := metric.NewRecordConfig(options).Attributes()
+	h.provider.log = append(h.provider.log, measurement{h.name, "histogram", h.unit, float64(value), values(set.ToSlice())})
 }
 
 type counter struct {

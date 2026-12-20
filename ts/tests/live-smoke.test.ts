@@ -163,6 +163,8 @@ interface EdgeVendor {
    * without it. Where it is false (Anthropic, Gemini), both fail.
    */
   readonly reasoningOptional: boolean;
+  /** The model of the `embeddings` check (Anthropic has no embeddings). */
+  readonly embeddingModel?: string;
 }
 
 /**
@@ -208,6 +210,7 @@ const OPENAI_EDGES: EdgeVendor = {
   providerToolBlocks: true,
   cacheGuaranteed: false,
   reasoningOptional: true,
+  embeddingModel: "text-embedding-3-small",
 };
 
 const GEMINI_EDGES: EdgeVendor = {
@@ -228,6 +231,7 @@ const GEMINI_EDGES: EdgeVendor = {
   providerToolBlocks: true,
   cacheGuaranteed: false,
   reasoningOptional: false,
+  embeddingModel: "gemini-embedding-2",
 };
 
 const OPENROUTER_EDGES: EdgeVendor = {
@@ -248,6 +252,7 @@ const OPENROUTER_EDGES: EdgeVendor = {
   providerToolBlocks: false,
   cacheGuaranteed: false,
   reasoningOptional: true,
+  embeddingModel: "openai/text-embedding-3-small",
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -696,6 +701,18 @@ async function streamCollect(
     aggregator.push(chunk);
   }
   return { resp: aggregator.finalize(), seen };
+}
+
+/** Two texts that mean the same and one that does not. */
+const EMBEDDING_TEXTS: readonly string[] = [
+  "The cat sleeps on the sofa.",
+  "A kitten is napping on the couch.",
+  "The central bank raised interest rates.",
+];
+
+function cosine(a: Float32Array, b: Float32Array): number {
+  const dot = (x: Float32Array, y: Float32Array): number => x.reduce((sum, v, i) => sum + v * (y[i] ?? 0), 0);
+  return dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b));
 }
 
 export async function runEdges(
@@ -1406,6 +1423,45 @@ export async function runEdges(
       throw fail("cancel_stream", "stream ended without cancelled");
     }
     report(targetName, model, "cancel_stream", []);
+  }
+
+  // embeddings: texts that mean the same lie closer, and a text that is too long is refused.
+  if (vendor.embeddingModel !== undefined) {
+    const embeddingModel = vendor.embeddingModel;
+    const embedder = recorded.embedder;
+    if (embedder === undefined) {
+      throw fail("embeddings", "the provider gives out no embedder");
+    }
+    const resp = await embedder
+      .embed({ model: embeddingModel, inputs: EMBEDDING_TEXTS, dimensions: 128 })
+      .catch((e: unknown) => {
+        throw fail("embeddings", `embed failed: ${errorText(e)}`);
+      });
+    const [cat, kitten, bank] = resp.embeddings;
+    if (resp.embeddings.length !== 3 || cat === undefined || kitten === undefined || bank === undefined) {
+      throw fail("embeddings", `${resp.embeddings.length} vectors for 3 texts`);
+    }
+    if (resp.embeddings.some((v) => v.length !== 128)) {
+      throw fail("embeddings", "a vector is not 128 numbers");
+    }
+    const near = cosine(cat, kitten);
+    const far = cosine(cat, bank);
+    if (!(near > far)) {
+      throw fail("embeddings", `the texts that mean the same are not closer: ${near} and ${far}`);
+    }
+    if (!resp.usage?.input_tokens) {
+      throw fail("embeddings", "no token count");
+    }
+    const outcome = await embedder.embed({ model: embeddingModel, inputs: ["word ".repeat(10_000)] }).then(
+      () => "vectors",
+      (e: unknown) => (e instanceof LlmClientError ? e.kind : errorText(e)),
+    );
+    if (outcome !== "context_exceeded") {
+      throw fail("embeddings", `expected context_exceeded for a long text, got ${outcome}`);
+    }
+    report(targetName, model, "embeddings", [
+      { input_tokens: resp.usage.input_tokens, output_tokens: 0, cached_tokens: 0 },
+    ]);
   }
 
   // error_unknown_model and error_bad_key: vendor refusals surface as status errors.

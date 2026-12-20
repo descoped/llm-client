@@ -27,7 +27,8 @@ answer, a header, a URL or a credential.
 ## Names
 
 `gen_ai.operation.name` is `generate_content` for `gemini` and `chat` for every other kind, on `dispatch` and
-`dispatch_stream` alike. On `list_models` it is `list_models`, a name of our own, since the conventions have none.
+`dispatch_stream` alike. On `embed` it is `embeddings`. On `list_models` it is `list_models`, a name of our own, since
+the conventions have none.
 
 `gen_ai.provider.name` is the first of these that applies:
 
@@ -77,6 +78,13 @@ From the call event, on `dispatch` and `dispatch_stream`:
 | `gen_ai.client.inference.usage.cache_read.input_tokens` | Counter, `{token}` | `cached_tokens`, when above 0 |
 | `io.descoped.llm_client.web_searches` | Counter, `{search}` | `web_search_requests`, when above 0 |
 
+From the call event, on `embed`, for which the conventions have metrics of their own:
+
+| Metric | Instrument, unit | Value |
+|---|---|---|
+| `gen_ai.client.embeddings.duration` | Histogram, `s` | `duration_ms` in seconds, with `error.type` on an error |
+| `gen_ai.client.embeddings.operation.input_tokens` | Histogram, `{token}` | `input_tokens`, 0 when the event has no usage, with `error.type` on an error |
+
 From the attempt event, on every operation:
 
 | Metric | Instrument, unit | Value |
@@ -86,13 +94,15 @@ From the attempt event, on every operation:
 | `io.descoped.llm_client.limiter.wait` | Histogram, `s` | `queued_ms` in seconds, when the event has it |
 
 Every measurement has `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` (except on `list_models`)
-and `io.descoped.llm_client.profile`. The three token counters also have `gen_ai.token.modality` `unknown`: a provider's
+and `io.descoped.llm_client.profile`. The three token counters of `dispatch` also have `gen_ai.token.modality` `unknown`: a provider's
 count may hold image or audio tokens, and the events do not split them.
 
-A failed or abandoned call has no token count in its event, so it adds nothing to the counters.
+A failed or abandoned call has no token count in its event, so it adds nothing to the counters. The conventions ask
+for a measurement of every `embed` call, so one without a count gives a 0.
 
-The two `gen_ai` histograms use the buckets the conventions give: `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
-60`. Ours use the same and then `120, 300, 600`, because a call may run for ten minutes. An application sets its own
+The two `gen_ai.client.inference` histograms use the buckets the conventions give: `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
+60`. Ours use the same and then `120, 300, 600`, because a call may run for ten minutes. The two for embeddings use
+theirs: `0.01` doubled up to `81.92` for the duration, and the powers of four up to `67108864` for the tokens. An application sets its own
 buckets with an OpenTelemetry view.
 
 ## Scope

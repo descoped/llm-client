@@ -28,6 +28,13 @@ const OWN = "io.descoped.llm_client.";
 // The buckets of the GenAI conventions stop at a minute; ours go on to the client's ten.
 const GEN_AI_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
 const OWN_BUCKETS = [...GEN_AI_BUCKETS, 120, 300, 600];
+// The buckets the conventions give the two metrics of embeddings.
+const EMBEDDINGS_BUCKETS = [
+  0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92,
+];
+const TOKEN_BUCKETS = [
+  1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864,
+];
 
 export interface OpenTelemetryObserverOptions {
   /** The application's global tracer provider when unset. */
@@ -54,6 +61,8 @@ export class OpenTelemetryObserver implements LlmObserver {
   readonly #outputTokens: Counter;
   readonly #cachedTokens: Counter;
   readonly #webSearches: Counter;
+  readonly #embeddingsDuration: Histogram;
+  readonly #embeddingsTokens: Histogram;
   readonly #attemptDuration: Histogram;
   readonly #retryDelay: Histogram;
   readonly #limiterWait: Histogram;
@@ -91,6 +100,19 @@ export class OpenTelemetryObserver implements LlmObserver {
       unit: "{search}",
       description: "Web searches the provider ran.",
     });
+    this.#embeddingsDuration = seconds(
+      "gen_ai.client.embeddings.duration",
+      EMBEDDINGS_BUCKETS,
+      "Duration of an embeddings call, retries included.",
+    );
+    this.#embeddingsTokens = meter.createHistogram(
+      "gen_ai.client.embeddings.operation.input_tokens",
+      {
+        unit: "{token}",
+        description: "Input tokens of an embeddings call.",
+        advice: { explicitBucketBoundaries: TOKEN_BUCKETS },
+      },
+    );
     this.#attemptDuration = seconds(
       `${OWN}attempt.duration`,
       OWN_BUCKETS,
@@ -129,8 +151,18 @@ export class OpenTelemetryObserver implements LlmObserver {
     const end = Date.now();
     const attributes = this.#common(event);
     this.#span(event, attributes, end);
-    if (event.operation !== "list_models") {
-      this.#measure(event, attributes);
+    switch (event.operation) {
+      case "dispatch":
+      case "dispatch_stream":
+        this.#measure(event, attributes);
+        break;
+      case "embed":
+        this.#measureEmbeddings(event, attributes);
+        break;
+      case "list_models":
+        break;
+      default:
+        assertNever(event.operation);
     }
   }
 
@@ -182,6 +214,15 @@ export class OpenTelemetryObserver implements LlmObserver {
     span.end(end);
   }
 
+  #measureEmbeddings(event: CallEndEvent, common: Attributes): void {
+    const attributes = {
+      ...common,
+      ...(event.error_kind !== undefined ? { "error.type": event.error_kind } : {}),
+    };
+    this.#embeddingsDuration.record(event.duration_ms / 1000, attributes);
+    this.#embeddingsTokens.record(event.usage?.input_tokens ?? 0, attributes);
+  }
+
   #measure(event: CallEndEvent, attributes: Attributes): void {
     this.#duration.record(event.duration_ms / 1000, {
       ...attributes,
@@ -215,6 +256,8 @@ function operationName(operation: Operation, kind: ProviderKind): string {
     case "dispatch":
     case "dispatch_stream":
       return kind === "gemini" ? "generate_content" : "chat";
+    case "embed":
+      return "embeddings";
     case "list_models":
       return "list_models";
     default:

@@ -44,6 +44,8 @@ from descoped_llm_client import (
     ContextExceededErrorDetail,
     DialectViolationError,
     DocumentBlock,
+    EmbeddingRequest,
+    EmbeddingResponse,
     FieldNotHonouredErrorDetail,
     FileSearch,
     FinishReason,
@@ -862,7 +864,13 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
     for case in doc["cases"]:
         cid: str = case["id"]
         try:
-            LlmRequest.from_dict(case["request"])
+            match case.get("type"):
+                case None:
+                    LlmRequest.from_dict(case["request"])
+                case "embedding_request":
+                    EmbeddingRequest.from_dict(case["request"])
+                case other:
+                    raise AssertionError(f"{cid}: unknown type {other!r}")
             decoded = True
         except LlmProviderError:
             decoded = False
@@ -905,6 +913,9 @@ async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
         op = step["op"]
         if op == "close":
             await replayer.aclose()
+            continue
+        if op == "embedder":
+            assert (replayer.embedder() is None) == step["expected_absent"], f"step {i}: {step}"
             continue
         cancel = CancellationToken()
         if step.get("cancelled"):
@@ -1311,6 +1322,8 @@ async def _execute_wire_scenario(
 
     close_after_ms: int | None = co.get("close_after_ms")
     close_task: asyncio.Task[None] | None = None
+    # Taken before the provider is closed: closing must end it too.
+    embedder = provider.embedder()
     if close_after_ms == 0:
         await provider.aclose()
     elif close_after_ms is not None:
@@ -1379,6 +1392,47 @@ async def _execute_wire_scenario(
         elif exp["outcome"] == "error":
             assert list_err is not None, f"expected error, got ok model list: {list_res!r}"
             _verify_expected_error(list_err, exp["error"])
+        else:
+            raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
+        _check_observer(recorder, exp, secret)
+        _check_retry_parts(exp, scripted_policy, recording_limiter)
+
+        verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
+        verify = verify_resp.json()
+        assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
+        return
+
+    if mode == "embed":
+        assert (embedder is None) == (exp["outcome"] == "absent"), f"embedder: {embedder!r}"
+        if embedder is None:
+            await provider.aclose()
+            return
+        embedded: EmbeddingResponse | None = None
+        embed_err: LlmProviderError | None = None
+        try:
+            async with provider:
+                try:
+                    embedded = await embedder.embed(sc["request"], cancel=cancel)
+                except LlmProviderError as err:
+                    embed_err = err
+        finally:
+            if cancel_task is not None:
+                cancel_task.cancel()
+            if close_task is not None:
+                close_task.cancel()
+
+        if exp["outcome"] == "ok":
+            assert embed_err is None, f"expected ok, got error: {embed_err!r}"
+            assert embedded is not None
+            got_embedded = {k: v for k, v in dataclasses.asdict(embedded).items() if v is not None}
+            if embedded.upstream_route is not None:
+                got_embedded["upstream_route"] = embedded.upstream_route.to_dict()
+            assert got_embedded == exp["embedding_response"], (
+                f"embedding response\ngot: {got_embedded}\nexp: {exp['embedding_response']}"
+            )
+        elif exp["outcome"] == "error":
+            assert embed_err is not None, f"expected error, got {embedded!r}"
+            _verify_expected_error(embed_err, exp["error"])
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)

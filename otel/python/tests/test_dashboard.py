@@ -20,10 +20,11 @@ def test_dashboard_names() -> None:
     for case in cases:
         for m in case["expected"]["measurements"]:
             name = _prometheus(m["name"])
+            unit = "_seconds" if m["unit"] == "s" else ""
             metrics |= (
                 {f"{name}_total"}
                 if m["instrument"] == "counter"
-                else {f"{name}_seconds_{part}" for part in ("bucket", "count", "sum")}
+                else {f"{name}{unit}_{part}" for part in ("bucket", "count", "sum")}
             )
             labels |= {_prometheus(key) for key in m["attributes"]}
 

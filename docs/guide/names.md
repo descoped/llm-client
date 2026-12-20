@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   The main llm-client type, factory, method, option and error names across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 20
+order: 21
 section: Languages
 ---
 
@@ -72,6 +72,7 @@ closing methods and scoped resource syntax.
 | Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
 | Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
 | Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
+| Embeddings of the provider | `embedder()` (`Option`) | `embedder` (optional property) | `embedder()` (or `None`) | `embedder()` (`Optional`) | `Embedder()` (and a `bool`) |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
 | Preflight validation | `preflight_check` | `preflightCheck` | `preflight_check` | `Preflight.check` | `PreflightCheck` |
 | Close or dispose | `Drop` | `close()`, `[Symbol.dispose]()` | `aclose()`, `async with` | `close()` (`AutoCloseable`) | `Close()` (`io.Closer`) |
@@ -170,6 +171,20 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Resolve one model | `resolve_model_route` | `resolveModelRoute` | `resolve_model_route` | `ModelRouter.resolveModelRoute` | `ResolveModelRoute` |
 | Check all routes | `refuse_ambiguous_routes` | `refuseAmbiguousRoutes` | `refuse_ambiguous_routes` | `ModelRouter.refuseAmbiguousRoutes` | `RefuseAmbiguousRoutes` |
 | Reconcile catalog | `reconcile_catalog` | `reconcileCatalog` | `reconcile_catalog` | `ModelRouter.reconcileCatalog` | `ReconcileCatalog` |
+
+## Embeddings
+
+Go's `LlmProvider` interface has the method `Embedder`. Embed the struct `ChatOnly` in a provider of your own that has
+no embeddings; in the other languages the default is none.
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Interface | `Embedder` | `Embedder` | `Embedder` | `Embedder` | `Embedder` |
+| Call | `embed` | `embed` | `embed` | `embed` | `Embed` |
+| Request | `EmbeddingRequest::new` + `with_*` | `EmbeddingRequest` | `EmbeddingRequest(...)` | `new EmbeddingRequest(...)` + `with*` | `EmbeddingRequest{...}` |
+| Response | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` |
+| One vector | `Vec<f32>` | `Float32Array` | `list[float]` | `float[]` | `[]float32` |
+| Token count | `EmbeddingUsage` | `{ input_tokens }` | `EmbeddingUsage` | `EmbeddingUsage` | `*EmbeddingUsage` |
 
 ## Structured output helpers
 

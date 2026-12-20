@@ -1508,6 +1508,24 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     );
   });
 
+  it("embed refuses inputs that are not texts and dimensions that are not whole", async () => {
+    const profile = ProviderProfile.create({
+      id: "embed-types",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:1",
+    });
+    using provider = createProvider(profile);
+    const numbers = [1, 2] as unknown as string[];
+    for (const request of [
+      { model: "m", inputs: numbers },
+      { model: "m", inputs: ["a"], dimensions: 2.5 },
+    ]) {
+      await expect(provider.embedder?.embed(request)).rejects.toMatchObject({
+        kind: "configuration",
+      });
+    }
+  });
+
   it("RecordingProvider.close() closes its inner provider and ReplayProvider.close() fails closed", async () => {
     let requestCount = 0;
     await withMockServer(
@@ -1539,8 +1557,11 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         using cred = ProviderCredential.apiKey("sk-rec-close-canary");
         const inner = createProvider(profile, cred);
         let cassette;
+        let embedder;
         {
           using recorder = new RecordingProvider(inner);
+          embedder = recorder.embedder;
+          expect(embedder).toBe(inner.embedder);
           const resp = await recorder.dispatch(req);
           expect(resp.content).toEqual([{ kind: "text", text: "recorded" }]);
           cassette = recorder.toCassette("close-test");
@@ -1548,6 +1569,9 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // Disposing RecordingProvider must have closed inner provider (0 new network calls).
         const countAfterClose = requestCount;
+        await expect(embedder?.embed({ model: "m", inputs: ["hi"] })).rejects.toMatchObject({
+          kind: "configuration",
+        });
         await expect(inner.dispatch(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );

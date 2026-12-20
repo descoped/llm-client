@@ -25,6 +25,8 @@ from descoped_llm_client.types import (
     ComputerEnvironment,
     ContentBlock,
     DocumentBlock,
+    EmbeddingRequest,
+    EmbeddingResponse,
     FileSearch,
     ImageBlock,
     LlmRequest,
@@ -210,6 +212,10 @@ class LlmProvider(ABC):
     ) -> list[ModelInfo]:
         """List models advertised by the provider."""
 
+    def embedder(self) -> Embedder | None:
+        """The provider's embeddings (`spec/v0.1.md` §7.2); None when it has none."""
+        return None
+
     async def aclose(self) -> None:  # noqa: B027
         """Release underlying HTTP resources."""
 
@@ -218,6 +224,19 @@ class LlmProvider(ABC):
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
         await self.aclose()
+
+
+class Embedder(ABC):
+    """Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
+    (`spec/v0.1.md` §7.2). `LlmProvider.embedder` gives it out; closing the provider ends it."""
+
+    @abstractmethod
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        """One vector per text, in the order of ``request.inputs``."""
 
 
 def _is_blank(text: str) -> bool:

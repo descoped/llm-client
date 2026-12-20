@@ -1,4 +1,5 @@
 pub mod anthropic;
+mod embeddings;
 pub mod gemini;
 pub mod openai_chat;
 pub mod openai_responses;

@@ -1430,6 +1430,24 @@
       },
       "expected_canonical_json": "{\"computer_use\":{\"environment\":\"desktop\",\"excluded_actions\":[\"zoom\"]},\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Click the green button.\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"toolu_04\",\"input\":{},\"kind\":\"tool_use\",\"name\":\"list_tabs\",\"toolset\":\"browser\"}],\"role\":\"assistant\"},{\"content\":[{\"data\":{\"tabs\":[{\"active\":true,\"tab_id\":\"t1\",\"title\":\"Blue Lantern\",\"url\":\"http://localhost/\"}],\"type\":\"browser_state\"},\"is_error\":false,\"kind\":\"tool_result\",\"output\":\"\",\"tool_use_id\":\"toolu_04\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "8675eec3c7aeddb0d9e4223919eb28878a55787f99d971ac901227d598db0d49"
+    },
+    {
+      "id": "vectors/cassette/replay-no-embedder",
+      "description": "A cassette has no embeddings, so a ReplayProvider has no embedder",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion"
+        ],
+        "entries": []
+      },
+      "steps": [
+        {
+          "op": "embedder",
+          "expected_absent": true
+        }
+      ]
     }
   ]
 }

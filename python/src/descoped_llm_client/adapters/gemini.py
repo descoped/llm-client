@@ -19,6 +19,13 @@ from descoped_llm_client.adapters._common import (
     set_options,
     sum_token_counts,
 )
+from descoped_llm_client.adapters._embeddings import (
+    EmbeddingConnection,
+    HttpEmbedder,
+    gemini_body,
+    gemini_text_too_long,
+    parse_gemini_embeddings,
+)
 from descoped_llm_client.aggregator import cite_last_text
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -34,6 +41,7 @@ from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
     CancellationToken,
     ClientOptions,
+    Embedder,
     LlmProvider,
     coerce_request,
     preflight_check,
@@ -187,6 +195,10 @@ class GeminiProvider(LlmProvider):
             case _:
                 assert_never(cred)
 
+    def _embeddings_url(self, model: str) -> str:
+        base = self._profile.base_url or GEMINI_DEFAULT_BASE_URL
+        return f"{base}/v1beta/models/{encode_path_segment(model)}:batchEmbedContents"
+
     def _models_url(self, page_token: str | None) -> str:
         base = self._profile.base_url or GEMINI_DEFAULT_BASE_URL
         if page_token is not None:
@@ -230,6 +242,24 @@ class GeminiProvider(LlmProvider):
 
     def capabilities(self) -> frozenset[ProviderCapability]:
         return self._capabilities
+
+    def embedder(self) -> Embedder | None:
+        """None when the credential is `gcp_adc` (spec §7.2)."""
+        if isinstance(self._credential, GcpAdcCredential):
+            return None
+        return HttpEmbedder(
+            EmbeddingConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=self._embeddings_url,
+                headers=lambda: self._headers(stream=False),
+                body=gemini_body,
+                text_too_long=gemini_text_too_long,
+                classify_error=_classify_gemini_error,
+                read=parse_gemini_embeddings,
+            )
+        )
 
     def min_output_tokens(self) -> int:
         return 1

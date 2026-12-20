@@ -1327,6 +1327,49 @@ export function parseLlmRequest(value: unknown): LlmRequest {
   };
 }
 
+/** Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2). */
+export interface EmbeddingRequest {
+  readonly model: string;
+  /** The texts, one vector each. Nothing is split: the provider limits how many one call takes. */
+  readonly inputs: readonly string[];
+  /** Length of the vectors, for a model that can shorten them. */
+  readonly dimensions?: number;
+  /**
+   * What the texts are for, in the provider's own words (Gemini `RETRIEVAL_QUERY`, Cohere through
+   * OpenRouter `search_query`). Refused by providers without a field for it.
+   */
+  readonly input_type?: string;
+}
+
+export interface EmbeddingResponse {
+  /** One vector per text: `embeddings[i]` belongs to `inputs[i]`. */
+  readonly embeddings: readonly Float32Array[];
+  /** The model the provider names in its answer; absent when it names none. */
+  readonly model?: string;
+  /** One count for the whole call; absent when the provider reports none. */
+  readonly usage?: { readonly input_tokens: number };
+  readonly upstream_route?: UpstreamRoute;
+}
+
+const EMBEDDING_REQUEST_KEYS = new Set(["model", "inputs", "dimensions", "input_type"]);
+
+export function parseEmbeddingRequest(value: unknown): EmbeddingRequest {
+  const obj = assertObject(value, "EmbeddingRequest");
+  rejectUnknownKeys(obj, EMBEDDING_REQUEST_KEYS, "EmbeddingRequest");
+  const inputs = obj["inputs"];
+  if (!Array.isArray(inputs) || !inputs.every((text) => typeof text === "string")) {
+    throw LlmClientError.configuration("EmbeddingRequest.inputs must be an array of strings");
+  }
+  const dimensions = optionalNonNegInt(obj, "dimensions", "EmbeddingRequest");
+  const input_type = optionalString(obj, "input_type", "EmbeddingRequest");
+  return {
+    model: requireString(obj, "model", "EmbeddingRequest"),
+    inputs,
+    ...(dimensions !== undefined ? { dimensions } : {}),
+    ...(input_type !== undefined ? { input_type } : {}),
+  };
+}
+
 const SAFETY_SIMPLE_KEYS = new Set(["kind"]);
 const SAFETY_OTHER_KEYS = new Set(["kind", "reason"]);
 

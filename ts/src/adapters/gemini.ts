@@ -17,6 +17,7 @@ import {
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
+  type Embedder,
   type LlmProvider,
 } from "../provider.js";
 import type { SseEvent } from "../sse.js";
@@ -58,6 +59,7 @@ import {
   setOptions,
   providerToolBlock,
 } from "./shared.js";
+import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
 
 const utf8Encoder = new TextEncoder();
 
@@ -84,6 +86,8 @@ export class GeminiProvider implements LlmProvider {
   readonly #credential: ProviderCredential;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  /** Absent when the credential is `gcp_adc` (spec §7.2). */
+  readonly embedder?: Embedder;
   #closed = false;
 
   constructor(
@@ -123,6 +127,19 @@ export class GeminiProvider implements LlmProvider {
       resolved.capabilitiesOverride !== undefined
         ? new Set(resolved.capabilitiesOverride)
         : new Set(DEFAULT_GEMINI_CAPABILITIES);
+    if (credKind !== "gcp_adc") {
+      this.embedder = new HttpEmbedder({
+        kind: profile.kind,
+        egress: this.#egress,
+        isClosed: () => this.#closed,
+        url: (model) => this.#embeddingsUrl(model),
+        headers: () => this.#buildHeaders(false),
+        body: geminiEmbeddingBody,
+        textTooLong: geminiTextTooLong,
+        classifyError: classifyGeminiError,
+        read: parseGeminiEmbeddings,
+      });
+    }
   }
 
   name(): string {
@@ -327,6 +344,11 @@ export class GeminiProvider implements LlmProvider {
     }
     const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
     return `${base}/v1beta/models/${encodedModel}:${action}`;
+  }
+
+  #embeddingsUrl(model: string): string {
+    const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
+    return `${base}/v1beta/models/${encodePathSegment(model)}:batchEmbedContents`;
   }
 
   #modelsUrl(pageToken?: string): string {

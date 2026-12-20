@@ -5,10 +5,11 @@ use crate::credential::ProviderAuthMode;
 use crate::egress::capture_safe_headers;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::{ChunkStream, LlmProvider};
+use crate::provider::{ChunkStream, Embedder, LlmProvider};
 use crate::retry::RetrySource;
 use crate::types::{
-    LlmRequest, LlmResponse, ModelInfo, ProviderCapability, StreamingChunk, TokenUsage,
+    EmbeddingRequest, EmbeddingResponse, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
+    StreamingChunk, TokenUsage,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -37,6 +38,7 @@ pub enum Operation {
     Dispatch,
     DispatchStream,
     ListModels,
+    Embed,
 }
 
 /// The wait the retry policy decided on after an attempt (§6.2).
@@ -94,7 +96,8 @@ pub struct CallEndEvent {
     /// Streaming only: start of the call to the first output chunk.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
-    /// `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response the call produced.
+    /// With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens.
+    /// Absent for `list_models`, and for `embed` when the provider reports no count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,16 +162,30 @@ pub(crate) fn observed(
     inner: Arc<dyn LlmProvider>,
     observer: Arc<dyn LlmObserver>,
 ) -> Arc<dyn LlmProvider> {
-    Arc::new(ObservedProvider {
-        inner,
+    let calls = Arc::new(Calls {
         observer,
+        provider: inner.name().to_owned(),
+        provider_kind: inner.kind(),
         next_call_id: AtomicU64::new(1),
-    })
+    });
+    Arc::new(ObservedProvider { inner, calls })
 }
 
 struct ObservedProvider {
     inner: Arc<dyn LlmProvider>,
+    calls: Arc<Calls>,
+}
+
+struct ObservedEmbedder {
+    inner: Arc<dyn Embedder>,
+    calls: Arc<Calls>,
+}
+
+/// Starts the calls of one provider, its embedder's too: they report to one observer and share the ids.
+struct Calls {
     observer: Arc<dyn LlmObserver>,
+    provider: String,
+    provider_kind: ProviderKind,
     next_call_id: AtomicU64,
 }
 
@@ -225,14 +242,14 @@ impl Call {
     }
 }
 
-impl ObservedProvider {
+impl Calls {
     fn begin(&self, operation: Operation, model: Option<String>) -> Call {
         let state = Arc::new(CallState {
             observer: Arc::clone(&self.observer),
             call_id: self.next_call_id.fetch_add(1, Ordering::Relaxed),
             operation,
-            provider: self.inner.name().to_owned(),
-            provider_kind: self.inner.kind(),
+            provider: self.provider.clone(),
+            provider_kind: self.provider_kind,
             model,
             attempts: AtomicU32::new(0),
         });
@@ -282,7 +299,9 @@ impl LlmProvider for ObservedProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        let mut call = self.begin(Operation::Dispatch, Some(request.model.clone()));
+        let mut call = self
+            .calls
+            .begin(Operation::Dispatch, Some(request.model.clone()));
         let result = CALL
             .scope(
                 Arc::clone(&call.state),
@@ -298,7 +317,9 @@ impl LlmProvider for ObservedProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
-        let mut call = self.begin(Operation::DispatchStream, Some(request.model.clone()));
+        let mut call = self
+            .calls
+            .begin(Operation::DispatchStream, Some(request.model.clone()));
         let result = CALL
             .scope(
                 Arc::clone(&call.state),
@@ -323,11 +344,37 @@ impl LlmProvider for ObservedProvider {
         &self,
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError> {
-        let mut call = self.begin(Operation::ListModels, None);
+        let mut call = self.calls.begin(Operation::ListModels, None);
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
             .await;
         call.finish_result(&result, |_| None);
+        result
+    }
+
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        let inner = self.inner.embedder()?;
+        Some(Arc::new(ObservedEmbedder {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+}
+
+#[async_trait::async_trait]
+impl Embedder for ObservedEmbedder {
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        let mut call = self
+            .calls
+            .begin(Operation::Embed, Some(request.model.clone()));
+        let result = CALL
+            .scope(Arc::clone(&call.state), self.inner.embed(request, cancel))
+            .await;
+        call.finish_result(&result, |response| response.usage.map(Into::into));
         result
     }
 }

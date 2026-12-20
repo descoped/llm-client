@@ -24,6 +24,12 @@ const (
 	own       = "io.descoped.llm_client."
 )
 
+// The buckets the conventions give the two metrics of embeddings.
+var (
+	embeddingsBuckets = []float64{0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92}
+	tokenBuckets      = []float64{1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864}
+)
+
 // The buckets of the GenAI conventions stop at a minute; ours go on to the client's ten.
 var (
 	genAIBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
@@ -44,17 +50,19 @@ type Options struct {
 // Observer is an [llmclient.LlmObserver] that reports every call as a span and as metrics. One instance serves any
 // number of providers and concurrent calls.
 type Observer struct {
-	providerNames   map[string]string
-	tracer          trace.Tracer
-	duration        metric.Float64Histogram
-	firstChunk      metric.Float64Histogram
-	inputTokens     metric.Int64Counter
-	outputTokens    metric.Int64Counter
-	cachedTokens    metric.Int64Counter
-	webSearches     metric.Int64Counter
-	attemptDuration metric.Float64Histogram
-	retryDelay      metric.Float64Histogram
-	limiterWait     metric.Float64Histogram
+	providerNames      map[string]string
+	tracer             trace.Tracer
+	duration           metric.Float64Histogram
+	firstChunk         metric.Float64Histogram
+	inputTokens        metric.Int64Counter
+	outputTokens       metric.Int64Counter
+	cachedTokens       metric.Int64Counter
+	webSearches        metric.Int64Counter
+	embeddingsDuration metric.Float64Histogram
+	embeddingsTokens   metric.Int64Histogram
+	attemptDuration    metric.Float64Histogram
+	retryDelay         metric.Float64Histogram
+	limiterWait        metric.Float64Histogram
 }
 
 var _ llmclient.LlmObserver = (*Observer)(nil)
@@ -85,6 +93,8 @@ func NewObserver(options Options) (*Observer, error) {
 			"Duration of a call, retries and the whole stream included."},
 		{&o.firstChunk, "gen_ai.client.inference.time_to_first_chunk", genAIBuckets,
 			"Time from the start of a streaming call to its first output."},
+		{&o.embeddingsDuration, "gen_ai.client.embeddings.duration", embeddingsBuckets,
+			"Duration of an embeddings call, retries included."},
 		{&o.attemptDuration, own + "attempt.duration", ownBuckets,
 			"Duration of one HTTP attempt, until the response head or the failure."},
 		{&o.retryDelay, own + "retry.delay", ownBuckets,
@@ -117,6 +127,12 @@ func NewObserver(options Options) (*Observer, error) {
 			return nil, err
 		}
 	}
+	var err error
+	if o.embeddingsTokens, err = meter.Int64Histogram("gen_ai.client.embeddings.operation.input_tokens",
+		metric.WithUnit("{token}"), metric.WithDescription("Input tokens of an embeddings call."),
+		metric.WithExplicitBucketBoundaries(tokenBuckets...)); err != nil {
+		return nil, err
+	}
 	return o, nil
 }
 
@@ -142,8 +158,12 @@ func (o *Observer) OnCallEnd(ctx context.Context, event llmclient.CallEndEvent) 
 	end := time.Now()
 	attributes := o.common(event.Operation, event.Provider, event.ProviderKind, event.Model)
 	o.span(ctx, event, attributes, end)
-	if event.Operation != llmclient.OperationListModels {
+	switch event.Operation {
+	case llmclient.OperationDispatch, llmclient.OperationDispatchStream:
 		o.measure(ctx, event, attributes)
+	case llmclient.OperationEmbed:
+		o.measureEmbeddings(ctx, event, attributes)
+	case llmclient.OperationListModels:
 	}
 }
 
@@ -210,6 +230,19 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 	span.End(trace.WithTimestamp(end))
 }
 
+func (o *Observer) measureEmbeddings(ctx context.Context, event llmclient.CallEndEvent,
+	attributes []attribute.KeyValue) {
+	if event.ErrorKind != "" {
+		attributes = with(attributes, attribute.String("error.type", string(event.ErrorKind)))
+	}
+	var tokens int64
+	if event.Usage != nil {
+		tokens = int64(event.Usage.InputTokens)
+	}
+	o.embeddingsDuration.Record(ctx, seconds(event.DurationMs), metric.WithAttributes(attributes...))
+	o.embeddingsTokens.Record(ctx, tokens, metric.WithAttributes(attributes...))
+}
+
 func (o *Observer) measure(ctx context.Context, event llmclient.CallEndEvent, attributes []attribute.KeyValue) {
 	ended := attributes
 	if event.ErrorKind != "" {
@@ -248,6 +281,8 @@ func operationName(operation llmclient.Operation, kind llmclient.ProviderKind) s
 			return "generate_content"
 		}
 		return "chat"
+	case llmclient.OperationEmbed:
+		return "embeddings"
 	case llmclient.OperationListModels:
 		return "list_models"
 	}

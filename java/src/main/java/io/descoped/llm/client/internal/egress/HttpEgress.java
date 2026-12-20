@@ -71,6 +71,12 @@ public final class HttpEgress implements AutoCloseable {
     /** Largest unary response body that is buffered (spec section 6.1); a larger one fails as parse. */
     public static final int MAX_RESPONSE_BODY_BYTES = 33_554_432;
 
+    /**
+     * The limit of an {@code embed} answer, whose content is data: the vectors of one full OpenAI
+     * call are 118 MiB as JSON numbers.
+     */
+    public static final int MAX_DATA_RESPONSE_BODY_BYTES = 268_435_456;
+
     /** The longest delay the egress can sleep: it counts time in {@code long} nanoseconds. */
     private static final Duration MAX_DELAY = Duration.ofNanos(Long.MAX_VALUE);
 
@@ -193,6 +199,24 @@ public final class HttpEgress implements AutoCloseable {
         public static CallSpec listModels() {
             return new CallSpec(Operation.LIST_MODELS, null, System.nanoTime());
         }
+
+        /**
+         * An {@code embed} call.
+         *
+         * @param model the requested model
+         * @return the call
+         */
+        public static CallSpec embed(String model) {
+            return new CallSpec(Operation.EMBED, model, System.nanoTime());
+        }
+
+        /** The most bytes a {@code 2xx} body of this call may have (spec section 6.1). */
+        int bodyLimit() {
+            return switch (operation) {
+                case DISPATCH, DISPATCH_STREAM, LIST_MODELS -> MAX_RESPONSE_BODY_BYTES;
+                case EMBED -> MAX_DATA_RESPONSE_BODY_BYTES;
+            };
+        }
     }
 
     /**
@@ -270,16 +294,17 @@ public final class HttpEgress implements AutoCloseable {
         try {
             cancel.throwIfCancelled();
             remainingNanos(bounds);
+            int limit = call.bodyLimit();
             byte[] body =
                     drainStream(
                             rawStream,
                             cancel,
                             bounds.deadlineNanos(),
                             bounds.phase(),
-                            MAX_RESPONSE_BODY_BYTES + 1);
-            if (body.length > MAX_RESPONSE_BODY_BYTES) {
+                            limit + 1);
+            if (body.length > limit) {
                 throw new LlmProviderError.Parse(
-                                "response body exceeds " + MAX_RESPONSE_BODY_BYTES + " bytes")
+                                "response body exceeds " + limit + " bytes")
                         .toException();
             }
             T value = parse.apply(body);

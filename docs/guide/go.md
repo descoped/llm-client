@@ -1,7 +1,7 @@
 ---
 title: Go
 description: Go 1.26 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 25
+order: 26
 section: Languages
 ---
 
@@ -169,6 +169,47 @@ Running this code against a `ReplayProvider` seeded with `{"ok":true,"answer":42
 
 ```text
 text={"ok":true,"answer":42} ok=true answer=42 turns=3
+```
+
+## Embeddings
+
+See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+
+`Embedder()` returns an `Embedder` and whether the provider has one. Each vector is a `[]float32`.
+
+```go
+provider, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))
+if err != nil {
+    return err
+}
+defer provider.Close()
+
+embedder, ok := provider.Embedder()
+if !ok {
+    return errors.New("this provider has no embeddings")
+}
+reply, err := embedder.Embed(ctx, llmclient.EmbeddingRequest{
+    Model:  "text-embedding-3-small",
+    Inputs: []string{"red", "crimson", "a lake"},
+})
+if err != nil {
+    return err
+}
+fmt.Printf("vectors: %d of %d numbers\n", len(reply.Embeddings), len(reply.Embeddings[0]))
+```
+
+```text
+vectors: 3 of 1536 numbers
+```
+
+`Embedder` is a method of the `LlmProvider` interface. A provider you write yourself that has no embeddings embeds the
+struct `llmclient.ChatOnly`, which has that method:
+
+```go
+type myProvider struct {
+    llmclient.ChatOnly
+    // your fields
+}
 ```
 
 ## Streaming

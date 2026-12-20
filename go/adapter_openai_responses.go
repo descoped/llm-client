@@ -138,6 +138,14 @@ func (p *OpenAIResponsesProvider) modelsURL() string {
 	return base + "/v1/models"
 }
 
+func (p *OpenAIResponsesProvider) embeddingsURL(string) (string, error) {
+	base := OpenAIDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	return base + "/v1/embeddings", nil
+}
+
 func (p *OpenAIResponsesProvider) checkOpen(ctx context.Context) error {
 	if ctx != nil && ctx.Err() != nil {
 		return NewCancelledError()
@@ -158,6 +166,19 @@ func (p *OpenAIResponsesProvider) authHeaderString() (string, error) {
 		return "", NewConfigurationError("provider has been closed")
 	}
 	return string(p.authHeader.b), nil
+}
+
+func (p *OpenAIResponsesProvider) applyHeaders(req *http.Request, stream bool) error {
+	authVal, err := p.authHeaderString()
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", authVal)
+	req.Header.Set("Content-Type", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
+	return nil
 }
 
 func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
@@ -182,16 +203,13 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			authVal, err := p.authHeaderString()
-			if err != nil {
-				return nil, err
-			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 			}
-			httpReq.Header.Set("Authorization", authVal)
-			httpReq.Header.Set("Content-Type", "application/json")
+			if err := p.applyHeaders(httpReq, false); err != nil {
+				return nil, err
+			}
 			return httpReq, nil
 		},
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
@@ -228,17 +246,13 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			authVal, err := p.authHeaderString()
-			if err != nil {
-				return nil, err
-			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 			}
-			httpReq.Header.Set("Authorization", authVal)
-			httpReq.Header.Set("Content-Type", "application/json")
-			httpReq.Header.Set("Accept", "text/event-stream")
+			if err := p.applyHeaders(httpReq, true); err != nil {
+				return nil, err
+			}
 			return httpReq, nil
 		},
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
@@ -281,6 +295,22 @@ func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, 
 		func(rawBody []byte) ([]ModelInfo, error) { return parseOpenAIModelsList(rawBody, false) },
 		noUsage[[]ModelInfo],
 	)
+}
+
+func (p *OpenAIResponsesProvider) Embedder() (Embedder, bool) {
+	return &httpEmbedder{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           p.embeddingsURL,
+		body:          func(req EmbeddingRequest) map[string]any { return openAIEmbeddingBody(req, "base64", nil) },
+		applyHeaders:  p.applyHeaders,
+		textTooLong:   openAITextTooLong,
+		classifyError: classifyOpenAIError,
+		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
+			return parseOpenAIEmbeddings(raw, req, false)
+		},
+	}, true
 }
 
 // classifyOpenAIError classifies a non-2xx OpenAI-family answer.

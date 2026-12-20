@@ -1,7 +1,7 @@
 ---
 title: Secrets
 description: How llm-client isolates, redacts, sanitizes and wipes credentials in memory across all six languages.
-order: 17
+order: 18
 section: Reliability and security
 ---
 

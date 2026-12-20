@@ -4,6 +4,9 @@ import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.Embedder;
+import io.descoped.llm.client.EmbeddingRequest;
+import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
@@ -151,14 +154,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                () -> {
-                    HttpRequest.Builder rb =
-                            HttpEgress.newRequestBuilder(uri)
-                                    .header("content-type", "application/json")
-                                    .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
-                    authApplier.apply(rb);
-                    return rb.build();
-                },
+                () -> postRequest(uri, payload),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -172,6 +168,15 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     return parseBody(val, model);
                 },
                 LlmResponse::usage);
+    }
+
+    private HttpRequest postRequest(URI uri, byte[] payload) {
+        HttpRequest.Builder rb =
+                HttpEgress.newRequestBuilder(uri)
+                        .header("content-type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+        authApplier.apply(rb);
+        return rb.build();
     }
 
     private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
@@ -234,6 +239,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     @Override
+    public Optional<Embedder> embedder() {
+        return Optional.of(new HttpEmbedder(new EmbeddingCalls()));
+    }
+
+    @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
             try {
@@ -241,6 +251,55 @@ public final class OpenAiResponsesProvider implements LlmProvider {
             } finally {
                 authApplier.close();
             }
+        }
+    }
+
+    /** The provider as its embedder sees it. */
+    private final class EmbeddingCalls implements HttpEmbedder.Connection {
+        @Override
+        public ProviderKind kind() {
+            return profile.kind();
+        }
+
+        @Override
+        public HttpEgress egress() {
+            return egress;
+        }
+
+        @Override
+        public void checkNotClosed() {
+            OpenAiResponsesProvider.this.checkNotClosed();
+        }
+
+        @Override
+        public URI uri(String model) {
+            return URI.create(profile.baseUrl().orElse(DEFAULT_BASE_URL) + "/v1/embeddings");
+        }
+
+        @Override
+        public byte[] body(EmbeddingRequest request) {
+            return Embeddings.openAiBody(request, "base64", null);
+        }
+
+        @Override
+        public HttpRequest post(URI uri, byte[] body) {
+            return postRequest(uri, body);
+        }
+
+        @Override
+        public Optional<LlmProviderError> textTooLong(
+                HttpEgress.ErrorResponse resp, String model) {
+            return Embeddings.openAiTextTooLong(resp, model);
+        }
+
+        @Override
+        public LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+            return OpenAiResponsesProvider.classifyError(resp, model);
+        }
+
+        @Override
+        public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
+            return OpenAiChatProvider.parseEmbeddings(body, request, false);
         }
     }
 

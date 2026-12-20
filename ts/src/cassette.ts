@@ -3,7 +3,7 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, LlmProvider } from "./provider.js";
+import type { ChunkStream, Embedder, LlmProvider } from "./provider.js";
 import {
   type Citation,
   type ComputerUse,
@@ -296,9 +296,14 @@ export interface LlmCassette {
 export class RecordingProvider implements LlmProvider {
   readonly #inner: LlmProvider;
   readonly #entries: CassetteEntry[] = [];
+  /** The inner provider's; its calls are not recorded. */
+  readonly embedder?: Embedder;
 
   constructor(inner: LlmProvider) {
     this.#inner = inner;
+    if (inner.embedder !== undefined) {
+      this.embedder = inner.embedder;
+    }
   }
 
   name(): string {

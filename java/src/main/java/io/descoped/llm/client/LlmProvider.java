@@ -3,6 +3,7 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.streaming.ChunkStream;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -126,6 +127,15 @@ public interface LlmProvider extends AutoCloseable {
      *     cancellation errors
      */
     List<ModelInfo> listModels(CancellationToken cancel);
+
+    /**
+     * Returns the provider's embeddings ({@code spec/v0.1.md} §7.2).
+     *
+     * @return the embedder, or empty when the provider has none
+     */
+    default Optional<Embedder> embedder() {
+        return Optional.empty();
+    }
 
     /** Releases underlying transport resources if any. */
     @Override

@@ -718,8 +718,16 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
 		reqBytes, _ := marshalJSONNoEscape(c["request"])
-		var req LlmRequest
-		err := json.Unmarshal(reqBytes, &req)
+		var req any
+		switch requestType, has := jsonString(c, "type"); {
+		case !has:
+			req = new(LlmRequest)
+		case requestType == "embedding_request":
+			req = new(EmbeddingRequest)
+		default:
+			t.Fatalf("%s: unknown type %q", id, requestType)
+		}
+		err := json.Unmarshal(reqBytes, req)
 		exp, _ := jsonMap(c, "expected")
 		wantOK, _ := jsonBool(exp, "ok")
 		if (err == nil) == wantOK {
@@ -779,6 +787,13 @@ func runCassetteReplayCase(c map[string]any) error {
 			}
 			continue
 		}
+		if op == "embedder" {
+			var provider LlmProvider = replayer
+			if _, has := provider.Embedder(); has == step["expected_absent"].(bool) {
+				return fmt.Errorf("step %d: embedder there: %v, expected %v", i, has, step)
+			}
+			continue
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		if cancelled, _ := step["cancelled"].(bool); cancelled {
 			cancel()
@@ -820,25 +835,50 @@ func runCassetteReplayCase(c map[string]any) error {
 		case !wantsResp || resp == nil:
 			return fmt.Errorf("step %d: succeeded, expected %v", i, step)
 		default:
-			got, err := json.Marshal(resp)
-			if err != nil {
-				return err
-			}
-			want, err := marshalJSONNoEscape(expResp)
-			if err != nil {
-				return err
-			}
-			var gotVal, wantVal any
-			if err := json.Unmarshal(got, &gotVal); err != nil {
-				return err
-			}
-			if err := json.Unmarshal(want, &wantVal); err != nil {
-				return err
-			}
-			if !reflect.DeepEqual(gotVal, wantVal) {
-				return fmt.Errorf("step %d: response\ngot: %s\nexp: %s", i, got, want)
+			if err := sameJSON(resp, expResp); err != nil {
+				return fmt.Errorf("step %d: response: %w", i, err)
 			}
 		}
+	}
+	return nil
+}
+
+// sameJSON compares the JSON form of got with a case's expected value.
+func sameJSON(got, want any) error {
+	gotBytes, err := json.Marshal(got)
+	if err != nil {
+		return err
+	}
+	wantBytes, err := marshalJSONNoEscape(want)
+	if err != nil {
+		return err
+	}
+	var gotVal, wantVal any
+	if err := json.Unmarshal(gotBytes, &gotVal); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(wantBytes, &wantVal); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(gotVal, wantVal) {
+		return fmt.Errorf("got: %s\nexp: %s", gotBytes, wantBytes)
+	}
+	return nil
+}
+
+// verifySession asks tck/server whether the requests of the session were the expected ones.
+func verifySession(client *http.Client, serverURL, sid string) error {
+	resp, err := client.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
+	if err != nil {
+		return fmt.Errorf("verify HTTP error: %w", err)
+	}
+	defer resp.Body.Close()
+	var verify map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&verify); err != nil {
+		return fmt.Errorf("verify JSON error: %w", err)
+	}
+	if okVal, _ := verify["ok"].(bool); !okVal {
+		return fmt.Errorf("tck/server wire verification failed: %v", verify)
 	}
 	return nil
 }
@@ -1170,6 +1210,8 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			time.AfterFunc(delay, cancel)
 		}
 	}
+	// Taken before the provider is closed: closing must end it too.
+	embedder, hasEmbedder := provider.Embedder()
 	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
 	if co, ok := jsonMap(sc, "client_options"); ok {
 		if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
@@ -1189,6 +1231,47 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	mode, _ := jsonString(sc, "mode")
 	exp, _ := jsonMap(sc, "expected")
 	outcome, _ := jsonString(exp, "outcome")
+
+	if mode == "embed" {
+		if hasEmbedder == (outcome == "absent") {
+			return fmt.Errorf("embedder there: %v, expected outcome %q", hasEmbedder, outcome)
+		}
+		if !hasEmbedder {
+			return nil
+		}
+		var req EmbeddingRequest
+		reqBytes, _ := marshalJSONNoEscape(sc["request"])
+		if err := json.Unmarshal(reqBytes, &req); err != nil {
+			return fmt.Errorf("unmarshal EmbeddingRequest: %w", err)
+		}
+		resp, embedErr := embedder.Embed(ctx, req)
+		switch outcome {
+		case "ok":
+			if embedErr != nil {
+				return fmt.Errorf("expected ok, got error: %v", embedErr)
+			}
+			if err := sameJSON(resp, exp["embedding_response"]); err != nil {
+				return fmt.Errorf("embedding response: %w", err)
+			}
+		case "error":
+			if embedErr == nil {
+				return fmt.Errorf("expected error, got %+v", resp)
+			}
+			expErr, _ := jsonMap(exp, "error")
+			if err := verifyExpectedProviderError(embedErr, expErr); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unknown expected outcome %q", outcome)
+		}
+		if err := checkObserver(recorder, exp, secret); err != nil {
+			return err
+		}
+		if err := parts.check(exp); err != nil {
+			return err
+		}
+		return verifySession(httpClient, serverURL, sid)
+	}
 
 	if mode == "list_models" {
 		models, listErr := provider.ListModels(ctx)
@@ -1272,19 +1355,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		if err := parts.check(exp); err != nil {
 			return err
 		}
-		verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
-		if err != nil {
-			return fmt.Errorf("verify HTTP error: %w", err)
-		}
-		defer verifyResp.Body.Close()
-		var verify map[string]any
-		if err := json.NewDecoder(verifyResp.Body).Decode(&verify); err != nil {
-			return fmt.Errorf("verify JSON error: %w", err)
-		}
-		if okVal, _ := verify["ok"].(bool); !okVal {
-			return fmt.Errorf("tck/server wire verification failed: %v", verify)
-		}
-		return nil
+		return verifySession(httpClient, serverURL, sid)
 	}
 
 	reqBytes, _ := marshalJSONNoEscape(sc["request"])
@@ -1385,19 +1456,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	}
 
 	// Verify server-side outbound wire expectations (headers, query, body, exchange count).
-	verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
-	if err != nil {
-		return fmt.Errorf("verify HTTP error: %w", err)
-	}
-	defer verifyResp.Body.Close()
-	var verify map[string]any
-	if err := json.NewDecoder(verifyResp.Body).Decode(&verify); err != nil {
-		return fmt.Errorf("verify JSON error: %w", err)
-	}
-	if okVal, _ := verify["ok"].(bool); !okVal {
-		return fmt.Errorf("tck/server wire verification failed: %v", verify)
-	}
-	return nil
+	return verifySession(httpClient, serverURL, sid)
 }
 
 func exp0(sc map[string]any) map[string]any {

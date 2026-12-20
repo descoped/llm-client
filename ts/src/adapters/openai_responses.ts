@@ -16,6 +16,7 @@ import {
   toolsetsById,
   type ChunkStream,
   type ClientOptions,
+  type Embedder,
   type LlmProvider,
 } from "../provider.js";
 import { isStrictConformant } from "../schema.js";
@@ -62,6 +63,8 @@ import {
   urlCitation,
   wireLocation,
 } from "./shared.js";
+import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
+import { parseOpenAiEmbeddings } from "./openai_chat.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
 
@@ -84,6 +87,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   readonly #authMode: ProviderAuthMode;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly embedder: Embedder;
   #closed = false;
 
   constructor(
@@ -116,6 +120,20 @@ export class OpenAiResponsesProvider implements LlmProvider {
       resolved.capabilitiesOverride !== undefined
         ? new Set(resolved.capabilitiesOverride)
         : new Set(DEFAULT_OPENAI_CAPABILITIES);
+    this.embedder = new HttpEmbedder({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => `${profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL}/v1/embeddings`,
+      headers: () => ({
+        authorization: this.#buildAuthHeader(),
+        "content-type": "application/json",
+      }),
+      body: (request) => openAiEmbeddingBody(request, "base64"),
+      textTooLong: openAiTextTooLong,
+      classifyError: classifyResponsesError,
+      read: (raw, request) => parseOpenAiEmbeddings(raw, request, false),
+    });
   }
 
   name(): string {

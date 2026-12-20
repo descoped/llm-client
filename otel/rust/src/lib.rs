@@ -34,6 +34,27 @@ const OWN_BUCKETS: [f64; 15] = [
     0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0,
 ];
 
+// The buckets the conventions give the two metrics of embeddings.
+const EMBEDDINGS_BUCKETS: [f64; 14] = [
+    0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92,
+];
+const TOKEN_BUCKETS: [f64; 14] = [
+    1.0,
+    4.0,
+    16.0,
+    64.0,
+    256.0,
+    1024.0,
+    4096.0,
+    16_384.0,
+    65_536.0,
+    262_144.0,
+    1_048_576.0,
+    4_194_304.0,
+    16_777_216.0,
+    67_108_864.0,
+];
+
 /// An observer that reports every call as a span and as metrics. One instance serves any number of
 /// providers and concurrent calls.
 #[derive(Debug)]
@@ -46,6 +67,8 @@ pub struct OpenTelemetryObserver {
     output_tokens: Counter<u64>,
     cached_tokens: Counter<u64>,
     web_searches: Counter<u64>,
+    embeddings_duration: Histogram<f64>,
+    embeddings_tokens: Histogram<u64>,
     attempt_duration: Histogram<f64>,
     retry_delay: Histogram<f64>,
     limiter_wait: Histogram<f64>,
@@ -115,6 +138,18 @@ impl OpenTelemetryObserver {
                 "{search}",
                 "Web searches the provider ran.",
             ),
+            embeddings_duration: seconds_histogram(
+                &meter,
+                "gen_ai.client.embeddings.duration",
+                &EMBEDDINGS_BUCKETS,
+                "Duration of an embeddings call, retries included.",
+            ),
+            embeddings_tokens: meter
+                .u64_histogram("gen_ai.client.embeddings.operation.input_tokens")
+                .with_unit("{token}")
+                .with_description("Input tokens of an embeddings call.")
+                .with_boundaries(TOKEN_BUCKETS.to_vec())
+                .build(),
             attempt_duration: seconds_histogram(
                 &meter,
                 "io.descoped.llm_client.attempt.duration",
@@ -230,6 +265,17 @@ impl OpenTelemetryObserver {
         span.end_with_timestamp(end);
     }
 
+    fn measure_embeddings(&self, event: &CallEndEvent, attributes: &[KeyValue]) {
+        let mut attributes = attributes.to_vec();
+        if let Some(kind) = event.error_kind {
+            attributes.push(KeyValue::new("error.type", kind));
+        }
+        self.embeddings_duration
+            .record(seconds(event.duration_ms), &attributes);
+        let tokens = event.usage.map_or(0, |usage| usage.input_tokens);
+        self.embeddings_tokens.record(tokens, &attributes);
+    }
+
     fn measure(&self, event: &CallEndEvent, attributes: &[KeyValue]) {
         match event.error_kind {
             Some(kind) => self.duration.record(
@@ -310,8 +356,10 @@ impl LlmObserver for OpenTelemetryObserver {
             event.model.as_deref(),
         );
         self.span(event, attributes.clone(), end);
-        if event.operation != Operation::ListModels {
-            self.measure(event, &attributes);
+        match event.operation {
+            Operation::Dispatch | Operation::DispatchStream => self.measure(event, &attributes),
+            Operation::Embed => self.measure_embeddings(event, &attributes),
+            Operation::ListModels => {}
         }
     }
 }
@@ -325,6 +373,7 @@ fn operation_name(operation: Operation, kind: ProviderKind) -> &'static str {
                 "chat"
             }
         }
+        Operation::Embed => "embeddings",
         Operation::ListModels => "list_models",
     }
 }

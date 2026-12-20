@@ -15,12 +15,15 @@ import {
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
+  type Embedder,
   type LlmProvider,
   type ResolvedClientOptions,
 } from "../provider.js";
 import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
 import {
+  type EmbeddingRequest,
+  type EmbeddingResponse,
   isPlainObject,
   citedText,
   type Citation,
@@ -61,6 +64,14 @@ import {
   urlCitation,
   wireLocation,
 } from "./shared.js";
+import {
+  embeddingAnswer,
+  embeddingUsage,
+  openAiEmbeddingBody,
+  HttpEmbedder,
+  openAiTextTooLong,
+  vectorsInOrder,
+} from "./embeddings.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 
@@ -87,6 +98,7 @@ export class OpenAiChatProvider implements LlmProvider {
   readonly #dialect: ChatDialect;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly embedder: Embedder;
   #closed = false;
 
   private constructor(
@@ -106,6 +118,17 @@ export class OpenAiChatProvider implements LlmProvider {
       options.capabilitiesOverride !== undefined
         ? new Set(options.capabilitiesOverride)
         : new Set(dialect === "openrouter" ? OPENROUTER_CAPABILITIES : DEFAULT_CHAT_CAPABILITIES);
+    this.embedder = new HttpEmbedder({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => this.#endpointUrl("embeddings"),
+      headers: () => this.#buildHeaders(false),
+      body: (request) => this.#embeddingBody(request),
+      textTooLong: openAiTextTooLong,
+      classifyError: (resp, model) => this.#classifyError(resp, model),
+      read: (raw, request) => parseOpenAiEmbeddings(raw, request, dialect === "openrouter"),
+    });
   }
 
   static newCompatible(
@@ -198,7 +221,7 @@ export class OpenAiChatProvider implements LlmProvider {
     const body = jsonBody(
       buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options),
     );
-    const url = this.#endpointUrl();
+    const url = this.#endpointUrl("chat/completions");
 
     const isOpenRouter = this.#dialect === "openrouter";
     return this.#egress.unary(
@@ -251,7 +274,7 @@ export class OpenAiChatProvider implements LlmProvider {
     const body = jsonBody(
       buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options),
     );
-    const url = this.#endpointUrl();
+    const url = this.#endpointUrl("chat/completions");
 
     const head = await this.#egress.stream(
       signal,
@@ -301,7 +324,23 @@ export class OpenAiChatProvider implements LlmProvider {
     this.close();
   }
 
-  #endpointUrl(): string {
+  #embeddingBody(request: EmbeddingRequest): Record<string, unknown> {
+    switch (this.#dialect) {
+      case "openrouter":
+        return openAiEmbeddingBody(
+          request,
+          "base64",
+          this.#egress.options.openrouterProviderPreferences,
+        );
+      case "azure":
+      case "generic_compat":
+        return openAiEmbeddingBody(request, "float");
+      default:
+        return assertNever(this.#dialect, "unhandled ChatDialect");
+    }
+  }
+
+  #endpointUrl(operation: "chat/completions" | "embeddings"): string {
     switch (this.#dialect) {
       case "azure": {
         const base = this.#profile.baseUrl;
@@ -318,18 +357,18 @@ export class OpenAiChatProvider implements LlmProvider {
         }
         const encodedDeployment = encodePathSegment(deployment);
         const encodedVersion = encodeQueryValue(apiVersion);
-        return `${base}/openai/deployments/${encodedDeployment}/chat/completions?api-version=${encodedVersion}`;
+        return `${base}/openai/deployments/${encodedDeployment}/${operation}?api-version=${encodedVersion}`;
       }
       case "generic_compat": {
         const base = this.#profile.baseUrl;
         if (base === undefined) {
           throw LlmClientError.configuration("missing openai_compatible base_url");
         }
-        return `${base}/v1/chat/completions`;
+        return `${base}/v1/${operation}`;
       }
       case "openrouter": {
         const base = this.#profile.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL;
-        return `${base}/chat/completions`;
+        return `${base}/${operation}`;
       }
       default:
         return assertNever(this.#dialect, "unhandled ChatDialect");
@@ -1084,6 +1123,27 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
     usage: parseChatUsage(root["usage"]),
     model_id: modelId,
     ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
+  };
+}
+
+/** Reads an `embed` answer of OpenAI's dialect (spec §7.2). */
+export function parseOpenAiEmbeddings(
+  raw: Uint8Array,
+  request: EmbeddingRequest,
+  isOpenRouter: boolean,
+): EmbeddingResponse {
+  const root = embeddingAnswer(raw);
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw classifyChatErrorObject(error, raw, request.model, isOpenRouter);
+  }
+  const model = asNonEmptyString(root["model"]);
+  const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
+  return {
+    embeddings: vectorsInOrder(root["data"], "embedding", request),
+    ...(model !== undefined ? { model } : {}),
+    ...embeddingUsage(asRecord(root["usage"]), "prompt_tokens"),
+    ...(route !== undefined ? { upstream_route: route } : {}),
   };
 }
 

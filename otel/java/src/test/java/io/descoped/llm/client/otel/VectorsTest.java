@@ -128,7 +128,7 @@ class VectorsTest {
                                                     Map.of("name", args[0], "instrument", kind)));
                                 }
                                 case "setUnit" -> about.put("unit", args[0]);
-                                case "build" -> {
+                                case "ofLongs", "build" -> {
                                     return recorder(method.getReturnType(), log, about);
                                 }
                                 case "record", "add" -> {

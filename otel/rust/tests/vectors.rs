@@ -58,6 +58,15 @@ impl InstrumentProvider for Recorder {
             unit: b.unit.unwrap_or_default().into_owned(),
         }))
     }
+
+    fn u64_histogram(&self, b: HistogramBuilder<'_, Histogram<u64>>) -> Histogram<u64> {
+        Histogram::new(Arc::new(Instrument {
+            log: self.0.clone(),
+            kind: "histogram",
+            name: b.name.into_owned(),
+            unit: b.unit.unwrap_or_default().into_owned(),
+        }))
+    }
 }
 
 impl MeterProvider for Recorder {
@@ -100,6 +109,7 @@ fn operation(e: &Value) -> Operation {
         "dispatch" => Operation::Dispatch,
         "dispatch_stream" => Operation::DispatchStream,
         "list_models" => Operation::ListModels,
+        "embed" => Operation::Embed,
         other => panic!("operation {other}"),
     }
 }

@@ -30,6 +30,7 @@ const (
 	OperationDispatch       Operation = "dispatch"
 	OperationDispatchStream Operation = "dispatch_stream"
 	OperationListModels     Operation = "list_models"
+	OperationEmbed          Operation = "embed"
 )
 
 // RetryWait is the wait the retry policy decided on after an attempt (spec §6.2).
@@ -81,7 +82,8 @@ type CallEndEvent struct {
 	Attempts int `json:"attempts"`
 	// TTFTMs is streaming only: start of the call to the first output chunk.
 	TTFTMs *uint64 `json:"ttft_ms,omitempty"`
-	// Usage is the usage of the response a dispatch or dispatch_stream call produced; present only when Outcome is ok.
+	// Usage is the usage of the response the call produced; for embed, its input tokens. Present only when
+	// Outcome is ok, never for list_models, nor for an embed whose provider reports no count.
 	Usage        *TokenUsage          `json:"usage,omitempty"`
 	ErrorKind    LlmProviderErrorKind `json:"error_kind,omitempty"`
 	TimeoutPhase UpstreamTimeoutPhase `json:"timeout_phase,omitempty"`
@@ -311,4 +313,29 @@ func (p *observedProvider) ListModels(ctx context.Context) ([]ModelInfo, error) 
 	models, err := p.inner.ListModels(ctx)
 	call.finishResult(err, nil)
 	return models, err
+}
+
+func (p *observedProvider) Embedder() (Embedder, bool) {
+	inner, ok := p.inner.Embedder()
+	if !ok {
+		return nil, false
+	}
+	return &observedEmbedder{inner: inner, provider: p}, true
+}
+
+// observedEmbedder reports the calls of inner with the ids of its provider.
+type observedEmbedder struct {
+	inner    Embedder
+	provider *observedProvider
+}
+
+func (e *observedEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingResponse, error) {
+	ctx, call := e.provider.begin(ctx, OperationEmbed, req.Model)
+	resp, err := e.inner.Embed(ctx, req)
+	var usage *TokenUsage
+	if err == nil {
+		usage = embedCallUsage(resp)
+	}
+	call.finishResult(err, usage)
+	return resp, err
 }

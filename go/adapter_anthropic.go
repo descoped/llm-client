@@ -22,6 +22,7 @@ const (
 
 // AnthropicProvider implements the Anthropic Messages API (/v1/messages).
 type AnthropicProvider struct {
+	ChatOnly
 	profile        *ProviderProfile
 	authMode       ProviderAuthMode
 	authHeaderName string

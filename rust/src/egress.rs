@@ -25,6 +25,9 @@ pub const MAX_ERROR_BODY_BYTES: usize = 1_048_576;
 
 /// Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`.
 pub const MAX_RESPONSE_BODY_BYTES: usize = 33_554_432;
+/// The limit of an `embed` answer, whose content is data: the vectors of one full OpenAI call are
+/// 118 MiB as JSON numbers.
+pub const MAX_DATA_RESPONSE_BODY_BYTES: usize = 268_435_456;
 
 /// Builds a `HeaderValue` marked sensitive (`set_sensitive(true)`) from a `Zeroizing<String>`
 /// so temporary bearer/key strings are wiped on drop and redacted by HTTP debug logs.
@@ -136,6 +139,20 @@ impl CallSpec {
     /// One `list_models` call; every page request of it shares the call's clock.
     pub(crate) fn list_models() -> Self {
         Self::new(Operation::ListModels, None)
+    }
+
+    pub(crate) fn embed(model: &str) -> Self {
+        Self::new(Operation::Embed, Some(model))
+    }
+
+    /// The most bytes a `2xx` body of this call may have (spec §6.1).
+    fn body_limit(&self) -> usize {
+        match self.operation {
+            Operation::Dispatch | Operation::DispatchStream | Operation::ListModels => {
+                MAX_RESPONSE_BODY_BYTES
+            }
+            Operation::Embed => MAX_DATA_RESPONSE_BODY_BYTES,
+        }
     }
 
     fn new(operation: Operation, model: Option<&str>) -> Self {
@@ -335,7 +352,7 @@ fn transport_error(error: reqwest::Error) -> LlmProviderError {
 async fn read_body(
     mut resp: Response,
     cancel: &CancellationToken,
-    success: bool,
+    success_limit: Option<usize>,
     timeout: Duration,
     phase: UpstreamTimeoutPhase,
 ) -> Result<Vec<u8>, LlmProviderError> {
@@ -343,9 +360,9 @@ async fn read_body(
         let read = async {
             let mut buf: Vec<u8> = Vec::new();
             while let Some(chunk) = resp.chunk().await? {
-                if success {
-                    if buf.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
-                        return Ok(None);
+                if let Some(limit) = success_limit {
+                    if buf.len() + chunk.len() > limit {
+                        return Ok(Err(limit));
                     }
                     buf.extend_from_slice(&chunk);
                 } else {
@@ -356,12 +373,12 @@ async fn read_body(
                     }
                 }
             }
-            Ok::<_, reqwest::Error>(Some(buf))
+            Ok::<_, reqwest::Error>(Ok(buf))
         };
         match tokio::time::timeout(timeout, read).await {
-            Ok(Ok(Some(buf))) => Ok(buf),
-            Ok(Ok(None)) => Err(LlmProviderError::parse(format!(
-                "response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
+            Ok(Ok(Ok(buf))) => Ok(buf),
+            Ok(Ok(Err(limit))) => Err(LlmProviderError::parse(format!(
+                "response body exceeds {limit} bytes"
             ))),
             Ok(Err(e)) if e.is_timeout() => Err(LlmProviderError::UpstreamTimeout { phase }),
             Ok(Err(e)) => Err(transport_error(e)),
@@ -544,7 +561,14 @@ impl HttpEgress {
                 return Err(LlmProviderError::Cancelled);
             }
             let remaining = self.remaining(bounds)?;
-            let body = read_body(resp, cancel, true, remaining, bounds.phase).await?;
+            let body = read_body(
+                resp,
+                cancel,
+                Some(call.body_limit()),
+                remaining,
+                bounds.phase,
+            )
+            .await?;
             parse(&body)
         }
         .await;
@@ -684,7 +708,7 @@ impl HttpEgress {
                         None => self.options.awaiting_response,
                     };
                     let (error, retry_after) =
-                        match read_body(resp, cancel, false, body_timeout, bounds.phase).await {
+                        match read_body(resp, cancel, None, body_timeout, bounds.phase).await {
                             Ok(body) => {
                                 // A header hint wins; a 429's body may give one (spec §6.2.4).
                                 let retry_after = header_hint.or_else(|| {

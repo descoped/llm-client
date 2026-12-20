@@ -433,12 +433,16 @@ func (p *RecordingProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	return p.inner.ListModels(ctx)
 }
 
+// Embedder returns the inner provider's; its calls are not recorded.
+func (p *RecordingProvider) Embedder() (Embedder, bool) { return p.inner.Embedder() }
+
 func (p *RecordingProvider) Close() error {
 	return p.inner.Close()
 }
 
 // ReplayProvider replays recorded LlmCassette entries in per-digest FIFO order.
 type ReplayProvider struct {
+	ChatOnly
 	kind         ProviderKind
 	capabilities CapabilitySet
 	mu           sync.Mutex

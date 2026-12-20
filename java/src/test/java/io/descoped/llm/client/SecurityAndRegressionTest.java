@@ -526,11 +526,19 @@ final class SecurityAndRegressionTest {
             CancellationToken cancel = CancellationToken.create();
             LlmResponse liveResp;
             LlmCassette cassette;
+            Embedder embedder;
             try (RecordingProvider recorder =
                     new RecordingProvider(LlmProviders.create(profile, null))) {
+                embedder = recorder.embedder().orElseThrow();
                 liveResp = recorder.dispatch(req, cancel);
                 cassette = recorder.toCassette("local-echo");
             }
+
+            // The recorder gives out the embedder of the provider inside it, closed with it.
+            EmbeddingRequest embedding = new EmbeddingRequest("m", List.of("hi"));
+            LlmProviderException closed =
+                    assertThrows(LlmProviderException.class, () -> embedder.embed(embedding));
+            assertEquals("configuration", closed.error().kind());
 
             // Round-trip cassette through JSON.
             LlmCassette reparsed = LlmCassette.fromJson(JsonCodec.parse(JsonCodec.stringify(cassette.toJson())));

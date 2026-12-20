@@ -73,6 +73,11 @@ The shared HTTP transport layer beneath every adapter (internal, not public API)
 attempt through the [limiter](#limiter) and the [retry policy](#retry-policy), refuses `3xx` redirects, bounds response
 bodies, SSE lines and SSE events, and honours cooperative cancellation. See [Architecture](developer/architecture.md).
 
+## Embedding
+
+The vector an embedding model makes from a text, so that texts can be compared by meaning. A provider's `Embedder`
+returns them. See [Embeddings](guide/embeddings.md).
+
 ## Finish reason
 
 The closed `FinishReason` value on `LlmResponse` stating why generation stopped (`end_turn`, `max_tokens`,

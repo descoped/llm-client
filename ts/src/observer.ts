@@ -6,9 +6,11 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, LlmProvider } from "./provider.js";
+import type { ChunkStream, Embedder, LlmProvider } from "./provider.js";
 import type { RetrySource } from "./retry.js";
 import type {
+  EmbeddingRequest,
+  EmbeddingResponse,
   LlmRequest,
   LlmResponse,
   ModelInfo,
@@ -17,7 +19,7 @@ import type {
   TokenUsage,
 } from "./types.js";
 
-export type Operation = "dispatch" | "dispatch_stream" | "list_models";
+export type Operation = "dispatch" | "dispatch_stream" | "list_models" | "embed";
 
 /** The wait the retry policy decided on after an attempt (§6.2). */
 export interface RetryWait {
@@ -58,7 +60,10 @@ export interface CallEndEvent {
   readonly attempts: number;
   /** Streaming only: start of the call to the first output chunk. */
   readonly ttft_ms?: number;
-  /** `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response the call produced. */
+  /**
+   * With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens. Absent for
+   * `list_models`, and for `embed` when the provider reports no count.
+   */
   readonly usage?: TokenUsage;
   readonly error_kind?: string;
   readonly timeout_phase?: string;
@@ -214,11 +219,16 @@ export function observed(inner: LlmProvider, observer: LlmObserver): LlmProvider
 class ObservedProvider implements LlmProvider {
   readonly #inner: LlmProvider;
   readonly #observer: LlmObserver;
+  readonly embedder?: Embedder;
   #nextCallId = 1;
 
   constructor(inner: LlmProvider, observer: LlmObserver) {
     this.#inner = inner;
     this.#observer = observer;
+    const embedder = inner.embedder;
+    if (embedder !== undefined) {
+      this.embedder = { embed: (request, signal) => this.#embed(embedder, request, signal) };
+    }
   }
 
   name(): string {
@@ -281,6 +291,22 @@ class ObservedProvider implements LlmProvider {
     }
   }
 
+  async #embed(
+    embedder: Embedder,
+    request: EmbeddingRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<EmbeddingResponse> {
+    const call = this.#begin("embed", request.model);
+    try {
+      const response = await CALL.run(call.state, () => embedder.embed(request, signal));
+      call.finish("ok", undefined, undefined, callUsage(response.usage));
+      return response;
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+  }
+
   close(): void {
     this.#inner.close();
   }
@@ -288,6 +314,13 @@ class ObservedProvider implements LlmProvider {
   [Symbol.dispose](): void {
     this.#inner[Symbol.dispose]();
   }
+}
+
+/** The tokens of an `embed` call as an event and a limiter get them: it has no output. */
+export function callUsage(usage: EmbeddingResponse["usage"]): TokenUsage | undefined {
+  return usage === undefined
+    ? undefined
+    : { input_tokens: usage.input_tokens, output_tokens: 0, cached_tokens: 0 };
 }
 
 /**

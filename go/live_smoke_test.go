@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -31,6 +32,23 @@ const (
 )
 
 var smokeUnicodeNeedles = []string{"Ærø", "日本語", "🙂"}
+
+// smokeEmbeddingTexts are two texts that mean the same and one that does not.
+var smokeEmbeddingTexts = []string{
+	"The cat sleeps on the sofa.",
+	"A kitten is napping on the couch.",
+	"The central bank raised interest rates.",
+}
+
+func smokeCosine(a, b []float32) float64 {
+	dot := func(x, y []float32) (sum float64) {
+		for i := range x {
+			sum += float64(x[i]) * float64(y[i])
+		}
+		return sum
+	}
+	return dot(a, b) / math.Sqrt(dot(a, a)*dot(b, b))
+}
 
 // smokeEdgeVendor is what differs between the vendors that run the edge checks.
 type smokeEdgeVendor struct {
@@ -70,6 +88,9 @@ type smokeEdgeVendor struct {
 	// thinking_replay turn 1 without reasoning is reported as not_reasoned and replayed without it.
 	// Where it is false (Anthropic, Gemini), both fail.
 	reasoningOptional bool
+	// embeddingModel is the model of the embeddings check, empty where the provider has no
+	// embeddings (Anthropic).
+	embeddingModel string
 }
 
 // smokeThinkingProof is what a vendor returns with its reasoning that it checks again when the
@@ -123,6 +144,7 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	providerToolBlocks: true,
 	cacheGuaranteed:    false,
 	reasoningOptional:  true,
+	embeddingModel:     "text-embedding-3-small",
 }
 
 var smokeGeminiEdges = smokeEdgeVendor{
@@ -143,6 +165,7 @@ var smokeGeminiEdges = smokeEdgeVendor{
 	providerToolBlocks: true,
 	cacheGuaranteed:    false,
 	reasoningOptional:  false,
+	embeddingModel:     "gemini-embedding-2",
 }
 
 var smokeOpenRouterEdges = smokeEdgeVendor{
@@ -163,6 +186,7 @@ var smokeOpenRouterEdges = smokeEdgeVendor{
 	providerToolBlocks: false,
 	cacheGuaranteed:    false,
 	reasoningOptional:  true,
+	embeddingModel:     "openai/text-embedding-3-small",
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -1481,6 +1505,42 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				t.Fatalf("%s/cancel_stream: stream ended without cancelled", targetName)
 			}
 			logSmokeOK(t, targetName, model, "cancel_stream")
+		}},
+		// embeddings: texts that mean the same lie closer, and a text that is too long is refused.
+		{"embeddings", func(t *testing.T) {
+			if vendor.embeddingModel == "" {
+				return
+			}
+			embedder, ok := recorded.Embedder()
+			if !ok {
+				t.Fatalf("%s/embeddings: the provider gives out no embedder", targetName)
+			}
+			dimensions := uint32(128)
+			resp, err := embedder.Embed(ctx, EmbeddingRequest{Model: vendor.embeddingModel, Inputs: smokeEmbeddingTexts, Dimensions: &dimensions})
+			if err != nil {
+				t.Fatalf("%s/embeddings: embed failed: %v", targetName, err)
+			}
+			if len(resp.Embeddings) != 3 {
+				t.Fatalf("%s/embeddings: %d vectors for 3 texts", targetName, len(resp.Embeddings))
+			}
+			for _, vector := range resp.Embeddings {
+				if len(vector) != 128 {
+					t.Fatalf("%s/embeddings: a vector of %d numbers, not 128", targetName, len(vector))
+				}
+			}
+			near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
+			far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
+			if !(near > far) {
+				t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", targetName, near, far)
+			}
+			if resp.Usage == nil || resp.Usage.InputTokens == 0 {
+				t.Fatalf("%s/embeddings: no token count", targetName)
+			}
+			_, err = embedder.Embed(ctx, EmbeddingRequest{Model: vendor.embeddingModel, Inputs: []string{strings.Repeat("word ", 10_000)}})
+			if pe := smokeProviderError(err); pe == nil || pe.Kind != ErrKindContextExceeded {
+				t.Fatalf("%s/embeddings: expected context_exceeded for a long text, got %v", targetName, err)
+			}
+			logSmokeOK(t, targetName, model, "embeddings", TokenUsage{InputTokens: resp.Usage.InputTokens})
 		}},
 		// error_unknown_model and error_bad_key: vendor refusals surface as status errors.
 		{"error_unknown_model", func(t *testing.T) {

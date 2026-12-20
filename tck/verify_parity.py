@@ -24,8 +24,8 @@ VALID_PROVIDER_KINDS = {
     "openrouter",
 }
 VALID_LANGUAGES = {"rust", "ts", "python", "java", "go"}
-VALID_MODES = {"unary", "stream", "list_models"}
-VALID_OUTCOMES = {"ok", "error", "abandoned"}
+VALID_MODES = {"unary", "stream", "list_models", "embed"}
+VALID_OUTCOMES = {"ok", "error", "abandoned", "absent"}
 
 
 def load_json(path: pathlib.Path) -> Any:

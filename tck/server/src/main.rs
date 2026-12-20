@@ -1250,10 +1250,11 @@ mod tests {
         let scenarios = load_scenarios(&smoke_dir).expect("load smoke-selftest scenarios");
         // Five checks, tool_roundtrip with two exchanges; anthropic, openai and gemini add
         // prompt_cache's two and their edge checks (openai's top_k and
-        // gemini's reasoning none are refused before the network, and openai has no web fetch).
+        // gemini's reasoning none are refused before the network, openai has no web fetch, and
+        // anthropic has no embeddings).
         for (id, exchanges) in [
-            ("smoke/openai", 40),
-            ("smoke/gemini", 41),
+            ("smoke/openai", 42),
+            ("smoke/gemini", 43),
             ("smoke/anthropic", 42),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),

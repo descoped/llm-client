@@ -10,6 +10,7 @@ import pytest
 from descoped_llm_client import (
     ComputerEnvironment,
     ComputerUse,
+    EmbeddingRequest,
     FileSearch,
     LlmProviderError,
     LlmRequest,
@@ -78,4 +79,21 @@ def test_text_in_the_media_of_a_tool_result_is_refused() -> None:
 def test_a_string_in_place_of_a_list_of_strings_is_refused(build) -> None:
     with pytest.raises(LlmProviderError) as exc:
         build()
+    assert exc.value.kind == "configuration"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"inputs": "one text"},
+        {"inputs": [1, 2]},
+        {"inputs": ["a"], "dimensions": 2.5},
+        {"inputs": ["a"], "dimensions": True},
+    ],
+)
+async def test_an_embedding_request_of_the_wrong_types_is_refused(fields: Any) -> None:
+    embedder = openai_compatible("http://127.0.0.1:1").embedder()
+    assert embedder is not None
+    with pytest.raises(LlmProviderError) as exc:
+        await embedder.embed(EmbeddingRequest("m", **fields))
     assert exc.value.kind == "configuration"

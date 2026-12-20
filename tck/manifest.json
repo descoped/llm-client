@@ -27,7 +27,8 @@
         "vectors/cassette/jcs-provider-tools-request",
         "vectors/cassette/jcs-tool-result-media-request",
         "vectors/cassette/jcs-code-execution-and-file-search-request",
-        "vectors/cassette/jcs-computer-use-request"
+        "vectors/cassette/jcs-computer-use-request",
+        "vectors/cassette/replay-no-embedder"
       ]
     },
     {
@@ -207,7 +208,8 @@
         "vectors/request/ok-provider-tools-and-replayed-search",
         "vectors/request/err-unknown-key-on-provider-tool",
         "vectors/request/ok-tool-strict-null",
-        "vectors/request/err-tool-strict-not-boolean"
+        "vectors/request/err-tool-strict-not-boolean",
+        "vectors/request/err-embedding-unknown-key"
       ]
     },
     {
@@ -517,6 +519,53 @@
         "wire/anthropic/web-fetch-failed-page",
         "wire/anthropic/web-search-cut-off-unary",
         "wire/anthropic/web-search-cut-off-stream"
+      ]
+    },
+    {
+      "name": "wire-embeddings",
+      "layer": "wire",
+      "file": "wire/embeddings.json",
+      "cases": [
+        "wire/embeddings/openai-base64-out-of-order",
+        "wire/embeddings/openai-dimensions",
+        "wire/embeddings/openai-body-over-32mib",
+        "wire/embeddings/err-body-over-256mib",
+        "wire/embeddings/openai-429-retried",
+        "wire/embeddings/err-openai-quota",
+        "wire/embeddings/err-openai-text-too-long",
+        "wire/embeddings/err-openai-call-too-large",
+        "wire/embeddings/err-too-few-vectors",
+        "wire/embeddings/err-repeated-index",
+        "wire/embeddings/err-index-missing-on-one",
+        "wire/embeddings/err-unequal-lengths",
+        "wire/embeddings/err-dimensions-ignored",
+        "wire/embeddings/err-empty-vector",
+        "wire/embeddings/err-base64-not-whole-floats",
+        "wire/embeddings/err-not-a-number",
+        "wire/embeddings/compat-numbers-without-index",
+        "wire/embeddings/err-compat-vllm-text-too-long",
+        "wire/embeddings/azure-deployment",
+        "wire/embeddings/openrouter-input-type",
+        "wire/embeddings/openrouter-numbers",
+        "wire/embeddings/err-openrouter-error-in-200",
+        "wire/embeddings/err-openrouter-text-too-long",
+        "wire/embeddings/gemini-several-texts",
+        "wire/embeddings/gemini-without-usage",
+        "wire/embeddings/err-gemini-too-few-vectors",
+        "wire/embeddings/err-gemini-text-too-long",
+        "wire/embeddings/absent-anthropic",
+        "wire/embeddings/absent-anthropic-observed",
+        "wire/embeddings/openai-capabilities-override",
+        "wire/embeddings/absent-gemini-gcp-adc",
+        "wire/embeddings/err-blank-model",
+        "wire/embeddings/err-no-inputs",
+        "wire/embeddings/err-empty-text",
+        "wire/embeddings/err-dimensions-zero",
+        "wire/embeddings/err-openai-input-type",
+        "wire/embeddings/err-compat-input-type",
+        "wire/embeddings/err-empty-input-type",
+        "wire/embeddings/err-already-cancelled",
+        "wire/embeddings/err-closed"
       ]
     },
     {
@@ -914,6 +963,11 @@
     },
     {
       "case": "vectors/cassette/replay-closed-configuration",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
+      "case": "wire/embeddings/err-closed",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
     },

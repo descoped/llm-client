@@ -25,6 +25,15 @@ _OWN: Final = "io.descoped.llm_client."
 # The buckets of the GenAI conventions stop at a minute; ours go on to the client's ten.
 _GEN_AI_BUCKETS: Final = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0)
 _OWN_BUCKETS: Final = (*_GEN_AI_BUCKETS, 120.0, 300.0, 600.0)
+# The buckets the conventions give the two metrics of embeddings.
+# fmt: off
+_EMBEDDINGS_BUCKETS: Final = (
+    0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92,
+)
+_TOKEN_BUCKETS: Final = (
+    1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864,
+)
+# fmt: on
 
 _Attributes = dict[str, AttributeValue]
 
@@ -81,6 +90,18 @@ class OpenTelemetryObserver:
             unit="{search}",
             description="Web searches the provider ran.",
         )
+        self._embeddings_duration = meter.create_histogram(
+            "gen_ai.client.embeddings.duration",
+            unit="s",
+            description="Duration of an embeddings call, retries included.",
+            explicit_bucket_boundaries_advisory=_EMBEDDINGS_BUCKETS,
+        )
+        self._embeddings_tokens = meter.create_histogram(
+            "gen_ai.client.embeddings.operation.input_tokens",
+            unit="{token}",
+            description="Input tokens of an embeddings call.",
+            explicit_bucket_boundaries_advisory=_TOKEN_BUCKETS,
+        )
         self._attempt_duration = meter.create_histogram(
             _OWN + "attempt.duration",
             unit="s",
@@ -118,8 +139,16 @@ class OpenTelemetryObserver:
         end = time.time_ns()
         attributes = self._common(event)
         self._span(event, attributes, end)
-        if event.operation is not Operation.LIST_MODELS:
-            self._measure(event, attributes)
+        operation = event.operation
+        match operation:
+            case Operation.DISPATCH | Operation.DISPATCH_STREAM:
+                self._measure(event, attributes)
+            case Operation.EMBED:
+                self._measure_embeddings(event, attributes)
+            case Operation.LIST_MODELS:
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
 
     def _common(self, event: AttemptEndEvent | CallEndEvent) -> _Attributes:
         attributes: _Attributes = {
@@ -165,6 +194,15 @@ class OpenTelemetryObserver:
             span.set_status(Status(StatusCode.ERROR))
         span.end(end)
 
+    def _measure_embeddings(self, event: CallEndEvent, common: _Attributes) -> None:
+        attributes = dict(common)
+        if event.error_kind is not None:
+            attributes["error.type"] = event.error_kind
+        self._embeddings_duration.record(event.duration_ms / 1000, attributes)
+        self._embeddings_tokens.record(
+            0 if event.usage is None else event.usage.input_tokens, attributes
+        )
+
     def _measure(self, event: CallEndEvent, attributes: _Attributes) -> None:
         ended = dict(attributes)
         if event.error_kind is not None:
@@ -191,6 +229,8 @@ def _operation_name(operation: Operation, kind: ProviderKind) -> str:
     match operation:
         case Operation.DISPATCH | Operation.DISPATCH_STREAM:
             return "generate_content" if kind is ProviderKind.GEMINI else "chat"
+        case Operation.EMBED:
+            return "embeddings"
         case Operation.LIST_MODELS:
             return "list_models"
         case _ as unreachable:

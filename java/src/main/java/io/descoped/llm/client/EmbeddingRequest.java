@@ -1,0 +1,91 @@
+package io.descoped.llm.client;
+
+import io.descoped.llm.client.json.JsonValue;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Texts to turn into vectors with {@link Embedder#embed(EmbeddingRequest, CancellationToken)}
+ * ({@code spec/v0.1.md} §7.2).
+ *
+ * @param model model ID
+ * @param inputs the texts, one vector each; nothing is split, and the provider limits how many one
+ *     call takes
+ * @param dimensions optional length of the vectors, for a model that can shorten them
+ * @param inputType optional purpose of the texts in the provider's own words (Gemini {@code
+ *     RETRIEVAL_QUERY}, Cohere through OpenRouter {@code search_query}); refused by providers
+ *     without a field for it
+ */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+public record EmbeddingRequest(
+        String model,
+        List<String> inputs,
+        @Nullable Integer dimensions,
+        @Nullable String inputType) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of("model", "inputs", "dimensions", "input_type");
+
+    /** Compact constructor taking an immutable copy of the texts. */
+    public EmbeddingRequest {
+        Objects.requireNonNull(model, "model");
+        inputs = List.copyOf(Objects.requireNonNull(inputs, "inputs"));
+    }
+
+    /**
+     * Creates a request for vectors of the model's own length.
+     *
+     * @param model model ID
+     * @param inputs the texts
+     */
+    public EmbeddingRequest(String model, List<String> inputs) {
+        this(model, inputs, null, null);
+    }
+
+    /**
+     * Returns this request with the length of the vectors set.
+     *
+     * @param dimensions length of the vectors
+     * @return the new request
+     */
+    public EmbeddingRequest withDimensions(int dimensions) {
+        return new EmbeddingRequest(model, inputs, dimensions, inputType);
+    }
+
+    /**
+     * Returns this request with the purpose of the texts set.
+     *
+     * @param inputType the purpose, in the provider's own words
+     * @return the new request
+     */
+    public EmbeddingRequest withInputType(String inputType) {
+        return new EmbeddingRequest(model, inputs, dimensions, inputType);
+    }
+
+    /**
+     * Strictly parses a request from a plain {@link Map}, refusing unknown fields.
+     *
+     * @param map plain parameter map
+     * @return parsed request
+     */
+    public static EmbeddingRequest fromMap(Map<String, ? extends @Nullable Object> map) {
+        return fromJson(JsonValue.fromJava(Objects.requireNonNull(map, "map")));
+    }
+
+    /**
+     * Strictly parses a request from JSON, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return parsed request
+     */
+    public static EmbeddingRequest fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "EmbeddingRequest", KNOWN_FIELDS);
+        return new EmbeddingRequest(
+                fields.string("model"),
+                fields.strings("inputs"),
+                fields.optionalInt("dimensions"),
+                fields.optionalString("input_type"));
+    }
+}

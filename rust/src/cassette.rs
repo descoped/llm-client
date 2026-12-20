@@ -1,7 +1,7 @@
 use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::{ChunkStream, LlmProvider};
+use crate::provider::{ChunkStream, Embedder, LlmProvider};
 use crate::types::{LlmRequest, LlmResponse, ModelInfo, ProviderCapability};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -233,6 +233,11 @@ impl LlmProvider for RecordingProvider {
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError> {
         self.inner.list_models(cancel).await
+    }
+
+    /// The inner provider's; its calls are not recorded.
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        self.inner.embedder()
     }
 }
 

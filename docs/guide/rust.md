@@ -3,7 +3,7 @@ title: Rust
 description: >-
   Rust 2024 idioms and runnable examples for building providers, calling models, streaming, errors, cancellation and
   observers.
-order: 21
+order: 22
 section: Languages
 ---
 
@@ -192,6 +192,30 @@ Running `unary_example`, `streaming_example` below, and `tool_and_json_examples`
 unary: PONG (in=12, out=2)
 tool turn2: Weather in Oslo is 2C and clear.
 parsed: {"answer":42,"ok":true}
+```
+
+## Embeddings
+
+See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+
+`embedder()` returns `Option<Arc<dyn Embedder>>`. The `Arc` can be moved into a task, and works on after the provider is
+dropped; the secret is wiped when both are gone.
+
+```rust
+use descoped_llm_client::{CancellationToken, EmbeddingRequest, openai};
+
+async fn embed_example(api_key: String) -> Result<(), Box<dyn std::error::Error>> {
+    let provider = openai(api_key)?;
+    let embedder = provider.embedder().ok_or("this provider has no embeddings")?;
+    let request = EmbeddingRequest::new("text-embedding-3-small", ["red", "crimson", "a lake"]);
+    let reply = embedder.embed(request, &CancellationToken::new()).await?;
+    println!("vectors: {} of {} numbers", reply.embeddings.len(), reply.embeddings[0].len());
+    Ok(())
+}
+```
+
+```text
+vectors: 3 of 1536 numbers
 ```
 
 ## Streaming

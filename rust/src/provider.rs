@@ -7,9 +7,10 @@ use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
-    CodeExecution, ComputerEnvironment, ContentBlock, FileFilter, FileSearch, LlmRequest,
-    LlmResponse, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
-    ReasoningEffort, ResponseFormat, Role, StreamingChunk, ToolChoice, UserLocation,
+    CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
+    FileFilter, FileSearch, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo,
+    ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, StreamingChunk,
+    ToolChoice, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -128,6 +129,23 @@ pub trait LlmProvider: Send + Sync {
         &self,
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError>;
+
+    /// The provider's embeddings (`spec/v0.1.md` §7.2); `None` when it has none.
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        None
+    }
+}
+
+/// Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
+/// (`spec/v0.1.md` §7.2). [`LlmProvider::embedder`] gives it out.
+#[async_trait::async_trait]
+pub trait Embedder: Send + Sync {
+    /// One vector per text, in the order of `request.inputs`.
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError>;
 }
 
 /// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).

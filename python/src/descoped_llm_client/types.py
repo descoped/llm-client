@@ -1484,6 +1484,53 @@ class UpstreamRoute:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class EmbeddingRequest:
+    """Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2)."""
+
+    model: str
+    #: The texts, one vector each. Nothing is split: the provider limits how many one call takes.
+    inputs: Sequence[str]
+    #: Length of the vectors, for a model that can shorten them.
+    dimensions: int | None = None
+    #: What the texts are for, in the provider's own words (Gemini `RETRIEVAL_QUERY`, Cohere through
+    #: OpenRouter `search_query`). Refused by providers without a field for it.
+    input_type: str | None = None
+
+    @classmethod
+    def from_dict(cls, value: Any) -> EmbeddingRequest:
+        data = _require_mapping(value, "EmbeddingRequest")
+        _check_unknown_keys(
+            data, frozenset({"model", "inputs", "dimensions", "input_type"}), "EmbeddingRequest"
+        )
+        inputs = _optional_list(data, "inputs", "EmbeddingRequest")
+        if inputs is None or not all(isinstance(text, str) for text in inputs):
+            raise _config_error("EmbeddingRequest.inputs must be a list of strings")
+        return cls(
+            model=_require_str(data, "model", "EmbeddingRequest"),
+            inputs=tuple(inputs),
+            dimensions=_optional_nonneg_int(data, "dimensions", "EmbeddingRequest"),
+            input_type=_optional_str(data, "input_type", "EmbeddingRequest"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingUsage:
+    input_tokens: int
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingResponse:
+    #: One vector per text: ``embeddings[i]`` belongs to ``inputs[i]``.
+    #: The numbers are 32-bit floats.
+    embeddings: list[list[float]]
+    #: The model the provider names in its answer; None when it names none.
+    model: str | None = None
+    #: One count for the whole call; None when the provider reports none.
+    usage: EmbeddingUsage | None = None
+    upstream_route: UpstreamRoute | None = None
+
+
 def _block_container_id(block: ContentBlock) -> str | None:
     if not isinstance(block, ProviderToolBlock):
         return None

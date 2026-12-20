@@ -1,0 +1,2198 @@
+{
+  "suite": "wire-embeddings",
+  "provider_kind": "openai",
+  "scenarios": [
+    {
+      "id": "wire/embeddings/openai-base64-out-of-order",
+      "description": "OpenAI answers with base64 vectors; index puts each one in the place of its text. The call event has the input tokens",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "body": {
+              "model": "text-embedding-3-small",
+              "input": [
+                "a",
+                "b"
+              ],
+              "encoding_format": "base64"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_emb_1"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 1,
+                  "embedding": "AAAAPgAAgD8="
+                },
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ],
+            [
+              0.125,
+              1.0
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 2
+          }
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "embed",
+              "model": "text-embedding-3-small",
+              "attempt": 1,
+              "http_status": 200,
+              "safe_headers": {
+                "x-request-id": "req_emb_1"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "embed",
+            "provider": "openai-embed",
+            "provider_kind": "openai",
+            "model": "text-embedding-3-small",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": false,
+            "usage": {
+              "input_tokens": 2,
+              "output_tokens": 0,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/openai-dimensions",
+      "description": "dimensions is sent as dimensions, and the vectors have that length",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings",
+            "body": {
+              "model": "text-embedding-3-small",
+              "input": [
+                "a"
+              ],
+              "encoding_format": "base64",
+              "dimensions": 2
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/openai-body-over-32mib",
+      "description": "An answer over the 32 MiB limit of dispatch is read: embed has a limit of 256 MiB",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            },
+            "body_padding_bytes": 33554432
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-body-over-256mib",
+      "description": "An answer over 256 MiB is parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            },
+            "body_padding_bytes": 268435456
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/openai-429-retried",
+      "description": "A 429 rate limit is retried as for dispatch, and the limiter and the events name the operation embed",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached for text-embedding-3-small",
+                "type": "requests",
+                "param": null,
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 1
+          }
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "provider": "openai-embed",
+              "provider_kind": "openai",
+              "model": "text-embedding-3-small",
+              "operation": "embed"
+            }
+          },
+          {
+            "release": {
+              "http_status": 429,
+              "error": {
+                "kind": "rate_limited",
+                "reason": "rate"
+              },
+              "retry_after_ms": 1,
+              "usage": false
+            }
+          },
+          {
+            "acquire": {
+              "provider": "openai-embed",
+              "provider_kind": "openai",
+              "model": "text-embedding-3-small",
+              "operation": "embed"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "embed",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 1,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "embed",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "embed",
+            "outcome": "ok",
+            "attempts": 2,
+            "has_usage": true
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-openai-quota",
+      "description": "A 429 for a used-up quota is not retried",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "You exceeded your current quota, please check your plan and billing details.",
+                "type": "insufficient_quota",
+                "param": null,
+                "code": "insufficient_quota"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-openai-text-too-long",
+      "description": "OpenAI refuses a list with a text that is too long, with code null: context_exceeded",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Invalid 'input[2]': maximum input length is 8192 tokens.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "text-embedding-3-small"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-openai-call-too-large",
+      "description": "Too many tokens in one call has a code of its own and stays a status error: no text is too long",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Requested 630000 tokens, max 300000 tokens per request",
+                "type": "max_tokens_per_request",
+                "param": null,
+                "code": "max_tokens_per_request"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "max_tokens_per_request: Requested 630000 tokens, max 300000 tokens per request"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-too-few-vectors",
+      "description": "Fewer vectors than texts is parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-repeated-index",
+      "description": "An index given twice leaves a text without a vector: parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                },
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPgAAgD8="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-index-missing-on-one",
+      "description": "An index on only some entries gives no order: parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                },
+                {
+                  "object": "embedding",
+                  "embedding": "AAAAPgAAgD8="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-unequal-lengths",
+      "description": "Vectors of unequal length are parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                },
+                {
+                  "object": "embedding",
+                  "index": 1,
+                  "embedding": "AAAAPw=="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-dimensions-ignored",
+      "description": "A server that ignores dimensions answers with longer vectors: parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4AAAA+"
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-empty-vector",
+      "description": "A vector without values is parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": ""
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-base64-not-whole-floats",
+      "description": "Base64 that does not hold whole 32-bit floats is parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAAAAA"
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-not-a-number",
+      "description": "A base64 vector that holds NaN is parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAwH8="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/compat-numbers-without-index",
+      "description": "A local server is asked for numbers. Without an index the vectors are in the order sent, and a count or model it leaves out is absent",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-compatible-embed",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-embedding",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings",
+            "forbidden_headers": [
+              "authorization",
+              "api-key"
+            ],
+            "body": {
+              "model": "qwen3-embedding",
+              "input": [
+                "a",
+                "b"
+              ],
+              "encoding_format": "float"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "embedding": [
+                    0.5,
+                    -0.25
+                  ]
+                },
+                {
+                  "object": "embedding",
+                  "embedding": [
+                    0.125,
+                    1.0
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ],
+            [
+              0.125,
+              1.0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-compat-vllm-text-too-long",
+      "description": "vLLM refuses a text that is too long with type BadRequestError and the status as code: context_exceeded",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-compatible-embed",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-embedding",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "This model's maximum context length is 512 tokens. However, your prompt contains at least 513 input tokens, which exceeds this limit even without any output tokens. Please reduce the length of the input prompt.",
+                "type": "BadRequestError",
+                "param": "input_tokens",
+                "code": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "qwen3-embedding"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/azure-deployment",
+      "description": "Azure embeds at the deployment's path, with api-key and api-version",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-compatible-embed",
+        "kind": "openai_compatible",
+        "api_version": "2024-10-21",
+        "deployment": "embed-small"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "azure-tck-key"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/embed-small/embeddings",
+            "query": {
+              "api-version": "2024-10-21"
+            },
+            "required_headers": {
+              "api-key": "azure-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ],
+            "body": {
+              "model": "text-embedding-3-small",
+              "input": [
+                "a"
+              ],
+              "encoding_format": "float"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": [
+                    0.5,
+                    -0.25
+                  ]
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/openrouter-input-type",
+      "description": "OpenRouter takes input_type and the provider preferences, and reports the cost",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_referer": "https://example.com",
+        "openrouter_title": "TCK",
+        "openrouter_provider_preferences": {
+          "allow_fallbacks": false
+        }
+      },
+      "request": {
+        "model": "cohere/embed-v4.0",
+        "inputs": [
+          "a"
+        ],
+        "input_type": "search_query"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "http-referer": "https://example.com",
+              "x-title": "TCK"
+            },
+            "body": {
+              "model": "cohere/embed-v4.0",
+              "input": [
+                "a"
+              ],
+              "encoding_format": "base64",
+              "input_type": "search_query",
+              "provider": {
+                "allow_fallbacks": false
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-emb-1",
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "eu.cohere.embed-v4:0",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1,
+                "cost": 1.2e-07,
+                "is_byok": false
+              },
+              "provider": "Amazon Bedrock"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "eu.cohere.embed-v4:0",
+          "usage": {
+            "input_tokens": 1
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.00000012",
+            "provider_receipt": "gen-emb-1"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/openrouter-numbers",
+      "description": "Some providers behind OpenRouter answer with numbers although base64 was asked for",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "mistralai/mistral-embed-2312",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-emb-2",
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": [
+                    0.5,
+                    -0.25
+                  ]
+                }
+              ],
+              "model": "mistral-embed-2312",
+              "usage": {
+                "prompt_tokens": 3,
+                "total_tokens": 3
+              },
+              "provider": "Mistral"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "mistral-embed-2312",
+          "usage": {
+            "input_tokens": 3
+          },
+          "upstream_route": {
+            "provider_receipt": "gen-emb-2"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-openrouter-error-in-200",
+      "description": "An error object in a 200 answer is the provider's failure, as in a chat answer",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "cohere/embed-v4.0",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Provider returned error",
+                "code": 502
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 502,
+          "detail": "Provider returned error"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-openrouter-text-too-long",
+      "description": "OpenRouter passes on OpenAI's refusal with the status as code and no type: context_exceeded",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "HTTP 400: Invalid 'input[2]': maximum input length is 8192 tokens.",
+                "code": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "openai/text-embedding-3-small"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/gemini-several-texts",
+      "description": "Gemini gets one entry for each text, with taskType and outputDimensionality at its top level and autoTruncate false; the answer has no model",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "g-tck-key"
+      },
+      "request": {
+        "model": "gemini-embedding-2",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "dimensions": 2,
+        "input_type": "RETRIEVAL_QUERY"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents",
+            "required_headers": {
+              "x-goog-api-key": "g-tck-key"
+            },
+            "body": {
+              "requests": [
+                {
+                  "model": "models/gemini-embedding-2",
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "a"
+                      }
+                    ]
+                  },
+                  "embedContentConfig": {
+                    "autoTruncate": false
+                  },
+                  "taskType": "RETRIEVAL_QUERY",
+                  "outputDimensionality": 2
+                },
+                {
+                  "model": "models/gemini-embedding-2",
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "b"
+                      }
+                    ]
+                  },
+                  "embedContentConfig": {
+                    "autoTruncate": false
+                  },
+                  "taskType": "RETRIEVAL_QUERY",
+                  "outputDimensionality": 2
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "embeddings": [
+                {
+                  "values": [
+                    0.5,
+                    -0.25
+                  ]
+                },
+                {
+                  "values": [
+                    0.125,
+                    1.0
+                  ]
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 2,
+                "promptTokenDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 2
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ],
+            [
+              0.125,
+              1.0
+            ]
+          ],
+          "usage": {
+            "input_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/gemini-without-usage",
+      "description": "gemini-embedding-001 reports no count: usage is absent, in the response and in the call event",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "g-tck-key"
+      },
+      "request": {
+        "model": "gemini-embedding-001",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-embedding-001:batchEmbedContents",
+            "body": {
+              "requests": [
+                {
+                  "model": "models/gemini-embedding-001",
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "a"
+                      }
+                    ]
+                  },
+                  "embedContentConfig": {
+                    "autoTruncate": false
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "embeddings": [
+                {
+                  "values": [
+                    0.5,
+                    -0.25
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ]
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "embed",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "embed",
+            "outcome": "ok",
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-gemini-too-few-vectors",
+      "description": "Fewer vectors than texts is parse on Gemini too",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "g-tck-key"
+      },
+      "request": {
+        "model": "gemini-embedding-2",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "embeddings": [
+                {
+                  "values": [
+                    0.5,
+                    -0.25
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-gemini-text-too-long",
+      "description": "Gemini, told not to cut, refuses a text that is too long: context_exceeded",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "g-tck-key"
+      },
+      "request": {
+        "model": "gemini-embedding-2",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "The input text at index 0 exceeds the maximum number of tokens this model can process (8192), and auto_truncate has been set to false so the input cannot be processed. Actual token count: 18001",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "gemini-embedding-2"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/absent-anthropic",
+      "description": "Anthropic has no embeddings, so its provider has no embedder",
+      "mode": "embed",
+      "profile": {
+        "id": "anthropic-embed",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-5-5",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/embeddings/absent-anthropic-observed",
+      "description": "An observer does not make up an embedder that the provider lacks",
+      "mode": "embed",
+      "profile": {
+        "id": "anthropic-embed",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-5-5",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [],
+      "faulty_observer": true,
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/embeddings/openai-capabilities-override",
+      "description": "capabilities_override describes chat: the embedder is there and works",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai",
+        "capabilities_override": [
+          "basic_completion"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings",
+            "body": {
+              "model": "text-embedding-3-small",
+              "input": [
+                "a"
+              ],
+              "encoding_format": "base64"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/absent-gemini-gcp-adc",
+      "description": "A Gemini provider with a gcp_adc credential has no embedder",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "demo-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.tck"
+      },
+      "request": {
+        "model": "gemini-embedding-2",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/embeddings/err-blank-model",
+      "description": "A blank model is refused",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": " ",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-no-inputs",
+      "description": "An empty list of texts is refused",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": []
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-empty-text",
+      "description": "An empty text is refused: no provider embeds it",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          ""
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-dimensions-zero",
+      "description": "dimensions 0 is refused",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 0
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-openai-input-type",
+      "description": "OpenAI has no field for input_type: refused, not dropped",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "input_type": "search_query"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-compat-input-type",
+      "description": "Nor has the OpenAI-compatible form",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-compatible-embed",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-embedding",
+        "inputs": [
+          "a"
+        ],
+        "input_type": "search_query"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-empty-input-type",
+      "description": "An empty input_type is refused",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "g-tck-key"
+      },
+      "request": {
+        "model": "gemini-embedding-2",
+        "inputs": [
+          "a"
+        ],
+        "input_type": ""
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-already-cancelled",
+      "description": "A call cancelled before it starts sends nothing",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 0
+      },
+      "request": {
+        "model": " ",
+        "inputs": []
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-closed",
+      "description": "An embedder taken before its provider was closed refuses the call",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": []
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    }
+  ]
+}

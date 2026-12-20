@@ -19,12 +19,6 @@ import org.jspecify.annotations.Nullable;
  * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.1.md} §2.5).
  */
 public final class Preflight {
-    /**
-     * Empty or whitespace-only, whitespace being the Unicode White_Space property (§2.5).
-     * {@link String#trim()} and {@link String#isBlank()} use other sets.
-     */
-    private static final Pattern BLANK = Pattern.compile("\\p{IsWhite_Space}*");
-
     /** An image media type: {@code image/} and a subtype in RFC 6838's characters. */
     private static final Pattern IMAGE_MEDIA_TYPE =
             Pattern.compile("image/[A-Za-z0-9!#$&^_.+-]+");
@@ -55,7 +49,7 @@ public final class Preflight {
         if (cancel.isCancelled()) {
             throw new LlmProviderError.Cancelled().toException();
         }
-        if (BLANK.matcher(request.model()).matches()) {
+        if (AdapterSupport.isBlank(request.model())) {
             throw new LlmProviderError.Configuration("request.model must not be empty")
                     .toException();
         }
@@ -74,7 +68,7 @@ public final class Preflight {
 
         Set<String> seenTools = new HashSet<>(request.tools().size());
         for (ToolDefinition tool : request.tools()) {
-            if (BLANK.matcher(tool.name()).matches()) {
+            if (AdapterSupport.isBlank(tool.name())) {
                 throw new LlmProviderError.Configuration("tool name must not be empty")
                         .toException();
             }

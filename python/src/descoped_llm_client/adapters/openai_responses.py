@@ -27,6 +27,13 @@ from descoped_llm_client.adapters._common import (
     wire_domains,
     wire_location,
 )
+from descoped_llm_client.adapters._embeddings import (
+    EmbeddingConnection,
+    HttpEmbedder,
+    openai_body,
+    openai_text_too_long,
+)
+from descoped_llm_client.adapters.openai_chat import parse_openai_embeddings
 from descoped_llm_client.credential import (
     ApiKeyCredential,
     GcpAdcCredential,
@@ -41,6 +48,7 @@ from descoped_llm_client.provider import (
     OPENAI_COMPUTER_CALL,
     CancellationToken,
     ClientOptions,
+    Embedder,
     LlmProvider,
     coerce_request,
     preflight_check,
@@ -190,6 +198,25 @@ class OpenAiResponsesProvider(LlmProvider):
 
     def capabilities(self) -> frozenset[ProviderCapability]:
         return self._capabilities
+
+    def embedder(self) -> Embedder:
+        return HttpEmbedder(
+            EmbeddingConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda _model: (
+                    f"{self._profile.base_url or OPENAI_DEFAULT_BASE_URL}/v1/embeddings"
+                ),
+                headers=lambda: self._headers(stream=False),
+                body=lambda request: openai_body(request, "base64"),
+                text_too_long=openai_text_too_long,
+                classify_error=_classify_openai_error,
+                read=lambda raw_body, request: parse_openai_embeddings(
+                    raw_body, request, is_openrouter=False
+                ),
+            )
+        )
 
     def min_output_tokens(self) -> int:
         return 16
