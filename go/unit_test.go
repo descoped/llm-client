@@ -933,13 +933,13 @@ type recordingObserver struct {
 	calls    []CallEndEvent
 }
 
-func (r *recordingObserver) OnAttemptEnd(e AttemptEndEvent) {
+func (r *recordingObserver) OnAttemptEnd(_ context.Context, e AttemptEndEvent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.attempts = append(r.attempts, e)
 }
 
-func (r *recordingObserver) OnCallEnd(e CallEndEvent) {
+func (r *recordingObserver) OnCallEnd(_ context.Context, e CallEndEvent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, e)
@@ -947,8 +947,8 @@ func (r *recordingObserver) OnCallEnd(e CallEndEvent) {
 
 type panickingObserver struct{}
 
-func (panickingObserver) OnAttemptEnd(AttemptEndEvent) { panic("faulty observer") }
-func (panickingObserver) OnCallEnd(CallEndEvent)       { panic("faulty observer") }
+func (panickingObserver) OnAttemptEnd(context.Context, AttemptEndEvent) { panic("faulty observer") }
+func (panickingObserver) OnCallEnd(context.Context, CallEndEvent)       { panic("faulty observer") }
 
 func TestObserverReportsSafeHeadersAndContainsFaults(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -999,6 +999,54 @@ func TestObserverReportsSafeHeadersAndContainsFaults(t *testing.T) {
 	_, gotErr := prov2.Dispatch(context.Background(), req)
 	if gotErr == nil || gotErr.Error() != wantErr.Error() {
 		t.Fatalf("faulty observer changed the result: got %v, want %v", gotErr, wantErr)
+	}
+}
+
+type contextObserver struct {
+	mu   sync.Mutex
+	seen []any
+}
+
+type requestIDKey struct{}
+
+func (o *contextObserver) add(ctx context.Context) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.seen = append(o.seen, ctx.Value(requestIDKey{}))
+}
+
+func (o *contextObserver) OnAttemptEnd(ctx context.Context, _ AttemptEndEvent) { o.add(ctx) }
+func (o *contextObserver) OnCallEnd(ctx context.Context, _ CallEndEvent)       { o.add(ctx) }
+
+func TestObserverGetsTheCallersContext(t *testing.T) {
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Retry-After-Ms", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	observer := &contextObserver{}
+	prov, err := OpenAICompatible(srv.URL, "", WithClientOptions(ClientOptions{Observer: observer}))
+	if err != nil {
+		t.Fatalf("OpenAICompatible: %v", err)
+	}
+	defer prov.Close()
+	ctx := context.WithValue(context.Background(), requestIDKey{}, "req-7")
+	stream, err := prov.DispatchStream(ctx, LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16})
+	if err != nil {
+		t.Fatalf("DispatchStream: %v", err)
+	}
+	if _, err := CollectStream(stream, nil); err != nil {
+		t.Fatalf("CollectStream: %v", err)
+	}
+	if want := []any{"req-7", "req-7", "req-7"}; !reflect.DeepEqual(observer.seen, want) {
+		t.Fatalf("contexts = %v, want %v", observer.seen, want)
 	}
 }
 
