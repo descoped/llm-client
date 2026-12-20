@@ -1111,9 +1111,10 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
 }
 
 interface CassetteReplayStep {
-  op: "dispatch" | "dispatch_stream" | "list_models" | "embed" | "close";
+  op: "dispatch" | "dispatch_stream" | "list_models" | "embedder" | "close";
   request?: unknown;
   cancelled?: boolean;
+  expected_absent?: boolean;
   expected_response?: unknown;
   expected_error?: Record<string, unknown>;
 }
@@ -1174,6 +1175,13 @@ async function runCassetteReplayCase(
       replayer.close();
       continue;
     }
+    if (step.op === "embedder") {
+      const { embedder }: LlmProvider = replayer;
+      if ((embedder === undefined) !== step.expected_absent) {
+        throw new Error(`step ${i}: expected ${JSON.stringify(step)}`);
+      }
+      continue;
+    }
     const ac = new AbortController();
     if (step.cancelled === true) {
       ac.abort();
@@ -1189,9 +1197,6 @@ async function runCassetteReplayCase(
           break;
         case "list_models":
           await replayer.listModels(ac.signal);
-          break;
-        case "embed":
-          await replayer.embed(parseEmbeddingRequest(step.request), ac.signal);
           break;
         default:
           assertNever(step.op);
@@ -1714,6 +1719,8 @@ async function executeWireScenario(
   }
 
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  // Taken before the provider is closed: closing must end it too.
+  const embedder = provider.embedder;
   const closeAfterMs = co?.["close_after_ms"];
   if (closeAfterMs === 0) {
     provider.close();
@@ -1732,7 +1739,13 @@ async function executeWireScenario(
     if (mode === "list_models") {
       models = await provider.listModels(ac.signal);
     } else if (mode === "embed") {
-      embedded = await provider.embed(parseEmbeddingRequest(sc["request"]), ac.signal);
+      if ((embedder === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+        throw new Error(`embedder there: ${embedder !== undefined}`);
+      }
+      if (embedder === undefined) {
+        return;
+      }
+      embedded = await embedder.embed(parseEmbeddingRequest(sc["request"]), ac.signal);
     } else if (mode === "unary") {
       const request = parseLlmRequest(sc["request"]);
       response = await provider.dispatch(request, ac.signal);
@@ -2434,7 +2447,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "code_execution":
         case "file_search":
         case "computer_use":
-        case "embeddings":
           break;
         default:
           assertNever(cap);

@@ -135,10 +135,10 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["outcome"],
-          "if": { "properties": { "outcome": { "const": "abandoned" } } },
+          "if": { "properties": { "outcome": { "enum": ["abandoned", "absent"] } } },
           "then": { "not": { "anyOf": [{ "required": ["response"] }, { "required": ["error"] }] } },
           "properties": {
-            "outcome": { "enum": ["ok", "error", "abandoned"] },
+            "outcome": { "enum": ["ok", "error", "abandoned", "absent"] },
             "response": { "type": "object" },
             "embedding_response": { "$ref": "#/$defs/EmbeddingResponse" },
             "models": {

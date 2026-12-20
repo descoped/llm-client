@@ -27,7 +27,12 @@ from descoped_llm_client.adapters._common import (
     wire_domains,
     wire_location,
 )
-from descoped_llm_client.adapters._embeddings import openai_body, preflight_embed
+from descoped_llm_client.adapters._embeddings import (
+    EmbeddingConnection,
+    HttpEmbedder,
+    openai_body,
+    openai_text_too_long,
+)
 from descoped_llm_client.adapters.openai_chat import parse_openai_embeddings
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -38,12 +43,12 @@ from descoped_llm_client.credential import (
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
-from descoped_llm_client.observed import embed_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     OPENAI_COMPUTER_CALL,
     CancellationToken,
     ClientOptions,
+    Embedder,
     LlmProvider,
     coerce_request,
     preflight_check,
@@ -57,8 +62,6 @@ from descoped_llm_client.types import (
     CodeExecution,
     ContentBlock,
     DocumentBlock,
-    EmbeddingRequest,
-    EmbeddingResponse,
     FileSearch,
     FinishReason,
     FinishReasonEndTurn,
@@ -120,7 +123,6 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.CODE_EXECUTION,
         ProviderCapability.COMPUTER_USE,
         ProviderCapability.FILE_SEARCH,
-        ProviderCapability.EMBEDDINGS,
     }
 )
 
@@ -196,6 +198,25 @@ class OpenAiResponsesProvider(LlmProvider):
 
     def capabilities(self) -> frozenset[ProviderCapability]:
         return self._capabilities
+
+    def embedder(self) -> Embedder:
+        return HttpEmbedder(
+            EmbeddingConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda _model: (
+                    f"{self._profile.base_url or OPENAI_DEFAULT_BASE_URL}/v1/embeddings"
+                ),
+                headers=lambda: self._headers(stream=False),
+                body=lambda request: openai_body(request, "base64"),
+                text_too_long=openai_text_too_long,
+                classify_error=_classify_openai_error,
+                read=lambda raw_body, request: parse_openai_embeddings(
+                    raw_body, request, is_openrouter=False
+                ),
+            )
+        )
 
     def min_output_tokens(self) -> int:
         return 16
@@ -279,25 +300,6 @@ class OpenAiResponsesProvider(LlmProvider):
             lambda resp: _classify_openai_error(resp, ""),
             lambda raw_body: parse_openai_models_list(raw_body, include_openrouter_fields=False),
             lambda _models: None,
-        )
-
-    async def embed(
-        self,
-        request: EmbeddingRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> EmbeddingResponse:
-        req = preflight_embed(self, self._closed, request, cancel)
-        body = openai_body(req, "base64")
-        url = f"{self._profile.base_url or OPENAI_DEFAULT_BASE_URL}/v1/embeddings"
-        return await self._egress.unary(
-            cancel,
-            CallSpec.embed(req.model),
-            lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), content=json_body(body)
-            ),
-            lambda resp: _classify_openai_error(resp, req.model),
-            lambda raw_body: parse_openai_embeddings(raw_body, req, is_openrouter=False),
-            embed_call_usage,
         )
 
     async def aclose(self) -> None:

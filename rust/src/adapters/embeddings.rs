@@ -3,10 +3,10 @@
 
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
 use crate::adapters::token_count;
+use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::LlmProvider;
-use crate::types::{EmbeddingRequest, EmbeddingResponse, EmbeddingUsage, ProviderCapability};
+use crate::types::{EmbeddingRequest, EmbeddingResponse, EmbeddingUsage};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
@@ -14,11 +14,10 @@ use serde_json::{Map, Value, json};
 use std::fmt;
 use tokio_util::sync::CancellationToken;
 
-/// The checks before any HTTP call, in the spec's order. `agent_platform`: the credential is `gcp_adc`.
-pub(crate) fn preflight_embed(
-    provider: &dyn LlmProvider,
+/// The checks before any HTTP call, in the spec's order.
+pub(crate) fn preflight(
+    kind: ProviderKind,
     request: &EmbeddingRequest,
-    agent_platform: bool,
     cancel: &CancellationToken,
 ) -> Result<(), LlmProviderError> {
     if cancel.is_cancelled() {
@@ -27,23 +26,6 @@ pub(crate) fn preflight_embed(
     let refuse = |message: &str| Err(LlmProviderError::configuration(message));
     if request.model.trim().is_empty() {
         return refuse("request.model must not be empty");
-    }
-    let (has_api, has_input_type) = match provider.kind() {
-        ProviderKind::Openai | ProviderKind::OpenaiCompatible => (true, false),
-        ProviderKind::Openrouter | ProviderKind::Gemini => (true, true),
-        ProviderKind::Anthropic => (false, false),
-    };
-    if !has_api
-        || !provider
-            .capabilities()
-            .contains(&ProviderCapability::Embeddings)
-    {
-        return Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::Embeddings,
-        });
-    }
-    if agent_platform {
-        return refuse("embed is not supported with a gcp_adc credential");
     }
     if request.inputs.is_empty() {
         return refuse("request.inputs must not be empty");
@@ -54,10 +36,64 @@ pub(crate) fn preflight_embed(
     if request.dimensions == Some(0) {
         return refuse("request.dimensions must be at least 1");
     }
+    let has_input_type = match kind {
+        ProviderKind::Openrouter | ProviderKind::Gemini => true,
+        ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Anthropic => false,
+    };
     match &request.input_type {
         Some(_) if !has_input_type => refuse("this provider has no field for request.input_type"),
         Some(t) if t.is_empty() => refuse("request.input_type must not be empty"),
         Some(_) | None => Ok(()),
+    }
+}
+
+/// A text too long for the model, refused in OpenAI's dialect. `type` is absent (`OpenRouter`) or names only a
+/// bad request, and `code` is absent or the number of the status (`OpenRouter`, vLLM), so the message decides.
+pub(crate) fn openai_text_too_long(
+    resp: &ErrorResponse<'_>,
+    model: &str,
+) -> Option<LlmProviderError> {
+    let body: Value = serde_json::from_slice(resp.body).ok()?;
+    let error = body.get("error")?;
+    let named = |key: &str| {
+        error
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let message = named("message")?.to_lowercase();
+    let too_long = resp.status == 400
+        && named("code").is_none()
+        && matches!(
+            named("type"),
+            None | Some("invalid_request_error" | "BadRequestError")
+        )
+        && (message.contains("maximum input length") || message.contains("maximum context length"));
+    too_long.then(|| context_exceeded(model))
+}
+
+/// A text too long for a Gemini model that was told not to cut it.
+pub(crate) fn gemini_text_too_long(
+    resp: &ErrorResponse<'_>,
+    model: &str,
+) -> Option<LlmProviderError> {
+    let body: Value = serde_json::from_slice(resp.body).ok()?;
+    let error = body.get("error")?;
+    let too_long = resp.status == 400
+        && error.get("status").and_then(Value::as_str) == Some("INVALID_ARGUMENT")
+        && error
+            .get("message")
+            .and_then(Value::as_str)?
+            .to_lowercase()
+            .contains("exceeds the maximum number of tokens");
+    too_long.then(|| context_exceeded(model))
+}
+
+fn context_exceeded(model: &str) -> LlmProviderError {
+    LlmProviderError::ContextExceeded {
+        model: model.to_string(),
+        limit_tokens: None,
+        requested_tokens: None,
     }
 }
 

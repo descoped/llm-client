@@ -1189,9 +1189,11 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
                     .await
                     .map(|_| None),
                 "list_models" => replayer.list_models(&cancel).await.map(|_| None),
-                "embed" => {
-                    let request = serde_json::from_value(step["request"].clone()).unwrap();
-                    replayer.embed(request, &cancel).await.map(|_| None)
+                "embedder" => {
+                    if replayer.embedder().is_some() == (step["expected_absent"] == true) {
+                        return Err(format!("step {i}: expected {step}"));
+                    }
+                    continue;
                 }
                 other => return Err(format!("step {i}: unknown op {other}")),
             };
@@ -1618,9 +1620,19 @@ async fn execute_wire_scenario(
     let exp = &sc["expected"];
 
     if mode == "embed" {
+        let embedder = match (provider.embedder(), exp["outcome"] == "absent") {
+            (Some(embedder), false) => embedder,
+            (None, true) => return Ok(()),
+            (found, _) => {
+                return Err(format!(
+                    "embedder there: {}, expected {exp}",
+                    found.is_some()
+                ));
+            }
+        };
         let request: EmbeddingRequest = serde_json::from_value(sc["request"].clone())
             .map_err(|e| format!("parse EmbeddingRequest: {e}"))?;
-        let outcome = provider.embed(request, &cancel).await;
+        let outcome = embedder.embed(request, &cancel).await;
         match exp["outcome"].as_str().unwrap() {
             "ok" => {
                 let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;

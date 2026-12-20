@@ -203,15 +203,10 @@ def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -
     Responses error events."""
     if code == "context_length_exceeded" or ty == "exceed_context_size_error":
         return True
-    lower = message.lower()
     # An empty code or type counts as absent.
-    if code:
+    if code or ty:
         return False
-    if ty:
-        # A type but no code: OpenAI's embeddings, and vLLM, whose `code` is the status number.
-        return (
-            ty in ("invalid_request_error", "BadRequestError") and "maximum context length" in lower
-        )
+    lower = message.lower()
     return (
         "exceeds the available context size" in lower
         or "maximum context length" in lower

@@ -6,7 +6,7 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, LlmProvider } from "./provider.js";
+import type { ChunkStream, Embedder, LlmProvider } from "./provider.js";
 import type { RetrySource } from "./retry.js";
 import type {
   EmbeddingRequest,
@@ -60,7 +60,10 @@ export interface CallEndEvent {
   readonly attempts: number;
   /** Streaming only: start of the call to the first output chunk. */
   readonly ttft_ms?: number;
-  /** `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response the call produced. */
+  /**
+   * With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens. Absent for
+   * `list_models`, and for `embed` when the provider reports no count.
+   */
   readonly usage?: TokenUsage;
   readonly error_kind?: string;
   readonly timeout_phase?: string;
@@ -216,11 +219,16 @@ export function observed(inner: LlmProvider, observer: LlmObserver): LlmProvider
 class ObservedProvider implements LlmProvider {
   readonly #inner: LlmProvider;
   readonly #observer: LlmObserver;
+  readonly embedder?: Embedder;
   #nextCallId = 1;
 
   constructor(inner: LlmProvider, observer: LlmObserver) {
     this.#inner = inner;
     this.#observer = observer;
+    const embedder = inner.embedder;
+    if (embedder !== undefined) {
+      this.embedder = { embed: (request, signal) => this.#embed(embedder, request, signal) };
+    }
   }
 
   name(): string {
@@ -283,10 +291,14 @@ class ObservedProvider implements LlmProvider {
     }
   }
 
-  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+  async #embed(
+    embedder: Embedder,
+    request: EmbeddingRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<EmbeddingResponse> {
     const call = this.#begin("embed", request.model);
     try {
-      const response = await CALL.run(call.state, () => this.#inner.embed(request, signal));
+      const response = await CALL.run(call.state, () => embedder.embed(request, signal));
       call.finish("ok", undefined, undefined, callUsage(response.usage));
       return response;
     } catch (err) {

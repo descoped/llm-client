@@ -914,6 +914,9 @@ async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
         if op == "close":
             await replayer.aclose()
             continue
+        if op == "embedder":
+            assert (replayer.embedder() is None) == step["expected_absent"], f"step {i}: {step}"
+            continue
         cancel = CancellationToken()
         if step.get("cancelled"):
             cancel.cancel()
@@ -927,9 +930,6 @@ async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
                 got = None
             elif op == "list_models":
                 await replayer.list_models(cancel=cancel)
-                got = None
-            elif op == "embed":
-                await replayer.embed(step["request"], cancel=cancel)
                 got = None
             else:
                 raise AssertionError(f"step {i}: unknown op {op}")
@@ -1322,6 +1322,8 @@ async def _execute_wire_scenario(
 
     close_after_ms: int | None = co.get("close_after_ms")
     close_task: asyncio.Task[None] | None = None
+    # Taken before the provider is closed: closing must end it too.
+    embedder = provider.embedder()
     if close_after_ms == 0:
         await provider.aclose()
     elif close_after_ms is not None:
@@ -1401,12 +1403,16 @@ async def _execute_wire_scenario(
         return
 
     if mode == "embed":
+        assert (embedder is None) == (exp["outcome"] == "absent"), f"embedder: {embedder!r}"
+        if embedder is None:
+            await provider.aclose()
+            return
         embedded: EmbeddingResponse | None = None
         embed_err: LlmProviderError | None = None
         try:
             async with provider:
                 try:
-                    embedded = await provider.embed(sc["request"], cancel=cancel)
+                    embedded = await embedder.embed(sc["request"], cancel=cancel)
                 except LlmProviderError as err:
                     embed_err = err
         finally:

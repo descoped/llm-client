@@ -109,6 +109,7 @@ export {
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
+  type Embedder,
   type LlmProvider,
   type ResolvedClientOptions,
 } from "./provider.js";

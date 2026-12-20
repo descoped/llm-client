@@ -8,7 +8,6 @@ import {
 import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { callUsage } from "../observer.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   OPENAI_COMPUTER_CALL,
@@ -17,13 +16,12 @@ import {
   toolsetsById,
   type ChunkStream,
   type ClientOptions,
+  type Embedder,
   type LlmProvider,
 } from "../provider.js";
 import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
 import {
-  type EmbeddingRequest,
-  type EmbeddingResponse,
   isPlainObject,
   citedText,
   type Citation,
@@ -49,7 +47,6 @@ import {
   decodeUtf8Lossy,
   extractSingleSystemText,
   isOpenAiQuotaCode,
-  isTooLongFor,
   jsonBody,
   jsonInString,
   nonNegIntField,
@@ -66,7 +63,7 @@ import {
   urlCitation,
   wireLocation,
 } from "./shared.js";
-import { openAiEmbeddingBody, preflightEmbed } from "./embeddings.js";
+import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
 import { parseOpenAiEmbeddings } from "./openai_chat.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
@@ -82,7 +79,6 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
   "code_execution",
   "computer_use",
   "file_search",
-  "embeddings",
 ];
 
 export class OpenAiResponsesProvider implements LlmProvider {
@@ -91,6 +87,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   readonly #authMode: ProviderAuthMode;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly embedder: Embedder;
   #closed = false;
 
   constructor(
@@ -123,6 +120,20 @@ export class OpenAiResponsesProvider implements LlmProvider {
       resolved.capabilitiesOverride !== undefined
         ? new Set(resolved.capabilitiesOverride)
         : new Set(DEFAULT_OPENAI_CAPABILITIES);
+    this.embedder = new HttpEmbedder({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => `${profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL}/v1/embeddings`,
+      headers: () => ({
+        authorization: this.#buildAuthHeader(),
+        "content-type": "application/json",
+      }),
+      body: (request) => openAiEmbeddingBody(request, "base64"),
+      textTooLong: openAiTextTooLong,
+      classifyError: classifyResponsesError,
+      read: (raw, request) => parseOpenAiEmbeddings(raw, request, false),
+    });
   }
 
   name(): string {
@@ -237,28 +248,6 @@ export class OpenAiResponsesProvider implements LlmProvider {
       (resp) => classifyResponsesError(resp, ""),
       (raw) => parseOpenAiModelsList(raw, false),
       () => undefined,
-    );
-  }
-
-  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
-    preflightEmbed(this, this.#closed, request, false, signal);
-    const body = jsonBody(openAiEmbeddingBody(request, "base64"));
-    const url = `${this.#profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL}/v1/embeddings`;
-    return this.#egress.unary(
-      signal,
-      CallSpec.embed(request.model),
-      () => ({
-        url,
-        method: "POST",
-        headers: {
-          authorization: this.#buildAuthHeader(),
-          "content-type": "application/json",
-        },
-        body,
-      }),
-      (resp) => classifyResponsesError(resp, request.model),
-      (raw) => parseOpenAiEmbeddings(raw, request, false),
-      (response) => callUsage(response.usage),
     );
   }
 
@@ -606,8 +595,7 @@ function classifyErrorObject(error: Record<string, unknown>, model: string): Llm
       (lower.includes("exceeds the available context size") ||
         lower.includes("maximum context length") ||
         lower.includes("context window") ||
-        lower.includes("n_ctx"))) ||
-    isTooLongFor(code, ty, lower)
+        lower.includes("n_ctx")))
   ) {
     return LlmClientError.contextExceeded(model);
   }

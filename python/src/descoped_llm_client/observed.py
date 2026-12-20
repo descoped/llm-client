@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import inspect
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, Self, assert_never
 
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
-from descoped_llm_client.provider import CancellationToken, LlmProvider
+from descoped_llm_client.provider import CancellationToken, Embedder, LlmProvider
 from descoped_llm_client.types import (
     CitationChunk,
     EmbeddingRequest,
@@ -198,6 +198,21 @@ class ObservedProvider(LlmProvider):
         call.finish(CallOutcome.OK)
         return models
 
+    def embedder(self) -> Embedder | None:
+        inner = self._inner.embedder()
+        return None if inner is None else _ObservedEmbedder(inner, self._begin)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class _ObservedEmbedder(Embedder):
+    """Delegates to ``inner`` and reports every call with the ids of its provider."""
+
+    def __init__(self, inner: Embedder, begin: Callable[[Operation, str | None], Call]) -> None:
+        self._inner = inner
+        self._begin = begin
+
     async def embed(
         self,
         request: EmbeddingRequest | Mapping[str, Any],
@@ -214,6 +229,3 @@ class ObservedProvider(LlmProvider):
         call.leave(token)
         call.finish(CallOutcome.OK, usage=embed_call_usage(response))
         return response
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()

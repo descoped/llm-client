@@ -609,22 +609,6 @@ export type OpenAiErrorParseResult =
   | { readonly kind: "message"; readonly message: string };
 
 /** Classifies OpenAI-family `{ error: { code, type, message } }` error bodies. */
-/**
- * A text too long for the model in an error that names a type but no code: OpenAI's embeddings, and vLLM,
- * whose `code` is the number of the status. A code that names something else decides itself.
- */
-export function isTooLongFor(
-  code: string | undefined,
-  type: string | undefined,
-  lowerMessage: string,
-): boolean {
-  return (
-    code === undefined &&
-    (type === "invalid_request_error" || type === "BadRequestError") &&
-    lowerMessage.includes("maximum context length")
-  );
-}
-
 export function parseOpenAiError(
   status: number,
   body: Uint8Array,
@@ -654,8 +638,7 @@ export function parseOpenAiError(
         (lower.includes("exceeds the available context size") ||
           lower.includes("maximum context length") ||
           lower.includes("context window") ||
-          lower.includes("n_ctx"))) ||
-      isTooLongFor(code, ty, lower);
+          lower.includes("n_ctx")));
     if (isOverflow) {
       return { kind: "classified", error: LlmClientError.contextExceeded(model) };
     }

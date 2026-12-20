@@ -1,40 +1,80 @@
-// `embed` for every adapter that has it (`spec/v0.1.md` §7.2): the pre-flight, the request bodies and
-// the vectors of the answer.
+// The embedder of every adapter that has one (`spec/v0.1.md` §7.2): the pre-flight, the request bodies, the
+// refusal of a text that is too long, and the vectors of the answer.
 
+import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { isBlank, type LlmProvider } from "../provider.js";
+import { callUsage } from "../observer.js";
+import type { ProviderKind } from "../profile.js";
+import { isBlank, type Embedder } from "../provider.js";
 import {
   parseWireJson,
   type EmbeddingRequest,
   type EmbeddingResponse,
   type JsonValue,
 } from "../types.js";
-import { asRecord, decodeUtf8Lossy, nonNegIntField } from "./shared.js";
+import {
+  asNonEmptyString,
+  asRecord,
+  asString,
+  decodeUtf8Lossy,
+  jsonBody,
+  nonNegIntField,
+} from "./shared.js";
 
-/** The checks before any HTTP call, in the spec's order. `agentPlatform`: the credential is `gcp_adc`. */
-export function preflightEmbed(
-  provider: LlmProvider,
-  closed: boolean,
+/** What the embedder uses of its provider, which keeps the only copy of the secret and can be closed. */
+export interface EmbeddingConnection {
+  readonly kind: ProviderKind;
+  readonly egress: HttpEgress;
+  isClosed(): boolean;
+  url(model: string): string;
+  headers(): Record<string, string>;
+  body(request: EmbeddingRequest): Record<string, unknown>;
+  /** The error of a refused text that is too long, or `undefined` for every other failure. */
+  textTooLong(resp: ErrorResponse, model: string): LlmClientError | undefined;
+  classifyError(resp: ErrorResponse, model: string): LlmClientError;
+  read(raw: Uint8Array, request: EmbeddingRequest): EmbeddingResponse;
+}
+
+export class HttpEmbedder implements Embedder {
+  readonly #connection: EmbeddingConnection;
+
+  constructor(connection: EmbeddingConnection) {
+    this.#connection = connection;
+  }
+
+  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+    const connection = this.#connection;
+    preflight(connection, request, signal);
+    const body = jsonBody(connection.body(request));
+    const url = connection.url(request.model);
+    return connection.egress.unary(
+      signal,
+      CallSpec.embed(request.model),
+      () => ({ url, method: "POST", headers: connection.headers(), body }),
+      (resp) =>
+        connection.textTooLong(resp, request.model) ??
+        connection.classifyError(resp, request.model),
+      (raw) => connection.read(raw, request),
+      (response) => callUsage(response.usage),
+    );
+  }
+}
+
+/** The checks before any HTTP call, in the spec's order. */
+function preflight(
+  connection: EmbeddingConnection,
   request: EmbeddingRequest,
-  agentPlatform: boolean,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
 ): void {
   if (signal?.aborted) {
     throw LlmClientError.cancelled();
   }
-  if (closed) {
+  if (connection.isClosed()) {
     throw LlmClientError.configuration("provider has been closed");
   }
   if (isBlank(request.model)) {
     throw LlmClientError.configuration("request.model must not be empty");
-  }
-  const { hasApi, hasInputType } = support(provider);
-  if (!hasApi || !provider.capabilities().has("embeddings")) {
-    throw LlmClientError.capabilityUnsupported("embeddings");
-  }
-  if (agentPlatform) {
-    throw LlmClientError.configuration("embed is not supported with a gcp_adc credential");
   }
   if (request.inputs.length === 0) {
     throw LlmClientError.configuration("request.inputs must not be empty");
@@ -46,7 +86,7 @@ export function preflightEmbed(
   if (dimensions !== undefined && !(Number.isInteger(dimensions) && dimensions >= 1)) {
     throw LlmClientError.configuration("request.dimensions must be an integer of at least 1");
   }
-  if (inputType !== undefined && !hasInputType) {
+  if (inputType !== undefined && !hasInputType(connection.kind)) {
     throw LlmClientError.configuration("this provider has no field for request.input_type");
   }
   if (inputType === "") {
@@ -54,19 +94,52 @@ export function preflightEmbed(
   }
 }
 
-function support(provider: LlmProvider): { hasApi: boolean; hasInputType: boolean } {
-  const kind = provider.kind();
+function hasInputType(kind: ProviderKind): boolean {
   switch (kind) {
-    case "openai":
-    case "openai_compatible":
-      return { hasApi: true, hasInputType: false };
     case "openrouter":
     case "gemini":
-      return { hasApi: true, hasInputType: true };
+      return true;
+    case "openai":
+    case "openai_compatible":
     case "anthropic":
-      return { hasApi: false, hasInputType: false };
+      return false;
     default:
       return assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/**
+ * A text too long for the model, refused in OpenAI's dialect. `type` is absent (OpenRouter) or names only a bad
+ * request, and `code` is absent or the number of the status (OpenRouter, vLLM), so the message decides.
+ */
+export function openAiTextTooLong(resp: ErrorResponse, model: string): LlmClientError | undefined {
+  const error = errorObject(resp);
+  const type = asNonEmptyString(error?.["type"]);
+  const message = asString(error?.["message"])?.toLowerCase() ?? "";
+  return resp.status === 400 &&
+    asNonEmptyString(error?.["code"]) === undefined &&
+    (type === undefined || type === "invalid_request_error" || type === "BadRequestError") &&
+    (message.includes("maximum input length") || message.includes("maximum context length"))
+    ? LlmClientError.contextExceeded(model)
+    : undefined;
+}
+
+/** A text too long for a Gemini model that was told not to cut it. */
+export function geminiTextTooLong(resp: ErrorResponse, model: string): LlmClientError | undefined {
+  const error = errorObject(resp);
+  const message = asString(error?.["message"])?.toLowerCase() ?? "";
+  return resp.status === 400 &&
+    error?.["status"] === "INVALID_ARGUMENT" &&
+    message.includes("exceeds the maximum number of tokens")
+    ? LlmClientError.contextExceeded(model)
+    : undefined;
+}
+
+function errorObject(resp: ErrorResponse): Record<string, unknown> | undefined {
+  try {
+    return asRecord(asRecord(parseWireJson(decodeUtf8Lossy(resp.body)))?.["error"]);
+  } catch {
+    return undefined;
   }
 }
 

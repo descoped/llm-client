@@ -33,9 +33,11 @@ from descoped_llm_client.adapters._common import (
     wire_location,
 )
 from descoped_llm_client.adapters._embeddings import (
+    EmbeddingConnection,
+    HttpEmbedder,
     embedding_usage,
     openai_body,
-    preflight_embed,
+    openai_text_too_long,
     read_answer,
     vectors_in_order,
 )
@@ -49,11 +51,11 @@ from descoped_llm_client.credential import (
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
-from descoped_llm_client.observed import embed_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
     ClientOptions,
+    Embedder,
     LlmProvider,
     coerce_request,
     preflight_check,
@@ -124,7 +126,6 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.TOOL_USE,
         ProviderCapability.STRUCTURED_OUTPUTS,
         ProviderCapability.MULTI_TURN_REASONING,
-        ProviderCapability.EMBEDDINGS,
     }
 )
 _OPENROUTER_CAPABILITIES = _DEFAULT_CAPABILITIES | {
@@ -334,6 +335,23 @@ class OpenAiChatProvider(LlmProvider):
     def capabilities(self) -> frozenset[ProviderCapability]:
         return self._capabilities
 
+    def embedder(self) -> Embedder:
+        return HttpEmbedder(
+            EmbeddingConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda _model: self._endpoint_url("embeddings"),
+                headers=lambda: self._headers(stream=False),
+                body=self._embedding_body,
+                text_too_long=openai_text_too_long,
+                classify_error=self._classify_error,
+                read=lambda raw_body, request: parse_openai_embeddings(
+                    raw_body, request, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
+                ),
+            )
+        )
+
     def min_output_tokens(self) -> int:
         return 1
 
@@ -452,27 +470,6 @@ class OpenAiChatProvider(LlmProvider):
                 raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
             ),
             lambda _models: None,
-        )
-
-    async def embed(
-        self,
-        request: EmbeddingRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> EmbeddingResponse:
-        req = preflight_embed(self, self._closed, request, cancel)
-        body = self._embedding_body(req)
-        url = self._endpoint_url("embeddings")
-        return await self._egress.unary(
-            cancel,
-            CallSpec.embed(req.model),
-            lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), content=json_body(body)
-            ),
-            lambda resp: self._classify_error(resp, req.model),
-            lambda raw_body: parse_openai_embeddings(
-                raw_body, req, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
-            ),
-            embed_call_usage,
         )
 
     async def aclose(self) -> None:

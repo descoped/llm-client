@@ -217,10 +217,19 @@ export interface LlmProvider {
   dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse>;
   dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream>;
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>;
-  /** Turns texts into vectors (`spec/v0.1.md` §7.2). One without it throws `capability_unsupported`. */
-  embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse>;
+  /** The provider's embeddings (`spec/v0.1.md` §7.2); absent when it has none. */
+  readonly embedder?: Embedder;
   close(): void;
   [Symbol.dispose](): void;
+}
+
+/**
+ * Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
+ * (`spec/v0.1.md` §7.2). `LlmProvider.embedder` gives it out; closing the provider ends it.
+ */
+export interface Embedder {
+  /** One vector per text, in the order of `request.inputs`. */
+  embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse>;
 }
 
 /**

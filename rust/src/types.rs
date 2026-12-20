@@ -776,7 +776,7 @@ pub struct UpstreamRoute {
     pub provider_receipt: Option<String>,
 }
 
-/// Texts to turn into vectors with `LlmProvider::embed` (`spec/v0.1.md` §7.2).
+/// Texts to turn into vectors with `Embedder::embed` (`spec/v0.1.md` §7.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingRequest {
@@ -981,7 +981,6 @@ pub enum ProviderCapability {
     CodeExecution,
     FileSearch,
     ComputerUse,
-    Embeddings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

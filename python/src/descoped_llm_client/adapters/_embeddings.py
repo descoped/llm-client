@@ -1,5 +1,5 @@
-"""`embed` for every adapter that has it (`spec/v0.1.md` §7.2): the pre-flight, the request bodies
-and the vectors of the answer."""
+"""The embedder of every adapter that has one (`spec/v0.1.md` §7.2): the pre-flight, the request
+bodies, the refusal of a text that is too long, and the vectors of the answer."""
 
 from __future__ import annotations
 
@@ -7,53 +7,82 @@ import base64
 import math
 import sys
 from array import array
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, assert_never
 
-from descoped_llm_client.adapters._common import as_token_count_or_none
+from descoped_llm_client.adapters._common import as_token_count_or_none, json_body
+from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError
-from descoped_llm_client.provider import CancellationToken, LlmProvider, _is_blank
+from descoped_llm_client.observed import embed_call_usage
+from descoped_llm_client.provider import CancellationToken, Embedder, _is_blank
 from descoped_llm_client.types import (
     EmbeddingRequest,
     EmbeddingResponse,
     EmbeddingUsage,
-    ProviderCapability,
     ProviderKind,
     _loads_strict_json,
 )
 
 
-def preflight_embed(
-    provider: LlmProvider,
-    closed: bool,
+@dataclass(frozen=True, slots=True)
+class EmbeddingConnection:
+    """What the embedder uses of its provider, which keeps the only copy of the secret and can be
+    closed."""
+
+    kind: ProviderKind
+    egress: HttpEgress
+    is_closed: Callable[[], bool]
+    url: Callable[[str], str]
+    headers: Callable[[], dict[str, str]]
+    body: Callable[[EmbeddingRequest], dict[str, Any]]
+    #: The error of a refused text that is too long, or None for every other failure.
+    text_too_long: Callable[[ErrorResponse, str], LlmProviderError | None]
+    classify_error: Callable[[ErrorResponse, str], LlmProviderError]
+    read: Callable[[bytes, EmbeddingRequest], EmbeddingResponse]
+
+
+class HttpEmbedder(Embedder):
+    def __init__(self, connection: EmbeddingConnection) -> None:
+        self._connection = connection
+
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        connection = self._connection
+        req = _preflight(connection, request, cancel)
+        body = connection.body(req)
+        url = connection.url(req.model)
+        return await connection.egress.unary(
+            cancel,
+            CallSpec.embed(req.model),
+            lambda client: client.build_request(
+                "POST", url, headers=connection.headers(), content=json_body(body)
+            ),
+            lambda resp: (
+                connection.text_too_long(resp, req.model)
+                or connection.classify_error(resp, req.model)
+            ),
+            lambda raw_body: connection.read(raw_body, req),
+            embed_call_usage,
+        )
+
+
+def _preflight(
+    connection: EmbeddingConnection,
     request: EmbeddingRequest | Mapping[str, Any],
     cancel: CancellationToken | None,
-    *,
-    agent_platform: bool = False,
 ) -> EmbeddingRequest:
-    """The checks before any HTTP call, in the spec's order. ``agent_platform``: the credential is
-    `gcp_adc`."""
+    """The checks before any HTTP call, in the spec's order."""
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
-    if closed:
+    if connection.is_closed():
         raise LlmProviderError.configuration("provider has been closed")
     req = request if isinstance(request, EmbeddingRequest) else EmbeddingRequest.from_dict(request)
     if _is_blank(req.model):
         raise LlmProviderError.configuration("request.model must not be empty")
-    kind = provider.kind()
-    match kind:
-        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
-            has_api, has_input_type = True, False
-        case ProviderKind.OPENROUTER | ProviderKind.GEMINI:
-            has_api, has_input_type = True, True
-        case ProviderKind.ANTHROPIC:
-            has_api, has_input_type = False, False
-        case _:
-            assert_never(kind)
-    if not has_api or ProviderCapability.EMBEDDINGS not in provider.capabilities():
-        raise LlmProviderError.capability_unsupported(ProviderCapability.EMBEDDINGS)
-    if agent_platform:
-        raise LlmProviderError.configuration("embed is not supported with a gcp_adc credential")
     if isinstance(req.inputs, (str, bytes)):
         raise LlmProviderError.configuration("request.inputs must be a list of texts, not one")
     if not req.inputs:
@@ -62,11 +91,61 @@ def preflight_embed(
         raise LlmProviderError.configuration("request.inputs must not hold an empty text")
     if req.dimensions is not None and req.dimensions < 1:
         raise LlmProviderError.configuration("request.dimensions must be at least 1")
-    if req.input_type is not None and not has_input_type:
+    if req.input_type is not None and not _has_input_type(connection.kind):
         raise LlmProviderError.configuration("this provider has no field for request.input_type")
     if req.input_type == "":
         raise LlmProviderError.configuration("request.input_type must not be empty")
     return req
+
+
+def _has_input_type(kind: ProviderKind) -> bool:
+    match kind:
+        case ProviderKind.OPENROUTER | ProviderKind.GEMINI:
+            return True
+        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.ANTHROPIC:
+            return False
+        case _:
+            assert_never(kind)
+
+
+def openai_text_too_long(resp: ErrorResponse, model: str) -> LlmProviderError | None:
+    """A text too long for the model, refused in OpenAI's dialect. ``type`` is absent (OpenRouter)
+    or names only a bad request, and ``code`` is absent or the number of the status (OpenRouter,
+    vLLM), so the message decides."""
+    error = _error_object(resp)
+    code, type_, message = error.get("code"), error.get("type"), error.get("message")
+    named_code = isinstance(code, str) and code != ""
+    named_type = type_ if isinstance(type_, str) and type_ else None
+    lower = message.lower() if isinstance(message, str) else ""
+    too_long = (
+        resp.status == 400
+        and not named_code
+        and named_type in (None, "invalid_request_error", "BadRequestError")
+        and ("maximum input length" in lower or "maximum context length" in lower)
+    )
+    return LlmProviderError.context_exceeded(model=model) if too_long else None
+
+
+def gemini_text_too_long(resp: ErrorResponse, model: str) -> LlmProviderError | None:
+    """A text too long for a Gemini model that was told not to cut it."""
+    error = _error_object(resp)
+    message = error.get("message")
+    too_long = (
+        resp.status == 400
+        and error.get("status") == "INVALID_ARGUMENT"
+        and isinstance(message, str)
+        and "exceeds the maximum number of tokens" in message.lower()
+    )
+    return LlmProviderError.context_exceeded(model=model) if too_long else None
+
+
+def _error_object(resp: ErrorResponse) -> dict[str, Any]:
+    try:
+        val = _loads_strict_json(resp.body.decode("utf-8", errors="replace"))
+    except (ValueError, RecursionError):
+        return {}
+    error = val.get("error") if isinstance(val, dict) else None
+    return error if isinstance(error, dict) else {}
 
 
 def openai_body(

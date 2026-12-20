@@ -130,17 +130,22 @@ pub trait LlmProvider: Send + Sync {
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError>;
 
-    /// Turns texts into vectors (`spec/v0.1.md` §7.2). An implementation without it refuses.
+    /// The provider's embeddings (`spec/v0.1.md` §7.2); `None` when it has none.
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        None
+    }
+}
+
+/// Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
+/// (`spec/v0.1.md` §7.2). [`LlmProvider::embedder`] gives it out.
+#[async_trait::async_trait]
+pub trait Embedder: Send + Sync {
+    /// One vector per text, in the order of `request.inputs`.
     async fn embed(
         &self,
         request: EmbeddingRequest,
         cancel: &CancellationToken,
-    ) -> Result<EmbeddingResponse, LlmProviderError> {
-        let _ = (request, cancel);
-        Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::Embeddings,
-        })
-    }
+    ) -> Result<EmbeddingResponse, LlmProviderError>;
 }
 
 /// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).

@@ -9,13 +9,13 @@ import {
 import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { callUsage } from "../observer.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   preflightCheck,
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
+  type Embedder,
   type LlmProvider,
   type ResolvedClientOptions,
 } from "../provider.js";
@@ -51,7 +51,6 @@ import {
   encodePathSegment,
   encodeQueryValue,
   isOpenAiQuotaCode,
-  isTooLongFor,
   jsonBody,
   jsonInString,
   nonNegIntField,
@@ -69,7 +68,8 @@ import {
   embeddingAnswer,
   embeddingUsage,
   openAiEmbeddingBody,
-  preflightEmbed,
+  HttpEmbedder,
+  openAiTextTooLong,
   vectorsInOrder,
 } from "./embeddings.js";
 
@@ -83,7 +83,6 @@ const DEFAULT_CHAT_CAPABILITIES: readonly ProviderCapability[] = [
   "tool_use",
   "structured_outputs",
   "multi_turn_reasoning",
-  "embeddings",
 ];
 
 const OPENROUTER_CAPABILITIES: readonly ProviderCapability[] = [
@@ -99,6 +98,7 @@ export class OpenAiChatProvider implements LlmProvider {
   readonly #dialect: ChatDialect;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly embedder: Embedder;
   #closed = false;
 
   private constructor(
@@ -118,6 +118,17 @@ export class OpenAiChatProvider implements LlmProvider {
       options.capabilitiesOverride !== undefined
         ? new Set(options.capabilitiesOverride)
         : new Set(dialect === "openrouter" ? OPENROUTER_CAPABILITIES : DEFAULT_CHAT_CAPABILITIES);
+    this.embedder = new HttpEmbedder({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => this.#endpointUrl("embeddings"),
+      headers: () => this.#buildHeaders(false),
+      body: (request) => this.#embeddingBody(request),
+      textTooLong: openAiTextTooLong,
+      classifyError: (resp, model) => this.#classifyError(resp, model),
+      read: (raw, request) => parseOpenAiEmbeddings(raw, request, dialect === "openrouter"),
+    });
   }
 
   static newCompatible(
@@ -301,25 +312,6 @@ export class OpenAiChatProvider implements LlmProvider {
       (resp) => this.#classifyError(resp, ""),
       (raw) => parseOpenAiModelsList(raw, this.#dialect === "openrouter"),
       () => undefined,
-    );
-  }
-
-  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
-    preflightEmbed(this, this.#closed, request, false, signal);
-    const body = jsonBody(this.#embeddingBody(request));
-    const url = this.#endpointUrl("embeddings");
-    return this.#egress.unary(
-      signal,
-      CallSpec.embed(request.model),
-      () => ({
-        url,
-        method: "POST",
-        headers: this.#buildHeaders(false),
-        body,
-      }),
-      (resp) => this.#classifyError(resp, request.model),
-      (raw) => parseOpenAiEmbeddings(raw, request, this.#dialect === "openrouter"),
-      (response) => callUsage(response.usage),
     );
   }
 
@@ -1194,8 +1186,7 @@ function classifyChatErrorObject(
         (lower.includes("exceeds the available context size") ||
           lower.includes("maximum context length") ||
           lower.includes("context window") ||
-          lower.includes("n_ctx"))) ||
-      isTooLongFor(code, ty, lower))
+          lower.includes("n_ctx"))))
   ) {
     return LlmClientError.contextExceeded(model);
   }

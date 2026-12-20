@@ -39,7 +39,8 @@ pub use limiter::{
 pub use observer::{AttemptEndEvent, CallEndEvent, CallOutcome, LlmObserver, Operation, RetryWait};
 pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningField};
 pub use provider::{
-    ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, collect_stream, preflight_check,
+    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, collect_stream,
+    preflight_check,
 };
 pub use retry::{
     NoRetry, RandomSource, RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext,

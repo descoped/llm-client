@@ -5,7 +5,7 @@ use crate::credential::ProviderAuthMode;
 use crate::egress::capture_safe_headers;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::{ChunkStream, LlmProvider};
+use crate::provider::{ChunkStream, Embedder, LlmProvider};
 use crate::retry::RetrySource;
 use crate::types::{
     EmbeddingRequest, EmbeddingResponse, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
@@ -162,16 +162,30 @@ pub(crate) fn observed(
     inner: Arc<dyn LlmProvider>,
     observer: Arc<dyn LlmObserver>,
 ) -> Arc<dyn LlmProvider> {
-    Arc::new(ObservedProvider {
-        inner,
+    let calls = Arc::new(Calls {
         observer,
+        provider: inner.name().to_owned(),
+        provider_kind: inner.kind(),
         next_call_id: AtomicU64::new(1),
-    })
+    });
+    Arc::new(ObservedProvider { inner, calls })
 }
 
 struct ObservedProvider {
     inner: Arc<dyn LlmProvider>,
+    calls: Arc<Calls>,
+}
+
+struct ObservedEmbedder {
+    inner: Arc<dyn Embedder>,
+    calls: Arc<Calls>,
+}
+
+/// Starts the calls of one provider, its embedder's too: they report to one observer and share the ids.
+struct Calls {
     observer: Arc<dyn LlmObserver>,
+    provider: String,
+    provider_kind: ProviderKind,
     next_call_id: AtomicU64,
 }
 
@@ -228,14 +242,14 @@ impl Call {
     }
 }
 
-impl ObservedProvider {
+impl Calls {
     fn begin(&self, operation: Operation, model: Option<String>) -> Call {
         let state = Arc::new(CallState {
             observer: Arc::clone(&self.observer),
             call_id: self.next_call_id.fetch_add(1, Ordering::Relaxed),
             operation,
-            provider: self.inner.name().to_owned(),
-            provider_kind: self.inner.kind(),
+            provider: self.provider.clone(),
+            provider_kind: self.provider_kind,
             model,
             attempts: AtomicU32::new(0),
         });
@@ -285,7 +299,9 @@ impl LlmProvider for ObservedProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        let mut call = self.begin(Operation::Dispatch, Some(request.model.clone()));
+        let mut call = self
+            .calls
+            .begin(Operation::Dispatch, Some(request.model.clone()));
         let result = CALL
             .scope(
                 Arc::clone(&call.state),
@@ -301,7 +317,9 @@ impl LlmProvider for ObservedProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
-        let mut call = self.begin(Operation::DispatchStream, Some(request.model.clone()));
+        let mut call = self
+            .calls
+            .begin(Operation::DispatchStream, Some(request.model.clone()));
         let result = CALL
             .scope(
                 Arc::clone(&call.state),
@@ -326,7 +344,7 @@ impl LlmProvider for ObservedProvider {
         &self,
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError> {
-        let mut call = self.begin(Operation::ListModels, None);
+        let mut call = self.calls.begin(Operation::ListModels, None);
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
             .await;
@@ -334,12 +352,25 @@ impl LlmProvider for ObservedProvider {
         result
     }
 
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        let inner = self.inner.embedder()?;
+        Some(Arc::new(ObservedEmbedder {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+}
+
+#[async_trait::async_trait]
+impl Embedder for ObservedEmbedder {
     async fn embed(
         &self,
         request: EmbeddingRequest,
         cancel: &CancellationToken,
     ) -> Result<EmbeddingResponse, LlmProviderError> {
-        let mut call = self.begin(Operation::Embed, Some(request.model.clone()));
+        let mut call = self
+            .calls
+            .begin(Operation::Embed, Some(request.model.clone()));
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.embed(request, cancel))
             .await;

@@ -72,7 +72,6 @@ class ProviderCapability(StrEnum):
     CODE_EXECUTION = "code_execution"
     FILE_SEARCH = "file_search"
     COMPUTER_USE = "computer_use"
-    EMBEDDINGS = "embeddings"
 
 
 def _config_error(message: str) -> Exception:
@@ -1487,7 +1486,7 @@ class UpstreamRoute:
 
 @dataclass(frozen=True, slots=True)
 class EmbeddingRequest:
-    """Texts to turn into vectors with `LlmProvider.embed` (`spec/v0.1.md` §7.2)."""
+    """Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2)."""
 
     model: str
     #: The texts, one vector each. Nothing is split: the provider limits how many one call takes.

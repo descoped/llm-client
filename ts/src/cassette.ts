@@ -3,10 +3,8 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, LlmProvider } from "./provider.js";
+import type { ChunkStream, Embedder, LlmProvider } from "./provider.js";
 import {
-  type EmbeddingRequest,
-  type EmbeddingResponse,
   type Citation,
   type ComputerUse,
   type ContentBlock,
@@ -298,9 +296,14 @@ export interface LlmCassette {
 export class RecordingProvider implements LlmProvider {
   readonly #inner: LlmProvider;
   readonly #entries: CassetteEntry[] = [];
+  /** The inner provider's; its calls are not recorded. */
+  readonly embedder?: Embedder;
 
   constructor(inner: LlmProvider) {
     this.#inner = inner;
+    if (inner.embedder !== undefined) {
+      this.embedder = inner.embedder;
+    }
   }
 
   name(): string {
@@ -339,10 +342,6 @@ export class RecordingProvider implements LlmProvider {
 
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
     return this.#inner.listModels(signal);
-  }
-
-  embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
-    return this.#inner.embed(request, signal);
   }
 
   close(): void {
@@ -482,17 +481,6 @@ export class ReplayProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     throw LlmClientError.configuration("ReplayProvider does not support listModels");
-  }
-
-  /** Cassettes hold no embeddings. */
-  async embed(_request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
-    throw LlmClientError.capabilityUnsupported("embeddings");
   }
 
   close(): void {

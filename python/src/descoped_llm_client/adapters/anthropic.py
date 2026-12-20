@@ -22,7 +22,6 @@ from descoped_llm_client.adapters._common import (
     wire_domains,
     wire_location,
 )
-from descoped_llm_client.adapters._embeddings import preflight_embed
 from descoped_llm_client.credential import (
     ApiKeyCredential,
     GcpAdcCredential,
@@ -52,8 +51,6 @@ from descoped_llm_client.types import (
     ComputerUse,
     ContentBlock,
     DocumentBlock,
-    EmbeddingRequest,
-    EmbeddingResponse,
     FileSearch,
     FinishReason,
     FinishReasonEndTurn,
@@ -364,15 +361,6 @@ class AnthropicProvider(LlmProvider):
         raise LlmProviderError.parse(
             f"Anthropic models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
         )
-
-    async def embed(
-        self,
-        request: EmbeddingRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> EmbeddingResponse:
-        """Anthropic has no embeddings: refused after the checks of every call."""
-        preflight_embed(self, self._closed, request, cancel)
-        raise LlmProviderError.capability_unsupported(ProviderCapability.EMBEDDINGS)
 
     async def aclose(self) -> None:
         self._closed = True

@@ -664,14 +664,6 @@ fn parse_proto_duration(text: &str) -> Option<Duration> {
     Some(Duration::from_millis(millis))
 }
 
-/// A text too long for the model in an error that names a type but no code: OpenAI's embeddings, and
-/// vLLM, whose `code` is the number of the status. A code that names something else decides itself.
-pub(crate) fn is_too_long_for(code: Option<&str>, ty: Option<&str>, lower_message: &str) -> bool {
-    code.is_none()
-        && matches!(ty, Some("invalid_request_error" | "BadRequestError"))
-        && lower_message.contains("maximum context length")
-}
-
 /// Classifies OpenAI-family `{ error: { code, type, message } }` error bodies.
 pub(crate) fn parse_openai_error(
     status: u16,
@@ -706,8 +698,7 @@ pub(crate) fn parse_openai_error(
                 && (lower.contains("exceeds the available context size")
                     || lower.contains("maximum context length")
                     || lower.contains("context window")
-                    || lower.contains("n_ctx")))
-            || is_too_long_for(code, ty, &lower);
+                    || lower.contains("n_ctx")));
         if is_overflow {
             return Ok(LlmProviderError::ContextExceeded {
                 model: model.to_string(),

@@ -28,7 +28,7 @@
         "vectors/cassette/jcs-tool-result-media-request",
         "vectors/cassette/jcs-code-execution-and-file-search-request",
         "vectors/cassette/jcs-computer-use-request",
-        "vectors/cassette/replay-embed-unsupported"
+        "vectors/cassette/replay-no-embedder"
       ]
     },
     {
@@ -548,13 +548,15 @@
         "wire/embeddings/openrouter-input-type",
         "wire/embeddings/openrouter-numbers",
         "wire/embeddings/err-openrouter-error-in-200",
+        "wire/embeddings/err-openrouter-text-too-long",
         "wire/embeddings/gemini-several-texts",
         "wire/embeddings/gemini-without-usage",
         "wire/embeddings/err-gemini-too-few-vectors",
         "wire/embeddings/err-gemini-text-too-long",
-        "wire/embeddings/err-anthropic-unsupported",
-        "wire/embeddings/err-capability-not-advertised",
-        "wire/embeddings/err-gemini-agent-platform",
+        "wire/embeddings/absent-anthropic",
+        "wire/embeddings/absent-anthropic-observed",
+        "wire/embeddings/openai-capabilities-override",
+        "wire/embeddings/absent-gemini-gcp-adc",
         "wire/embeddings/err-blank-model",
         "wire/embeddings/err-no-inputs",
         "wire/embeddings/err-empty-text",

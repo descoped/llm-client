@@ -10,7 +10,7 @@ use crate::egress::{
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
+    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
 };
 use crate::sse::SseEvent;
 use crate::types::{
@@ -20,16 +20,23 @@ use crate::types::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 pub const VERTEX_GLOBAL_DEFAULT_BASE_URL: &str = "https://aiplatform.googleapis.com";
 
-pub struct GeminiProvider {
+/// What every call needs: where the provider is, the credential and the egress. Chat and the embedder share
+/// one, so there is one copy of the secret, wiped when the last of them is dropped.
+struct Connection {
     profile: ProviderProfile,
     credential: ProviderCredential,
     egress: HttpEgress,
+}
+
+pub struct GeminiProvider {
+    connection: Arc<Connection>,
     capabilities: BTreeSet<ProviderCapability>,
 }
 
@@ -48,7 +55,7 @@ impl GeminiProvider {
             LlmProviderError::configuration("gemini provider requires a credential")
         })?;
         // Validate credential compatibility and header syntax eagerly without caching secret bytes.
-        Self::materialize_auth_header(&cred)?;
+        Connection::materialize_auth_header(&cred)?;
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -62,18 +69,21 @@ impl GeminiProvider {
                 ProviderCapability::CodeExecution,
                 ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
-                ProviderCapability::Embeddings,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
-            profile,
-            credential: cred,
-            egress,
+            connection: Arc::new(Connection {
+                profile,
+                credential: cred,
+                egress,
+            }),
             capabilities,
         })
     }
+}
 
+impl Connection {
     fn materialize_auth_header(
         cred: &ProviderCredential,
     ) -> Result<(&'static str, reqwest::header::HeaderValue), LlmProviderError> {
@@ -164,29 +174,8 @@ impl GeminiProvider {
 
 #[async_trait::async_trait]
 impl LlmProvider for GeminiProvider {
-    async fn embed(
-        &self,
-        request: EmbeddingRequest,
-        cancel: &CancellationToken,
-    ) -> Result<EmbeddingResponse, LlmProviderError> {
-        let agent_platform = self.credential.expose_gcp_adc().is_some();
-        embeddings::preflight_embed(self, &request, agent_platform, cancel)?;
-        let body = embeddings::gemini_body(&request);
-        let url = self.embeddings_url(&request.model);
-        self.egress
-            .unary(
-                cancel,
-                &CallSpec::embed(&request.model),
-                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                |resp| classify_gemini_error(resp, &request.model),
-                |raw_body| embeddings::parse_gemini(raw_body, &request),
-                |response| response.usage.map(Into::into),
-            )
-            .await
-    }
-
     fn name(&self) -> &str {
-        self.profile.id()
+        self.connection.profile.id()
     }
 
     fn kind(&self) -> ProviderKind {
@@ -194,11 +183,19 @@ impl LlmProvider for GeminiProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.credential.auth_mode()
+        self.connection.credential.auth_mode()
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
         self.capabilities.clone()
+    }
+
+    /// Without embeddings when the credential is `gcp_adc` (spec §7.2).
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        match self.connection.credential.expose_gcp_adc() {
+            Some(_) => None,
+            None => Some(self.connection.clone()),
+        }
     }
 
     fn min_output_tokens(&self) -> u32 {
@@ -212,14 +209,20 @@ impl LlmProvider for GeminiProvider {
     ) -> Result<LlmResponse, LlmProviderError> {
         preflight_check(self, &request, false, cancel)?;
         let body = build_gemini_body(&request)?;
-        let url = self.endpoint_url(&request.model, false);
+        let url = self.connection.endpoint_url(&request.model, false);
 
         let model = request.model.as_str();
-        self.egress
+        self.connection
+            .egress
             .unary(
                 cancel,
                 &CallSpec::dispatch(model),
-                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |client| {
+                    Ok(self
+                        .connection
+                        .apply_headers(client.post(&url), false)?
+                        .json(&body))
+                },
                 |resp| classify_gemini_error(resp, model),
                 |raw_body| {
                     let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
@@ -239,14 +242,20 @@ impl LlmProvider for GeminiProvider {
     ) -> Result<ChunkStream, LlmProviderError> {
         preflight_check(self, &request, true, cancel)?;
         let body = build_gemini_body(&request)?;
-        let url = self.endpoint_url(&request.model, true);
+        let url = self.connection.endpoint_url(&request.model, true);
 
         let head = self
+            .connection
             .egress
             .stream(
                 cancel,
                 &CallSpec::dispatch_stream(&request.model),
-                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |client| {
+                    Ok(self
+                        .connection
+                        .apply_headers(client.post(&url), true)?
+                        .json(&body))
+                },
                 |resp| classify_gemini_error(resp, &request.model),
             )
             .await?;
@@ -259,6 +268,7 @@ impl LlmProvider for GeminiProvider {
             grounding: Grounding::default(),
         };
         Ok(self
+            .connection
             .egress
             .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
@@ -272,7 +282,7 @@ impl LlmProvider for GeminiProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        if self.credential.expose_gcp_adc().is_some() {
+        if self.connection.credential.expose_gcp_adc().is_some() {
             return Err(LlmProviderError::configuration(
                 "list_models is not supported for Gemini Vertex (gcp_adc)",
             ));
@@ -284,13 +294,14 @@ impl LlmProvider for GeminiProvider {
         let call = CallSpec::list_models();
 
         for page in 1..=MAX_MODEL_LIST_PAGES {
-            let url = self.models_url(page_token.as_deref());
+            let url = self.connection.models_url(page_token.as_deref());
             let val: Value = self
+                .connection
                 .egress
                 .unary(
                     cancel,
                     &call,
-                    |client| self.apply_auth_header(client.get(&url)),
+                    |client| self.connection.apply_auth_header(client.get(&url)),
                     |resp| classify_gemini_error(resp, ""),
                     |raw_body| {
                         serde_json::from_slice(raw_body).map_err(|e| {
@@ -361,6 +372,32 @@ impl LlmProvider for GeminiProvider {
         Err(LlmProviderError::parse(format!(
             "Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
         )))
+    }
+}
+
+#[async_trait::async_trait]
+impl Embedder for Connection {
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        embeddings::preflight(ProviderKind::Gemini, &request, cancel)?;
+        let body = embeddings::gemini_body(&request);
+        let url = self.embeddings_url(&request.model);
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::embed(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| {
+                    embeddings::gemini_text_too_long(resp, &request.model)
+                        .unwrap_or_else(|| classify_gemini_error(resp, &request.model))
+                },
+                |raw_body| embeddings::parse_gemini(raw_body, &request),
+                |response| response.usage.map(Into::into),
+            )
+            .await
     }
 }
 
@@ -1133,6 +1170,7 @@ fn classify_gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderEr
         let lower = msg.to_ascii_lowercase();
         if resp.status == 400
             && err_status == "INVALID_ARGUMENT"
+            && lower.contains("input token count")
             && lower.contains("exceeds the maximum number of tokens")
         {
             return LlmProviderError::ContextExceeded {
@@ -1169,7 +1207,7 @@ mod tests {
             ProviderCredential::gcp_adc("my-project", "global", Some("tok-123".into())).unwrap();
         let provider = GeminiProvider::new(profile, Some(cred), ClientOptions::default()).unwrap();
         assert_eq!(
-            provider.endpoint_url("gemini-3.8-flash", false),
+            provider.connection.endpoint_url("gemini-3.8-flash", false),
             "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-3.8-flash:generateContent"
         );
     }
@@ -1185,7 +1223,7 @@ mod tests {
             .unwrap();
         let provider = GeminiProvider::new(profile, Some(cred), ClientOptions::default()).unwrap();
         assert_eq!(
-            provider.endpoint_url("gemini-3.8-flash", true),
+            provider.connection.endpoint_url("gemini-3.8-flash", true),
             "https://us-central1-aiplatform.googleapis.com/v1/projects/my-project/locations/us-central1/publishers/google/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
         );
     }

@@ -503,7 +503,7 @@
     },
     {
       "id": "wire/embeddings/err-openai-text-too-long",
-      "description": "OpenAI refuses a text that is too long with type invalid_request_error and code null: context_exceeded",
+      "description": "OpenAI refuses a list with a text that is too long, with code null: context_exceeded",
       "mode": "embed",
       "profile": {
         "id": "openai-embed",
@@ -516,7 +516,9 @@
       "request": {
         "model": "text-embedding-3-small",
         "inputs": [
-          "a"
+          "a",
+          "b",
+          "c"
         ]
       },
       "exchanges": [
@@ -532,7 +534,7 @@
             },
             "body_json": {
               "error": {
-                "message": "Invalid 'input': maximum context length is 8192 tokens.",
+                "message": "Invalid 'input[2]': maximum input length is 8192 tokens.",
                 "type": "invalid_request_error",
                 "param": null,
                 "code": null
@@ -1467,6 +1469,54 @@
       }
     },
     {
+      "id": "wire/embeddings/err-openrouter-text-too-long",
+      "description": "OpenRouter passes on OpenAI's refusal with the status as code and no type: context_exceeded",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "HTTP 400: Invalid 'input[2]': maximum input length is 8192 tokens.",
+                "code": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "openai/text-embedding-3-small"
+        }
+      }
+    },
+    {
       "id": "wire/embeddings/gemini-several-texts",
       "description": "Gemini gets one entry for each text, with taskType and outputDimensionality at its top level and autoTruncate false; the answer has no model",
       "mode": "embed",
@@ -1765,15 +1815,12 @@
       }
     },
     {
-      "id": "wire/embeddings/err-anthropic-unsupported",
-      "description": "Anthropic has no embeddings, also when capabilities_override names them",
+      "id": "wire/embeddings/absent-anthropic",
+      "description": "Anthropic has no embeddings, so its provider has no embedder",
       "mode": "embed",
       "profile": {
         "id": "anthropic-embed",
-        "kind": "anthropic",
-        "capabilities_override": [
-          "embeddings"
-        ]
+        "kind": "anthropic"
       },
       "credential": {
         "kind": "api_key",
@@ -1787,16 +1834,36 @@
       },
       "exchanges": [],
       "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "capability_unsupported",
-          "capability": "embeddings"
-        }
+        "outcome": "absent"
       }
     },
     {
-      "id": "wire/embeddings/err-capability-not-advertised",
-      "description": "A provider whose capabilities lack embeddings refuses the call",
+      "id": "wire/embeddings/absent-anthropic-observed",
+      "description": "An observer does not make up an embedder that the provider lacks",
+      "mode": "embed",
+      "profile": {
+        "id": "anthropic-embed",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-5-5",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [],
+      "faulty_observer": true,
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/embeddings/openai-capabilities-override",
+      "description": "capabilities_override describes chat: the embedder is there and works",
       "mode": "embed",
       "profile": {
         "id": "openai-embed",
@@ -1815,18 +1882,61 @@
           "a"
         ]
       },
-      "exchanges": [],
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings",
+            "body": {
+              "model": "text-embedding-3-small",
+              "input": [
+                "a"
+              ],
+              "encoding_format": "base64"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            }
+          }
+        }
+      ],
       "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "capability_unsupported",
-          "capability": "embeddings"
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 1
+          }
         }
       }
     },
     {
-      "id": "wire/embeddings/err-gemini-agent-platform",
-      "description": "embed is refused with a gcp_adc credential",
+      "id": "wire/embeddings/absent-gemini-gcp-adc",
+      "description": "A Gemini provider with a gcp_adc credential has no embedder",
       "mode": "embed",
       "profile": {
         "id": "gemini-embed",
@@ -1846,10 +1956,7 @@
       },
       "exchanges": [],
       "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "configuration"
-        }
+        "outcome": "absent"
       }
     },
     {
@@ -2062,14 +2169,11 @@
     },
     {
       "id": "wire/embeddings/err-closed",
-      "description": "A closed provider refuses the call before it looks at the request",
+      "description": "An embedder taken before its provider was closed refuses the call",
       "mode": "embed",
       "profile": {
         "id": "openai-embed",
-        "kind": "openai",
-        "capabilities_override": [
-          "basic_completion"
-        ]
+        "kind": "openai"
       },
       "credential": {
         "kind": "api_key",
@@ -2080,9 +2184,7 @@
       },
       "request": {
         "model": "text-embedding-3-small",
-        "inputs": [
-          "a"
-        ]
+        "inputs": []
       },
       "exchanges": [],
       "expected": {

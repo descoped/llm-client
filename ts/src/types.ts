@@ -607,8 +607,7 @@ export type ProviderCapability =
   | "web_fetch"
   | "code_execution"
   | "file_search"
-  | "computer_use"
-  | "embeddings";
+  | "computer_use";
 
 export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "basic_completion",
@@ -622,7 +621,6 @@ export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "code_execution",
   "file_search",
   "computer_use",
-  "embeddings",
 ] as const;
 
 export interface ModelSpec {
@@ -1329,7 +1327,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
   };
 }
 
-/** Texts to turn into vectors with `LlmProvider.embed` (`spec/v0.1.md` §7.2). */
+/** Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2). */
 export interface EmbeddingRequest {
   readonly model: string;
   /** The texts, one vector each. Nothing is split: the provider limits how many one call takes. */
