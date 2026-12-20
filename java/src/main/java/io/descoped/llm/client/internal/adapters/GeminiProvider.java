@@ -814,7 +814,7 @@ public final class GeminiProvider implements LlmProvider {
             body.put("toolConfig", config);
         }
 
-        return body.build();
+        return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
     private static FinishReason mapFinishReason(String raw) {

@@ -26,6 +26,7 @@ constructors in each language.
 | `prompt_caching` | No | `false` | Ask the provider to cache the prompt: `anthropic` sends its top-level `cache_control` marker, `openai` and `gemini` cache a long enough prefix on their own, and `openai_compatible` and `openrouter` refuse it |
 | `provider_tools` | No | Empty | `ProviderTool` items the provider runs itself (`web_search`, `web_fetch`, `code_execution`, `file_search`); see [Provider tools](provider-tools.md) |
 | `computer_use` | No | Absent | `ComputerUse`: gives the model the provider's own actions on a screen; see [Computer use](computer-use.md) |
+| `provider_options` | No | Empty | Settings of the provider that the request has no field for; see [Provider options](#provider-options) |
 
 Each provider declares a `min_output_tokens()` floor. It is `16` for `openai` (Responses API) and `1` for
 `openai_compatible`, `gemini`, `anthropic`, and `openrouter`.
@@ -138,12 +139,64 @@ every provider kind; preflight refuses a NaN or infinite value with `configurati
 it is built). `top_k` is supported on `gemini` and `anthropic`, and preflight refuses `top_k` with `configuration` on
 `openai`, `openai_compatible`, and `openrouter`.
 
+## Provider options
+
+Providers and local servers have settings that llm-client has no field for, such as `min_p`, `grammar` or
+`service_tier`. Pass them in `provider_options`, a JSON object with the provider's own names. `EmbeddingRequest`,
+`TranscriptionRequest` and `ImageRequest` have the same field with the same rules.
+
+```python
+import asyncio
+
+from descoped_llm_client import LlmProviderError, LlmRequest, Message, openai_compatible
+
+
+async def ask(options: dict) -> None:
+    async with openai_compatible("http://127.0.0.1:8080") as provider:
+        request = LlmRequest(
+            model="gemma-4-e2b",
+            messages=[Message.user("Is Oslo the capital of Norway?")],
+            max_tokens=2048,
+            provider_options=options,
+        )
+        try:
+            print((await provider.dispatch(request)).text)
+        except LlmProviderError as err:
+            print(f"{err.detail.kind}: {err.detail.message}")
+
+
+thinking_off = {"chat_template_kwargs": {"enable_thinking": False}}
+asyncio.run(ask({"grammar": 'root ::= "yes" | "no"', **thinking_off}))
+asyncio.run(ask({"max_tokens": 9}))
+```
+
+With `llama-server`:
+
+```text
+yes
+configuration: request.provider_options holds max_tokens, which the request already sets
+```
+
+An option adds to the request and never changes it, so a field you set elsewhere always means what it says:
+
+- A key that the request body does not have is added. Where both hold an object, the same rule applies inside it:
+  `{"text": {"verbosity": "low"}}` goes beside the JSON schema that `openai` takes in `text`.
+- Any other key that the body already has is refused, and so is `stream`. Both are `configuration`, before the network.
+- A call that uploads a file sends each key as a part of the form, and a list as one part per element. Use the part's
+  full name, such as `include[]`.
+- For Gemini embeddings the options go to every text of the call.
+
+llm-client does not check the settings. A provider refuses one it does not know, mostly as `status`, or ignores it
+without a sign. A setting that belongs to one provider makes the request fit only that one, so set it where you choose
+the provider.
+
 ## Preflight checks and capabilities
 
 Before any HTTP request leaves the client, every provider runs local guards in a fixed order. Cancellation is checked
 first, followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces ownership via `Drop`).
 `preflight_check` then validates the request fields, capabilities, schema dialect, `sampling`, `reasoning`,
-`image` and `document` blocks, the options of `provider_tools`, and `computer_use`.
+`image` and `document` blocks, the options of `provider_tools`, and `computer_use`. Last, the adapter adds
+`provider_options` to the body and refuses a key that is already there.
 
 ```mermaid
 flowchart LR
@@ -158,7 +211,8 @@ flowchart LR
     RN --> MD["Images and PDFs the provider can be sent"]
     MD --> PT["Provider tool options the provider can be sent"]
     PT --> CU["Computer use and results the provider can be sent"]
-    CU --> HTTP["Encode body & send HTTP"]
+    CU --> PO["Provider options add to the body"]
+    PO --> HTTP["Encode body & send HTTP"]
 ```
 
 A cancelled token returns `cancelled`, a missing advertised capability returns `capability_unsupported`, and every

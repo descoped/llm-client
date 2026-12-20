@@ -55,7 +55,8 @@ final class Images {
                     "images",
                     each(request.images(), image -> object("image_url", AdapterSupport.mediaUrl(image))));
         }
-        return AdapterSupport.jsonBody(body.build());
+        return AdapterSupport.jsonBody(
+                ProviderOptions.addTo(body.build(), request.providerOptions()));
     }
 
     /**
@@ -69,7 +70,8 @@ final class Images {
         if (responseFormat) {
             body.put("response_format", "b64_json");
         }
-        return AdapterSupport.jsonBody(body.build());
+        return AdapterSupport.jsonBody(
+                ProviderOptions.addTo(body.build(), request.providerOptions()));
     }
 
     /**
@@ -101,7 +103,8 @@ final class Images {
         if (preferences != null) {
             body.put("provider", preferences);
         }
-        return AdapterSupport.jsonBody(body.build());
+        return AdapterSupport.jsonBody(
+                ProviderOptions.addTo(body.build(), request.providerOptions()));
     }
 
     static byte[] geminiBody(ImageRequest request) {
@@ -154,11 +157,12 @@ final class Images {
                         .put("role", "user")
                         .put("parts", JsonValue.array(parts))
                         .build();
-        return AdapterSupport.jsonBody(
+        JsonValue.JsonObject body =
                 JsonValue.objectBuilder()
                         .put("contents", JsonValue.array(content))
                         .put("generationConfig", config.build())
-                        .build());
+                        .build();
+        return AdapterSupport.jsonBody(ProviderOptions.addTo(body, request.providerOptions()));
     }
 
     private static String upper(String text) {

@@ -25,6 +25,9 @@ import org.jspecify.annotations.Nullable;
  * @param providerTools tools the provider runs itself, each kind at most once (default empty;
  *     omitted from the JSON form when empty)
  * @param computerUse optional actions on a screen, which the caller carries out
+ * @param providerOptions settings of the provider that the request has no field for, by its own
+ *     names ({@code spec/v0.1.md} §7); default
+ *     empty, omitted from the JSON form when empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record LlmRequest(
@@ -38,7 +41,8 @@ public record LlmRequest(
         @Nullable ReasoningEffort reasoning,
         boolean promptCaching,
         List<ProviderTool> providerTools,
-        @Nullable ComputerUse computerUse) {
+        @Nullable ComputerUse computerUse,
+        JsonValue.JsonObject providerOptions) {
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -52,7 +56,8 @@ public record LlmRequest(
                     "reasoning",
                     "prompt_caching",
                     "provider_tools",
-                    "computer_use");
+                    "computer_use",
+                    "provider_options");
 
     /** Compact constructor enforcing defaults and defensive immutable copies. */
     public LlmRequest {
@@ -62,6 +67,7 @@ public record LlmRequest(
         responseFormat = responseFormat == null ? ResponseFormat.AUTO : responseFormat;
         sampling = sampling == null ? Sampling.EMPTY : sampling;
         providerTools = providerTools == null ? List.of() : List.copyOf(providerTools);
+        providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
     /**
@@ -115,6 +121,9 @@ public record LlmRequest(
         }
         if (computerUse != null) {
             b.put("computer_use", computerUse.toJson());
+        }
+        if (!providerOptions.isEmpty()) {
+            b.put("provider_options", providerOptions);
         }
         return b.build();
     }
@@ -253,6 +262,7 @@ public record LlmRequest(
             computerUse = ComputerUse.fromJson(cuVal);
         }
 
+        JsonFields fields = new JsonFields(obj, "LlmRequest");
         return new LlmRequest(
                 model,
                 messages,
@@ -263,9 +273,10 @@ public record LlmRequest(
                 sampling,
                 reasoning,
                 promptCaching,
-                new JsonFields(obj, "LlmRequest")
-                        .optionalList("provider_tools", ProviderTool::fromJson),
-                computerUse);
+                fields.optionalList("provider_tools", ProviderTool::fromJson),
+                computerUse,
+                Objects.requireNonNullElse(
+                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
     }
 
     /** Fluent builder for {@link LlmRequest}. */
@@ -281,6 +292,7 @@ public record LlmRequest(
         private boolean promptCaching;
         private List<ProviderTool> providerTools = List.of();
         private @Nullable ComputerUse computerUse;
+        private JsonValue.JsonObject providerOptions = JsonValue.JsonObject.EMPTY;
 
         private Builder(String model, List<Message> messages, int maxTokens) {
             this.model = Objects.requireNonNull(model, "model");
@@ -377,6 +389,18 @@ public record LlmRequest(
         }
 
         /**
+         * Sets settings of the provider that the request has no field for; they cannot replace a
+         * field.
+         *
+         * @param providerOptions the settings, by the provider's own names
+         * @return this builder
+         */
+        public Builder providerOptions(JsonValue.JsonObject providerOptions) {
+            this.providerOptions = providerOptions;
+            return this;
+        }
+
+        /**
          * Builds the immutable {@link LlmRequest}.
          *
          * @return request
@@ -393,7 +417,8 @@ public record LlmRequest(
                     reasoning,
                     promptCaching,
                     providerTools,
-                    computerUse);
+                    computerUse,
+                    providerOptions);
         }
     }
 }

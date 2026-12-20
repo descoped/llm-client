@@ -4256,6 +4256,294 @@
           "model_id": "gpt-6.2-sol"
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/provider-options",
+      "description": "Settings of a local server: numbers, an object, a list and a null, as given",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        },
+        "provider_options": {
+          "top_k": 40,
+          "min_p": 0.05,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          },
+          "stop": [
+            "END"
+          ],
+          "seed": null
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2,
+              "top_k": 40,
+              "min_p": 0.05,
+              "chat_template_kwargs": {
+                "enable_thinking": false
+              },
+              "stop": [
+                "END"
+              ],
+              "seed": null
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi from local!"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi from local!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/provider-options-stream",
+      "description": "An option inside stream_options, which the stream already holds",
+      "mode": "stream",
+      "profile": {
+        "id": "deepseek-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ds-tck"
+      },
+      "request": {
+        "model": "deepseek-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "stream_options": {
+            "continuous_usage_stats": true
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "deepseek-flash",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hi"
+                }
+              ],
+              "max_tokens": 4096,
+              "stream": true,
+              "stream_options": {
+                "include_usage": true,
+                "continuous_usage_stats": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"Gre\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"reasoning_content\":\"et.\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":6}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "deepseek-flash"
+          },
+          {
+            "kind": "model_id",
+            "model": "deepseek-flash"
+          },
+          {
+            "kind": "thinking_delta",
+            "text": "Gre"
+          },
+          {
+            "kind": "model_id",
+            "model": "deepseek-flash"
+          },
+          {
+            "kind": "thinking_delta",
+            "text": "et."
+          },
+          {
+            "kind": "model_id",
+            "model": "deepseek-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hello."
+          },
+          {
+            "kind": "model_id",
+            "model": "deepseek-flash"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "deepseek-flash"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 5,
+              "output_tokens": 6,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Greet."
+            },
+            {
+              "kind": "text",
+              "text": "Hello."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 6,
+            "cached_tokens": 0
+          },
+          "model_id": "deepseek-flash"
+        }
+      }
     }
   ]
 }

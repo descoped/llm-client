@@ -18,20 +18,24 @@ import org.jspecify.annotations.Nullable;
  * @param inputType optional purpose of the texts in the provider's own words (Gemini {@code
  *     RETRIEVAL_QUERY}, Cohere through OpenRouter {@code search_query}); refused by providers
  *     without a field for it
+ * @param providerOptions settings of the provider that the request has no field for, by its own
+ *     names ({@code spec/v0.1.md} §7); default empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record EmbeddingRequest(
         String model,
         List<String> inputs,
         @Nullable Integer dimensions,
-        @Nullable String inputType) {
+        @Nullable String inputType,
+        JsonValue.JsonObject providerOptions) {
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("model", "inputs", "dimensions", "input_type");
+            Set.of("model", "inputs", "dimensions", "input_type", "provider_options");
 
     /** Compact constructor taking an immutable copy of the texts. */
     public EmbeddingRequest {
         Objects.requireNonNull(model, "model");
         inputs = List.copyOf(Objects.requireNonNull(inputs, "inputs"));
+        providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
     /**
@@ -41,7 +45,7 @@ public record EmbeddingRequest(
      * @param inputs the texts
      */
     public EmbeddingRequest(String model, List<String> inputs) {
-        this(model, inputs, null, null);
+        this(model, inputs, null, null, JsonValue.JsonObject.EMPTY);
     }
 
     /**
@@ -51,7 +55,7 @@ public record EmbeddingRequest(
      * @return the new request
      */
     public EmbeddingRequest withDimensions(int dimensions) {
-        return new EmbeddingRequest(model, inputs, dimensions, inputType);
+        return new EmbeddingRequest(model, inputs, dimensions, inputType, providerOptions);
     }
 
     /**
@@ -61,7 +65,19 @@ public record EmbeddingRequest(
      * @return the new request
      */
     public EmbeddingRequest withInputType(String inputType) {
-        return new EmbeddingRequest(model, inputs, dimensions, inputType);
+        return new EmbeddingRequest(model, inputs, dimensions, inputType, providerOptions);
+    }
+
+    /**
+     * Returns this request with settings of the provider that it has no field for; they cannot
+     * replace a field.
+     *
+     * @param providerOptions the settings, by the provider's own names
+     * @return the new request
+     */
+    public EmbeddingRequest withProviderOptions(JsonValue.JsonObject providerOptions) {
+        return new EmbeddingRequest(
+                model, inputs, dimensions, inputType, providerOptions);
     }
 
     /**
@@ -86,6 +102,8 @@ public record EmbeddingRequest(
                 fields.string("model"),
                 fields.strings("inputs"),
                 fields.optionalInt("dimensions"),
-                fields.optionalString("input_type"));
+                fields.optionalString("input_type"),
+                Objects.requireNonNullElse(
+                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
     }
 }

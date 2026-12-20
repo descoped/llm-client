@@ -5485,6 +5485,120 @@
           "model_id": "claude-haiku-5-5"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/provider-options",
+      "description": "Stop sequences and metadata, which the request has no field for",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count to ten"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "stop_sequences": [
+            "###"
+          ],
+          "metadata": {
+            "user_id": "u-1"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Count to ten"
+                    }
+                  ]
+                }
+              ],
+              "stop_sequences": [
+                "###"
+              ],
+              "metadata": {
+                "user_id": "u-1"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_r",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "One, two"
+                }
+              ],
+              "stop_reason": "stop_sequence",
+              "stop_sequence": ", three",
+              "usage": {
+                "input_tokens": 8,
+                "output_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "One, two"
+            }
+          ],
+          "finish_reason": {
+            "kind": "stop_sequence"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-sonnet-4-5"
+        }
+      }
     }
   ]
 }

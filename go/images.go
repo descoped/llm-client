@@ -99,11 +99,13 @@ type ImageRequest struct {
 	OutputFormat *ImageFormat     `json:"output_format,omitempty"`
 	// Count is how many images to make; the provider decides when it is nil.
 	Count *uint32 `json:"count,omitempty"`
+	// ProviderOptions are settings of the provider that the request has no field for, by its own names (spec §7).
+	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
 func (r *ImageRequest) UnmarshalJSON(data []byte) error {
 	raw, err := decodeStrictObject(data, allowedKeys("model", "prompt", "images", "size", "aspect_ratio",
-		"resolution", "quality", "background", "output_format", "count"))
+		"resolution", "quality", "background", "output_format", "count", "provider_options"))
 	if err != nil {
 		return err
 	}
@@ -152,6 +154,9 @@ func (r *ImageRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("unknown image format %q", *format)
 	}
 	if out.Count, err = decodeOptional[uint32](raw, "count"); err != nil {
+		return err
+	}
+	if out.ProviderOptions, err = decodeProviderOptions(raw); err != nil {
 		return err
 	}
 	*r = out
@@ -213,6 +218,9 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 	}
 	body, err := g.body(req)
 	if err != nil {
+		return nil, err
+	}
+	if body, err = withProviderOptions(body, req.ProviderOptions); err != nil {
 		return nil, err
 	}
 	payload, err := marshalJSONNoEscape(body)

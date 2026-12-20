@@ -322,7 +322,7 @@ func (p *OpenAIResponsesProvider) Embedder() (Embedder, bool) {
 		egress:        p.egress,
 		checkOpen:     p.checkOpen,
 		url:           p.embeddingsURL,
-		body:          func(req EmbeddingRequest) map[string]any { return openAIEmbeddingBody(req, "base64", nil) },
+		body:          func(req EmbeddingRequest) (map[string]any, error) { return openAIEmbeddingBody(req, "base64", nil) },
 		applyHeaders:  p.applyHeaders,
 		textTooLong:   openAITextTooLong,
 		classifyError: classifyOpenAIError,
@@ -683,7 +683,7 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if req.Reasoning != nil {
 		body["reasoning"] = map[string]any{"effort": string(*req.Reasoning)}
 	}
-	return body, nil
+	return withProviderOptions(body, req.ProviderOptions)
 }
 
 func parseResponsesUsage(usageVal map[string]any) TokenUsage {

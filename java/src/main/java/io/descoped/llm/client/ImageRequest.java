@@ -23,6 +23,8 @@ import org.jspecify.annotations.Nullable;
  * @param background what is behind the subject
  * @param outputFormat the file format
  * @param count how many images to make; the provider decides when it is left out
+ * @param providerOptions settings of the provider that the request has no field for, by its own
+ *     names ({@code spec/v0.1.md} §7); default empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ImageRequest(
@@ -35,7 +37,8 @@ public record ImageRequest(
         @Nullable String quality,
         @Nullable ImageBackground background,
         @Nullable ImageFormat outputFormat,
-        @Nullable Integer count) {
+        @Nullable Integer count,
+        JsonValue.JsonObject providerOptions) {
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     "model",
@@ -47,13 +50,15 @@ public record ImageRequest(
                     "quality",
                     "background",
                     "output_format",
-                    "count");
+                    "count",
+                    "provider_options");
 
     /** Compact constructor taking an immutable copy of the images. */
     public ImageRequest {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(prompt, "prompt");
         images = List.copyOf(Objects.requireNonNull(images, "images"));
+        providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
     /**
@@ -63,7 +68,8 @@ public record ImageRequest(
      * @param prompt what the image shows
      */
     public ImageRequest(String model, String prompt) {
-        this(model, prompt, List.of(), null, null, null, null, null, null, null);
+        this(model, prompt, List.of(), null, null, null, null, null, null, null,
+                JsonValue.JsonObject.EMPTY);
     }
 
     /**
@@ -89,6 +95,7 @@ public record ImageRequest(
         private @Nullable ImageBackground background;
         private @Nullable ImageFormat outputFormat;
         private @Nullable Integer count;
+        private JsonValue.JsonObject providerOptions = JsonValue.JsonObject.EMPTY;
 
         private Builder(String model, String prompt) {
             this.model = model;
@@ -185,6 +192,18 @@ public record ImageRequest(
         }
 
         /**
+         * Sets settings of the provider that the request has no field for; they cannot replace a
+         * field.
+         *
+         * @param providerOptions the settings, by the provider's own names
+         * @return this builder
+         */
+        public Builder providerOptions(JsonValue.JsonObject providerOptions) {
+            this.providerOptions = providerOptions;
+            return this;
+        }
+
+        /**
          * Builds the request.
          *
          * @return the request
@@ -200,7 +219,8 @@ public record ImageRequest(
                     quality,
                     background,
                     outputFormat,
-                    count);
+                    count,
+                    providerOptions);
         }
     }
 
@@ -234,7 +254,9 @@ public record ImageRequest(
                 fields.optionalString("quality"),
                 oneOf(fields.optionalString("background"), ImageBackground::fromWireValue),
                 oneOf(fields.optionalString("output_format"), ImageFormat::fromWireValue),
-                fields.optionalInt("count"));
+                fields.optionalInt("count"),
+                Objects.requireNonNullElse(
+                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
     }
 
     private static <T> @Nullable T oneOf(@Nullable String raw, Function<String, T> read) {

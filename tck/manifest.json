@@ -28,7 +28,8 @@
         "vectors/cassette/jcs-tool-result-media-request",
         "vectors/cassette/jcs-code-execution-and-file-search-request",
         "vectors/cassette/jcs-computer-use-request",
-        "vectors/cassette/replay-no-embedder"
+        "vectors/cassette/replay-no-embedder",
+        "vectors/cassette/jcs-provider-options-request"
       ]
     },
     {
@@ -213,7 +214,12 @@
         "vectors/request/err-transcription-unknown-key",
         "vectors/request/err-image-unknown-key",
         "vectors/request/err-image-size-unknown-key",
-        "vectors/request/err-image-unknown-format"
+        "vectors/request/err-image-unknown-format",
+        "vectors/request/ok-provider-options",
+        "vectors/request/err-provider-options-not-an-object",
+        "vectors/request/err-embedding-provider-options-not-an-object",
+        "vectors/request/err-transcription-provider-options-not-an-object",
+        "vectors/request/err-image-provider-options-not-an-object"
       ]
     },
     {
@@ -522,7 +528,8 @@
         "wire/anthropic/computer-use-replayed",
         "wire/anthropic/web-fetch-failed-page",
         "wire/anthropic/web-search-cut-off-unary",
-        "wire/anthropic/web-search-cut-off-stream"
+        "wire/anthropic/web-search-cut-off-stream",
+        "wire/anthropic/provider-options"
       ]
     },
     {
@@ -569,7 +576,11 @@
         "wire/embeddings/err-compat-input-type",
         "wire/embeddings/err-empty-input-type",
         "wire/embeddings/err-already-cancelled",
-        "wire/embeddings/err-closed"
+        "wire/embeddings/err-closed",
+        "wire/embeddings/compat-provider-options",
+        "wire/embeddings/gemini-provider-options",
+        "wire/embeddings/err-provider-options-gemini",
+        "wire/embeddings/err-provider-options-stream"
       ]
     },
     {
@@ -646,7 +657,8 @@
         "wire/gemini/file-search-unary",
         "wire/gemini/computer-use-unary",
         "wire/gemini/computer-use-stream",
-        "wire/gemini/computer-use-replayed"
+        "wire/gemini/computer-use-replayed",
+        "wire/gemini/provider-options"
       ]
     },
     {
@@ -723,7 +735,9 @@
         "wire/openai-chat/request-no-tool-json-schema",
         "wire/openai-chat/azure-request-named-tool-after-tool-results",
         "wire/openai-chat/image-and-document-input",
-        "wire/openai-chat/azure-image-and-document-after-tool-result"
+        "wire/openai-chat/azure-image-and-document-after-tool-result",
+        "wire/openai-chat/provider-options",
+        "wire/openai-chat/provider-options-stream"
       ]
     },
     {
@@ -829,7 +843,8 @@
         "wire/openai-responses/computer-use-stream",
         "wire/openai-responses/computer-use-replayed",
         "wire/openai-responses/computer-use-cut-off-unary",
-        "wire/openai-responses/computer-use-no-actions-unary"
+        "wire/openai-responses/computer-use-no-actions-unary",
+        "wire/openai-responses/provider-options"
       ]
     },
     {
@@ -874,7 +889,8 @@
         "wire/openrouter/image-and-document-input",
         "wire/openrouter/tool-result-with-media",
         "wire/openrouter/web-search-and-fetch-unary",
-        "wire/openrouter/web-search-stream"
+        "wire/openrouter/web-search-stream",
+        "wire/openrouter/provider-options"
       ]
     },
     {
@@ -948,7 +964,13 @@
         "wire/preflight/err-openai-computer-result-two-screenshots",
         "wire/preflight/err-openai-computer-result-with-text",
         "wire/preflight/err-openai-computer-result-is-error",
-        "wire/preflight/err-gemini-strict-tool"
+        "wire/preflight/err-gemini-strict-tool",
+        "wire/preflight/err-provider-options-replace-a-field",
+        "wire/preflight/err-provider-options-replace-a-nested-field",
+        "wire/preflight/err-provider-options-same-value",
+        "wire/preflight/err-provider-options-object-over-list",
+        "wire/preflight/err-provider-options-value-over-object",
+        "wire/preflight/err-provider-options-stream"
       ]
     },
     {
@@ -1003,7 +1025,15 @@
         "wire/transcription/err-data-empty",
         "wire/transcription/err-blank-url",
         "wire/transcription/err-already-cancelled",
-        "wire/transcription/err-closed"
+        "wire/transcription/err-closed",
+        "wire/transcription/compat-provider-options",
+        "wire/transcription/openrouter-provider-options",
+        "wire/transcription/gemini-provider-options",
+        "wire/transcription/err-provider-options-replace-the-file",
+        "wire/transcription/err-provider-options-stream",
+        "wire/transcription/err-provider-options-quote-in-name",
+        "wire/transcription/err-provider-options-line-break-in-name",
+        "wire/transcription/err-provider-options-empty-name"
       ]
     },
     {
@@ -1063,7 +1093,12 @@
         "wire/images/err-image-data-empty",
         "wire/images/err-image-blank-url",
         "wire/images/err-already-cancelled",
-        "wire/images/err-closed"
+        "wire/images/err-closed",
+        "wire/images/openai-provider-options",
+        "wire/images/compat-provider-options",
+        "wire/images/openrouter-provider-options",
+        "wire/images/gemini-provider-options",
+        "wire/images/err-provider-options-replace-a-field"
       ]
     }
   ],

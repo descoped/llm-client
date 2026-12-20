@@ -60,6 +60,7 @@ import {
   wireLocation,
   textAndMedia,
 } from "./shared.js";
+import { withOptions } from "./provider_options.js";
 
 const utf8Encoder = new TextEncoder();
 
@@ -666,7 +667,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
     body["top_k"] = request.sampling.top_k;
   }
 
-  return body;
+  return withOptions(body, request);
 }
 
 /** The counts of a `usage` object, each `undefined` when it is not reported. */

@@ -28,6 +28,7 @@ import {
   mediaUrl,
   nonNegIntField,
 } from "./shared.js";
+import { withOptions } from "./provider_options.js";
 
 /** What the image generator uses of its provider, which keeps the only copy of the secret and can be closed. */
 export interface ImageConnection {
@@ -51,7 +52,7 @@ export class HttpImageGenerator implements ImageGenerator {
   async generateImage(unchecked: ImageRequest, signal?: AbortSignal): Promise<ImageResponse> {
     const connection = this.#connection;
     const request = preflight(connection, unchecked, signal);
-    const body = jsonBody(connection.body(request));
+    const body = jsonBody(withOptions(connection.body(request), request));
     const url = connection.url(request);
     return connection.egress.unary(
       signal,

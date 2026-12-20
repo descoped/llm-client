@@ -86,6 +86,7 @@ closing methods and scoped resource syntax.
 | --- | --- | --- | --- | --- | --- |
 | Completion request | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` |
 | Request constructor | `LlmRequest::new` + `with_*` | `createRequest` | `LlmRequest(...)` | `LlmRequest.builder` | `LlmRequest{...}` |
+| Provider options | `with_provider_options(Map<String, Value>)` | `provider_options` (`JsonObject`) | `provider_options` (`Mapping`) | `providerOptions(JsonObject)`, `withProviderOptions(JsonObject)` | `ProviderOptions` (`map[string]any`) |
 | Message | `Message` | `Message` | `Message` | `Message` | `Message` |
 | Role enum | `Role` | `Role` | `Role` | `Role` | `Role` |
 | System message helper | `Message::system` | `systemMessage` | `Message.system` | `Message.system` | `SystemMessage` |

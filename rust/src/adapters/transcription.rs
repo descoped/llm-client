@@ -3,6 +3,7 @@
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
+use crate::adapters::provider_options::{option_parts, with_options};
 use crate::adapters::{json_object, non_empty, parse_proto_seconds, token_count};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -157,6 +158,11 @@ pub(crate) fn openai_body(
         fields.push(("timestamp_granularities[]", "word"));
     }
 
+    let mut taken: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+    taken.push("file");
+    let options = option_parts(&request.provider_options, &taken)?;
+    fields.extend(options.iter().map(|(name, value)| (*name, value.as_str())));
+
     // A version 4 UUID has 122 random bits, and the spec asks for 128.
     let boundary = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let mut body = Vec::with_capacity(bytes.len() + 1024);
@@ -188,7 +194,7 @@ pub(crate) fn openrouter_body(
     request: &TranscriptionRequest,
     audio: &Audio<'_>,
     preferences: Option<&Value>,
-) -> Value {
+) -> Result<Value, LlmProviderError> {
     let input_audio = match audio {
         Audio::Data {
             media_type, base64, ..
@@ -217,10 +223,13 @@ pub(crate) fn openrouter_body(
     if let Some(preferences) = preferences {
         body["provider"] = preferences.clone();
     }
-    body
+    with_options(body, &request.provider_options)
 }
 
-pub(crate) fn gemini_body(request: &TranscriptionRequest, audio: &Audio<'_>) -> Value {
+pub(crate) fn gemini_body(
+    request: &TranscriptionRequest,
+    audio: &Audio<'_>,
+) -> Result<Value, LlmProviderError> {
     let part = match audio {
         Audio::Data {
             media_type, base64, ..
@@ -240,10 +249,11 @@ pub(crate) fn gemini_body(request: &TranscriptionRequest, audio: &Audio<'_>) -> 
     if request.speakers {
         config.insert("diarization".into(), json!(true));
     }
-    json!({
+    let body = json!({
         "contents": [{ "role": "user", "parts": [part] }],
         "generationConfig": { "audioTranscriptionConfig": config },
-    })
+    });
+    with_options(body, &request.provider_options)
 }
 
 /// Reads an answer of OpenAI's dialect.

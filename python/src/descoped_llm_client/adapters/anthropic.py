@@ -22,6 +22,7 @@ from descoped_llm_client.adapters._common import (
     wire_domains,
     wire_location,
 )
+from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.credential import (
     ApiKeyCredential,
     GcpAdcCredential,
@@ -631,7 +632,7 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
         body["top_p"] = request.sampling.top_p
     if request.sampling.top_k is not None:
         body["top_k"] = request.sampling.top_k
-    return body
+    return with_options(body, request.provider_options)
 
 
 def _parse_anthropic_usage(usage_val: Any) -> TokenUsage:

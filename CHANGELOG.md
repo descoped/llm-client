@@ -48,6 +48,16 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** `provider_options` on every request (`LlmRequest`, `EmbeddingRequest`, `TranscriptionRequest`,
+  `ImageRequest`): settings of the provider, or of your own server, that the request has no field for, by the provider's
+  own names. `min_p` and `grammar` for a local server, `service_tier` for OpenAI or the steps of a diffusion model no
+  longer wait for a new version of the library.
+  - An option adds to the request and never replaces what the library wrote. A key that the request already sets is
+    refused as `configuration` before the network, and so is `stream`.
+  - In a call that uploads a file, each key is one more part of the form.
+  - The request digest, and so a cassette, includes the options. A request without them keeps its digest.
+  - Java's `LlmRequest`, `EmbeddingRequest`, `TranscriptionRequest` and `ImageRequest` have one more component in their
+    canonical constructors.
 - **All five languages:** images. A provider gives out an `ImageGenerator` (`image_generator()`), which makes images from
   a text, or from a text and other images, with the provider's own credential, limiter, retry policy, timeouts and
   observer. The same providers have one as have an `Embedder`.

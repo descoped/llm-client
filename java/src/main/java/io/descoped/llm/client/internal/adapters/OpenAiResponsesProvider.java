@@ -699,7 +699,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             .build());
         }
 
-        return body.build();
+        return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
     /** An image or a document as one content part. */

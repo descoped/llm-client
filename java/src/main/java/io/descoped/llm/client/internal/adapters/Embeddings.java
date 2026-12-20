@@ -53,7 +53,8 @@ final class Embeddings {
         if (preferences != null) {
             body.put("provider", preferences);
         }
-        return AdapterSupport.jsonBody(body.build());
+        return AdapterSupport.jsonBody(
+                ProviderOptions.addTo(body.build(), request.providerOptions()));
     }
 
     /** One entry per text: several texts as parts of one {@code content} come back as one vector. */
@@ -84,7 +85,7 @@ final class Embeddings {
         if (request.dimensions() != null) {
             entry.put("outputDimensionality", request.dimensions().longValue());
         }
-        return entry.build();
+        return ProviderOptions.addTo(entry.build(), request.providerOptions());
     }
 
     /**

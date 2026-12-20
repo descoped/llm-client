@@ -2624,6 +2624,404 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/images/openai-provider-options",
+      "description": "Settings the image request has no field for",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white",
+        "provider_options": {
+          "moderation": "low",
+          "output_compression": 50
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "body": {
+              "model": "gpt-image-2.5-flare",
+              "prompt": "a red circle on white",
+              "moderation": "low",
+              "output_compression": 50
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "background": "opaque",
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN",
+                  "encrypted_edit_state": "Z0FBQUFB",
+                  "generation_id": "b6c88bef"
+                }
+              ],
+              "model": "gpt-image-2.5-flare-2026-09-08",
+              "output_format": "png",
+              "quality": "low",
+              "size": "1024x1024",
+              "usage": {
+                "input_tokens": 12,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 12
+                },
+                "output_tokens": 196,
+                "output_tokens_details": {
+                  "image_tokens": 196,
+                  "text_tokens": 0
+                },
+                "total_tokens": 208
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ],
+          "model": "gpt-image-2.5-flare-2026-09-08",
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 196
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/images/compat-provider-options",
+      "description": "The settings of a diffusion model, by the names its server gives them",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "tencent/HunyuanImage-3.0-Instruct",
+        "prompt": "a red circle on white",
+        "count": 3,
+        "provider_options": {
+          "negative_prompt": "blurry",
+          "num_inference_steps": 9,
+          "guidance_scale": 3.5
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations",
+            "body": {
+              "model": "tencent/HunyuanImage-3.0-Instruct",
+              "prompt": "a red circle on white",
+              "n": 3,
+              "response_format": "b64_json",
+              "negative_prompt": "blurry",
+              "num_inference_steps": 9,
+              "guidance_scale": 3.5
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN"
+                },
+                {
+                  "b64_json": "/9j/4AAQSkZJRgAB"
+                },
+                {
+                  "b64_json": "UklGRhoAAABXRUJQVlA4TA=="
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            },
+            {
+              "media_type": "image/jpeg",
+              "data": "/9j/4AAQSkZJRgAB"
+            },
+            {
+              "media_type": "image/webp",
+              "data": "UklGRhoAAABXRUJQVlA4TA=="
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/images/openrouter-provider-options",
+      "description": "An option beside the images",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openrouter-image",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-image-2.5-flare",
+        "prompt": "make it blue",
+        "images": [
+          {
+            "kind": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAAN"
+          },
+          {
+            "kind": "url",
+            "url": "https://example.com/circle.jpg"
+          }
+        ],
+        "size": {
+          "width": 1024,
+          "height": 1024
+        },
+        "provider_options": {
+          "output_compression": 80
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/images",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "openai/gpt-image-2.5-flare",
+              "prompt": "make it blue",
+              "input_references": [
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAAN"
+                  }
+                },
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "https://example.com/circle.jpg"
+                  }
+                }
+              ],
+              "size": "1024x1024",
+              "output_compression": 80
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769831,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN",
+                  "media_type": "image/png"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 1043,
+                "completion_tokens": 196,
+                "total_tokens": 1239,
+                "cost": 0.00594
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ],
+          "usage": {
+            "input_tokens": 1043,
+            "output_tokens": 196
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.00594"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/images/gemini-provider-options",
+      "description": "An option inside an object the body does not have yet",
+      "mode": "generate_image",
+      "profile": {
+        "id": "gemini-image",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.1-flash-lite-image",
+        "prompt": "a red circle on white",
+        "provider_options": {
+          "generationConfig": {
+            "imageConfig": {
+              "task": "UPSCALE"
+            }
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "a red circle on white"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "IMAGE"
+                ],
+                "imageConfig": {
+                  "task": "UPSCALE"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "image/jpeg",
+                          "data": "/9j/4AAQSkZJRgAB"
+                        },
+                        "thoughtSignature": "EtoBCtcB"
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 7,
+                "totalTokenCount": 1410,
+                "candidatesTokenCount": 1403
+              },
+              "modelVersion": "gemini-3.1-flash-lite-image"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/jpeg",
+              "data": "/9j/4AAQSkZJRgAB"
+            }
+          ],
+          "model": "gemini-3.1-flash-lite-image",
+          "usage": {
+            "input_tokens": 7,
+            "output_tokens": 1403
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-provider-options-replace-a-field",
+      "description": "An option may not replace the prompt",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white",
+        "provider_options": {
+          "prompt": "a blue circle"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     }
   ]
 }

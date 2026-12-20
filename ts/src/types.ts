@@ -308,6 +308,8 @@ export interface LlmRequest {
   readonly reasoning?: ReasoningEffort;
   /** Ask the provider to cache the prompt; omitted from the JSON form when `false`. */
   readonly prompt_caching?: boolean;
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  readonly provider_options?: JsonObject;
 }
 
 export interface LlmRequestInput {
@@ -322,6 +324,7 @@ export interface LlmRequestInput {
   readonly sampling?: Sampling;
   readonly reasoning?: ReasoningEffort;
   readonly prompt_caching?: boolean;
+  readonly provider_options?: JsonObject;
 }
 
 export function createRequest(input: LlmRequestInput): LlmRequest {
@@ -339,6 +342,7 @@ export function createRequest(input: LlmRequestInput): LlmRequest {
     sampling: input.sampling ?? {},
     ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
     ...(input.prompt_caching === true ? { prompt_caching: true } : {}),
+    ...providerOptions(input, "LlmRequest"),
   };
 }
 
@@ -830,6 +834,21 @@ function requireJsonObject(obj: Record<string, unknown>, field: string, label: s
   return v;
 }
 
+/** `provider_options` as a JSON object; absent or `null` is none. */
+export function readProviderOptions(obj: object, label: string): JsonObject | undefined {
+  const fields = obj as Record<string, unknown>;
+  const given = fields["provider_options"] ?? undefined;
+  return given === undefined ? undefined : requireJsonObject(fields, "provider_options", label);
+}
+
+/** The field for an object literal; empty options count as none. */
+function providerOptions(obj: object, label: string): { provider_options?: JsonObject } {
+  const options = readProviderOptions(obj, label);
+  return options !== undefined && Object.keys(options).length > 0
+    ? { provider_options: options }
+    : {};
+}
+
 function requireJsonValue(obj: Record<string, unknown>, field: string, label: string): JsonValue {
   const v = obj[field];
   if (!isJsonValue(v)) {
@@ -1257,6 +1276,7 @@ const REQUEST_KEYS = new Set([
   "sampling",
   "reasoning",
   "prompt_caching",
+  "provider_options",
 ]);
 
 export function parseLlmRequest(value: unknown): LlmRequest {
@@ -1324,6 +1344,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     sampling,
     ...(reasoning !== undefined ? { reasoning } : {}),
     ...(prompt_caching ? { prompt_caching } : {}),
+    ...providerOptions(obj, "LlmRequest"),
   };
 }
 
@@ -1339,6 +1360,8 @@ export interface EmbeddingRequest {
    * OpenRouter `search_query`). Refused by providers without a field for it.
    */
   readonly input_type?: string;
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  readonly provider_options?: JsonObject;
 }
 
 export interface EmbeddingResponse {
@@ -1366,6 +1389,8 @@ export interface TranscriptionRequest {
   readonly word_timestamps?: boolean;
   /** Asks who says what. */
   readonly speakers?: boolean;
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  readonly provider_options?: JsonObject;
 }
 
 /** A part of a transcript, as the provider divides it. Times are seconds from the start. */
@@ -1417,6 +1442,7 @@ const TRANSCRIPTION_REQUEST_KEYS = new Set([
   "prompt",
   "word_timestamps",
   "speakers",
+  "provider_options",
 ]);
 
 export function parseTranscriptionRequest(value: unknown): TranscriptionRequest {
@@ -1452,6 +1478,7 @@ export function parseTranscriptionRequest(value: unknown): TranscriptionRequest 
     ...(prompt !== undefined ? { prompt } : {}),
     ...flag("word_timestamps"),
     ...flag("speakers"),
+    ...providerOptions(obj, label),
   };
 }
 
@@ -1483,6 +1510,8 @@ export interface ImageRequest {
   readonly output_format?: ImageFormat;
   /** How many images to make; the provider decides when it is left out. */
   readonly count?: number;
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  readonly provider_options?: JsonObject;
 }
 
 export interface GeneratedImage {
@@ -1517,6 +1546,7 @@ const IMAGE_REQUEST_KEYS = new Set([
   "background",
   "output_format",
   "count",
+  "provider_options",
 ]);
 const IMAGE_SIZE_KEYS = new Set(["width", "height"]);
 const IMAGE_BACKGROUNDS = ["opaque", "transparent"] as const satisfies readonly ImageBackground[];
@@ -1569,10 +1599,17 @@ export function parseImageRequest(value: unknown): ImageRequest {
     ...(background !== undefined ? { background } : {}),
     ...(output_format !== undefined ? { output_format } : {}),
     ...(count !== undefined ? { count } : {}),
+    ...providerOptions(obj, label),
   };
 }
 
-const EMBEDDING_REQUEST_KEYS = new Set(["model", "inputs", "dimensions", "input_type"]);
+const EMBEDDING_REQUEST_KEYS = new Set([
+  "model",
+  "inputs",
+  "dimensions",
+  "input_type",
+  "provider_options",
+]);
 
 export function parseEmbeddingRequest(value: unknown): EmbeddingRequest {
   const obj = assertObject(value, "EmbeddingRequest");
@@ -1588,6 +1625,7 @@ export function parseEmbeddingRequest(value: unknown): EmbeddingRequest {
     inputs,
     ...(dimensions !== undefined ? { dimensions } : {}),
     ...(input_type !== undefined ? { input_type } : {}),
+    ...providerOptions(obj, "EmbeddingRequest"),
   };
 }
 

@@ -701,7 +701,7 @@ public final class AnthropicProvider implements LlmProvider {
         if (request.sampling().topK() != null) {
             body.put("top_k", request.sampling().topK().longValue());
         }
-        return body.build();
+        return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
     private static TokenUsage parseUsage(Optional<JsonValue> usageVal) {

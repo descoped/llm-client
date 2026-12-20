@@ -2193,6 +2193,265 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/embeddings/compat-provider-options",
+      "description": "A setting of a local server",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-compatible-embed",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-embedding",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "provider_options": {
+          "truncate_prompt_tokens": 256
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings",
+            "forbidden_headers": [
+              "authorization",
+              "api-key"
+            ],
+            "body": {
+              "model": "qwen3-embedding",
+              "input": [
+                "a",
+                "b"
+              ],
+              "encoding_format": "float",
+              "truncate_prompt_tokens": 256
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "embedding": [
+                    0.5,
+                    -0.25
+                  ]
+                },
+                {
+                  "object": "embedding",
+                  "embedding": [
+                    0.125,
+                    1.0
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ],
+            [
+              0.125,
+              1.0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/gemini-provider-options",
+      "description": "Each text of a Gemini call takes the options",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "g-tck-key"
+      },
+      "request": {
+        "model": "gemini-embedding-001",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "dimensions": 2,
+        "input_type": "RETRIEVAL_DOCUMENT",
+        "provider_options": {
+          "title": "Returns"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-embedding-001:batchEmbedContents",
+            "required_headers": {
+              "x-goog-api-key": "g-tck-key"
+            },
+            "body": {
+              "requests": [
+                {
+                  "model": "models/gemini-embedding-001",
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "a"
+                      }
+                    ]
+                  },
+                  "embedContentConfig": {
+                    "autoTruncate": false
+                  },
+                  "title": "Returns",
+                  "taskType": "RETRIEVAL_DOCUMENT",
+                  "outputDimensionality": 2
+                },
+                {
+                  "model": "models/gemini-embedding-001",
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "b"
+                      }
+                    ]
+                  },
+                  "embedContentConfig": {
+                    "autoTruncate": false
+                  },
+                  "title": "Returns",
+                  "taskType": "RETRIEVAL_DOCUMENT",
+                  "outputDimensionality": 2
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "embeddings": [
+                {
+                  "values": [
+                    0.5,
+                    -0.25
+                  ]
+                },
+                {
+                  "values": [
+                    0.125,
+                    1.0
+                  ]
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 2,
+                "promptTokenDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 2
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ],
+            [
+              0.125,
+              1.0
+            ]
+          ],
+          "usage": {
+            "input_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-provider-options-gemini",
+      "description": "The options go into each entry, where the model already is",
+      "mode": "embed",
+      "profile": {
+        "id": "gemini-embed",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "g-tck-key"
+      },
+      "request": {
+        "model": "gemini-embedding-2",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "dimensions": 2,
+        "input_type": "RETRIEVAL_QUERY",
+        "provider_options": {
+          "model": "models/other"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-provider-options-stream",
+      "description": "stream is refused on every kind of call",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-compatible-embed",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-embedding",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "provider_options": {
+          "stream": false
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     }
   ]
 }

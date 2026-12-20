@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,6 +23,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -77,16 +79,26 @@ final class Transcriptions {
         RANDOM.nextBytes(random);
         String boundary = HexFormat.of().formatHex(random);
         StringBuilder head = new StringBuilder();
-        addField(head, boundary, "model", request.model());
+        Set<String> taken = new HashSet<>(Set.of("file"));
+        BiConsumer<String, String> field =
+                (name, value) -> {
+                    taken.add(name);
+                    addField(head, boundary, name, value);
+                };
+        field.accept("model", request.model());
         if (request.prompt() != null) {
-            addField(head, boundary, "prompt", request.prompt());
+            field.accept("prompt", request.prompt());
         }
-        request.languages().forEach(language -> addField(head, boundary, languageField, language));
-        request.vocabulary().forEach(word -> addField(head, boundary, "keywords[]", word));
+        request.languages().forEach(language -> field.accept(languageField, language));
+        request.vocabulary().forEach(word -> field.accept("keywords[]", word));
         if (request.wordTimestamps()) {
-            addField(head, boundary, "response_format", "verbose_json");
-            addField(head, boundary, "timestamp_granularities[]", "word");
+            field.accept("response_format", "verbose_json");
+            field.accept("timestamp_granularities[]", "word");
         }
+        ProviderOptions.forEachPart(
+                request.providerOptions(),
+                taken,
+                (name, value) -> addField(head, boundary, name, value));
         head.append("--")
                 .append(boundary)
                 .append("\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.")
@@ -150,7 +162,7 @@ final class Transcriptions {
         if (preferences != null) {
             body.put("provider", preferences);
         }
-        return new Body("application/json", AdapterSupport.jsonBody(body.build()));
+        return json(request, body.build());
     }
 
     static Body geminiBody(TranscriptionRequest request, Audio audio) {
@@ -184,7 +196,7 @@ final class Transcriptions {
                         .put("role", "user")
                         .put("parts", JsonValue.array(part.build()))
                         .build();
-        JsonValue body =
+        JsonValue.JsonObject body =
                 JsonValue.objectBuilder()
                         .put("contents", JsonValue.array(content))
                         .put(
@@ -193,7 +205,13 @@ final class Transcriptions {
                                         .put("audioTranscriptionConfig", config.build())
                                         .build())
                         .build();
-        return new Body("application/json", AdapterSupport.jsonBody(body));
+        return json(request, body);
+    }
+
+    private static Body json(TranscriptionRequest request, JsonValue.JsonObject body) {
+        return new Body(
+                "application/json",
+                AdapterSupport.jsonBody(ProviderOptions.addTo(body, request.providerOptions())));
     }
 
     private static JsonValue strings(List<String> texts) {

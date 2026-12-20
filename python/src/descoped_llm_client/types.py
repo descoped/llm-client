@@ -175,6 +175,11 @@ def _optional_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[
     return val
 
 
+def _provider_options(data: Mapping[str, Any], context: str) -> Mapping[str, Any] | None:
+    options = data.get("provider_options")
+    return None if options is None else _require_mapping(options, f"{context}.provider_options")
+
+
 def _present(**fields: Any) -> dict[str, Any]:
     """The fields that have a value."""
     return {name: value for name, value in fields.items() if value is not None}
@@ -1301,6 +1306,9 @@ class LlmRequest:
     provider_tools: Sequence[ProviderTool] = ()
     #: Gives the model actions on a screen that the caller carries out.
     computer_use: ComputerUse | None = None
+    #: Settings of the provider that the request has no field for, by its own names
+    #: (`spec/v0.1.md` §7).
+    provider_options: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.messages, tuple):
@@ -1329,6 +1337,8 @@ class LlmRequest:
             out["provider_tools"] = [provider_tool_to_dict(t) for t in self.provider_tools]
         if self.computer_use is not None:
             out["computer_use"] = self.computer_use.to_dict()
+        if self.provider_options:
+            out["provider_options"] = dict(self.provider_options)
         return out
 
     @classmethod
@@ -1349,6 +1359,7 @@ class LlmRequest:
                     "prompt_caching",
                     "provider_tools",
                     "computer_use",
+                    "provider_options",
                 }
             ),
             "LlmRequest",
@@ -1416,6 +1427,7 @@ class LlmRequest:
                 if data.get("computer_use") is None
                 else ComputerUse.from_dict(data["computer_use"])
             ),
+            provider_options=_provider_options(data, "LlmRequest"),
         )
 
 
@@ -1496,12 +1508,15 @@ class EmbeddingRequest:
     #: What the texts are for, in the provider's own words (Gemini `RETRIEVAL_QUERY`, Cohere through
     #: OpenRouter `search_query`). Refused by providers without a field for it.
     input_type: str | None = None
+    #: Settings of the provider that the request has no field for, by its own names
+    #: (`spec/v0.1.md` §7).
+    provider_options: Mapping[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, value: Any) -> EmbeddingRequest:
         data = _require_mapping(value, "EmbeddingRequest")
         _check_unknown_keys(
-            data, frozenset({"model", "inputs", "dimensions", "input_type"}), "EmbeddingRequest"
+            data, frozenset(field.name for field in fields(cls)), "EmbeddingRequest"
         )
         inputs = _optional_list(data, "inputs", "EmbeddingRequest")
         if inputs is None or not all(isinstance(text, str) for text in inputs):
@@ -1511,6 +1526,7 @@ class EmbeddingRequest:
             inputs=tuple(inputs),
             dimensions=_optional_nonneg_int(data, "dimensions", "EmbeddingRequest"),
             input_type=_optional_str(data, "input_type", "EmbeddingRequest"),
+            provider_options=_provider_options(data, "EmbeddingRequest"),
         )
 
 
@@ -1548,6 +1564,9 @@ class TranscriptionRequest:
     word_timestamps: bool = False
     #: Asks who says what.
     speakers: bool = False
+    #: Settings of the provider that the request has no field for, by its own names
+    #: (`spec/v0.1.md` §7).
+    provider_options: Mapping[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, value: Any) -> TranscriptionRequest:
@@ -1572,6 +1591,7 @@ class TranscriptionRequest:
             prompt=_optional_str(data, "prompt", context),
             word_timestamps=flag("word_timestamps"),
             speakers=flag("speakers"),
+            provider_options=_provider_options(data, context),
         )
 
 
@@ -1670,6 +1690,9 @@ class ImageRequest:
     output_format: ImageFormat | None = None
     #: How many images to make; the provider decides when it is left out.
     count: int | None = None
+    #: Settings of the provider that the request has no field for, by its own names
+    #: (`spec/v0.1.md` §7).
+    provider_options: Mapping[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, value: Any) -> ImageRequest:
@@ -1694,6 +1717,7 @@ class ImageRequest:
                 background=None if background is None else ImageBackground(background),
                 output_format=None if output_format is None else ImageFormat(output_format),
                 count=_optional_int(data, "count", context),
+                provider_options=_provider_options(data, context),
             )
         except ValueError as exc:
             raise _config_error(f"invalid {context}: {exc}") from exc

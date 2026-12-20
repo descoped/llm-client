@@ -445,14 +445,14 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
 }
 
-func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) map[string]any {
+func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
 		return openAIEmbeddingBody(req, "base64", p.egress.Options().OpenRouterProviderPreferences)
 	case chatDialectAzure, chatDialectGenericCompat:
 		return openAIEmbeddingBody(req, "float", nil)
 	}
-	return nil
+	return nil, NewInternalError("unknown chat dialect")
 }
 
 func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
@@ -915,7 +915,7 @@ func buildChatBody(
 	if dialect == chatDialectOpenRouter && opts.OpenRouterProviderPreferences != nil {
 		body["provider"] = opts.OpenRouterProviderPreferences
 	}
-	return body, nil
+	return withProviderOptions(body, req.ProviderOptions)
 }
 
 // parseReasoningDetails returns OpenRouter's reasoning_details items as this adapter put them in a

@@ -36,10 +36,12 @@ type EmbeddingRequest struct {
 	// InputType says what the texts are for, in the provider's own words (Gemini RETRIEVAL_QUERY, Cohere
 	// through OpenRouter search_query). Refused by providers without a field for it.
 	InputType *string `json:"input_type,omitempty"`
+	// ProviderOptions are settings of the provider that the request has no field for, by its own names (spec §7).
+	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
 func (r *EmbeddingRequest) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys("model", "inputs", "dimensions", "input_type"))
+	raw, err := decodeStrictObject(data, allowedKeys("model", "inputs", "dimensions", "input_type", "provider_options"))
 	if err != nil {
 		return err
 	}
@@ -61,6 +63,9 @@ func (r *EmbeddingRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if out.InputType, err = decodeOptionalString(raw, "input_type"); err != nil {
+		return err
+	}
+	if out.ProviderOptions, err = decodeProviderOptions(raw); err != nil {
 		return err
 	}
 	*r = out
@@ -90,7 +95,7 @@ type httpEmbedder struct {
 	egress       *httpEgress
 	checkOpen    func(ctx context.Context) error
 	url          func(model string) (string, error)
-	body         func(req EmbeddingRequest) map[string]any
+	body         func(req EmbeddingRequest) (map[string]any, error)
 	applyHeaders func(req *http.Request, stream bool) error
 	// textTooLong is the error of a refused text that is too long, nil for every other failure.
 	textTooLong   func(r errorResponse, model string) *LlmProviderError
@@ -108,7 +113,11 @@ func (e *httpEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*Embedd
 	if err := checkEmbeddingRequest(e.kind, req); err != nil {
 		return nil, err
 	}
-	payload, err := marshalJSONNoEscape(e.body(req))
+	body, err := e.body(req)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := marshalJSONNoEscape(body)
 	if err != nil {
 		return nil, NewInternalError(fmt.Sprintf("marshal embeddings request: %v", err))
 	}
@@ -231,7 +240,9 @@ func errorObjectOf400(r errorResponse) map[string]any {
 }
 
 // openAIEmbeddingBody is the body of OpenAI's dialect; preferences is OpenRouter's provider object.
-func openAIEmbeddingBody(req EmbeddingRequest, encodingFormat string, preferences any) map[string]any {
+func openAIEmbeddingBody(
+	req EmbeddingRequest, encodingFormat string, preferences any,
+) (map[string]any, error) {
 	body := map[string]any{
 		"model":           req.Model,
 		"input":           req.Inputs,
@@ -246,11 +257,11 @@ func openAIEmbeddingBody(req EmbeddingRequest, encodingFormat string, preference
 	if preferences != nil {
 		body["provider"] = preferences
 	}
-	return body
+	return withProviderOptions(body, req.ProviderOptions)
 }
 
 // geminiEmbeddingBody has one entry per text: several texts as parts of one content come back as one vector.
-func geminiEmbeddingBody(req EmbeddingRequest) map[string]any {
+func geminiEmbeddingBody(req EmbeddingRequest) (map[string]any, error) {
 	requests := make([]map[string]any, 0, len(req.Inputs))
 	for _, text := range req.Inputs {
 		entry := map[string]any{
@@ -265,9 +276,13 @@ func geminiEmbeddingBody(req EmbeddingRequest) map[string]any {
 		if req.Dimensions != nil {
 			entry["outputDimensionality"] = *req.Dimensions
 		}
+		entry, err := withProviderOptions(entry, req.ProviderOptions)
+		if err != nil {
+			return nil, err
+		}
 		requests = append(requests, entry)
 	}
-	return map[string]any{"requests": requests}
+	return map[string]any{"requests": requests}, nil
 }
 
 // parseOpenAIEmbeddings reads an answer of OpenAI's dialect.

@@ -33,6 +33,7 @@ from descoped_llm_client.adapters._images import (
     read_gemini_images,
 )
 from descoped_llm_client.adapters._images import gemini_body as gemini_image_body
+from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     TranscriptionConnection,
@@ -700,7 +701,7 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
         tool_config["functionCallingConfig"] = cfg
     if tool_config:
         body["toolConfig"] = tool_config
-    return body
+    return with_options(body, request.provider_options)
 
 
 def _map_gemini_finish_reason(raw: Any) -> FinishReason:

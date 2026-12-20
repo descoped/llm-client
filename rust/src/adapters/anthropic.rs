@@ -1,3 +1,4 @@
+use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     TextBlocks, encode_query_value, extract_single_system_text, non_empty, put, rate_limit_reason,
     text_and_media, token_count, wire_location,
@@ -672,7 +673,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         body.insert("top_k".into(), json!(tk));
     }
 
-    Ok(Value::Object(body))
+    with_options(Value::Object(body), &request.provider_options)
 }
 
 fn parse_anthropic_usage(usage_val: Option<&Value>) -> TokenUsage {

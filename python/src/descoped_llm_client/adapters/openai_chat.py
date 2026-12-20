@@ -49,6 +49,7 @@ from descoped_llm_client.adapters._images import (
     refused_prompt,
 )
 from descoped_llm_client.adapters._images import openrouter_body as openrouter_image_body
+from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._transcription import (
     Body,
     HttpTranscriber,
@@ -905,7 +906,7 @@ def _build_chat_body(
                 assert_never(dialect)
     if dialect is _ChatDialect.OPENROUTER and options.openrouter_provider_preferences is not None:
         body["provider"] = options.openrouter_provider_preferences
-    return body
+    return with_options(body, request.provider_options)
 
 
 def _parse_reasoning_details(encrypted: str) -> list[dict[str, Any]]:

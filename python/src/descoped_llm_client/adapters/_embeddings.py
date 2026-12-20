@@ -16,6 +16,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     read_answer,
 )
+from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.observed import embed_call_usage
@@ -169,7 +170,7 @@ def openai_body(
         body["input_type"] = request.input_type
     if preferences is not None:
         body["provider"] = preferences
-    return body
+    return with_options(body, request.provider_options)
 
 
 def gemini_body(request: EmbeddingRequest) -> dict[str, Any]:
@@ -182,12 +183,15 @@ def gemini_body(request: EmbeddingRequest) -> dict[str, Any]:
         settings["outputDimensionality"] = request.dimensions
     return {
         "requests": [
-            {
-                "model": f"models/{request.model}",
-                "content": {"parts": [{"text": text}]},
-                "embedContentConfig": {"autoTruncate": False},
-                **settings,
-            }
+            with_options(
+                {
+                    "model": f"models/{request.model}",
+                    "content": {"parts": [{"text": text}]},
+                    "embedContentConfig": {"autoTruncate": False},
+                    **settings,
+                },
+                request.provider_options,
+            )
             for text in request.inputs
         ]
     }

@@ -72,11 +72,12 @@ func childPointer(base, segment string) string {
 	return base + "/" + escapeJSONPointer(segment)
 }
 
-// schemaAsJSON returns the schema as the adapters send it: json.Marshal, decoded back into
-// map[string]any, []any and json.Number. Both schema checks judge that form, so every Go
-// spelling of one schema (typed maps, structs, json.RawMessage) gets the same verdict.
-func schemaAsJSON(schema any) (any, error) {
-	raw, err := json.Marshal(schema)
+// asPlainJSON returns a value as the adapters send it: json.Marshal, decoded back into
+// map[string]any, []any and json.Number. What looks inside a caller's value (both schema checks,
+// provider options) judges that form, so every Go spelling of it (typed maps, structs,
+// json.RawMessage) gets the same verdict.
+func asPlainJSON(value any) (any, error) {
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +87,7 @@ func schemaAsJSON(schema any) (any, error) {
 // ValidateDialect checks a JSON Schema against the cross-provider strict dialect (spec §5.2).
 // Returns nil if valid or the first depth-first *DialectViolation.
 func ValidateDialect(schema any) *DialectViolation {
-	schema, err := schemaAsJSON(schema)
+	schema, err := asPlainJSON(schema)
 	if err != nil {
 		return &DialectViolation{Path: "", Reason: "schema must marshal to JSON"}
 	}
@@ -326,7 +327,7 @@ func walkDialect(
 
 // IsStrictConformant reports whether a function tool schema meets OpenAI's strict subset (spec §5.3).
 func IsStrictConformant(schema any) bool {
-	schema, err := schemaAsJSON(schema)
+	schema, err := asPlainJSON(schema)
 	if err != nil {
 		return false
 	}
