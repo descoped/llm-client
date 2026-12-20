@@ -27,10 +27,10 @@ answer, a header, a URL or a credential.
 ## Names
 
 `gen_ai.operation.name` is `generate_content` for `gemini` and `chat` for every other kind, on `dispatch` and
-`dispatch_stream` alike. On `embed` it is `embeddings`. On `transcribe`, `generate_image` and `generate_speech` it is
-`generate_content` for `gemini`, which does all three through that operation, and `transcription`, `image_generation` and
-`speech_generation` for every other kind. Those three and `list_models`, the name on `list_models`, are our own, since
-the conventions have none.
+`dispatch_stream` alike. On `embed` it is `embeddings`. On `transcribe`, `generate_image`, `generate_speech` and
+`generate_speech_stream` it is `generate_content` for `gemini`, which does them all through that operation, and
+`transcription`, `image_generation` and `speech_generation` (both speech calls) for every other kind. Those three and
+`list_models`, the name on `list_models`, are our own, since the conventions have none.
 
 `gen_ai.provider.name` is the first of these that applies:
 
@@ -70,7 +70,8 @@ closed early is not an error. An attempt that was retried leaves no error on the
 
 ## Metrics
 
-From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_image` and `generate_speech`:
+From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_image`, `generate_speech` and
+`generate_speech_stream`:
 
 | Metric | Instrument, unit | Value |
 |---|---|---|
