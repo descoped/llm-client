@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from types import TracebackType
 
 import httpx
 import pytest
@@ -27,6 +26,13 @@ from descoped_llm_client import (
 from descoped_llm_client.adapters._common import parse_openai_models_list
 from descoped_llm_client.egress import _transport_error_text
 from descoped_llm_client.error import ParseErrorDetail
+
+# The type of the conftest fixture of that name.
+FrameLocalsHolding = Callable[[BaseException, str, str], list[tuple[str, str]]]
+
+FrameLocalsHolding = Callable[
+    [BaseException, str, str], list[tuple[str, str]]
+]  # the conftest fixture of that name
 
 CANARY = "pw-canary-4711"
 
@@ -158,26 +164,6 @@ async def _break_off_stream(reader: asyncio.StreamReader, writer: asyncio.Stream
     writer.close()
 
 
-def _frame_locals_holding(error: BaseException, secret: str) -> list[tuple[str, str]]:
-    """Every (function, local) of a frame on the error's traceback, or on the traceback of an
-    error in its chain, whose repr holds ``secret``. This file's own frames are left out."""
-    found: list[tuple[str, str]] = []
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        tb: TracebackType | None = current.__traceback__
-        while tb is not None:
-            frame = tb.tb_frame
-            if frame.f_code.co_filename != __file__:
-                for name, value in frame.f_locals.items():
-                    if secret in repr(value):
-                        found.append((frame.f_code.co_name, name))
-            tb = tb.tb_next
-        current = current.__cause__ or current.__context__
-    return found
-
-
 async def _call(base_url: str, streaming: bool) -> LlmProviderError:
     request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
     async with openai_compatible(base_url, api_key=f"sk-{CANARY}") as provider:
@@ -199,7 +185,7 @@ async def _call(base_url: str, streaming: bool) -> LlmProviderError:
     ids=["connect-refused", "dropped-after-request", "stream-breaks-off"],
 )
 async def test_transport_failure_keeps_no_request_in_the_chain(
-    handler: Handler | None, streaming: bool
+    handler: Handler | None, streaming: bool, frame_locals_holding: FrameLocalsHolding
 ) -> None:
     if handler is None:
         err = await _call("http://127.0.0.1:1", streaming)
@@ -209,4 +195,4 @@ async def test_transport_failure_keeps_no_request_in_the_chain(
     assert err.kind == "http"
     assert err.__cause__ is None
     assert err.__context__ is None
-    assert _frame_locals_holding(err, CANARY) == []
+    assert frame_locals_holding(err, CANARY, __file__) == []

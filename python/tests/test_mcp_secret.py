@@ -11,7 +11,6 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from types import TracebackType
 
 import pytest
 
@@ -28,6 +27,9 @@ from descoped_llm_client import (
     openai,
     request_digest,
 )
+
+# The type of the conftest fixture of that name.
+FrameLocalsHolding = Callable[[BaseException, str, str], list[tuple[str, str]]]
 
 TOKEN = "mcp-secret-token-0451"
 
@@ -160,26 +162,6 @@ async def _answering_server(answer: Answer) -> AsyncGenerator[tuple[str, list[by
         await server.wait_closed()
 
 
-def _frame_locals_holding(error: BaseException, secret: str) -> list[tuple[str, str]]:
-    """Every (function, local) of a frame on the error's traceback, or on the traceback of an
-    error in its chain, whose repr holds ``secret``. This file's own frames are left out."""
-    found: list[tuple[str, str]] = []
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        tb: TracebackType | None = current.__traceback__
-        while tb is not None:
-            frame = tb.tb_frame
-            if frame.f_code.co_filename != __file__:
-                for name, value in frame.f_locals.items():
-                    if secret in repr(value):
-                        found.append((frame.f_code.co_name, name))
-            tb = tb.tb_next
-        current = current.__cause__ or current.__context__
-    return found
-
-
 async def _bad_request(_n: int) -> tuple[int, dict[str, str]]:
     return 400, {}
 
@@ -187,7 +169,9 @@ async def _bad_request(_n: int) -> tuple[int, dict[str, str]]:
 @pytest.mark.parametrize("make", _FACTORIES, ids=["anthropic", "openai", "gemini"])
 @pytest.mark.parametrize("streaming", [False, True], ids=["unary", "stream"])
 async def test_no_frame_on_an_error_holds_the_token(
-    make: Callable[[str], LlmProvider], streaming: bool
+    make: Callable[[str], LlmProvider],
+    streaming: bool,
+    frame_locals_holding: FrameLocalsHolding,
 ) -> None:
     async with (
         _answering_server(_bad_request) as (base_url, requests),
@@ -202,7 +186,7 @@ async def test_no_frame_on_an_error_holds_the_token(
     # The token still goes on the wire, in the body.
     assert len(requests) == 1
     assert TOKEN.encode() in requests[0].partition(b"\r\n\r\n")[2]
-    assert _frame_locals_holding(exc.value, TOKEN) == []
+    assert frame_locals_holding(exc.value, TOKEN, __file__) == []
 
 
 @pytest.mark.parametrize("make", _FACTORIES, ids=["anthropic", "openai", "gemini"])
