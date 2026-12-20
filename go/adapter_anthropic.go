@@ -714,7 +714,7 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if req.Sampling.TopK != nil {
 		body["top_k"] = *req.Sampling.TopK
 	}
-	return body, nil
+	return withProviderOptions(body, req.ProviderOptions)
 }
 
 func parseAnthropicUsage(usageVal map[string]any) TokenUsage {

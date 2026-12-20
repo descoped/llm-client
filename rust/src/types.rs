@@ -648,6 +648,13 @@ pub struct LlmRequest {
         deserialize_with = "null_as_default"
     )]
     pub prompt_caching: bool,
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    #[serde(
+        default,
+        skip_serializing_if = "Map::is_empty",
+        deserialize_with = "null_as_default"
+    )]
+    pub provider_options: Map<String, Value>,
 }
 
 impl LlmRequest {
@@ -664,6 +671,7 @@ impl LlmRequest {
             sampling: Sampling::default(),
             reasoning: None,
             prompt_caching: false,
+            provider_options: Map::new(),
         }
     }
 
@@ -704,6 +712,13 @@ impl LlmRequest {
 
     pub fn with_prompt_caching(mut self, enabled: bool) -> Self {
         self.prompt_caching = enabled;
+        self
+    }
+
+    /// Adds settings of the provider that the request has no field for. They cannot replace a field.
+    #[must_use]
+    pub fn with_provider_options(mut self, options: Map<String, Value>) -> Self {
+        self.provider_options = options;
         self
     }
 }
@@ -790,6 +805,13 @@ pub struct EmbeddingRequest {
     /// OpenRouter `search_query`). Refused by providers without a field for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_type: Option<String>,
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    #[serde(
+        default,
+        skip_serializing_if = "Map::is_empty",
+        deserialize_with = "null_as_default"
+    )]
+    pub provider_options: Map<String, Value>,
 }
 
 impl EmbeddingRequest {
@@ -802,6 +824,7 @@ impl EmbeddingRequest {
             inputs: inputs.into_iter().map(Into::into).collect(),
             dimensions: None,
             input_type: None,
+            provider_options: Map::new(),
         }
     }
 
@@ -814,6 +837,13 @@ impl EmbeddingRequest {
     #[must_use]
     pub fn with_input_type(mut self, input_type: impl Into<String>) -> Self {
         self.input_type = Some(input_type.into());
+        self
+    }
+
+    /// Adds settings of the provider that the request has no field for. They cannot replace a field.
+    #[must_use]
+    pub fn with_provider_options(mut self, options: Map<String, Value>) -> Self {
+        self.provider_options = options;
         self
     }
 }
@@ -877,6 +907,13 @@ pub struct TranscriptionRequest {
     /// Asks who says what.
     #[serde(default, skip_serializing_if = "is_false")]
     pub speakers: bool,
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    #[serde(
+        default,
+        skip_serializing_if = "Map::is_empty",
+        deserialize_with = "null_as_default"
+    )]
+    pub provider_options: Map<String, Value>,
 }
 
 impl TranscriptionRequest {
@@ -889,6 +926,7 @@ impl TranscriptionRequest {
             prompt: None,
             word_timestamps: false,
             speakers: false,
+            provider_options: Map::new(),
         }
     }
 
@@ -925,6 +963,13 @@ impl TranscriptionRequest {
     #[must_use]
     pub fn with_speakers(mut self) -> Self {
         self.speakers = true;
+        self
+    }
+
+    /// Adds settings of the provider that the request has no field for. They cannot replace a field.
+    #[must_use]
+    pub fn with_provider_options(mut self, options: Map<String, Value>) -> Self {
+        self.provider_options = options;
         self
     }
 }
@@ -1078,6 +1123,13 @@ pub struct ImageRequest {
     /// How many images to make; the provider decides when it is left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    #[serde(
+        default,
+        skip_serializing_if = "Map::is_empty",
+        deserialize_with = "null_as_default"
+    )]
+    pub provider_options: Map<String, Value>,
 }
 
 impl ImageRequest {
@@ -1093,6 +1145,7 @@ impl ImageRequest {
             background: None,
             output_format: None,
             count: None,
+            provider_options: Map::new(),
         }
     }
 
@@ -1141,6 +1194,13 @@ impl ImageRequest {
     #[must_use]
     pub fn with_count(mut self, count: u32) -> Self {
         self.count = Some(count);
+        self
+    }
+
+    /// Adds settings of the provider that the request has no field for. They cannot replace a field.
+    #[must_use]
+    pub fn with_provider_options(mut self, options: Map<String, Value>) -> Self {
+        self.provider_options = options;
         self
     }
 }

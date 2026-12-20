@@ -1,3 +1,4 @@
+use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     embeddings, encode_path_segment, encode_query_value, extract_single_system_text, images,
     non_empty, put, token_count, token_sum, transcription,
@@ -402,7 +403,7 @@ impl ImageGenerator for Connection {
         cancel: &CancellationToken,
     ) -> Result<ImageResponse, LlmProviderError> {
         images::preflight(ProviderKind::Gemini, &request, cancel)?;
-        let body = images::gemini_body(&request);
+        let body = images::gemini_body(&request)?;
         let url = self.endpoint_url(&request.model, false);
         self.egress
             .unary(
@@ -425,7 +426,7 @@ impl Transcriber for Connection {
         cancel: &CancellationToken,
     ) -> Result<TranscriptionResponse, LlmProviderError> {
         let audio = transcription::preflight(ProviderKind::Gemini, &request, cancel)?;
-        let body = transcription::gemini_body(&request, &audio);
+        let body = transcription::gemini_body(&request, &audio)?;
         let url = self.endpoint_url(&request.model, false);
         self.egress
             .unary(
@@ -448,7 +449,7 @@ impl Embedder for Connection {
         cancel: &CancellationToken,
     ) -> Result<EmbeddingResponse, LlmProviderError> {
         embeddings::preflight(ProviderKind::Gemini, &request, cancel)?;
-        let body = embeddings::gemini_body(&request);
+        let body = embeddings::gemini_body(&request)?;
         let url = self.embeddings_url(&request.model);
         self.egress
             .unary(
@@ -734,7 +735,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
         body.insert("toolConfig".into(), Value::Object(tool_config));
     }
 
-    Ok(Value::Object(body))
+    with_options(Value::Object(body), &request.provider_options)
 }
 
 /// The first candidate of a complete answer, or the error that says why there is none. `what` names the answer.

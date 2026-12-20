@@ -19,6 +19,7 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
     read_answer,
 )
+from descoped_llm_client.adapters._provider_options import option_parts, with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress, parse_proto_seconds
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.observed import counted_tokens
@@ -228,6 +229,8 @@ def openai_body(
     fields += [("keywords[]", word) for word in request.vocabulary]
     if request.word_timestamps:
         fields += [("response_format", "verbose_json"), ("timestamp_granularities[]", "word")]
+    taken = {name for name, _ in fields} | {"file"}
+    fields += option_parts(request.provider_options, taken)
     boundary = secrets.token_hex(32)
     head = "".join(
         f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
@@ -276,7 +279,7 @@ def openrouter_body(
         body["diarize"] = True
     if preferences is not None:
         body["provider"] = preferences
-    return "application/json", json_body(body)
+    return "application/json", json_body(with_options(body, request.provider_options))
 
 
 def gemini_body(request: TranscriptionRequest, audio: Recording | UrlSource) -> Body:
@@ -294,12 +297,11 @@ def gemini_body(request: TranscriptionRequest, audio: Recording | UrlSource) -> 
         config["wordTimestamp"] = True
     if request.speakers:
         config["diarization"] = True
-    return "application/json", json_body(
-        {
-            "contents": [{"role": "user", "parts": [part]}],
-            "generationConfig": {"audioTranscriptionConfig": config},
-        }
-    )
+    body = {
+        "contents": [{"role": "user", "parts": [part]}],
+        "generationConfig": {"audioTranscriptionConfig": config},
+    }
+    return "application/json", json_body(with_options(body, request.provider_options))
 
 
 def read_openai_transcript(val: dict[str, Any]) -> TranscriptionResponse:

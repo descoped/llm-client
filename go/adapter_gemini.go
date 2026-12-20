@@ -723,7 +723,7 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 	if len(toolConfig) > 0 {
 		body["toolConfig"] = toolConfig
 	}
-	return body, nil
+	return withProviderOptions(body, req.ProviderOptions)
 }
 
 func mapGeminiFinishReason(raw string, hasRaw bool) FinishReason {

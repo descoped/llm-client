@@ -1226,6 +1226,8 @@ type LlmRequest struct {
 	ProviderTools []ProviderTool
 	// ComputerUse gives the model actions on a screen that the caller carries out; nil for none.
 	ComputerUse *ComputerUse
+	// ProviderOptions are settings of the provider that the request has no field for, by its own names (spec §7).
+	ProviderOptions map[string]any
 }
 
 func (r LlmRequest) MarshalJSON() ([]byte, error) {
@@ -1242,29 +1244,31 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 		rf = ResponseFormatAuto{}
 	}
 	return json.Marshal(struct {
-		Model          string           `json:"model"`
-		Messages       []Message        `json:"messages"`
-		MaxTokens      uint32           `json:"max_tokens"`
-		Tools          []ToolDefinition `json:"tools"`
-		ToolChoice     ToolChoice       `json:"tool_choice,omitempty"`
-		ResponseFormat ResponseFormat   `json:"response_format"`
-		Sampling       Sampling         `json:"sampling"`
-		Reasoning      *ReasoningEffort `json:"reasoning,omitempty"`
-		PromptCaching  bool             `json:"prompt_caching,omitempty"`
-		ProviderTools  []ProviderTool   `json:"provider_tools,omitempty"`
-		ComputerUse    *ComputerUse     `json:"computer_use,omitempty"`
+		Model           string           `json:"model"`
+		Messages        []Message        `json:"messages"`
+		MaxTokens       uint32           `json:"max_tokens"`
+		Tools           []ToolDefinition `json:"tools"`
+		ToolChoice      ToolChoice       `json:"tool_choice,omitempty"`
+		ResponseFormat  ResponseFormat   `json:"response_format"`
+		Sampling        Sampling         `json:"sampling"`
+		Reasoning       *ReasoningEffort `json:"reasoning,omitempty"`
+		PromptCaching   bool             `json:"prompt_caching,omitempty"`
+		ProviderTools   []ProviderTool   `json:"provider_tools,omitempty"`
+		ComputerUse     *ComputerUse     `json:"computer_use,omitempty"`
+		ProviderOptions map[string]any   `json:"provider_options,omitempty"`
 	}{
-		Model:          r.Model,
-		Messages:       msgs,
-		MaxTokens:      r.MaxTokens,
-		Tools:          tools,
-		ToolChoice:     r.ToolChoice,
-		ResponseFormat: rf,
-		Sampling:       r.Sampling,
-		Reasoning:      r.Reasoning,
-		PromptCaching:  r.PromptCaching,
-		ProviderTools:  r.ProviderTools,
-		ComputerUse:    r.ComputerUse,
+		Model:           r.Model,
+		Messages:        msgs,
+		MaxTokens:       r.MaxTokens,
+		Tools:           tools,
+		ToolChoice:      r.ToolChoice,
+		ResponseFormat:  rf,
+		Sampling:        r.Sampling,
+		Reasoning:       r.Reasoning,
+		PromptCaching:   r.PromptCaching,
+		ProviderTools:   r.ProviderTools,
+		ComputerUse:     r.ComputerUse,
+		ProviderOptions: r.ProviderOptions,
 	})
 }
 
@@ -1281,6 +1285,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		"prompt_caching",
 		"provider_tools",
 		"computer_use",
+		"provider_options",
 	))
 	if err != nil {
 		return err
@@ -1370,18 +1375,23 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	providerOptions, err := decodeProviderOptions(raw)
+	if err != nil {
+		return err
+	}
 	*r = LlmRequest{
-		Model:          model,
-		Messages:       msgs,
-		MaxTokens:      maxTokens,
-		Tools:          tools,
-		ToolChoice:     tc,
-		ResponseFormat: rf,
-		Sampling:       sampling,
-		Reasoning:      reasoning,
-		PromptCaching:  promptCaching,
-		ProviderTools:  providerTools,
-		ComputerUse:    computerUse,
+		Model:           model,
+		Messages:        msgs,
+		MaxTokens:       maxTokens,
+		Tools:           tools,
+		ToolChoice:      tc,
+		ResponseFormat:  rf,
+		Sampling:        sampling,
+		Reasoning:       reasoning,
+		PromptCaching:   promptCaching,
+		ProviderTools:   providerTools,
+		ComputerUse:     computerUse,
+		ProviderOptions: providerOptions,
 	}
 	return nil
 }

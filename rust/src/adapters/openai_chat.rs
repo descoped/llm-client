@@ -1,3 +1,4 @@
+use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value, images,
     is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put,
@@ -464,12 +465,12 @@ impl ImageGenerator for Connection {
         let (operation, body) = match self.dialect {
             ChatDialect::OpenRouter => (
                 "images",
-                images::openrouter_body(&request, preferences.as_ref()),
+                images::openrouter_body(&request, preferences.as_ref())?,
             ),
             ChatDialect::GenericCompat => {
-                ("images/generations", images::compat_body(&request, true))
+                ("images/generations", images::compat_body(&request, true)?)
             }
-            ChatDialect::Azure => ("images/generations", images::compat_body(&request, false)),
+            ChatDialect::Azure => ("images/generations", images::compat_body(&request, false)?),
         };
         let url = self.endpoint_url(operation)?;
         let is_openrouter = self.dialect == ChatDialect::OpenRouter;
@@ -505,7 +506,7 @@ impl Transcriber for Connection {
         match self.dialect {
             ChatDialect::OpenRouter => {
                 let preferences = &self.egress.options().openrouter_provider_preferences;
-                let body = transcription::openrouter_body(&request, &audio, preferences.as_ref());
+                let body = transcription::openrouter_body(&request, &audio, preferences.as_ref())?;
                 self.egress
                     .unary(
                         cancel,
@@ -556,9 +557,9 @@ impl Embedder for Connection {
                     .options()
                     .openrouter_provider_preferences
                     .as_ref(),
-            ),
+            )?,
             ChatDialect::GenericCompat | ChatDialect::Azure => {
-                embeddings::openai_body(&request, "float", None)
+                embeddings::openai_body(&request, "float", None)?
             }
         };
         let url = self.endpoint_url("embeddings")?;
@@ -964,7 +965,7 @@ fn build_chat_body(
         body.insert("provider".into(), prefs.clone());
     }
 
-    Ok(Value::Object(body))
+    with_options(Value::Object(body), &request.provider_options)
 }
 
 /// OpenRouter's `reasoning_details` as this adapter returned them in a thinking block's `encrypted`

@@ -41,11 +41,14 @@ type TranscriptionRequest struct {
 	WordTimestamps bool `json:"word_timestamps,omitempty"`
 	// Speakers asks who says what.
 	Speakers bool `json:"speakers,omitempty"`
+	// ProviderOptions are settings of the provider that the request has no field for, by its own names (spec §7).
+	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
 func (r *TranscriptionRequest) UnmarshalJSON(data []byte) error {
 	raw, err := decodeStrictObject(data, allowedKeys(
-		"model", "audio", "languages", "vocabulary", "prompt", "word_timestamps", "speakers"))
+		"model", "audio", "languages", "vocabulary", "prompt", "word_timestamps", "speakers",
+		"provider_options"))
 	if err != nil {
 		return err
 	}
@@ -79,6 +82,9 @@ func (r *TranscriptionRequest) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		*target = asked != nil && *asked
+	}
+	if out.ProviderOptions, err = decodeProviderOptions(raw); err != nil {
+		return err
 	}
 	*r = out
 	return nil
@@ -338,7 +344,9 @@ func openAITranscriptionBody(req TranscriptionRequest, audio recording, language
 	boundary := hex.EncodeToString(random)
 	var form bytes.Buffer
 	form.Grow(len(audio.bytes) + 1024)
+	taken := []string{"file"}
 	field := func(name, value string) {
+		taken = append(taken, name)
 		fmt.Fprintf(&form, "--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n", boundary, name, value)
 	}
 	field("model", req.Model)
@@ -354,6 +362,13 @@ func openAITranscriptionBody(req TranscriptionRequest, audio recording, language
 	if req.WordTimestamps {
 		field("response_format", "verbose_json")
 		field("timestamp_granularities[]", "word")
+	}
+	options, err := providerOptionParts(req.ProviderOptions, taken)
+	if err != nil {
+		return callBody{}, err
+	}
+	for _, option := range options {
+		field(option.name, option.value)
 	}
 	fmt.Fprintf(&form,
 		"--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.%s\"\r\nContent-Type: %s\r\n\r\n",
@@ -391,7 +406,7 @@ func openRouterTranscriptionBody(req TranscriptionRequest, audio recording, pref
 	if preferences != nil {
 		body["provider"] = preferences
 	}
-	return jsonCallBody(body)
+	return jsonCallBody(req, body)
 }
 
 func geminiTranscriptionBody(req TranscriptionRequest, audio recording) (callBody, error) {
@@ -412,13 +427,17 @@ func geminiTranscriptionBody(req TranscriptionRequest, audio recording) (callBod
 	if req.Speakers {
 		config["diarization"] = true
 	}
-	return jsonCallBody(map[string]any{
+	return jsonCallBody(req, map[string]any{
 		"contents":         []any{map[string]any{"role": "user", "parts": []any{part}}},
 		"generationConfig": map[string]any{"audioTranscriptionConfig": config},
 	})
 }
 
-func jsonCallBody(body map[string]any) (callBody, error) {
+func jsonCallBody(req TranscriptionRequest, body map[string]any) (callBody, error) {
+	body, err := withProviderOptions(body, req.ProviderOptions)
+	if err != nil {
+		return callBody{}, err
+	}
 	content, err := marshalJSONNoEscape(body)
 	if err != nil {
 		return callBody{}, NewInternalError(fmt.Sprintf("marshal transcription request: %v", err))

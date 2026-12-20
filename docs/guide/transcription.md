@@ -68,6 +68,7 @@ spk:0: Great. Then we send it today.
 | `prompt` | Optional. A text that says what the recording is about | yes | yes | yes | refused |
 | `word_timestamps` | Asks for the start and end of every word | yes | yes | yes | yes |
 | `speakers` | Asks who says what | refused | refused | yes | yes |
+| `provider_options` | Optional. Settings of the provider that have no field here; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 
 Azure is `openai_compatible`. "Refused" means `configuration` before the network, because the provider has no field for
 it. A model may still lack what its provider has a field for, and then the provider refuses the call, as `status`:

@@ -1,3 +1,4 @@
+use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
     images, is_openai_context_overflow, is_openai_quota_code, media_url, non_empty,
@@ -284,7 +285,7 @@ impl ImageGenerator for Connection {
         cancel: &CancellationToken,
     ) -> Result<ImageResponse, LlmProviderError> {
         images::preflight(ProviderKind::Openai, &request, cancel)?;
-        let body = images::openai_body(&request);
+        let body = images::openai_body(&request)?;
         let url = self.images_url(!request.images.is_empty());
         self.egress
             .unary(
@@ -336,7 +337,7 @@ impl Embedder for Connection {
         cancel: &CancellationToken,
     ) -> Result<EmbeddingResponse, LlmProviderError> {
         embeddings::preflight(ProviderKind::Openai, &request, cancel)?;
-        let body = embeddings::openai_body(&request, "base64", None);
+        let body = embeddings::openai_body(&request, "base64", None)?;
         let url = self.embeddings_url();
         self.egress
             .unary(
@@ -652,7 +653,7 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         body.insert("reasoning".into(), json!({ "effort": effort.as_str() }));
     }
 
-    Ok(Value::Object(body))
+    with_options(Value::Object(body), &request.provider_options)
 }
 
 fn parse_responses_usage(usage_val: Option<&Value>) -> TokenUsage {

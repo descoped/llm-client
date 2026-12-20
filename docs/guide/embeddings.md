@@ -83,6 +83,7 @@ asyncio.run(main())
 | `inputs` | The texts. Each gets one vector |
 | `dimensions` | Optional. A shorter vector, from a model that can shorten it |
 | `input_type` | Optional. What the texts are for, in the provider's own words, such as `RETRIEVAL_QUERY` on Gemini |
+| `provider_options` | Optional. Settings of the provider that have no field here; see [Provider options](requests.md#provider-options) |
 
 | `EmbeddingResponse` field | Meaning |
 |---|---|

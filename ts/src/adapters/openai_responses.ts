@@ -66,6 +66,7 @@ import {
   urlCitation,
   wireLocation,
 } from "./shared.js";
+import { withOptions } from "./provider_options.js";
 import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
 import { HttpImageGenerator, openAiImageBody, refusedPromptIn } from "./images.js";
 import { parseOpenAiEmbeddings, parseOpenAiImages, parseOpenAiTranscript } from "./openai_chat.js";
@@ -590,7 +591,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
     body["reasoning"] = { effort: request.reasoning };
   }
 
-  return body;
+  return withOptions(body, request);
 }
 
 function parseResponsesUsage(usageVal: unknown): TokenUsage {

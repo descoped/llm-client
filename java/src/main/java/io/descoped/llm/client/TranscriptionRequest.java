@@ -20,6 +20,8 @@ import org.jspecify.annotations.Nullable;
  * @param prompt optional text that says what the recording is about
  * @param wordTimestamps asks for the start and end of every word
  * @param speakers asks who says what
+ * @param providerOptions settings of the provider that the request has no field for, by its own
+ *     names ({@code spec/v0.1.md} §7); default empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record TranscriptionRequest(
@@ -29,7 +31,8 @@ public record TranscriptionRequest(
         List<String> vocabulary,
         @Nullable String prompt,
         boolean wordTimestamps,
-        boolean speakers) {
+        boolean speakers,
+        JsonValue.JsonObject providerOptions) {
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     "model",
@@ -38,7 +41,8 @@ public record TranscriptionRequest(
                     "vocabulary",
                     "prompt",
                     "word_timestamps",
-                    "speakers");
+                    "speakers",
+                    "provider_options");
 
     /** Compact constructor taking immutable copies of the lists. */
     public TranscriptionRequest {
@@ -46,6 +50,7 @@ public record TranscriptionRequest(
         Objects.requireNonNull(audio, "audio");
         languages = List.copyOf(Objects.requireNonNull(languages, "languages"));
         vocabulary = List.copyOf(Objects.requireNonNull(vocabulary, "vocabulary"));
+        providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
     /**
@@ -55,7 +60,7 @@ public record TranscriptionRequest(
      * @param audio the recording
      */
     public TranscriptionRequest(String model, MediaSource audio) {
-        this(model, audio, List.of(), List.of(), null, false, false);
+        this(model, audio, List.of(), List.of(), null, false, false, JsonValue.JsonObject.EMPTY);
     }
 
     /**
@@ -66,7 +71,14 @@ public record TranscriptionRequest(
      */
     public TranscriptionRequest withLanguages(List<String> languages) {
         return new TranscriptionRequest(
-                model, audio, languages, vocabulary, prompt, wordTimestamps, speakers);
+                model,
+                audio,
+                languages,
+                vocabulary,
+                prompt,
+                wordTimestamps,
+                speakers,
+                providerOptions);
     }
 
     /**
@@ -77,7 +89,14 @@ public record TranscriptionRequest(
      */
     public TranscriptionRequest withVocabulary(List<String> vocabulary) {
         return new TranscriptionRequest(
-                model, audio, languages, vocabulary, prompt, wordTimestamps, speakers);
+                model,
+                audio,
+                languages,
+                vocabulary,
+                prompt,
+                wordTimestamps,
+                speakers,
+                providerOptions);
     }
 
     /**
@@ -88,7 +107,14 @@ public record TranscriptionRequest(
      */
     public TranscriptionRequest withPrompt(String prompt) {
         return new TranscriptionRequest(
-                model, audio, languages, vocabulary, prompt, wordTimestamps, speakers);
+                model,
+                audio,
+                languages,
+                vocabulary,
+                prompt,
+                wordTimestamps,
+                speakers,
+                providerOptions);
     }
 
     /**
@@ -99,7 +125,14 @@ public record TranscriptionRequest(
      */
     public TranscriptionRequest withWordTimestamps(boolean wordTimestamps) {
         return new TranscriptionRequest(
-                model, audio, languages, vocabulary, prompt, wordTimestamps, speakers);
+                model,
+                audio,
+                languages,
+                vocabulary,
+                prompt,
+                wordTimestamps,
+                speakers,
+                providerOptions);
     }
 
     /**
@@ -110,7 +143,26 @@ public record TranscriptionRequest(
      */
     public TranscriptionRequest withSpeakers(boolean speakers) {
         return new TranscriptionRequest(
-                model, audio, languages, vocabulary, prompt, wordTimestamps, speakers);
+                model,
+                audio,
+                languages,
+                vocabulary,
+                prompt,
+                wordTimestamps,
+                speakers,
+                providerOptions);
+    }
+
+    /**
+     * Returns this request with settings of the provider that it has no field for; they cannot
+     * replace a field.
+     *
+     * @param providerOptions the settings, by the provider's own names
+     * @return the new request
+     */
+    public TranscriptionRequest withProviderOptions(JsonValue.JsonObject providerOptions) {
+        return new TranscriptionRequest(
+                model, audio, languages, vocabulary, prompt, wordTimestamps, speakers, providerOptions);
     }
 
     /**
@@ -138,6 +190,8 @@ public record TranscriptionRequest(
                 Objects.requireNonNullElse(fields.optionalStrings("vocabulary"), List.of()),
                 fields.optionalString("prompt"),
                 Boolean.TRUE.equals(fields.optionalBoolean("word_timestamps")),
-                Boolean.TRUE.equals(fields.optionalBoolean("speakers")));
+                Boolean.TRUE.equals(fields.optionalBoolean("speakers")),
+                Objects.requireNonNullElse(
+                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
     }
 }

@@ -28,7 +28,7 @@ export function decodeUtf8Strict(bytes: Uint8Array): string {
 }
 
 /** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
-function compareCodePoints(a: string, b: string): number {
+export function compareCodePoints(a: string, b: string): number {
   const ia = a[Symbol.iterator]();
   const ib = b[Symbol.iterator]();
   for (;;) {

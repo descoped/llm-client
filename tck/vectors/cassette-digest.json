@@ -1448,6 +1448,38 @@
           "expected_absent": true
         }
       ]
+    },
+    {
+      "id": "vectors/cassette/jcs-provider-options-request",
+      "description": "provider_options is part of the digest",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "top_k": 40,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected_canonical_json": "{\"max_tokens\":256,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"provider_options\":{\"chat_template_kwargs\":{\"enable_thinking\":false},\"top_k\":40},\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "2273a7987d7ba4a0eb5675914b61a0ed0f7b26f56585c2cfd40c03e5ab5a3406"
     }
   ]
 }

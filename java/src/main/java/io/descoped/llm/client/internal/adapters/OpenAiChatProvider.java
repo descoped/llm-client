@@ -943,7 +943,7 @@ public final class OpenAiChatProvider implements LlmProvider {
             body.put("provider", options.openrouterProviderPreferences());
         }
 
-        return body.build();
+        return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
     /**

@@ -3442,6 +3442,421 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/transcription/compat-provider-options",
+      "description": "Options as parts of the form, sorted by name and before the file: JSON text, a list, a boolean and a number",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "provider_options": {
+          "temperature": 0,
+          "vad": true,
+          "include[]": [
+            "logprobs"
+          ],
+          "chunking_strategy": {
+            "type": "server_vad",
+            "threshold": 0.5
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "chunking_strategy",
+                "value": "{\"threshold\":0.5,\"type\":\"server_vad\"}"
+              },
+              {
+                "name": "include[]",
+                "value": "logprobs"
+              },
+              {
+                "name": "temperature",
+                "value": "0"
+              },
+              {
+                "name": "vad",
+                "value": "true"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog."
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [],
+          "segments": [],
+          "words": []
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/openrouter-provider-options",
+      "description": "An option in the JSON body",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openrouter-stt",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "elevenlabs/scribe-v2",
+        "audio": {
+          "kind": "url",
+          "url": "https://example.com/talk.wav"
+        },
+        "provider_options": {
+          "temperature": 0
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "elevenlabs/scribe-v2",
+              "input_audio": {
+                "url": "https://example.com/talk.wav"
+              },
+              "temperature": 0
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country",
+              "usage": {
+                "seconds": 11,
+                "cost": 0.0006722222222221
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country",
+          "languages": [],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 11
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.0006722222222221"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/gemini-provider-options",
+      "description": "An option two objects down",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "provider_options": {
+          "generationConfig": {
+            "audioTranscriptionConfig": {
+              "mode": "VERBATIM"
+            }
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {
+                  "mode": "VERBATIM"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "The quick brown fox jumps over the lazy dog.",
+                        "audioTranscription": {
+                          "text": "The quick brown fox jumps over the lazy dog.",
+                          "languageCode": "en"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 100,
+                "candidatesTokenCount": 10,
+                "totalTokenCount": 110,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  },
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 99
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "en"
+          ],
+          "segments": [
+            {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "language": "en"
+            }
+          ],
+          "words": [],
+          "model": "gemini-transcribe-1",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-provider-options-replace-the-file",
+      "description": "The file is a part of the form like the others",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "provider_options": {
+          "file": "x"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-provider-options-stream",
+      "description": "stream is refused in a form too",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "provider_options": {
+          "stream": true
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-provider-options-quote-in-name",
+      "description": "A quote would end the name in the part's header",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "provider_options": {
+          "a\"; filename=\"b": "x"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-provider-options-line-break-in-name",
+      "description": "A line break would end the part's header",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "provider_options": {
+          "a\r\nX-Other: b": "x"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-provider-options-empty-name",
+      "description": "A part needs a name",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "provider_options": {
+          "": "x"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     }
   ]
 }

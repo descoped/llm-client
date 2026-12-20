@@ -30,6 +30,7 @@ import {
   parseProtoSeconds,
   requireWellFormed,
 } from "./shared.js";
+import { optionParts, withOptions } from "./provider_options.js";
 
 /** The recording after the pre-flight. */
 export type Audio =
@@ -237,11 +238,12 @@ export function openAiTranscriptionBody(
   if (request.word_timestamps) {
     fields.push(["response_format", "verbose_json"], ["timestamp_granularities[]", "word"]);
   }
+  fields.push(...optionParts(request, [...fields.map(([name]) => name), "file"]));
   const boundary = randomBytes(32).toString("hex");
   const head = fields
     .map(
       ([name, value]) =>
-        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${requireWellFormed(value)}\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
     )
     .join("");
   const file =
@@ -250,7 +252,7 @@ export function openAiTranscriptionBody(
   return {
     contentType: `multipart/form-data; boundary=${boundary}`,
     body: Buffer.concat([
-      Buffer.from(head + file),
+      Buffer.from(requireWellFormed(head + file)),
       audio.bytes,
       Buffer.from(`\r\n--${boundary}--\r\n`),
     ]),
@@ -264,7 +266,7 @@ export function openRouterTranscriptionBody(
   preferences: JsonValue | undefined,
 ): TranscriptionBody {
   const { languages = [], vocabulary = [], prompt } = request;
-  return json({
+  return json(request, {
     model: request.model,
     input_audio:
       audio.kind === "url"
@@ -289,7 +291,7 @@ export function geminiTranscriptionBody(
     audio.kind === "url"
       ? { fileData: { fileUri: audio.url } }
       : { inlineData: { mimeType: audio.mediaType, data: audio.base64 } };
-  return json({
+  return json(request, {
     contents: [{ role: "user", parts: [part] }],
     generationConfig: {
       audioTranscriptionConfig: {
@@ -302,8 +304,8 @@ export function geminiTranscriptionBody(
   });
 }
 
-function json(body: Record<string, unknown>): TranscriptionBody {
-  return { contentType: "application/json", body: jsonBody(body) };
+function json(request: TranscriptionRequest, body: Record<string, unknown>): TranscriptionBody {
+  return { contentType: "application/json", body: jsonBody(withOptions(body, request)) };
 }
 
 /** The transcript in an answer of OpenAI's dialect; the caller has handled an error object. */

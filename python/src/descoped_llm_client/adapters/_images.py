@@ -17,6 +17,7 @@ from descoped_llm_client.adapters._common import (
     media_url,
     non_empty_str,
 )
+from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.observed import counted_tokens
@@ -69,7 +70,7 @@ class HttpImageGenerator(ImageGenerator):
     ) -> ImageResponse:
         connection = self._connection
         req = _preflight(connection, request, cancel)
-        content = json_body(connection.body(req))
+        content = json_body(with_options(connection.body(req), req.provider_options))
         url = connection.url(req)
         return await connection.egress.unary(
             cancel,

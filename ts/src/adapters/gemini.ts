@@ -62,6 +62,7 @@ import {
   providerToolBlock,
   jsonAnswer,
 } from "./shared.js";
+import { withOptions } from "./provider_options.js";
 import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
 import { geminiImageBody, HttpImageGenerator, readGeminiImages } from "./images.js";
 import { geminiTranscriptionBody, HttpTranscriber, parseGeminiTranscript } from "./transcription.js";
@@ -673,7 +674,7 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
     body["toolConfig"] = toolConfig;
   }
 
-  return body;
+  return withOptions(body, request);
 }
 
 const ENVIRONMENTS: Readonly<Record<ComputerEnvironment, string>> = {

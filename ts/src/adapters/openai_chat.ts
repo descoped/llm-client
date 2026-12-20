@@ -72,6 +72,7 @@ import {
   wireLocation,
   jsonAnswer,
 } from "./shared.js";
+import { withOptions } from "./provider_options.js";
 import {
   embeddingAnswer,
   embeddingUsage,
@@ -913,7 +914,7 @@ function buildChatBody(
     body["provider"] = options.openrouterProviderPreferences;
   }
 
-  return body;
+  return withOptions(body, request);
 }
 
 /**

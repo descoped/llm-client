@@ -3,6 +3,7 @@
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
+use crate::adapters::provider_options::with_options;
 use crate::adapters::{json_object, media_url, non_empty, put, token_count};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -104,7 +105,7 @@ fn fields(request: &ImageRequest) -> Map<String, Value> {
 }
 
 /// The body for `OpenAI`'s own API; with images it goes to `images/edits`.
-pub(crate) fn openai_body(request: &ImageRequest) -> Value {
+pub(crate) fn openai_body(request: &ImageRequest) -> Result<Value, LlmProviderError> {
     let mut body = fields(request);
     if !request.images.is_empty() {
         let images = request.images.iter();
@@ -113,20 +114,26 @@ pub(crate) fn openai_body(request: &ImageRequest) -> Value {
             .collect();
         body.insert("images".into(), json!(images));
     }
-    Value::Object(body)
+    with_options(Value::Object(body), &request.provider_options)
 }
 
 /// `response_format` asks a server for the image instead of its URL; Azure's models refuse the field.
-pub(crate) fn compat_body(request: &ImageRequest, response_format: bool) -> Value {
+pub(crate) fn compat_body(
+    request: &ImageRequest,
+    response_format: bool,
+) -> Result<Value, LlmProviderError> {
     let mut body = fields(request);
     if response_format {
         body.insert("response_format".into(), json!("b64_json"));
     }
-    Value::Object(body)
+    with_options(Value::Object(body), &request.provider_options)
 }
 
 /// `preferences` is `OpenRouter`'s `provider` object.
-pub(crate) fn openrouter_body(request: &ImageRequest, preferences: Option<&Value>) -> Value {
+pub(crate) fn openrouter_body(
+    request: &ImageRequest,
+    preferences: Option<&Value>,
+) -> Result<Value, LlmProviderError> {
     let mut body = fields(request);
     put(&mut body, "aspect_ratio", request.aspect_ratio.as_ref());
     put(&mut body, "resolution", request.resolution.as_ref());
@@ -138,10 +145,10 @@ pub(crate) fn openrouter_body(request: &ImageRequest, preferences: Option<&Value
         body.insert("input_references".into(), json!(references));
     }
     put(&mut body, "provider", preferences);
-    Value::Object(body)
+    with_options(Value::Object(body), &request.provider_options)
 }
 
-pub(crate) fn gemini_body(request: &ImageRequest) -> Value {
+pub(crate) fn gemini_body(request: &ImageRequest) -> Result<Value, LlmProviderError> {
     let mut parts = vec![json!({ "text": request.prompt })];
     parts.extend(request.images.iter().map(|image| match image {
         MediaSource::Base64 { media_type, data } => {
@@ -166,10 +173,11 @@ pub(crate) fn gemini_body(request: &ImageRequest) -> Value {
             json!({ "image": { "mimeType": mime_type } }),
         );
     }
-    json!({
+    let body = json!({
         "contents": [{ "role": "user", "parts": parts }],
         "generationConfig": config,
-    })
+    });
+    with_options(body, &request.provider_options)
 }
 
 /// A prompt that `OpenAI` or Azure refuses, whatever the HTTP status.

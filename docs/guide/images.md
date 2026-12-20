@@ -78,6 +78,7 @@ No provider remembers an image between two calls. To change it again, send it ag
 | `background` | Optional. `opaque` or `transparent` | yes | yes | yes | yes |
 | `output_format` | Optional. `png`, `jpeg` or `webp` | yes | yes | yes | `png`, `jpeg` |
 | `count` | Optional. How many images to make | yes | yes | yes | refused |
+| `provider_options` | Optional. Settings of the provider that have no field here; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 
 Azure is `openai_compatible`. "Refused" means `configuration` before the network, because the provider has no field for
 it. A model may still lack what its provider has a field for. The provider then refuses the call, as `status`, but
@@ -86,6 +87,9 @@ it. A model may still lack what its provider has a field for. The provider then 
 An unknown key, a blank `model`, an empty `prompt`, a `size` or `count` of 0, an empty text in `aspect_ratio`,
 `resolution` or `quality`, and an image without data, with data that is not base64 or with a media type that is not
 `image/*` also fail with `configuration`.
+
+A diffusion model has settings of its own. Pass them as `provider_options`, by the names its server gives them: a
+vLLM-Omni server takes `negative_prompt`, `num_inference_steps`, `guidance_scale` and `seed`.
 
 A field you leave out is the provider's choice. For `quality` and `size` that is also a choice of price.
 

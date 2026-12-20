@@ -728,6 +728,125 @@
       "type": "image_request",
       "request": { "model": "any-model", "prompt": "a red circle", "output_format": "gif" },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/ok-provider-options",
+      "description": "provider_options takes any JSON object",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "min_p": 0.05,
+          "nested": {
+            "list": [
+              1,
+              null,
+              {
+                "a": true
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/request/err-provider-options-not-an-object",
+      "description": "provider_options must be an object",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": [
+          "min_p"
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-embedding-provider-options-not-an-object",
+      "description": "provider_options must be an object",
+      "type": "embedding_request",
+      "request": {
+        "model": "any-model",
+        "inputs": [
+          "Hello"
+        ],
+        "provider_options": "min_p"
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-transcription-provider-options-not-an-object",
+      "description": "provider_options must be an object",
+      "type": "transcription_request",
+      "request": {
+        "model": "any-model",
+        "audio": {
+          "kind": "url",
+          "url": "https://example.com/talk.wav"
+        },
+        "provider_options": "min_p"
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-image-provider-options-not-an-object",
+      "description": "provider_options must be an object",
+      "type": "image_request",
+      "request": {
+        "model": "any-model",
+        "prompt": "a red circle",
+        "provider_options": "min_p"
+      },
+      "expected": {
+        "ok": false
+      }
     }
   ]
 }

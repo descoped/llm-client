@@ -3539,6 +3539,149 @@
           "upstream_route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" }
         }
       }
+    },
+    {
+      "id": "wire/openrouter/provider-options",
+      "description": "An option beside the provider preferences of the client",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_referer": "https://example.com",
+        "openrouter_title": "TCK Client",
+        "openrouter_provider_preferences": {
+          "require_parameters": true,
+          "allow_fallbacks": false,
+          "sort": "latency"
+        }
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Route test"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "low",
+        "provider_options": {
+          "provider": {
+            "max_price": {
+              "prompt": 1
+            }
+          },
+          "min_p": 0.1
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "http-referer": "https://example.com",
+              "x-title": "TCK Client",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "openai/gpt-6.2-sol",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Route test"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "reasoning": {
+                "effort": "low"
+              },
+              "provider": {
+                "require_parameters": true,
+                "allow_fallbacks": false,
+                "sort": "latency",
+                "max_price": {
+                  "prompt": 1
+                }
+              },
+              "min_p": 0.1
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-123",
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Routed ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 11,
+                "completion_tokens": 4,
+                "cost": 0.000125
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Routed ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 11,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": {
+            "settled_cost_usd": "0.000125",
+            "provider_receipt": "gen-or-123"
+          }
+        }
+      }
     }
   ]
 }

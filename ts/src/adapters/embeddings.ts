@@ -21,6 +21,7 @@ import {
   jsonBody,
   nonNegIntField,
 } from "./shared.js";
+import { withOptions } from "./provider_options.js";
 
 /** What the embedder uses of its provider, which keeps the only copy of the secret and can be closed. */
 export interface EmbeddingConnection {
@@ -152,27 +153,35 @@ export function openAiEmbeddingBody(
   encodingFormat: "base64" | "float",
   preferences?: JsonValue,
 ): Record<string, unknown> {
-  return {
-    model: request.model,
-    input: request.inputs,
-    encoding_format: encodingFormat,
-    ...(request.dimensions !== undefined ? { dimensions: request.dimensions } : {}),
-    ...(request.input_type !== undefined ? { input_type: request.input_type } : {}),
-    ...(preferences !== undefined ? { provider: preferences } : {}),
-  };
+  return withOptions(
+    {
+      model: request.model,
+      input: request.inputs,
+      encoding_format: encodingFormat,
+      ...(request.dimensions !== undefined ? { dimensions: request.dimensions } : {}),
+      ...(request.input_type !== undefined ? { input_type: request.input_type } : {}),
+      ...(preferences !== undefined ? { provider: preferences } : {}),
+    },
+    request,
+  );
 }
 
 /** One entry per text: several texts as parts of one `content` come back as one vector. */
 export function geminiEmbeddingBody(request: EmbeddingRequest): Record<string, unknown> {
   return {
-    requests: request.inputs.map((text) => ({
-      model: `models/${request.model}`,
-      content: { parts: [{ text }] },
-      embedContentConfig: { autoTruncate: false },
-      // Marked deprecated by Google, but the only place that every embedding model reads.
-      ...(request.input_type !== undefined ? { taskType: request.input_type } : {}),
-      ...(request.dimensions !== undefined ? { outputDimensionality: request.dimensions } : {}),
-    })),
+    requests: request.inputs.map((text) =>
+      withOptions(
+        {
+          model: `models/${request.model}`,
+          content: { parts: [{ text }] },
+          embedContentConfig: { autoTruncate: false },
+          // Marked deprecated by Google, but the only place that every embedding model reads.
+          ...(request.input_type !== undefined ? { taskType: request.input_type } : {}),
+          ...(request.dimensions !== undefined ? { outputDimensionality: request.dimensions } : {}),
+        },
+        request,
+      ),
+    ),
   };
 }
 

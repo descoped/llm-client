@@ -39,6 +39,7 @@ from descoped_llm_client.adapters._images import (
     refused_prompt,
 )
 from descoped_llm_client.adapters._images import openai_body as openai_image_body
+from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     TranscriptionConnection,
@@ -648,7 +649,7 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
         body["top_p"] = request.sampling.top_p
     if request.reasoning is not None:
         body["reasoning"] = {"effort": request.reasoning.value}
-    return body
+    return with_options(body, request.provider_options)
 
 
 def _parse_responses_usage(usage_val: Any) -> TokenUsage:

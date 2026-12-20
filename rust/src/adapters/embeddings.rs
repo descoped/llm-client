@@ -2,6 +2,7 @@
 //! the answer, which is read without building a JSON value for each number.
 
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
+use crate::adapters::provider_options::with_options;
 use crate::adapters::token_count;
 use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
@@ -99,7 +100,7 @@ pub(crate) fn openai_body(
     request: &EmbeddingRequest,
     encoding_format: &str,
     preferences: Option<&Value>,
-) -> Value {
+) -> Result<Value, LlmProviderError> {
     let mut body = json!({
         "model": request.model,
         "input": request.inputs,
@@ -114,12 +115,12 @@ pub(crate) fn openai_body(
     if let Some(preferences) = preferences {
         body["provider"] = preferences.clone();
     }
-    body
+    with_options(body, &request.provider_options)
 }
 
 /// One entry per text: several texts as parts of one `content` come back as one vector.
-pub(crate) fn gemini_body(request: &EmbeddingRequest) -> Value {
-    let entries: Vec<Value> = request
+pub(crate) fn gemini_body(request: &EmbeddingRequest) -> Result<Value, LlmProviderError> {
+    let entries = request
         .inputs
         .iter()
         .map(|text| {
@@ -135,10 +136,10 @@ pub(crate) fn gemini_body(request: &EmbeddingRequest) -> Value {
             if let Some(dimensions) = request.dimensions {
                 entry["outputDimensionality"] = json!(dimensions);
             }
-            entry
+            with_options(entry, &request.provider_options)
         })
-        .collect();
-    json!({ "requests": entries })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({ "requests": entries }))
 }
 
 /// Reads an answer of OpenAI's dialect.

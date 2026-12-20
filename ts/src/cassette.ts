@@ -273,6 +273,9 @@ export function requestToJson(request: LlmRequest): JsonObject {
     sampling: serializeSampling(request.sampling),
     ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
     ...(request.prompt_caching === true ? { prompt_caching: true } : {}),
+    ...(Object.keys(request.provider_options ?? {}).length > 0
+      ? { provider_options: request.provider_options }
+      : {}),
   };
 }
 

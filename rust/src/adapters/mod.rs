@@ -4,6 +4,7 @@ pub mod gemini;
 mod images;
 pub mod openai_chat;
 pub mod openai_responses;
+mod provider_options;
 mod transcription;
 
 use crate::credential::ProviderCredential;
