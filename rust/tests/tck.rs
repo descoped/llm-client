@@ -40,7 +40,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, UNIX_EPOCH};
 use tokio_stream::StreamExt;
 
@@ -65,12 +65,16 @@ struct TckServerGuard {
 impl TckServerGuard {
     fn start(root: &Path) -> Self {
         let manifest = root.join("tck/server/Cargo.toml");
-        let build = Command::new("cargo")
-            .args(["build", "--locked", "--quiet", "--manifest-path"])
-            .arg(&manifest)
-            .status()
-            .expect("invoke cargo build for tck/server");
-        assert!(build.success(), "tck/server build failed");
+        // Once for all tests: a second build may replace the binary while another test starts it.
+        static BUILD: Once = Once::new();
+        BUILD.call_once(|| {
+            let build = Command::new("cargo")
+                .args(["build", "--locked", "--quiet", "--manifest-path"])
+                .arg(&manifest)
+                .status()
+                .expect("invoke cargo build for tck/server");
+            assert!(build.success(), "tck/server build failed");
+        });
 
         let bin = root.join("tck/server/target/debug/llm-client-tck-server");
         // Fall back to `cargo run --locked --quiet` if a shared CARGO_TARGET_DIR moved the binary.
