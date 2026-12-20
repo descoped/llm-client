@@ -94,8 +94,61 @@ defines `L16` as big-endian.
 A Gemini answer that is cut off at the output limit, has no audio or more than one piece of it, or audio that is not
 base64 fails with `parse`. A Gemini answer stopped for safety fails with `filtered`.
 
-Not finished: the audio comes in one piece, when the model has read the whole text. A stream of audio while it is made
-is not offered yet.
+## Streaming
+
+`generate_speech_stream` takes the same request and gives the audio while the model makes it, so playback can start
+before the text is read to the end. The stream is a series of `audio` chunks and then one `end` chunk.
+
+```python
+import asyncio
+import os
+from pathlib import Path
+
+from descoped_llm_client import SpeechAudioChunk, SpeechEndChunk, SpeechFormat, SpeechRequest, gemini
+
+
+async def main() -> None:
+    request = SpeechRequest("gemini-3.8-flash-lite-tts", "Your order has shipped.", SpeechFormat.PCM)
+    audio = bytearray()
+    async with gemini(os.environ["GEMINI_API_KEY"]) as provider:
+        generator = provider.speech_generator()
+        if generator is None:
+            raise SystemExit("this provider has no text to speech")
+        async with await generator.generate_speech_stream(request) as stream:
+            async for chunk in stream:
+                match chunk:
+                    case SpeechAudioChunk(data=data):
+                        audio += data
+                    case SpeechEndChunk(usage=usage):
+                        print(len(audio), "bytes", usage)
+
+    Path("shipped.pcm").write_bytes(audio)
+
+
+asyncio.run(main())
+```
+
+```text
+60960 bytes SpeechUsage(input_tokens=6, output_tokens=32)
+```
+
+| Chunk | Fields |
+|---|---|
+| `audio` | `data`, a piece of the audio, never empty; `media_type`, as in `SpeechResponse` |
+| `end` | `model` and `usage`, as in `SpeechResponse`; sent once, after at least one `audio` chunk |
+
+The pieces joined in order are the audio. How the audio is cut into pieces depends on the network, so do not count
+on their sizes.
+
+- `openai_compatible` and `openrouter` stream the body of the answer as it arrives. An answer whose head is not audio
+  is read whole and fails as `generate_speech` fails on it.
+- `gemini` streams each piece of its event stream. It cannot stream `wav`: its first piece is a whole WAV file and every
+  later one raw samples, so `wav` is refused with `configuration` before any call. Ask for `pcm` or `mp3`.
+- Retries happen only before the head of the answer. A body cut off fails with `http`, a stream that ends without
+  audio with `parse`, and a pause longer than `stream_idle` with `upstream_timeout`. Chunks that came before an error
+  reach you before it.
+- Closing the stream early ends the call. The observer reports it as `generate_speech_stream`, with the time to the
+  first audio.
 
 ## Providers
 
@@ -135,8 +188,9 @@ audio/pcm;rate=24000;encoding=signed-int;bits=16 99840
 
 ## Time and size
 
-Audio takes longer than a chat answer. The whole call must fit in `unary_deadline`, see
-[Retries and timeouts](retries-and-timeouts.md#clientoptions). A `2xx` body may be up to 256 MiB.
+Audio takes longer than a chat answer. The whole `generate_speech` call must fit in `unary_deadline`, see
+[Retries and timeouts](retries-and-timeouts.md#clientoptions), and a `2xx` body may be up to 256 MiB. A stream has no
+deadline for the whole call: `awaiting_response` bounds the wait for its head and `stream_idle` each pause.
 
 ## Next
 
