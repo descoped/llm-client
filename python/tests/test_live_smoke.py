@@ -53,6 +53,8 @@ from descoped_llm_client import (
     RetrySource,
     Role,
     Sampling,
+    SpeechFormat,
+    SpeechRequest,
     StatusErrorDetail,
     StreamAggregator,
     TextBlock,
@@ -152,6 +154,8 @@ class _EdgeVendor:
     transcription_model: str | None
     # The model of the `image` check (Anthropic makes no images).
     image_model: str | None
+    # The model and voice of the `speech` check (OpenAI and Anthropic have no text to speech).
+    speech: tuple[str, str] | None = None
 
 
 _ANTHROPIC_EDGES = _EdgeVendor(
@@ -219,6 +223,7 @@ _GEMINI_EDGES = _EdgeVendor(
     embedding_model="gemini-embedding-2",
     transcription_model="gemini-transcribe-1",
     image_model="gemini-3.1-flash-lite-image",
+    speech=("gemini-3.8-flash-lite-tts", "Kore"),
 )
 
 _OPENROUTER_EDGES = _EdgeVendor(
@@ -242,6 +247,7 @@ _OPENROUTER_EDGES = _EdgeVendor(
     embedding_model="openai/text-embedding-3-small",
     transcription_model="elevenlabs/scribe-v2",
     image_model="openai/gpt-image-2.5-flare",
+    speech=("google/gemini-3.8-flash-lite-tts", "Kore"),
 )
 
 
@@ -890,6 +896,36 @@ async def run_compat_extras(recorded: LlmProvider, target_name: str, model: str)
         if recording["says"] not in transcript.text.lower():
             raise fail("transcription", f"unexpected transcript {transcript.text!r}")
         _report_ok(target_name, model, "transcription")
+
+    speech_model = _env("SMOKE_COMPAT_SPEECH_MODEL")
+    if speech_model is not None:
+        try:
+            spoken = await _speak(recorded, speech_model, None)
+        except (LlmProviderError, ValueError) as exc:
+            raise fail("speech", str(exc)) from exc
+        _report_ok(target_name, model, "speech", spoken)
+
+
+async def _speak(provider: LlmProvider, speech_model: str, voice: str | None) -> TokenUsage:
+    """The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV."""
+    generator = provider.speech_generator()
+    if generator is None:
+        raise ValueError("the provider gives out no speech generator")
+    resp = await generator.generate_speech(
+        SpeechRequest(speech_model, _smoke_media()["speech_input"], SpeechFormat.WAV, voice=voice)
+    )
+    audio = resp.audio
+    if (
+        not resp.media_type.lower().startswith("audio/")
+        or audio[:4] != b"RIFF"
+        or audio[8:12] != b"WAVE"
+    ):
+        raise ValueError(f"not WAV: {resp.media_type} of {len(audio)} bytes")
+    usage = resp.usage
+    return TokenUsage(
+        0 if usage is None else usage.input_tokens or 0,
+        0 if usage is None else usage.output_tokens or 0,
+    )
 
 
 async def run_edges(
@@ -1625,6 +1661,15 @@ async def run_edges(
             )
         _report_ok(target_name, model, "image", *image_usages)
 
+    # speech: a sentence read aloud as WAV.
+    if vendor.speech is not None:
+        speech_model, voice = vendor.speech
+        try:
+            spoken = await _speak(recorded, speech_model, voice)
+        except (LlmProviderError, ValueError) as exc:
+            raise fail("speech", str(exc)) from exc
+        _report_ok(target_name, model, "speech", spoken)
+
     # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     req = LlmRequest(
         model=vendor.unknown_model,
@@ -1866,7 +1911,7 @@ async def test_live_vendor_smoke() -> None:
             "AZURE_OPENAI_DEPLOYMENT [SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL]\n"
             "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL "
             "[SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, "
-            "SMOKE_COMPAT_TRANSCRIPTION_MODEL]"
+            "SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL]"
         )
         require_any = (os.environ.get("SMOKE_REQUIRE_ANY") or "").strip().lower()
         if require_any in {"1", "true"}:

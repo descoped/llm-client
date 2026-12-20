@@ -413,12 +413,16 @@ func generateImageCall(model string) *callSpec {
 	return &callSpec{operation: OperationGenerateImage, model: model, started: time.Now()}
 }
 
+func generateSpeechCall(model string) *callSpec {
+	return &callSpec{operation: OperationGenerateSpeech, model: model, started: time.Now()}
+}
+
 // bodyLimit is the most bytes a 2xx body of this call may have (spec §6.1).
 func (c *callSpec) bodyLimit() int64 {
 	switch c.operation {
 	case OperationDispatch, OperationDispatchStream, OperationListModels, OperationTranscribe:
 		return MaxResponseBodyBytes
-	case OperationEmbed, OperationGenerateImage:
+	case OperationEmbed, OperationGenerateImage, OperationGenerateSpeech:
 		return MaxDataResponseBodyBytes
 	}
 	return MaxResponseBodyBytes
@@ -560,6 +564,21 @@ func unaryCall[T any](
 	parse func(body []byte) (T, error),
 	usage func(T) *TokenUsage,
 ) (T, error) {
+	return unaryTypedCall(e, ctx, call, build, classify,
+		func(_ string, body []byte) (T, error) { return parse(body) }, usage)
+}
+
+// unaryTypedCall is unaryCall for an answer whose Content-Type says what its body is: parse gets the header,
+// empty when there is none.
+func unaryTypedCall[T any](
+	e *httpEgress,
+	ctx context.Context,
+	call *callSpec,
+	build reqBuilder,
+	classify classifier,
+	parse func(contentType string, body []byte) (T, error),
+	usage func(T) *TokenUsage,
+) (T, error) {
 	var zero T
 	if ctx.Err() != nil {
 		return zero, NewCancelledError()
@@ -574,7 +593,7 @@ func unaryCall[T any](
 		permit.release(readErr, nil, nil)
 		return zero, readErr
 	}
-	value, parseErr := parse(body)
+	value, parseErr := parse(resp.Header.Get("Content-Type"), body)
 	if parseErr != nil {
 		pe := asProviderError(parseErr)
 		permit.release(pe, nil, nil)

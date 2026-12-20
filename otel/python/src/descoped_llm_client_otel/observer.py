@@ -151,6 +151,7 @@ class OpenTelemetryObserver:
                 | Operation.DISPATCH_STREAM
                 | Operation.TRANSCRIBE
                 | Operation.GENERATE_IMAGE
+                | Operation.GENERATE_SPEECH
             ):
                 self._measure(event, attributes)
             case Operation.EMBED:
@@ -249,6 +250,8 @@ def _operation_name(operation: Operation, kind: ProviderKind) -> str:
             return "generate_content" if kind is ProviderKind.GEMINI else "transcription"
         case Operation.GENERATE_IMAGE:
             return "generate_content" if kind is ProviderKind.GEMINI else "image_generation"
+        case Operation.GENERATE_SPEECH:
+            return "generate_content" if kind is ProviderKind.GEMINI else "speech_generation"
         case Operation.LIST_MODELS:
             return "list_models"
         case _ as unreachable:

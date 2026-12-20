@@ -12,6 +12,8 @@ import type {
   EmbeddingResponse,
   ImageRequest,
   ImageResponse,
+  SpeechRequest,
+  SpeechResponse,
   TranscriptionRequest,
   TranscriptionResponse,
   JsonValue,
@@ -227,6 +229,8 @@ export interface LlmProvider {
   readonly transcriber?: Transcriber;
   /** The provider's image models (`spec/v0.1.md` §7.4); absent when it has none. */
   readonly imageGenerator?: ImageGenerator;
+  /** The provider's text to speech (`spec/v0.1.md` §7.5); absent when it has none. */
+  readonly speechGenerator?: SpeechGenerator;
   close(): void;
   [Symbol.dispose](): void;
 }
@@ -255,6 +259,14 @@ export interface Transcriber {
  */
 export interface ImageGenerator {
   generateImage(request: ImageRequest, signal?: AbortSignal): Promise<ImageResponse>;
+}
+
+/**
+ * Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.1.md` §7.5).
+ * `LlmProvider.speechGenerator` gives it out; closing the provider ends it.
+ */
+export interface SpeechGenerator {
+  generateSpeech(request: SpeechRequest, signal?: AbortSignal): Promise<SpeechResponse>;
 }
 
 /** An image media type (RFC 6838). */

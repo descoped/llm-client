@@ -43,6 +43,7 @@ assistants that work with them.
 - [Embeddings](guide/embeddings.md): vectors for texts from the same provider, long texts, and comparing by meaning.
 - [Transcription](guide/transcription.md): a recording to text, with word times and speakers.
 - [Images](guide/images.md): a text to an image, and changing images you have.
+- [Text to speech](guide/speech.md): a text read aloud, as WAV, raw samples or MP3.
 
 ### Reliability and security
 

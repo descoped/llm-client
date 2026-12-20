@@ -48,8 +48,22 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** text to speech. `openai_compatible`, `openrouter` and `gemini` with an API key give out a
+  `SpeechGenerator` (`speech_generator()`), which reads a text aloud with the provider's own credential, limiter, retry
+  policy, timeouts and observer. `openai` gives none: every model of OpenAI's speech endpoint is deprecated, and the one
+  named in their place works only over a live session.
+  - A request names the format, `wav`, `pcm` or `mp3`, and may set the voice, instructions on how to speak, the speed and
+    `provider_options`. Gemini has no field for the speed, so it is refused there as `configuration` before the network.
+  - The answer holds the audio and its media type as the provider states it, with the sample rate of `pcm`. An answer
+    without a type, or `application/octet-stream`, gets the type of the format asked for (RFC 9110). An answer of another
+    type, without audio, or cut off at Gemini's output limit fails as `parse`.
+  - The observer reports the call with the operation `generate_speech`, and the OpenTelemetry packages name it
+    `speech_generation` (`generate_content` on Gemini) and count its tokens.
+  - The live runner checks a sentence read aloud on `gemini`, `openrouter` and a server of your own
+    (`SMOKE_COMPAT_SPEECH_MODEL`).
+  - In Go, a provider of your own needs the method `SpeechGenerator`, which the struct `ChatOnly` has.
 - **All five languages:** `provider_options` on every request (`LlmRequest`, `EmbeddingRequest`, `TranscriptionRequest`,
-  `ImageRequest`): settings of the provider, or of your own server, that the request has no field for, by the provider's
+  `ImageRequest`, `SpeechRequest`): settings of the provider, or of your own server, that the request has no field for, by the provider's
   own names. `min_p` and `grammar` for a local server, `service_tier` for OpenAI or the steps of a diffusion model no
   longer wait for a new version of the library.
   - An option adds to the request and never replaces what the library wrote. A key that the request already sets is

@@ -28,6 +28,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -104,6 +105,9 @@ final class LiveSmokeTest {
      *     has no speech to text (Anthropic)
      * @param imageModel the model of the {@code image} check; null where the provider makes no images
      *     (Anthropic)
+     * @param speechModel the model of the {@code speech} check; null where the provider has no text to
+     *     speech (OpenAI, Anthropic)
+     * @param speechVoice the voice of the {@code speech} check
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -124,7 +128,9 @@ final class LiveSmokeTest {
             boolean reasoningOptional,
             @Nullable String embeddingModel,
             @Nullable String transcriptionModel,
-            @Nullable String imageModel) {}
+            @Nullable String imageModel,
+            @Nullable String speechModel,
+            @Nullable String speechVoice) {}
 
     /** What a vendor returns with its reasoning that it checks again when the reply is replayed. */
     private enum ThinkingProof {
@@ -159,6 +165,8 @@ final class LiveSmokeTest {
                     false,
                     null,
                     null,
+                    null,
+                    null,
                     null);
 
     private static final EdgeVendor OPENAI_EDGES =
@@ -181,7 +189,9 @@ final class LiveSmokeTest {
                     true,
                     "text-embedding-3-small",
                     "gpt-transcribe",
-                    "gpt-image-2.5-flare");
+                    "gpt-image-2.5-flare",
+                    null,
+                    null);
 
     private static final EdgeVendor GEMINI_EDGES =
             new EdgeVendor(
@@ -204,7 +214,9 @@ final class LiveSmokeTest {
                     false,
                     "gemini-embedding-2",
                     "gemini-transcribe-1",
-                    "gemini-3.1-flash-lite-image");
+                    "gemini-3.1-flash-lite-image",
+                    "gemini-3.8-flash-lite-tts",
+                    "Kore");
 
     private static final EdgeVendor OPENROUTER_EDGES =
             new EdgeVendor(
@@ -227,7 +239,9 @@ final class LiveSmokeTest {
                     true,
                     "openai/text-embedding-3-small",
                     "elevenlabs/scribe-v2",
-                    "openai/gpt-image-2.5-flare");
+                    "openai/gpt-image-2.5-flare",
+                    "google/gemini-3.8-flash-lite-tts",
+                    "Kore");
 
     /** The edge checks the loopback self-test runs for a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
@@ -1870,6 +1884,11 @@ final class LiveSmokeTest {
             image(recorded, vendor.imageModel(), targetName, model);
         }
 
+        // speech: a sentence read aloud as WAV.
+        if (vendor.speechModel() != null) {
+            speak(recorded, vendor.speechModel(), vendor.speechVoice(), targetName, model);
+        }
+
         // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
         LlmRequest unknownModelReq =
                 LlmRequest.builder(vendor.unknownModel(), List.of(Message.user(PONG_PROMPT)), 16)
@@ -2011,6 +2030,59 @@ final class LiveSmokeTest {
                     () -> targetName + "/transcription: unexpected transcript " + text);
             reportOk(targetName, model, "transcription");
         }
+        String speechModel = envOrNull("SMOKE_COMPAT_SPEECH_MODEL");
+        if (speechModel != null) {
+            speak(provider, speechModel, null, targetName, model);
+        }
+    }
+
+    /** The {@code speech} check: {@code smoke-media.json}'s sentence read aloud, as WAV. */
+    private static void speak(
+            LlmProvider provider,
+            String speechModel,
+            @Nullable String voice,
+            String targetName,
+            String model) {
+        SpeechGenerator generator =
+                provider.speechGenerator()
+                        .orElseThrow(
+                                () ->
+                                        edgeFailure(
+                                                targetName,
+                                                "speech",
+                                                "the provider gives out no speech generator"));
+        SpeechRequest.Builder request =
+                SpeechRequest.builder(
+                        speechModel,
+                        smokeMedia().getString("speech_input").orElseThrow(),
+                        SpeechFormat.WAV);
+        if (voice != null) {
+            request.voice(voice);
+        }
+        SpeechResponse resp;
+        try {
+            resp = generator.generateSpeech(request.build());
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "speech", "generate_speech failed: " + e.getMessage(), e);
+        }
+        byte[] audio = resp.audio();
+        String head =
+                new String(audio, 0, Math.min(audio.length, 12), StandardCharsets.ISO_8859_1);
+        assertTrue(
+                resp.mediaType().toLowerCase(Locale.ROOT).startsWith("audio/")
+                        && head.startsWith("RIFF")
+                        && head.length() == 12
+                        && head.endsWith("WAVE"),
+                () -> targetName + "/speech: not WAV: " + resp);
+        SpeechUsage usage = resp.usage();
+        reportOk(
+                targetName,
+                model,
+                "speech",
+                new TokenUsage(
+                        usage == null ? 0 : Objects.requireNonNullElse(usage.inputTokens(), 0L),
+                        usage == null ? 0 : Objects.requireNonNullElse(usage.outputTokens(), 0L),
+                        0));
     }
 
     private static void transcription(
@@ -2382,7 +2454,7 @@ final class LiveSmokeTest {
                       anthropic:  ANTHROPIC_API_KEY [SMOKE_ANTHROPIC_MODEL=claude-haiku-5-5] [SMOKE_ANTHROPIC_BASE_URL]
                       openrouter: OPENROUTER_API_KEY [SMOKE_OPENROUTER_MODEL=openai/gpt-6-luna] [SMOKE_OPENROUTER_BASE_URL]
                       azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT [SMOKE_AZURE_API_VERSION=2025-04-01-preview] [SMOKE_AZURE_MODEL=<deployment>]
-                      compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL [SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL]
+                      compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL [SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL]
                     """;
             System.out.println(hint);
             String requireAny = envOrNull("SMOKE_REQUIRE_ANY");

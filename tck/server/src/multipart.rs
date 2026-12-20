@@ -139,6 +139,35 @@ fn to_base64(bytes: &[u8]) -> String {
     out
 }
 
+/// RFC 4648 §4 with padding, the inverse of `to_base64`: `None` for any other text, unused bits that are not zero
+/// included (§3.5), so that a fixture means one body only.
+pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if !text.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let quads: Vec<&[u8]> = text.as_bytes().chunks(4).collect();
+    for (index, quad) in quads.iter().enumerate() {
+        let padding = quad.iter().rev().take_while(|b| **b == b'=').count();
+        if padding > 2 || (padding > 0 && index + 1 != quads.len()) {
+            return None;
+        }
+        let mut group = 0u32;
+        for (i, b) in quad[..4 - padding].iter().enumerate() {
+            let value = ALPHABET.iter().position(|a| a == b)?;
+            group |= u32::try_from(value).ok()? << (18 - 6 * i);
+        }
+        let bytes = group.to_be_bytes();
+        let kept = 3 - padding;
+        if bytes[1 + kept..].iter().any(|b| *b != 0) {
+            return None;
+        }
+        out.extend_from_slice(&bytes[1..=kept]);
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +246,15 @@ mod tests {
             ("foobar", "Zm9vYmFy"),
         ] {
             assert_eq!(to_base64(bytes.as_bytes()), text);
+            assert_eq!(decode_base64(text).as_deref(), Some(bytes.as_bytes()));
         }
+    }
+
+    #[test]
+    fn base64_decodes_only_its_own_form() {
+        for text in ["Zg", "Zh==", "Zg=a", "Zg==Zg==", "Z===", "Zm9v!mFy"] {
+            assert_eq!(decode_base64(text), None, "{text}");
+        }
+        assert_eq!(decode_base64("/w0K").as_deref(), Some(&b"\xff\r\n"[..]));
     }
 }

@@ -114,6 +114,7 @@ They also do more than chat:
 | [Speech to text](transcription.md) | yes, with a model that hears | yes, with a model that hears | no: `415`, as `status` |
 | `word_timestamps` | no times come back, so `parse` | `400`, as `status` | no |
 | [Images](images.md) | no: `404`, as `status` | no: `404`, as `status` | no: `parse` |
+| [Text to speech](speech.md) | no model tried made sound | yes, with a speech model: `wav` and `pcm` | not tried |
 
 ## Proxies and certificates
 

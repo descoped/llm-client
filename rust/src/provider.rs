@@ -10,7 +10,8 @@ use crate::types::{
     CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
     FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest, LlmResponse, MediaSource,
     Message, ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role,
-    StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse, UserLocation,
+    SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice, TranscriptionRequest,
+    TranscriptionResponse, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -144,6 +145,11 @@ pub trait LlmProvider: Send + Sync {
     fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         None
     }
+
+    /// The provider's text to speech (`spec/v0.1.md` §7.5); `None` when it has none.
+    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
+        None
+    }
 }
 
 /// Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
@@ -167,6 +173,17 @@ pub trait ImageGenerator: Send + Sync {
         request: ImageRequest,
         cancel: &CancellationToken,
     ) -> Result<ImageResponse, LlmProviderError>;
+}
+
+/// Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.1.md` §7.5).
+/// [`LlmProvider::speech_generator`] gives it out.
+#[async_trait::async_trait]
+pub trait SpeechGenerator: Send + Sync {
+    async fn generate_speech(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechResponse, LlmProviderError>;
 }
 
 /// Turns a recording into text, with the provider's credential, limiter, retry policy and observer

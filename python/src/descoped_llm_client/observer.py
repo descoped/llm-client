@@ -22,6 +22,7 @@ class Operation(StrEnum):
     EMBED = "embed"
     TRANSCRIBE = "transcribe"
     GENERATE_IMAGE = "generate_image"
+    GENERATE_SPEECH = "generate_speech"
 
 
 class RetrySource(StrEnum):

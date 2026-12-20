@@ -44,6 +44,8 @@ from descoped_llm_client.types import (
     RedactedThinkingBlock,
     ResponseFormatJsonSchema,
     Role,
+    SpeechRequest,
+    SpeechResponse,
     StreamingChunk,
     TextBlock,
     ThinkingBlock,
@@ -228,6 +230,10 @@ class LlmProvider(ABC):
         """The provider's image models (`spec/v0.1.md` §7.4); None when it has none."""
         return None
 
+    def speech_generator(self) -> SpeechGenerator | None:
+        """The provider's text to speech (`spec/v0.1.md` §7.5); None when it has none."""
+        return None
+
     async def aclose(self) -> None:  # noqa: B027
         """Release underlying HTTP resources."""
 
@@ -277,6 +283,20 @@ class ImageGenerator(ABC):
         cancel: CancellationToken | None = None,
     ) -> ImageResponse:
         """At least one image of what ``request.prompt`` says."""
+
+
+class SpeechGenerator(ABC):
+    """Reads a text aloud, with the provider's credential, limiter, retry policy and observer
+    (`spec/v0.1.md` §7.5). `LlmProvider.speech_generator` gives it out; closing the provider ends
+    it."""
+
+    @abstractmethod
+    async def generate_speech(
+        self,
+        request: SpeechRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> SpeechResponse:
+        """The audio of ``request.input`` read aloud."""
 
 
 def _is_blank(text: str) -> bool:

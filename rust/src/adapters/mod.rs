@@ -6,6 +6,7 @@ mod multipart;
 pub mod openai_chat;
 pub mod openai_responses;
 mod provider_options;
+mod speech;
 mod transcription;
 
 use crate::credential::ProviderCredential;

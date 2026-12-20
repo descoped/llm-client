@@ -349,6 +349,9 @@ func (p *OpenAIResponsesProvider) Transcriber() (Transcriber, bool) {
 	}, true
 }
 
+// SpeechGenerator reports none: OpenAI's own speech models are deprecated (spec §7.5).
+func (p *OpenAIResponsesProvider) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
+
 func (p *OpenAIResponsesProvider) ImageGenerator() (ImageGenerator, bool) {
 	return &httpImageGenerator{
 		kind:          p.Kind(),

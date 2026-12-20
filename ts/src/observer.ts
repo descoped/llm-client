@@ -6,13 +6,22 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, Embedder, ImageGenerator, LlmProvider, Transcriber } from "./provider.js";
+import type {
+  ChunkStream,
+  Embedder,
+  ImageGenerator,
+  LlmProvider,
+  SpeechGenerator,
+  Transcriber,
+} from "./provider.js";
 import type { RetrySource } from "./retry.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
   ImageRequest,
   ImageResponse,
+  SpeechRequest,
+  SpeechResponse,
   TranscriptionRequest,
   TranscriptionResponse,
   LlmRequest,
@@ -29,7 +38,8 @@ export type Operation =
   | "list_models"
   | "embed"
   | "transcribe"
-  | "generate_image";
+  | "generate_image"
+  | "generate_speech";
 
 /** The wait the retry policy decided on after an attempt (§6.2). */
 export interface RetryWait {
@@ -237,6 +247,7 @@ class ObservedProvider implements LlmProvider {
   readonly embedder?: Embedder;
   readonly transcriber?: Transcriber;
   readonly imageGenerator?: ImageGenerator;
+  readonly speechGenerator?: SpeechGenerator;
   #nextCallId = 1;
 
   constructor(inner: LlmProvider, observer: LlmObserver) {
@@ -256,6 +267,12 @@ class ObservedProvider implements LlmProvider {
     if (generator !== undefined) {
       this.imageGenerator = {
         generateImage: (request, signal) => this.#generateImage(generator, request, signal),
+      };
+    }
+    const speech = inner.speechGenerator;
+    if (speech !== undefined) {
+      this.speechGenerator = {
+        generateSpeech: (request, signal) => this.#generateSpeech(speech, request, signal),
       };
     }
   }
@@ -369,6 +386,22 @@ class ObservedProvider implements LlmProvider {
     }
   }
 
+  async #generateSpeech(
+    generator: SpeechGenerator,
+    request: SpeechRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<SpeechResponse> {
+    const call = this.#begin("generate_speech", request.model);
+    try {
+      const response = await CALL.run(call.state, () => generator.generateSpeech(request, signal));
+      call.finish("ok", undefined, undefined, countedTokens(response.usage));
+      return response;
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+  }
+
   close(): void {
     this.#inner.close();
   }
@@ -387,7 +420,7 @@ export function callUsage(usage: EmbeddingResponse["usage"]): TokenUsage | undef
 
 /** The counted tokens as an event and a limiter get them; absent when the provider reports none. */
 export function countedTokens(
-  usage: TranscriptionResponse["usage"] | ImageResponse["usage"],
+  usage: TranscriptionResponse["usage"] | ImageResponse["usage"] | SpeechResponse["usage"],
 ): TokenUsage | undefined {
   return usage?.input_tokens === undefined && usage?.output_tokens === undefined
     ? undefined

@@ -196,6 +196,12 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         let headers = string_map(resp_v.get("headers"), true)?;
         let mut body_bytes = if let Some(bj) = resp_v.get("body_json") {
             Some(bj.to_json_string().into_bytes())
+        } else if let Some(encoded) = resp_v.get("body_base64") {
+            let encoded = encoded.as_str().ok_or("body_base64 must be a string")?;
+            Some(
+                multipart::decode_base64(encoded)
+                    .ok_or_else(|| format!("scenario {id}: body_base64 is not base64"))?,
+            )
         } else {
             resp_v
                 .get("body_text")
@@ -1274,10 +1280,11 @@ mod tests {
         // Five checks, tool_roundtrip with two exchanges; anthropic, openai and gemini add
         // prompt_cache's two and their edge checks (openai's top_k and
         // gemini's reasoning none are refused before the network, openai has no web fetch, and
-        // anthropic has no embeddings, no speech to text and no images).
+        // anthropic has no embeddings, no speech to text and no images; only gemini has text to
+        // speech).
         for (id, exchanges) in [
             ("smoke/openai", 45),
-            ("smoke/gemini", 46),
+            ("smoke/gemini", 47),
             ("smoke/anthropic", 42),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),

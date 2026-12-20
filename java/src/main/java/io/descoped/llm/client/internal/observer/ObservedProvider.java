@@ -5,6 +5,9 @@ import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.ImageGenerator;
+import io.descoped.llm.client.SpeechGenerator;
+import io.descoped.llm.client.SpeechRequest;
+import io.descoped.llm.client.SpeechResponse;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
@@ -20,6 +23,7 @@ import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.TranscriptionUsage;
 import io.descoped.llm.client.internal.adapters.HttpEmbedder;
 import io.descoped.llm.client.internal.adapters.HttpImageGenerator;
+import io.descoped.llm.client.internal.adapters.HttpSpeechGenerator;
 import io.descoped.llm.client.internal.adapters.HttpTranscriber;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
@@ -141,6 +145,20 @@ public final class ObservedProvider implements LlmProvider {
     public Optional<ImageGenerator> imageGenerator() {
         return inner.imageGenerator()
                 .map(generator -> (request, cancel) -> generateImage(generator, request, cancel));
+    }
+
+    @Override
+    public Optional<SpeechGenerator> speechGenerator() {
+        return inner.speechGenerator()
+                .map(generator -> (request, cancel) -> generateSpeech(generator, request, cancel));
+    }
+
+    private SpeechResponse generateSpeech(
+            SpeechGenerator generator, SpeechRequest request, CancellationToken cancel) {
+        CallObservation call = begin(Operation.GENERATE_SPEECH, request.model());
+        SpeechResponse response = run(call, () -> generator.generateSpeech(request, cancel));
+        call.endOk(HttpSpeechGenerator.callUsage(response));
+        return response;
     }
 
     private ImageResponse generateImage(

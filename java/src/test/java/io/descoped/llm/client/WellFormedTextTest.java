@@ -102,6 +102,21 @@ class WellFormedTextTest {
     }
 
     @Test
+    void loneSurrogateInTheTextOfSpeechIsConfiguration() throws Exception {
+        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+            assertInstanceOf(
+                    LlmProviderError.Configuration.class,
+                    errorOf(
+                            () ->
+                                    provider.speechGenerator()
+                                            .orElseThrow()
+                                            .generateSpeech(
+                                                    new SpeechRequest(
+                                                            "m", LONE, SpeechFormat.WAV))));
+        }
+    }
+
+    @Test
     void loneSurrogateInAPathSegmentOrQueryValueIsConfiguration() throws Exception {
         try (LlmProvider provider = LlmProviders.gemini("key", CLOSED, null)) {
             LlmRequest req = request("g-" + LONE, Message.user("hi"));

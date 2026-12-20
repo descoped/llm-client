@@ -6,8 +6,8 @@ use descoped_llm_client::{
     ImageRequest, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource,
     Message, Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
     ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource,
-    Role, Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
-    TranscriptionRequest, create_provider,
+    Role, Sampling, SpeechFormat, SpeechRequest, StreamAggregator, StreamingChunk, TokenUsage,
+    ToolChoice, ToolDefinition, TranscriptionRequest, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -65,6 +65,8 @@ struct EdgeVendor {
     transcription_model: Option<&'static str>,
     /// The model of the `image` check (Anthropic makes no images).
     image_model: Option<&'static str>,
+    /// The model and voice of the `speech` check (OpenAI and Anthropic have no text to speech).
+    speech: Option<(&'static str, &'static str)>,
 }
 
 /// What a vendor returns with its reasoning that it checks again when the reply is replayed.
@@ -98,6 +100,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     embedding_model: None,
     transcription_model: None,
     image_model: None,
+    speech: None,
 };
 
 const OPENAI_EDGES: EdgeVendor = EdgeVendor {
@@ -120,6 +123,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     embedding_model: Some("text-embedding-3-small"),
     transcription_model: Some("gpt-transcribe"),
     image_model: Some("gpt-image-2.5-flare"),
+    speech: None,
 };
 
 const GEMINI_EDGES: EdgeVendor = EdgeVendor {
@@ -143,6 +147,7 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     embedding_model: Some("gemini-embedding-2"),
     transcription_model: Some("gemini-transcribe-1"),
     image_model: Some("gemini-3.1-flash-lite-image"),
+    speech: Some(("gemini-3.8-flash-lite-tts", "Kore")),
 };
 
 const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
@@ -166,6 +171,7 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     embedding_model: Some("openai/text-embedding-3-small"),
     transcription_model: Some("elevenlabs/scribe-v2"),
     image_model: Some("openai/gpt-image-2.5-flare"),
+    speech: Some(("google/gemini-3.8-flash-lite-tts", "Kore")),
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -713,6 +719,7 @@ impl LlmObserver for RetryReporter {
             Operation::Embed => "embed",
             Operation::Transcribe => "transcribe",
             Operation::GenerateImage => "generate_image",
+            Operation::GenerateSpeech => "generate_speech",
         };
         let outcome = match event.outcome {
             CallOutcome::Ok => "ok",
@@ -979,7 +986,56 @@ async fn run_compat_extras(
         }
         report(target_name, model, "transcription", &[]);
     }
+
+    if let Some(speech_model) = non_empty_env("SMOKE_COMPAT_SPEECH_MODEL") {
+        let tokens = speak(recorded, &speech_model, None, &cancel)
+            .await
+            .map_err(|e| fail("speech", e))?;
+        report(target_name, model, "speech", &[&tokens]);
+    }
     Ok(())
+}
+
+/// The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV.
+async fn speak(
+    provider: &dyn LlmProvider,
+    speech_model: &str,
+    voice: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<TokenUsage, String> {
+    let generator = provider
+        .speech_generator()
+        .ok_or_else(|| "the provider gives out no speech generator".to_string())?;
+    let input = smoke_media()["speech_input"]
+        .as_str()
+        .expect("a string")
+        .to_string();
+    let mut req = SpeechRequest::new(speech_model, input, SpeechFormat::Wav);
+    if let Some(voice) = voice {
+        req = req.with_voice(voice);
+    }
+    let resp = generator
+        .generate_speech(req, cancel)
+        .await
+        .map_err(|e| format!("generate_speech failed: {e}"))?;
+    let audio = &resp.audio;
+    if !resp.media_type.to_ascii_lowercase().starts_with("audio/")
+        || !audio.starts_with(b"RIFF")
+        || audio.get(8..12) != Some(b"WAVE".as_slice())
+    {
+        return Err(format!(
+            "not WAV: {} of {} bytes",
+            resp.media_type,
+            audio.len()
+        ));
+    }
+    Ok(resp
+        .usage
+        .map_or_else(TokenUsage::default, |usage| TokenUsage {
+            input_tokens: usage.input_tokens.unwrap_or(0),
+            output_tokens: usage.output_tokens.unwrap_or(0),
+            ..TokenUsage::default()
+        }))
 }
 
 async fn run_edges(
@@ -1975,6 +2031,14 @@ async fn run_edges(
         report(target_name, model, "image", &[&usages[0], &usages[1]]);
     }
 
+    // speech: a sentence read aloud as WAV.
+    if let Some((speech_model, voice)) = vendor.speech {
+        let tokens = speak(recorded, speech_model, Some(voice), &cancel)
+            .await
+            .map_err(|e| fail("speech", e))?;
+        report(target_name, model, "speech", &[&tokens]);
+    }
+
     // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     let req = LlmRequest::new(
         vendor.unknown_model,
@@ -2315,7 +2379,7 @@ async fn live_vendor_smoke() {
             "  azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)"
         );
         println!(
-            "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL)"
+            "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL)"
         );
         let require_any = non_empty_env("SMOKE_REQUIRE_ANY")
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true"))

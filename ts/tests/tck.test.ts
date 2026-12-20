@@ -40,6 +40,7 @@ import {
   parseEmbeddingRequest,
   parseTranscriptionRequest,
   parseImageRequest,
+  parseSpeechRequest,
   parseLlmRequest,
   parseLlmResponse,
   parseMessage,
@@ -106,6 +107,7 @@ import {
   type EmbeddingResponse,
   type TranscriptionResponse,
   type ImageResponse,
+  type SpeechResponse,
   type LlmResponse,
   type ModelInfo,
   type ModelSpec,
@@ -1080,7 +1082,7 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/request-decoding.json")) as {
     cases: Array<{
       id: string;
-      type?: "embedding_request" | "transcription_request" | "image_request";
+      type?: "embedding_request" | "transcription_request" | "image_request" | "speech_request";
       request: unknown;
       expected: { ok: boolean };
     }>;
@@ -1100,6 +1102,9 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
           break;
         case "image_request":
           parseImageRequest(c.request);
+          break;
+        case "speech_request":
+          parseSpeechRequest(c.request);
           break;
         default:
           assertNever(c.type);
@@ -1730,7 +1735,7 @@ async function executeWireScenario(
 
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   // Taken before the provider is closed: closing must end it too.
-  const { embedder, transcriber, imageGenerator } = provider;
+  const { embedder, transcriber, imageGenerator, speechGenerator } = provider;
   const closeAfterMs = co?.["close_after_ms"];
   if (closeAfterMs === 0) {
     provider.close();
@@ -1745,6 +1750,7 @@ async function executeWireScenario(
   let embedded: EmbeddingResponse | undefined;
   let transcribed: TranscriptionResponse | undefined;
   let drawn: ImageResponse | undefined;
+  let spoken: SpeechResponse | undefined;
   let caughtErr: LlmClientError | undefined;
 
   try {
@@ -1774,6 +1780,14 @@ async function executeWireScenario(
         return;
       }
       drawn = await imageGenerator.generateImage(parseImageRequest(sc["request"]), ac.signal);
+    } else if (mode === "generate_speech") {
+      if ((speechGenerator === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+        throw new Error(`speech generator there: ${speechGenerator !== undefined}`);
+      }
+      if (speechGenerator === undefined) {
+        return;
+      }
+      spoken = await speechGenerator.generateSpeech(parseSpeechRequest(sc["request"]), ac.signal);
     } else if (mode === "unary") {
       const request = parseLlmRequest(sc["request"]);
       response = await provider.dispatch(request, ac.signal);
@@ -1923,6 +1937,13 @@ async function executeWireScenario(
       if (!deepEqual(got, exp["image_response"])) {
         throw new Error(
           `image response mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp["image_response"])}`,
+        );
+      }
+    } else if (mode === "generate_speech") {
+      const got = spoken && { ...spoken, audio: Buffer.from(spoken.audio).toString("base64") };
+      if (!deepEqual(got, exp["speech_response"])) {
+        throw new Error(
+          `speech response mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp["speech_response"])}`,
         );
       }
     } else if (mode === "transcribe") {

@@ -155,6 +155,15 @@ public interface LlmProvider extends AutoCloseable {
         return Optional.empty();
     }
 
+    /**
+     * Returns the provider's text to speech ({@code spec/v0.1.md} §7.5).
+     *
+     * @return the speech generator, or empty when the provider has none
+     */
+    default Optional<SpeechGenerator> speechGenerator() {
+        return Optional.empty();
+    }
+
     /** Releases underlying transport resources if any. */
     @Override
     default void close() {}

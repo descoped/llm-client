@@ -1,7 +1,7 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     embeddings, encode_path_segment, encode_query_value, extract_single_system_text, images,
-    non_empty, put, token_count, token_sum, transcription,
+    non_empty, put, speech, token_count, token_sum, transcription,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -12,15 +12,15 @@ use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
     ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, MAX_MODEL_LIST_PAGES,
-    Transcriber, preflight_check,
+    SpeechGenerator, Transcriber, preflight_check,
 };
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
     ImageRequest, ImageResponse, ImageUsage, LlmRequest, LlmResponse, MediaSource, ModelInfo,
     ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory,
-    StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionUsage,
+    SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk, TokenUsage, ToolChoice,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -204,6 +204,14 @@ impl LlmProvider for GeminiProvider {
 
     /// Without image generation when the credential is `gcp_adc` (spec §7.4).
     fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
+        match self.connection.credential.expose_gcp_adc() {
+            Some(_) => None,
+            None => Some(self.connection.clone()),
+        }
+    }
+
+    /// Without text to speech when the credential is `gcp_adc` (spec §7.5).
+    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
         match self.connection.credential.expose_gcp_adc() {
             Some(_) => None,
             None => Some(self.connection.clone()),
@@ -413,6 +421,29 @@ impl ImageGenerator for Connection {
                 |resp| classify_gemini_error(resp, &request.model),
                 images::parse_gemini,
                 |response| response.usage.and_then(ImageUsage::tokens),
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl SpeechGenerator for Connection {
+    async fn generate_speech(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechResponse, LlmProviderError> {
+        speech::preflight(ProviderKind::Gemini, &request, cancel)?;
+        let body = speech::gemini_body(&request)?;
+        let url = self.endpoint_url(&request.model, false);
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::generate_speech(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_gemini_error(resp, &request.model),
+                speech::parse_gemini,
+                |response| response.usage.and_then(SpeechUsage::tokens),
             )
             .await
     }

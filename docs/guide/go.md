@@ -1,7 +1,7 @@
 ---
 title: Go
 description: Go 1.26 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 28
+order: 29
 section: Languages
 ---
 
@@ -285,6 +285,42 @@ fmt.Println(reply.Images[0].MediaType)
 
 ```text
 image/jpeg
+```
+
+## Text to speech
+
+See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+
+`SpeechGenerator()` returns a `SpeechGenerator` and whether the provider has one.
+
+```go
+provider, err := llmclient.Gemini(os.Getenv("GEMINI_API_KEY"))
+if err != nil {
+    return err
+}
+defer provider.Close()
+
+generator, ok := provider.SpeechGenerator()
+if !ok {
+    return errors.New("this provider has no text to speech")
+}
+speech, err := generator.GenerateSpeech(ctx, llmclient.SpeechRequest{
+    Model:  "gemini-3.8-flash-lite-tts",
+    Input:  "Your order has shipped.",
+    Format: llmclient.SpeechFormatWAV,
+    Voice:  new("Kore"),
+})
+if err != nil {
+    return err
+}
+if err := os.WriteFile("shipped.wav", speech.Audio, 0o644); err != nil {
+    return err
+}
+fmt.Println(speech.MediaType)
+```
+
+```text
+audio/wav
 ```
 
 ## Streaming

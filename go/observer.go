@@ -33,6 +33,7 @@ const (
 	OperationEmbed          Operation = "embed"
 	OperationTranscribe     Operation = "transcribe"
 	OperationGenerateImage  Operation = "generate_image"
+	OperationGenerateSpeech Operation = "generate_speech"
 )
 
 // RetryWait is the wait the retry policy decided on after an attempt (spec §6.2).
@@ -372,6 +373,31 @@ func (t *observedTranscriber) Transcribe(ctx context.Context, req TranscriptionR
 		event.AudioSeconds = resp.Usage.AudioSeconds
 	}
 	call.report(event, nil, nil)
+	return resp, nil
+}
+
+func (p *observedProvider) SpeechGenerator() (SpeechGenerator, bool) {
+	inner, ok := p.inner.SpeechGenerator()
+	if !ok {
+		return nil, false
+	}
+	return &observedSpeechGenerator{inner: inner, provider: p}, true
+}
+
+// observedSpeechGenerator reports the calls of inner with the ids of its provider.
+type observedSpeechGenerator struct {
+	inner    SpeechGenerator
+	provider *observedProvider
+}
+
+func (g *observedSpeechGenerator) GenerateSpeech(ctx context.Context, req SpeechRequest) (*SpeechResponse, error) {
+	ctx, call := g.provider.begin(ctx, OperationGenerateSpeech, req.Model)
+	resp, err := g.inner.GenerateSpeech(ctx, req)
+	if err != nil {
+		call.finishResult(err, nil)
+		return nil, err
+	}
+	call.finishResult(nil, speechCallUsage(resp))
 	return resp, nil
 }
 

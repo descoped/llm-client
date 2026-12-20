@@ -15,6 +15,7 @@ from descoped_llm_client.provider import (
     Embedder,
     ImageGenerator,
     LlmProvider,
+    SpeechGenerator,
     Transcriber,
     coerce_request,
 )
@@ -244,6 +245,10 @@ class RecordingProvider(LlmProvider):
     def transcriber(self) -> Transcriber | None:
         """The inner provider's; its calls are not recorded."""
         return self._inner.transcriber()
+
+    def speech_generator(self) -> SpeechGenerator | None:
+        """The inner provider's; its calls are not recorded."""
+        return self._inner.speech_generator()
 
     def image_generator(self) -> ImageGenerator | None:
         """The inner provider's; its calls are not recorded."""

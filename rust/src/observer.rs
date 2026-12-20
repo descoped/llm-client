@@ -5,12 +5,14 @@ use crate::credential::ProviderAuthMode;
 use crate::egress::capture_safe_headers;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::{ChunkStream, Embedder, ImageGenerator, LlmProvider, Transcriber};
+use crate::provider::{
+    ChunkStream, Embedder, ImageGenerator, LlmProvider, SpeechGenerator, Transcriber,
+};
 use crate::retry::RetrySource;
 use crate::types::{
     EmbeddingRequest, EmbeddingResponse, ImageRequest, ImageResponse, ImageUsage, LlmRequest,
-    LlmResponse, ModelInfo, ProviderCapability, StreamingChunk, TokenUsage, TranscriptionRequest,
-    TranscriptionResponse, TranscriptionUsage,
+    LlmResponse, ModelInfo, ProviderCapability, SpeechRequest, SpeechResponse, SpeechUsage,
+    StreamingChunk, TokenUsage, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -42,6 +44,7 @@ pub enum Operation {
     Embed,
     Transcribe,
     GenerateImage,
+    GenerateSpeech,
 }
 
 /// The wait the retry policy decided on after an attempt (§6.2).
@@ -185,6 +188,11 @@ struct ObservedProvider {
 
 struct ObservedEmbedder {
     inner: Arc<dyn Embedder>,
+    calls: Arc<Calls>,
+}
+
+struct ObservedSpeechGenerator {
+    inner: Arc<dyn SpeechGenerator>,
     calls: Arc<Calls>,
 }
 
@@ -394,6 +402,37 @@ impl LlmProvider for ObservedProvider {
             inner,
             calls: Arc::clone(&self.calls),
         }))
+    }
+
+    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
+        let inner = self.inner.speech_generator()?;
+        Some(Arc::new(ObservedSpeechGenerator {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+}
+
+#[async_trait::async_trait]
+impl SpeechGenerator for ObservedSpeechGenerator {
+    async fn generate_speech(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechResponse, LlmProviderError> {
+        let mut call = self
+            .calls
+            .begin(Operation::GenerateSpeech, Some(request.model.clone()));
+        let result = CALL
+            .scope(
+                Arc::clone(&call.state),
+                self.inner.generate_speech(request, cancel),
+            )
+            .await;
+        call.finish_result(&result, |response| {
+            response.usage.and_then(SpeechUsage::tokens)
+        });
+        result
     }
 }
 

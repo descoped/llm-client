@@ -847,6 +847,10 @@
       "expected": {
         "ok": false
       }
-    }
+    },
+    {"id": "vectors/request/err-speech-unknown-key", "description": "An unknown key is refused", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello", "format": "wav", "language": "en"}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-speech-unknown-format", "description": "A format outside the closed list is refused", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello", "format": "opus"}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-speech-without-format", "description": "The format is required", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello"}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-speech-provider-options-not-an-object", "description": "provider_options is an object", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello", "format": "wav", "provider_options": ["language"]}, "expected": {"ok": false}}
   ]
 }

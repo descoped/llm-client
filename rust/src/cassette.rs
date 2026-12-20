@@ -1,7 +1,9 @@
 use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::{ChunkStream, Embedder, ImageGenerator, LlmProvider, Transcriber};
+use crate::provider::{
+    ChunkStream, Embedder, ImageGenerator, LlmProvider, SpeechGenerator, Transcriber,
+};
 use crate::types::{LlmRequest, LlmResponse, ModelInfo, ProviderCapability};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -243,6 +245,11 @@ impl LlmProvider for RecordingProvider {
     /// The inner provider's; its calls are not recorded.
     fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
         self.inner.image_generator()
+    }
+
+    /// The inner provider's; its calls are not recorded.
+    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
+        self.inner.speech_generator()
     }
 
     /// The inner provider's; its calls are not recorded.

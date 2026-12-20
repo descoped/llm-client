@@ -82,6 +82,11 @@ func TestWellFormedTextRefusesInvalidUTF8(t *testing.T) {
 		t.Fatalf("prompt of an image: got %v", err)
 	}
 
+	speaker, _ := compat.SpeechGenerator()
+	if _, err := speaker.GenerateSpeech(ctx, SpeechRequest{Model: "m", Input: prompt, Format: SpeechFormatWAV}); errorKind(t, err) != ErrKindConfiguration {
+		t.Fatalf("text of speech: got %v", err)
+	}
+
 	gemini := must(Gemini("key", WithBaseURL(closedPort)))
 	if _, err := gemini.Dispatch(ctx, wellFormedRequest("g-\xff", UserMessage("hi"))); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("path segment: got %v", err)

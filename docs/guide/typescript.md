@@ -1,7 +1,7 @@
 ---
 title: TypeScript
 description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 25
+order: 26
 section: Languages
 ---
 
@@ -255,6 +255,33 @@ if (image) {
 
 ```text
 image/jpeg
+```
+
+## Text to speech
+
+See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+
+`provider.speechGenerator` is an optional property, `undefined` when the provider has no text to speech.
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { gemini } from "@descoped/llm-client";
+
+using provider = gemini(process.env.GEMINI_API_KEY!);
+const speech = await provider.speechGenerator?.generateSpeech({
+  model: "gemini-3.8-flash-lite-tts",
+  input: "Your order has shipped.",
+  format: "wav",
+  voice: "Kore",
+});
+if (speech) {
+  await writeFile("shipped.wav", speech.audio);
+  console.log(speech.media_type);
+}
+```
+
+```text
+audio/wav
 ```
 
 ## Streaming

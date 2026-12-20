@@ -360,6 +360,10 @@ class CallSpec:
     def generate_image(cls, model: str) -> CallSpec:
         return cls(Operation.GENERATE_IMAGE, model, time.monotonic())
 
+    @classmethod
+    def generate_speech(cls, model: str) -> CallSpec:
+        return cls(Operation.GENERATE_SPEECH, model, time.monotonic())
+
     @property
     def body_limit(self) -> int:
         """The most bytes a `2xx` body of this call may have (spec §6.1)."""
@@ -372,7 +376,7 @@ class CallSpec:
                 | Operation.TRANSCRIBE
             ):
                 return MAX_RESPONSE_BODY_BYTES
-            case Operation.EMBED | Operation.GENERATE_IMAGE:
+            case Operation.EMBED | Operation.GENERATE_IMAGE | Operation.GENERATE_SPEECH:
                 return MAX_DATA_RESPONSE_BODY_BYTES
             case _:
                 assert_never(operation)
@@ -613,6 +617,21 @@ class HttpEgress:
         `unary_deadline`, then reads and parses the 2xx body. ``classify`` turns a non-2xx
         response into the call's error; ``parse`` turns the 2xx body into the result, whose
         ``usage`` is reported to the limiter."""
+        return await self.unary_typed(
+            cancel, call, build_request, classify, lambda _type, body: parse(body), usage
+        )
+
+    async def unary_typed(
+        self,
+        cancel: CancellationToken | None,
+        call: CallSpec,
+        build_request: Callable[[httpx.AsyncClient], httpx.Request],
+        classify: Callable[[ErrorResponse], LlmProviderError],
+        parse: Callable[[str | None, bytes], T],
+        usage: Callable[[T], TokenUsage | None],
+    ) -> T:
+        """As `unary`, for an answer whose ``Content-Type`` says what its body is: ``parse`` gets
+        the header, None when there is none."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._options.unary_deadline
         phase = UpstreamTimeoutPhase.REQUEST_DEADLINE
@@ -629,7 +648,7 @@ class HttpEgress:
                 )
             finally:
                 await resp.aclose()
-            result = parse(body)
+            result = parse(resp.headers.get("content-type"), body)
         except BaseException as exc:
             permit.release(_outcome_error(exc))
             raise

@@ -26,6 +26,7 @@ import {
   geminiTokenCounts,
   mediaUrl,
   nonNegIntField,
+  strictBase64,
 } from "./shared.js";
 import { formCallBody, jsonCallBody, type CallBody } from "./call_body.js";
 
@@ -151,7 +152,7 @@ function preflight(
             "an image must have an image media type, such as image/png",
           );
         }
-        if (decode(image.data) === undefined) {
+        if (strictBase64(image.data) === undefined) {
           throw LlmClientError.configuration("the data of an image must be base64 and not empty");
         }
         break;
@@ -166,13 +167,6 @@ function byUrl(): LlmClientError {
   return LlmClientError.configuration(
     "this provider takes an image only as base64 data, not by URL",
   );
-}
-
-/** The bytes, or `undefined` when there are none or the text is not base64. */
-function decode(data: string): Buffer | undefined {
-  const bytes = Buffer.from(data, "base64");
-  // `Buffer.from` skips what is not base64, so the bytes are written back to compare.
-  return bytes.length > 0 && bytes.toString("base64") === data ? bytes : undefined;
 }
 
 /** The fields of OpenAI's dialect, in the order a form has them. */
@@ -339,7 +333,7 @@ function imageResponse(
 
 /** An image of the type the provider states, or else of the type its first bytes show. */
 function generatedImage(data: unknown, stated: string | undefined): GeneratedImage {
-  const bytes = typeof data === "string" ? decode(data) : undefined;
+  const bytes = typeof data === "string" ? strictBase64(data) : undefined;
   if (bytes === undefined) {
     throw LlmClientError.parse("an image of the answer is missing, empty or not base64");
   }

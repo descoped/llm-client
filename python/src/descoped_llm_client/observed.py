@@ -13,6 +13,7 @@ from descoped_llm_client.provider import (
     Embedder,
     ImageGenerator,
     LlmProvider,
+    SpeechGenerator,
     Transcriber,
 )
 from descoped_llm_client.types import (
@@ -31,6 +32,8 @@ from descoped_llm_client.types import (
     ProviderKind,
     ProviderToolChunk,
     RedactedThinkingChunk,
+    SpeechRequest,
+    SpeechResponse,
     StreamingChunk,
     TextDeltaChunk,
     TextStopChunk,
@@ -53,7 +56,9 @@ def embed_call_usage(response: EmbeddingResponse) -> TokenUsage | None:
     return None if response.usage is None else TokenUsage(response.usage.input_tokens)
 
 
-def counted_tokens(response: TranscriptionResponse | ImageResponse) -> TokenUsage | None:
+def counted_tokens(
+    response: TranscriptionResponse | ImageResponse | SpeechResponse,
+) -> TokenUsage | None:
     """The counted tokens as an event and a limiter get them; None when the provider reports
     none."""
     usage = response.usage
@@ -95,9 +100,13 @@ def _model_of(
     | EmbeddingRequest
     | TranscriptionRequest
     | ImageRequest
+    | SpeechRequest
     | Mapping[str, Any],
 ) -> str | None:
-    if isinstance(request, LlmRequest | EmbeddingRequest | TranscriptionRequest | ImageRequest):
+    if isinstance(
+        request,
+        LlmRequest | EmbeddingRequest | TranscriptionRequest | ImageRequest | SpeechRequest,
+    ):
         return request.model
     model = request.get("model") if isinstance(request, Mapping) else None
     return model if isinstance(model, str) else None
@@ -235,6 +244,10 @@ class ObservedProvider(LlmProvider):
         inner = self._inner.image_generator()
         return None if inner is None else _ObservedImageGenerator(inner, self._begin)
 
+    def speech_generator(self) -> SpeechGenerator | None:
+        inner = self._inner.speech_generator()
+        return None if inner is None else _ObservedSpeechGenerator(inner, self._begin)
+
     async def aclose(self) -> None:
         await self._inner.aclose()
 
@@ -311,6 +324,33 @@ class _ObservedImageGenerator(ImageGenerator):
         token = call.enter()
         try:
             response = await self._inner.generate_image(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(CallOutcome.OK, usage=counted_tokens(response))
+        return response
+
+
+class _ObservedSpeechGenerator(SpeechGenerator):
+    """Delegates to ``inner`` and reports every call with the ids of its provider."""
+
+    def __init__(
+        self, inner: SpeechGenerator, begin: Callable[[Operation, str | None], Call]
+    ) -> None:
+        self._inner = inner
+        self._begin = begin
+
+    async def generate_speech(
+        self,
+        request: SpeechRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> SpeechResponse:
+        call = self._begin(Operation.GENERATE_SPEECH, _model_of(request))
+        token = call.enter()
+        try:
+            response = await self._inner.generate_speech(request, cancel)
         except BaseException as exc:
             call.leave(token)
             call.finish(CallOutcome.ERROR, exc)

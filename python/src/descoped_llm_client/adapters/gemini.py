@@ -34,6 +34,12 @@ from descoped_llm_client.adapters._images import (
 )
 from descoped_llm_client.adapters._images import gemini_body as gemini_image_body
 from descoped_llm_client.adapters._provider_options import with_options
+from descoped_llm_client.adapters._speech import (
+    HttpSpeechGenerator,
+    SpeechConnection,
+    gemini_speech_body,
+    read_gemini_speech,
+)
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     TranscriptionConnection,
@@ -58,6 +64,7 @@ from descoped_llm_client.provider import (
     Embedder,
     ImageGenerator,
     LlmProvider,
+    SpeechGenerator,
     Transcriber,
     coerce_request,
     preflight_check,
@@ -311,6 +318,25 @@ class GeminiProvider(LlmProvider):
                 classify_error=_classify_gemini_error,
                 read=lambda raw_body, _model: read_gemini_images(
                     read_answer(raw_body, "image"), _map_gemini_finish_reason
+                ),
+            )
+        )
+
+    def speech_generator(self) -> SpeechGenerator | None:
+        """None when the credential is `gcp_adc` (spec §7.5)."""
+        if isinstance(self._credential, GcpAdcCredential):
+            return None
+        return HttpSpeechGenerator(
+            SpeechConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda request: self._endpoint_url(request.model, stream=False),
+                headers=self._auth_headers,
+                body=gemini_speech_body,
+                classify_error=_classify_gemini_error,
+                read=lambda _content_type, raw_body, _request: read_gemini_speech(
+                    read_answer(raw_body, "speech"), _map_gemini_finish_reason
                 ),
             )
         )

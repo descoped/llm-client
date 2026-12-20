@@ -649,6 +649,10 @@ export class CallSpec {
     return new CallSpec("generate_image", model);
   }
 
+  static generateSpeech(model: string): CallSpec {
+    return new CallSpec("generate_speech", model);
+  }
+
   /** The most bytes a `2xx` body of this call may have (spec §6.1). */
   get bodyLimit(): number {
     switch (this.operation) {
@@ -659,6 +663,7 @@ export class CallSpec {
         return MAX_RESPONSE_BODY_BYTES;
       case "embed":
       case "generate_image":
+      case "generate_speech":
         return MAX_DATA_RESPONSE_BODY_BYTES;
       default:
         return assertNever(this.operation, "unhandled Operation");
@@ -925,7 +930,7 @@ export class HttpEgress {
     call: CallSpec,
     buildRequest: () => OutboundRequest,
     classify: ClassifyError,
-    parse: (body: Uint8Array) => T,
+    parse: (body: Uint8Array, contentType: string | null) => T,
     usage: (value: T) => TokenUsage | undefined,
   ): Promise<T> {
     const bounds: Bounds = {
@@ -963,7 +968,7 @@ export class HttpEgress {
       if (body.length > call.bodyLimit) {
         throw LlmClientError.parse(`response body exceeds ${call.bodyLimit} bytes`);
       }
-      const value = parse(body);
+      const value = parse(body, response.headers.get("content-type"));
       permit.release(undefined, undefined, usage(value));
       return value;
     } catch (err) {

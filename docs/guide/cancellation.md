@@ -1,15 +1,15 @@
 ---
 title: Cancellation
 description: Cancel requests, streams and retry waits in each language so every abort surfaces as cancelled.
-order: 19
+order: 20
 section: Reliability and security
 ---
 
 # Cancellation
 
-Every network operation (`dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, and `list_models`)
-accepts a cooperative cancellation handle. Each implementation uses its ecosystem's native cancellation primitive and
-maps cooperative aborts to `LlmProviderError.cancelled`.
+Every network operation (`dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, `generate_speech`, and
+`list_models`) accepts a cooperative cancellation handle. Each implementation uses its ecosystem's native cancellation
+primitive and maps cooperative aborts to `LlmProviderError.cancelled`.
 
 ## Primitives across languages
 

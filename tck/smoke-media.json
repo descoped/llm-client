@@ -29,5 +29,6 @@
     "says": "brown fox"
   },
   "image_prompt": "A plain red circle on a white background.",
-  "image_edit_prompt": "Make the circle blue."
+  "image_edit_prompt": "Make the circle blue.",
+  "speech_input": "Hello from llm-client."
 }

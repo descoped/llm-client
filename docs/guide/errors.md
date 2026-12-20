@@ -2,7 +2,7 @@
 title: Errors
 description: >-
   The closed LlmProviderError vocabulary, related validation error sets, retriability and error hygiene rules.
-order: 16
+order: 17
 section: Reliability and security
 ---
 
