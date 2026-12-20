@@ -315,6 +315,7 @@ class AimdCore:
                         | Operation.TRANSCRIBE
                         | Operation.GENERATE_IMAGE
                         | Operation.GENERATE_SPEECH
+                        | Operation.GENERATE_SPEECH_STREAM
                     ):
                         return (info.provider, info.model)
                     case Operation.LIST_MODELS:

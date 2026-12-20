@@ -23,6 +23,7 @@ class Operation(StrEnum):
     TRANSCRIBE = "transcribe"
     GENERATE_IMAGE = "generate_image"
     GENERATE_SPEECH = "generate_speech"
+    GENERATE_SPEECH_STREAM = "generate_speech_stream"
 
 
 class RetrySource(StrEnum):

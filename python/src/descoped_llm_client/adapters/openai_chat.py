@@ -54,6 +54,8 @@ from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._speech import (
     HttpSpeechGenerator,
     SpeechConnection,
+    SpeechStreaming,
+    audio_decoder,
     openai_speech_body,
     read_audio,
 )
@@ -472,6 +474,13 @@ class OpenAiChatProvider(LlmProvider):
                         raw_body.decode("utf-8", errors="replace"),
                         model=request.model,
                         is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
+                    ),
+                ),
+                streaming=SpeechStreaming(
+                    url=lambda _request: self._endpoint_url("audio/speech"),
+                    headers=self._auth_and_vendor_headers,
+                    decoder=lambda content_type, request: audio_decoder(
+                        content_type, request.format
                     ),
                 ),
             )

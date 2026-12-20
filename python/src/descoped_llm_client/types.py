@@ -1792,6 +1792,31 @@ class SpeechResponse:
 
 
 @dataclass(frozen=True, slots=True)
+class SpeechAudioChunk:
+    """A piece of the audio of `SpeechGenerator.generate_speech_stream`, never empty; the pieces
+    joined in order are the audio (`spec/v0.1.md` §7.5)."""
+
+    data: bytes = field(repr=False)
+    #: As in `SpeechResponse`, as the provider states it for this piece.
+    media_type: str
+    kind: Literal["audio"] = "audio"
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechEndChunk:
+    """The last chunk of a speech stream that ended well, after at least one `SpeechAudioChunk`."""
+
+    #: The model the provider names in its answer; None when it names none.
+    model: str | None = None
+    #: None when the provider reports no count.
+    usage: SpeechUsage | None = None
+    kind: Literal["end"] = "end"
+
+
+SpeechChunk: TypeAlias = SpeechAudioChunk | SpeechEndChunk
+
+
+@dataclass(frozen=True, slots=True)
 class GeneratedImage:
     media_type: str
     data: bytes = field(repr=False)

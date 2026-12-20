@@ -12,19 +12,22 @@ from collections.abc import (
     Awaitable,
     Callable,
     Coroutine,
+    Iterable,
+    Iterator,
     Mapping,
     Sequence,
 )
 from dataclasses import dataclass
 from datetime import UTC
-from typing import TYPE_CHECKING, Any, Self, TypeVar, assert_never
+from typing import TYPE_CHECKING, Any, Generic, NoReturn, Protocol, Self, TypeVar, assert_never
 
 import httpx
 
 from descoped_llm_client.error import LlmProviderError, UpstreamTimeoutPhase
 from descoped_llm_client.limiter import AttemptOutcome, CallInfo, Limiter, Permit
+from descoped_llm_client.observed import CHAT_CHUNKS, StreamItem
 from descoped_llm_client.observer import Operation, RetrySource, RetryWait, active, attempt_end
-from descoped_llm_client.provider import CancellationToken, ClientOptions
+from descoped_llm_client.provider import CancellationToken, ClientOptions, SpeechStream
 from descoped_llm_client.retry import (
     RetryContext,
     RetryDecision,
@@ -33,8 +36,8 @@ from descoped_llm_client.retry import (
 )
 from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
 from descoped_llm_client.types import (
-    MessageDeltaChunk,
     ProviderKind,
+    SpeechChunk,
     StreamingChunk,
     TokenUsage,
     _loads_strict_json,
@@ -66,6 +69,8 @@ _SAFE_PREFIX_HEADERS: tuple[str, ...] = ("x-ratelimit", "anthropic-ratelimit")
 _SAFE_VALUE = re.compile(r"[\x20-\x7e\t]*")
 
 T = TypeVar("T")
+C = TypeVar("C")
+C_co = TypeVar("C_co", covariant=True)
 
 
 async def _drain_and_discard(
@@ -364,6 +369,10 @@ class CallSpec:
     def generate_speech(cls, model: str) -> CallSpec:
         return cls(Operation.GENERATE_SPEECH, model, time.monotonic())
 
+    @classmethod
+    def generate_speech_stream(cls, model: str) -> CallSpec:
+        return cls(Operation.GENERATE_SPEECH_STREAM, model, time.monotonic())
+
     @property
     def body_limit(self) -> int:
         """The most bytes a `2xx` body of this call may have (spec §6.1)."""
@@ -376,7 +385,12 @@ class CallSpec:
                 | Operation.TRANSCRIBE
             ):
                 return MAX_RESPONSE_BODY_BYTES
-            case Operation.EMBED | Operation.GENERATE_IMAGE | Operation.GENERATE_SPEECH:
+            case (
+                Operation.EMBED
+                | Operation.GENERATE_IMAGE
+                | Operation.GENERATE_SPEECH
+                | Operation.GENERATE_SPEECH_STREAM
+            ):
                 return MAX_DATA_RESPONSE_BODY_BYTES
             case _:
                 assert_never(operation)
@@ -482,8 +496,8 @@ class StreamHead:
     permit: PermitGuard
 
 
-class ChunkStream(AsyncIterator[StreamingChunk]):
-    """Async iterator over streaming chunks that owns the underlying HTTP response.
+class ResponseStream(AsyncIterator[C], Generic[C]):
+    """Async iterator over the chunks of a stream that owns the underlying HTTP response.
 
     Calling ``aclose()`` or exiting ``async with`` always closes the underlying HTTP response,
     even if iteration never started, and releases the attempt's limiter permit as cancelled when
@@ -493,7 +507,7 @@ class ChunkStream(AsyncIterator[StreamingChunk]):
     def __init__(
         self,
         resp: httpx.Response,
-        gen: AsyncGenerator[StreamingChunk, None],
+        gen: AsyncGenerator[C, None],
         permit: PermitGuard,
     ) -> None:
         self._resp = resp
@@ -504,7 +518,7 @@ class ChunkStream(AsyncIterator[StreamingChunk]):
     def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self) -> StreamingChunk:
+    async def __anext__(self) -> C:
         if self._closed:
             raise StopAsyncIteration
         try:
@@ -533,6 +547,56 @@ class ChunkStream(AsyncIterator[StreamingChunk]):
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
         await self.aclose()
+
+
+class ChunkStream(ResponseStream[StreamingChunk]):
+    """The chunks of `dispatch_stream` over HTTP."""
+
+
+class HttpSpeechStream(ResponseStream[SpeechChunk], SpeechStream):
+    """The chunks of `generate_speech_stream` over HTTP."""
+
+
+class Decoder(Protocol[C_co]):
+    """Turns the bytes of a response body into chunks. Each method gives its chunks as it reads
+    them, so that the chunks before an error reach the caller before the error."""
+
+    def push(self, data: bytes) -> Iterable[C_co]:
+        """The chunks the next bytes of the body complete."""
+        ...
+
+    def finish(self) -> Iterable[C_co]:
+        """The last chunks, once the body ended."""
+        ...
+
+
+class SseDecoder(Generic[C]):
+    """Reads `text/event-stream`, each event through ``translate``; ``end`` gives the chunks after
+    the last event, once the body ended."""
+
+    def __init__(
+        self,
+        translate: Callable[[SseEvent], Iterable[C]],
+        end: Callable[[], Iterable[C]] = tuple,
+    ) -> None:
+        self._parser = SseParser()
+        self._translate = translate
+        self._end = end
+
+    def push(self, data: bytes) -> Iterator[C]:
+        yield from self._chunks(lambda: self._parser.push_bytes(data))
+
+    def finish(self) -> Iterator[C]:
+        yield from self._chunks(self._parser.finish)
+        yield from self._end()
+
+    def _chunks(self, parse: Callable[[], list[SseEvent]]) -> Iterator[C]:
+        try:
+            events = parse()
+        except SseParseError as exc:
+            raise exc.to_provider_error() from exc
+        for event in events:
+            yield from self._translate(event)
 
 
 def _transport_error_text(exc: httpx.HTTPError) -> str:
@@ -1010,46 +1074,41 @@ class HttpEgress:
         The permit is released when the stream ends, fails, or is closed."""
         return ChunkStream(
             head.response,
-            self._sse_chunk_generator(
-                head.response, initial_chunks, cancel, translate, head.permit
-            ),
+            self.decode_stream(head, initial_chunks, cancel, SseDecoder(translate), CHAT_CHUNKS),
             head.permit,
         )
 
-    async def _sse_chunk_generator(
+    async def decode_stream(
         self,
-        resp: httpx.Response,
-        initial_chunks: Sequence[StreamingChunk],
+        head: StreamHead,
+        initial_chunks: Sequence[C],
         cancel: CancellationToken | None,
-        translate: Callable[[SseEvent], list[StreamingChunk]],
-        permit: PermitGuard,
-    ) -> AsyncGenerator[StreamingChunk, None]:
+        decoder: Decoder[C],
+        items: StreamItem[C],
+    ) -> AsyncGenerator[C, None]:
+        """The chunks ``decoder`` reads from the body of a stream's `2xx` head, as
+        `iter_sse_stream` drives them. The permit is released when the stream ends, with the
+        stream's usage, fails, or is closed."""
+        resp, permit = head.response, head.permit
         idle = self._options.stream_idle
-        parser = SseParser()
-        # The latest `message_delta` usage, reported to the limiter when the stream ends.
-        usage = TokenUsage()
+        # The latest usage a chunk stated, reported to the limiter when the stream ends.
+        usage = items.no_usage
         try:
             for chunk in initial_chunks:
                 if cancel is not None and cancel.is_cancelled:
                     raise LlmProviderError.cancelled()
-                if isinstance(chunk, MessageDeltaChunk) and chunk.usage is not None:
-                    usage = chunk.usage
+                usage = items.usage(chunk) or usage
                 yield chunk
 
             byte_iter = resp.aiter_raw().__aiter__()
             while True:
                 raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
-                try:
-                    events = parser.finish() if raw_bytes is None else parser.push_bytes(raw_bytes)
-                except SseParseError as exc:
-                    raise exc.to_provider_error() from exc
-                for ev in events:
-                    for c in translate(ev):
-                        if cancel is not None and cancel.is_cancelled:
-                            raise LlmProviderError.cancelled()
-                        if isinstance(c, MessageDeltaChunk) and c.usage is not None:
-                            usage = c.usage
-                        yield c
+                decoded = decoder.finish() if raw_bytes is None else decoder.push(raw_bytes)
+                for c in decoded:
+                    if cancel is not None and cancel.is_cancelled:
+                        raise LlmProviderError.cancelled()
+                    usage = items.usage(c) or usage
+                    yield c
                 if raw_bytes is None:
                     permit.release(None, None, usage)
                     return
@@ -1060,6 +1119,38 @@ class HttpEgress:
             raise
         finally:
             await resp.aclose()
+
+    async def refuse_stream(
+        self,
+        cancel: CancellationToken | None,
+        call: CallSpec,
+        head: StreamHead,
+        refuse: Callable[[bytes], LlmProviderError],
+    ) -> NoReturn:
+        """Reads the whole body of a stream's `2xx` head that the call refuses, within the call's
+        body limit and `stream_idle`, and ends the call with the error ``refuse`` makes of it."""
+        resp, permit = head.response, head.permit
+        try:
+            try:
+                body = await cancel_or(cancel, self._read_stream_body(resp, call.body_limit))
+            finally:
+                await resp.aclose()
+            error = refuse(body)
+        except BaseException as exc:
+            permit.release(_outcome_error(exc))
+            raise
+        permit.release(error)
+        raise error
+
+    async def _read_stream_body(self, resp: httpx.Response, limit: int) -> bytes:
+        buf = bytearray()
+        byte_iter = resp.aiter_raw().__aiter__()
+        idle = self._options.stream_idle
+        while (piece := await self._next_chunk_with_idle(byte_iter, idle)) is not None:
+            if len(buf) + len(piece) > limit:
+                raise LlmProviderError.parse(f"response body exceeds {limit} bytes")
+            buf.extend(piece)
+        return bytes(buf)
 
     async def _next_chunk_with_idle(
         self,

@@ -44,6 +44,7 @@ from descoped_llm_client.types import (
     RedactedThinkingBlock,
     ResponseFormatJsonSchema,
     Role,
+    SpeechChunk,
     SpeechRequest,
     SpeechResponse,
     StreamingChunk,
@@ -297,6 +298,33 @@ class SpeechGenerator(ABC):
         cancel: CancellationToken | None = None,
     ) -> SpeechResponse:
         """The audio of ``request.input`` read aloud."""
+
+    @abstractmethod
+    async def generate_speech_stream(
+        self,
+        request: SpeechRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> SpeechStream:
+        """The same audio as it is made (`spec/v0.1.md` §7.5, "Streaming"). Closing the stream
+        ends the call."""
+
+
+class SpeechStream(AsyncIterator[SpeechChunk]):
+    """The chunks of `SpeechGenerator.generate_speech_stream`: `SpeechAudioChunk`s, then one
+    `SpeechEndChunk` when the stream ended well. An error ends it after the chunks before it.
+
+    ``aclose()``, or leaving ``async with``, ends the call and closes its HTTP response, even when
+    iteration never started; cancellation ends it as it ends `LlmProvider.dispatch_stream`."""
+
+    @abstractmethod
+    async def aclose(self) -> None:
+        """Ends the stream; a second call does nothing."""
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        await self.aclose()
 
 
 def _is_blank(text: str) -> bool:

@@ -35,8 +35,10 @@ from descoped_llm_client.adapters._images import (
 from descoped_llm_client.adapters._images import gemini_body as gemini_image_body
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._speech import (
+    GeminiSpeechEvents,
     HttpSpeechGenerator,
     SpeechConnection,
+    SpeechStreaming,
     gemini_speech_body,
     read_gemini_speech,
 )
@@ -337,6 +339,14 @@ class GeminiProvider(LlmProvider):
                 classify_error=_classify_gemini_error,
                 read=lambda _content_type, raw_body, _request: read_gemini_speech(
                     read_answer(raw_body, "speech"), _map_gemini_finish_reason
+                ),
+                streaming=SpeechStreaming(
+                    url=lambda request: self._endpoint_url(request.model, stream=True),
+                    headers=lambda: {**self._auth_headers(), "accept": "text/event-stream"},
+                    decoder=lambda _content_type, request: GeminiSpeechEvents(
+                        _map_gemini_finish_reason,
+                        lambda error, data: _gemini_stream_error(error, data, request.model),
+                    ).decoder(),
                 ),
             )
         )
@@ -984,19 +994,9 @@ class _GeminiStreamTranslator:
         if not isinstance(val, dict):
             return []
 
-        # An error after the 2xx head ends the stream as that body would end a non-2xx response
-        # whose status is its code (spec §7), without a delay hint; nothing is retried.
         err = val.get("error")
         if isinstance(err, dict):
-            code = err.get("code")
-            status = (
-                code
-                if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599
-                else 500
-            )
-            raise _classify_gemini_error(
-                ErrorResponse(status, data.encode("utf-8"), None, ProviderKind.GEMINI), self._model
-            )
+            raise _gemini_stream_error(err, data, self._model)
 
         chunks: list[StreamingChunk] = []
         mv = val.get("modelVersion")
@@ -1080,6 +1080,18 @@ def _parse_models_page(raw_body: bytes) -> object:
         return _loads_strict_json(raw_body)
     except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
+
+
+def _gemini_stream_error(err: dict[str, Any], data: str, model: str) -> LlmProviderError:
+    """An ``error`` event after the 2xx head: it ends the stream as that body would end a non-2xx
+    response whose status is its code (spec §7), without a delay hint; nothing is retried."""
+    code = err.get("code")
+    status = (
+        code if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599 else 500
+    )
+    return _classify_gemini_error(
+        ErrorResponse(status, data.encode("utf-8"), None, ProviderKind.GEMINI), model
+    )
 
 
 def _classify_gemini_error(resp: ErrorResponse, model: str) -> LlmProviderError:
