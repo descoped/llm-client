@@ -90,6 +90,11 @@ class OpenTelemetryObserver:
             unit="{search}",
             description="Web searches the provider ran.",
         )
+        self._audio = meter.create_counter(
+            _OWN + "transcription.audio",
+            unit="s",
+            description="Length of the recordings transcribed.",
+        )
         self._embeddings_duration = meter.create_histogram(
             "gen_ai.client.embeddings.duration",
             unit="s",
@@ -141,7 +146,7 @@ class OpenTelemetryObserver:
         self._span(event, attributes, end)
         operation = event.operation
         match operation:
-            case Operation.DISPATCH | Operation.DISPATCH_STREAM:
+            case Operation.DISPATCH | Operation.DISPATCH_STREAM | Operation.TRANSCRIBE:
                 self._measure(event, attributes)
             case Operation.EMBED:
                 self._measure_embeddings(event, attributes)
@@ -179,6 +184,8 @@ class OpenTelemetryObserver:
             ):
                 if count > 0:
                     attributes["gen_ai.usage." + name] = count
+        if event.audio_seconds is not None:
+            attributes[_OWN + "audio_seconds"] = event.audio_seconds
         if event.error_kind is not None:
             attributes["error.type"] = event.error_kind
         if event.timeout_phase is not None:
@@ -210,6 +217,8 @@ class OpenTelemetryObserver:
         self._duration.record(event.duration_ms / 1000, ended)
         if event.ttft_ms is not None:
             self._first_chunk.record(event.ttft_ms / 1000, attributes)
+        if event.audio_seconds:
+            self._audio.add(event.audio_seconds, attributes)
         if event.usage is None:
             return
         # A provider's count may hold image or audio tokens, and the events do not split them.
@@ -231,6 +240,8 @@ def _operation_name(operation: Operation, kind: ProviderKind) -> str:
             return "generate_content" if kind is ProviderKind.GEMINI else "chat"
         case Operation.EMBED:
             return "embeddings"
+        case Operation.TRANSCRIBE:
+            return "generate_content" if kind is ProviderKind.GEMINI else "transcription"
         case Operation.LIST_MODELS:
             return "list_models"
         case _ as unreachable:

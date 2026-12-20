@@ -50,6 +50,15 @@ impl InstrumentProvider for Recorder {
         }))
     }
 
+    fn f64_counter(&self, b: InstrumentBuilder<'_, Counter<f64>>) -> Counter<f64> {
+        Counter::new(Arc::new(Instrument {
+            log: self.0.clone(),
+            kind: "counter",
+            name: b.name.into_owned(),
+            unit: b.unit.unwrap_or_default().into_owned(),
+        }))
+    }
+
     fn f64_histogram(&self, b: HistogramBuilder<'_, Histogram<f64>>) -> Histogram<f64> {
         Histogram::new(Arc::new(Instrument {
             log: self.0.clone(),
@@ -108,6 +117,7 @@ fn operation(e: &Value) -> Operation {
     match e["operation"].as_str().unwrap() {
         "dispatch" => Operation::Dispatch,
         "dispatch_stream" => Operation::DispatchStream,
+        "transcribe" => Operation::Transcribe,
         "list_models" => Operation::ListModels,
         "embed" => Operation::Embed,
         other => panic!("operation {other}"),
@@ -156,6 +166,7 @@ fn call_end(e: &Value) -> CallEndEvent {
         usage: e
             .get("usage")
             .map(|u| serde_json::from_value(u.clone()).unwrap()),
+        audio_seconds: e.get("audio_seconds").and_then(Value::as_f64),
         error_kind: leaked(e, "error_kind"),
         timeout_phase: leaked(e, "timeout_phase"),
     }

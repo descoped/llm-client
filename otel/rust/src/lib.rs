@@ -67,6 +67,7 @@ pub struct OpenTelemetryObserver {
     output_tokens: Counter<u64>,
     cached_tokens: Counter<u64>,
     web_searches: Counter<u64>,
+    audio: Counter<f64>,
     embeddings_duration: Histogram<f64>,
     embeddings_tokens: Histogram<u64>,
     attempt_duration: Histogram<f64>,
@@ -138,6 +139,11 @@ impl OpenTelemetryObserver {
                 "{search}",
                 "Web searches the provider ran.",
             ),
+            audio: meter
+                .f64_counter("io.descoped.llm_client.transcription.audio")
+                .with_unit("s")
+                .with_description("Length of the recordings transcribed.")
+                .build(),
             embeddings_duration: seconds_histogram(
                 &meter,
                 "gen_ai.client.embeddings.duration",
@@ -239,6 +245,12 @@ impl OpenTelemetryObserver {
                 }
             }
         }
+        if let Some(seconds) = event.audio_seconds {
+            attributes.push(KeyValue::new(
+                "io.descoped.llm_client.audio_seconds",
+                seconds,
+            ));
+        }
         if let Some(kind) = event.error_kind {
             attributes.push(KeyValue::new("error.type", kind));
         }
@@ -286,6 +298,9 @@ impl OpenTelemetryObserver {
         }
         if let Some(ttft_ms) = event.ttft_ms {
             self.first_chunk.record(seconds(ttft_ms), attributes);
+        }
+        if let Some(seconds) = event.audio_seconds.filter(|&s| s > 0.0) {
+            self.audio.add(seconds, attributes);
         }
         let Some(usage) = event.usage else {
             return;
@@ -357,7 +372,9 @@ impl LlmObserver for OpenTelemetryObserver {
         );
         self.span(event, attributes.clone(), end);
         match event.operation {
-            Operation::Dispatch | Operation::DispatchStream => self.measure(event, &attributes),
+            Operation::Dispatch | Operation::DispatchStream | Operation::Transcribe => {
+                self.measure(event, &attributes);
+            }
             Operation::Embed => self.measure_embeddings(event, &attributes),
             Operation::ListModels => {}
         }
@@ -374,6 +391,13 @@ fn operation_name(operation: Operation, kind: ProviderKind) -> &'static str {
             }
         }
         Operation::Embed => "embeddings",
+        Operation::Transcribe => {
+            if kind == ProviderKind::Gemini {
+                "generate_content"
+            } else {
+                "transcription"
+            }
+        }
         Operation::ListModels => "list_models",
     }
 }

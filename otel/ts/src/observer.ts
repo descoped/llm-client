@@ -61,6 +61,7 @@ export class OpenTelemetryObserver implements LlmObserver {
   readonly #outputTokens: Counter;
   readonly #cachedTokens: Counter;
   readonly #webSearches: Counter;
+  readonly #audio: Counter;
   readonly #embeddingsDuration: Histogram;
   readonly #embeddingsTokens: Histogram;
   readonly #attemptDuration: Histogram;
@@ -99,6 +100,10 @@ export class OpenTelemetryObserver implements LlmObserver {
     this.#webSearches = meter.createCounter(`${OWN}web_searches`, {
       unit: "{search}",
       description: "Web searches the provider ran.",
+    });
+    this.#audio = meter.createCounter(`${OWN}transcription.audio`, {
+      unit: "s",
+      description: "Length of the recordings transcribed.",
     });
     this.#embeddingsDuration = seconds(
       "gen_ai.client.embeddings.duration",
@@ -154,6 +159,7 @@ export class OpenTelemetryObserver implements LlmObserver {
     switch (event.operation) {
       case "dispatch":
       case "dispatch_stream":
+      case "transcribe":
         this.#measure(event, attributes);
         break;
       case "embed":
@@ -197,6 +203,9 @@ export class OpenTelemetryObserver implements LlmObserver {
         attributes[`gen_ai.usage.${name}`] = count;
       }
     }
+    if (event.audio_seconds !== undefined) {
+      attributes[`${OWN}audio_seconds`] = event.audio_seconds;
+    }
     if (event.error_kind !== undefined) {
       attributes["error.type"] = event.error_kind;
     }
@@ -231,6 +240,9 @@ export class OpenTelemetryObserver implements LlmObserver {
     if (event.ttft_ms !== undefined) {
       this.#firstChunk.record(event.ttft_ms / 1000, attributes);
     }
+    if (event.audio_seconds) {
+      this.#audio.add(event.audio_seconds, attributes);
+    }
     if (event.usage === undefined) {
       return;
     }
@@ -258,6 +270,8 @@ function operationName(operation: Operation, kind: ProviderKind): string {
       return kind === "gemini" ? "generate_content" : "chat";
     case "embed":
       return "embeddings";
+    case "transcribe":
+      return kind === "gemini" ? "generate_content" : "transcription";
     case "list_models":
       return "list_models";
     default:

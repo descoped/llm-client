@@ -147,6 +147,10 @@ func (m recordingMeter) Int64Counter(name string, options ...metric.Int64Counter
 	return counter{provider: m.provider, name: name, unit: metric.NewInt64CounterConfig(options...).Unit()}, nil
 }
 
+func (m recordingMeter) Float64Counter(name string, options ...metric.Float64CounterOption) (metric.Float64Counter, error) {
+	return floatCounter{provider: m.provider, name: name, unit: metric.NewFloat64CounterConfig(options...).Unit()}, nil
+}
+
 type histogram struct {
 	noop.Float64Histogram
 	provider   *recordingProvider
@@ -178,6 +182,17 @@ type counter struct {
 func (c counter) Add(_ context.Context, value int64, options ...metric.AddOption) {
 	set := metric.NewAddConfig(options).Attributes()
 	c.provider.log = append(c.provider.log, measurement{c.name, "counter", c.unit, float64(value), values(set.ToSlice())})
+}
+
+type floatCounter struct {
+	noop.Float64Counter
+	provider   *recordingProvider
+	name, unit string
+}
+
+func (c floatCounter) Add(_ context.Context, value float64, options ...metric.AddOption) {
+	set := metric.NewAddConfig(options).Attributes()
+	c.provider.log = append(c.provider.log, measurement{c.name, "counter", c.unit, value, values(set.ToSlice())})
 }
 
 func streamAfterA429(t *testing.T, ctx context.Context, observer llmclient.LlmObserver) string {

@@ -821,6 +821,284 @@
       }
     },
     {
+      "id": "transcribe-counted-in-seconds",
+      "description": "A transcription is an inference, with a name of our own. The provider counts the recording's length.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "transcribe",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-transcribe",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "transcribe",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-transcribe",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "audio_seconds": 2.5
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "transcription gpt-transcribe",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "transcription",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-transcribe",
+              "io.descoped.llm_client.profile": "openai",
+              "io.descoped.llm_client.audio_seconds": 2.5,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "transcription",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-transcribe",
+              "io.descoped.llm_client.profile": "openai",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "transcription",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-transcribe",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          },
+          {
+            "name": "io.descoped.llm_client.transcription.audio",
+            "instrument": "counter",
+            "unit": "s",
+            "value": 2.5,
+            "attributes": {
+              "gen_ai.operation.name": "transcription",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-transcribe",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcribe-counted-in-tokens",
+      "description": "Gemini transcribes through generateContent, so the operation keeps the name of the conventions.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "transcribe",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-transcribe-1",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "transcribe",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-transcribe-1",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 64,
+              "output_tokens": 12,
+              "cached_tokens": 0
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "generate_content gemini-transcribe-1",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-transcribe-1",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.usage.input_tokens": 64,
+              "gen_ai.usage.output_tokens": 12,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-transcribe-1",
+              "io.descoped.llm_client.profile": "gemini",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-transcribe-1",
+              "io.descoped.llm_client.profile": "gemini"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 64,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-transcribe-1",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 12,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-transcribe-1",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcribe-refused",
+      "description": "A refused recording has a duration and no length.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "transcribe",
+            "provider": "openrouter",
+            "provider_kind": "openrouter",
+            "model": "elevenlabs/scribe-v2",
+            "attempt": 1,
+            "duration_ms": 100,
+            "safe_headers": {},
+            "http_status": 400
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "transcribe",
+            "provider": "openrouter",
+            "provider_kind": "openrouter",
+            "model": "elevenlabs/scribe-v2",
+            "outcome": "error",
+            "duration_ms": 125,
+            "attempts": 1,
+            "error_kind": "status"
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "transcription elevenlabs/scribe-v2",
+            "kind": "client",
+            "status": "error",
+            "duration_seconds": 0.125,
+            "attributes": {
+              "gen_ai.operation.name": "transcription",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "elevenlabs/scribe-v2",
+              "io.descoped.llm_client.profile": "openrouter",
+              "error.type": "status",
+              "io.descoped.llm_client.outcome": "error",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.1,
+            "attributes": {
+              "gen_ai.operation.name": "transcription",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "elevenlabs/scribe-v2",
+              "io.descoped.llm_client.profile": "openrouter",
+              "http.response.status_code": 400
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.125,
+            "attributes": {
+              "gen_ai.operation.name": "transcription",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "elevenlabs/scribe-v2",
+              "io.descoped.llm_client.profile": "openrouter",
+              "error.type": "status"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "list-models",
       "description": "Listing models is no inference: a span and the attempt metrics, and no gen_ai metric.",
       "events": [
