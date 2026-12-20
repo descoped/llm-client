@@ -371,6 +371,25 @@ func (p *GeminiProvider) ImageGenerator() (ImageGenerator, bool) {
 	}, true
 }
 
+// SpeechGenerator returns false when the credential is gcp_adc (spec §7.5).
+func (p *GeminiProvider) SpeechGenerator() (SpeechGenerator, bool) {
+	if p.isVertex {
+		return nil, false
+	}
+	return &httpSpeechGenerator{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           func(req SpeechRequest) (string, error) { return p.endpointURL(req.Model, false), nil },
+		body:          geminiSpeechBody,
+		applyHeaders:  p.applyHeaders,
+		classifyError: classifyGeminiError,
+		read: func(_ string, raw []byte, _ SpeechRequest) (*SpeechResponse, error) {
+			return parseGeminiSpeech(raw)
+		},
+	}, true
+}
+
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err

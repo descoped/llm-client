@@ -442,6 +442,11 @@ func (p *RecordingProvider) Transcriber() (Transcriber, bool) { return p.inner.T
 // ImageGenerator returns the inner provider's; its calls are not recorded.
 func (p *RecordingProvider) ImageGenerator() (ImageGenerator, bool) { return p.inner.ImageGenerator() }
 
+// SpeechGenerator returns the inner provider's; its calls are not recorded.
+func (p *RecordingProvider) SpeechGenerator() (SpeechGenerator, bool) {
+	return p.inner.SpeechGenerator()
+}
+
 func (p *RecordingProvider) Close() error {
 	return p.inner.Close()
 }

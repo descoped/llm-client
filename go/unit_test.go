@@ -1612,6 +1612,10 @@ func TestListModelsMalformedAndRecordingDelegation(t *testing.T) {
 	if !ok {
 		t.Fatal("RecordingProvider gives out no image generator")
 	}
+	// OpenAI has none, and the recorder gives out what its inner provider has.
+	if _, ok := rec.SpeechGenerator(); ok {
+		t.Fatal("RecordingProvider gives out a speech generator its inner provider lacks")
+	}
 	_ = rec.Close()
 	_, err = embedder.Embed(context.Background(), EmbeddingRequest{Model: "m", Inputs: []string{"hi"}})
 	var pe *LlmProviderError

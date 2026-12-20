@@ -728,6 +728,8 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 			req = new(TranscriptionRequest)
 		case requestType == "image_request":
 			req = new(ImageRequest)
+		case requestType == "speech_request":
+			req = new(SpeechRequest)
 		default:
 			t.Fatalf("%s: unknown type %q", id, requestType)
 		}
@@ -1218,6 +1220,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	embedder, hasEmbedder := provider.Embedder()
 	transcriber, hasTranscriber := provider.Transcriber()
 	generator, hasGenerator := provider.ImageGenerator()
+	speaker, hasSpeaker := provider.SpeechGenerator()
 	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
 	if co, ok := jsonMap(sc, "client_options"); ok {
 		if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
@@ -1347,6 +1350,47 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			}
 			expErr, _ := jsonMap(exp, "error")
 			if err := verifyExpectedProviderError(imageErr, expErr); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unknown expected outcome %q", outcome)
+		}
+		if err := checkObserver(recorder, exp, secret); err != nil {
+			return err
+		}
+		if err := parts.check(exp); err != nil {
+			return err
+		}
+		return verifySession(httpClient, serverURL, sid)
+	}
+
+	if mode == "generate_speech" {
+		if hasSpeaker == (outcome == "absent") {
+			return fmt.Errorf("speech generator there: %v, expected outcome %q", hasSpeaker, outcome)
+		}
+		if !hasSpeaker {
+			return nil
+		}
+		var req SpeechRequest
+		reqBytes, _ := marshalJSONNoEscape(sc["request"])
+		if err := json.Unmarshal(reqBytes, &req); err != nil {
+			return fmt.Errorf("unmarshal SpeechRequest: %w", err)
+		}
+		resp, speechErr := speaker.GenerateSpeech(ctx, req)
+		switch outcome {
+		case "ok":
+			if speechErr != nil {
+				return fmt.Errorf("expected ok, got error: %v", speechErr)
+			}
+			if err := sameJSON(resp, exp["speech_response"]); err != nil {
+				return fmt.Errorf("speech response: %w", err)
+			}
+		case "error":
+			if speechErr == nil {
+				return fmt.Errorf("expected error, got %+v", resp)
+			}
+			expErr, _ := jsonMap(exp, "error")
+			if err := verifyExpectedProviderError(speechErr, expErr); err != nil {
 				return err
 			}
 		default:

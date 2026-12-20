@@ -533,6 +533,25 @@ func (p *OpenAIChatProvider) ImageGenerator() (ImageGenerator, bool) {
 	}, true
 }
 
+func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
+	var preferences any
+	if p.dialect == chatDialectOpenRouter {
+		preferences = p.egress.Options().OpenRouterProviderPreferences
+	}
+	return &httpSpeechGenerator{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           func(SpeechRequest) (string, error) { return p.endpointURL("audio/speech") },
+		body:          func(req SpeechRequest) (callBody, error) { return openAISpeechBody(req, preferences) },
+		applyHeaders:  p.applyHeaders,
+		classifyError: p.classifyError,
+		read: func(contentType string, raw []byte, req SpeechRequest) (*SpeechResponse, error) {
+			return readAudio(contentType, raw, req.Format)
+		},
+	}, true
+}
+
 func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err

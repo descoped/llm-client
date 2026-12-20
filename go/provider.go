@@ -254,6 +254,8 @@ type LlmProvider interface {
 	Transcriber() (Transcriber, bool)
 	// ImageGenerator returns the provider's image models (spec §7.4), or false when it has none.
 	ImageGenerator() (ImageGenerator, bool)
+	// SpeechGenerator returns the provider's text to speech (spec §7.5), or false when it has none.
+	SpeechGenerator() (SpeechGenerator, bool)
 }
 
 // PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call.
