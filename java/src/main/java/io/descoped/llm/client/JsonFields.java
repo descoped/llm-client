@@ -41,6 +41,10 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         return object.getObject(key).orElseThrow(() -> mustBe(key, "a JSON object"));
     }
 
+    JsonValue.@Nullable JsonObject optionalObject(String key) {
+        return optional(key, JsonValue::asObject, "a JSON object");
+    }
+
     ProviderKind provider() {
         try {
             return ProviderKind.fromWireValue(string("provider"));

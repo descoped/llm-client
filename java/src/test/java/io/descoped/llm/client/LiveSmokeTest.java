@@ -1072,6 +1072,79 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "code_execution", turn1.usage(), turn2.usage());
     }
 
+    /**
+     * The model asks for a screenshot by its provider's own tool, streamed; the call then goes back
+     * whole with a picture as the answer. Gemini wants the page's address beside it.
+     */
+    private static void computerUse(
+            EdgeVendor vendor,
+            LlmProvider direct,
+            String targetName,
+            String model,
+            CancellationToken cancel) {
+        JsonValue.JsonObject media = smokeMedia();
+        Message question = Message.user(media.getString("screen_question").orElseThrow());
+        LlmResponse turn1;
+        try {
+            turn1 =
+                    streamCollect(direct, screenRequest(model, List.of(question)), cancel)
+                            .response();
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "computer_use", "turn 1 stream failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "computer_use", e);
+            return;
+        }
+        List<ContentBlock.ToolUse> calls = turn1.toolUses();
+        boolean gemini = vendor.kind() == ProviderKind.GEMINI;
+        if (calls.isEmpty()
+                || calls.stream().anyMatch(call -> (call.toolset() == null) != gemini)) {
+            throw edgeFailure(
+                    targetName, "computer_use", "turn 1 made no marked call: " + turn1.content());
+        }
+        ContentBlock.Image picture =
+                ContentBlock.image(base64Source(media.getObject("image").orElseThrow()));
+        JsonValue.JsonObject page =
+                gemini ? JsonValue.objectBuilder().put("url", "https://example.com/").build() : null;
+        List<ContentBlock.ToolResult> results =
+                calls.stream()
+                        .map(
+                                call ->
+                                        new ContentBlock.ToolResult(
+                                                call.id(), "", false, List.of(picture), page))
+                        .toList();
+        LlmResponse turn2;
+        try {
+            turn2 =
+                    direct.dispatch(
+                            screenRequest(
+                                    model,
+                                    List.of(
+                                            question,
+                                            turn1.toAssistantMessage(),
+                                            Message.toolResults(results))),
+                            cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "computer_use", "turn 2 dispatch failed: " + e.getMessage(), e);
+        }
+        String text = turn2.text().toLowerCase(Locale.ROOT);
+        for (JsonValue word : media.getArray("tool_answer_contains").orElseThrow().elements()) {
+            if (!text.contains(word.asString().orElseThrow())) {
+                throw edgeFailure(targetName, "computer_use", "unexpected answer " + text);
+            }
+        }
+        reportOk(targetName, model, "computer_use", turn1.usage(), turn2.usage());
+    }
+
+    private static LlmRequest screenRequest(String model, List<Message> messages) {
+        return LlmRequest.builder(model, messages, 2048)
+                .computerUse(new ComputerUse(ComputerEnvironment.BROWSER))
+                .build();
+    }
+
     private static LlmRequest codeRequest(
             String model, List<Message> messages, ProviderTool.CodeExecution tool) {
         return LlmRequest.builder(model, messages, 4096).providerTools(List.of(tool)).build();
@@ -1709,6 +1782,7 @@ final class LiveSmokeTest {
         }
         if (vendor.kind() != ProviderKind.OPENROUTER) {
             codeExecution(vendor, direct, targetName, model, cancel);
+            computerUse(vendor, direct, targetName, model, cancel);
         }
 
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content

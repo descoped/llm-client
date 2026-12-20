@@ -23,6 +23,8 @@ import type { SseEvent } from "../sse.js";
 import {
   isPlainObject,
   type Citation,
+  type ComputerEnvironment,
+  type ComputerUse,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -71,6 +73,7 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
   "web_search",
   "web_fetch",
   "code_execution",
+  "computer_use",
   "file_search",
 ];
 
@@ -486,9 +489,11 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
             fr["id"] = realId;
           }
           fr["name"] = name;
-          fr["response"] = block.is_error
-            ? { name, error: block.output }
-            : { name, content: block.output };
+          fr["response"] = {
+            ...block.data,
+            name,
+            [block.is_error ? "error" : "content"]: block.output,
+          };
           if (block.media !== undefined && block.media.length > 0) {
             fr["parts"] = block.media.map(blockMedia);
           }
@@ -581,10 +586,13 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
         parametersJsonSchema: t.input_schema,
       })),
     });
-    if (providerTools.length > 0) {
-      // Without it Gemini answers 400 to its own tools beside the caller's.
-      toolConfig["includeServerSideToolInvocations"] = true;
-    }
+  }
+  if (request.computer_use !== undefined) {
+    tools.push({ computerUse: wireComputerUse(request.computer_use) });
+  }
+  if (tools.length > providerTools.length && providerTools.length > 0) {
+    // Without it Gemini answers 400 to its own tools beside those the caller runs.
+    toolConfig["includeServerSideToolInvocations"] = true;
   }
   if (tools.length > 0) {
     body["tools"] = tools;
@@ -615,6 +623,20 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
   }
 
   return body;
+}
+
+const ENVIRONMENTS: Readonly<Record<ComputerEnvironment, string>> = {
+  browser: "ENVIRONMENT_BROWSER",
+  mobile: "ENVIRONMENT_MOBILE",
+  desktop: "ENVIRONMENT_DESKTOP",
+};
+
+function wireComputerUse(computerUse: ComputerUse): Record<string, unknown> {
+  const excluded = computerUse.excluded_actions ?? [];
+  return {
+    environment: ENVIRONMENTS[computerUse.environment],
+    ...(excluded.length > 0 ? { excludedPredefinedFunctions: excluded } : {}),
+  };
 }
 
 function wireProviderTool(tool: ProviderTool): Record<string, unknown> {

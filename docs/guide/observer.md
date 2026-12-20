@@ -1,7 +1,7 @@
 ---
 title: Observer
 description: Attach ClientOptions.observer to inspect every HTTP attempt and finished call without built-in logging.
-order: 18
+order: 19
 section: Testing and observability
 ---
 

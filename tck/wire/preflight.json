@@ -2092,6 +2092,794 @@
       }
     },
     {
+      "id": "wire/preflight/err-capability-unsupported-computer-use",
+      "description": "OpenRouter has no computer use",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "computer_use"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-computer-use-without-wire-form-despite-override",
+      "description": "Naming computer_use in capabilities_override does not give Chat Completions a form for it",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible",
+        "capabilities_override": [
+          "basic_completion",
+          "computer_use"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "computer_use"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-anthropic-computer-use-mobile",
+      "description": "Anthropic has actions for a desktop and a browser, not for a phone",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "mobile"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-computer-use-excluded-actions",
+      "description": "OpenAI has no field for actions to leave out",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser",
+          "excluded_actions": [
+            "drag"
+          ]
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-computer-use-tool-choice-none",
+      "description": "Gemini's NONE does not stop the actions of computer use",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "tool_choice": {
+          "kind": "none"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-tool-result-data",
+      "description": "Chat Completions has no place for the data of a tool result",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Look."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "look",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "ok",
+                "is_error": false,
+                "data": {
+                  "a": 1
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-tool-result-data",
+      "description": "OpenRouter has no place for the data of a tool result",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Look."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "look",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "ok",
+                "is_error": false,
+                "data": {
+                  "a": 1
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-anthropic-error-result-with-data",
+      "description": "Anthropic takes only text in an error result",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "toolu_04",
+                "name": "list_tabs",
+                "input": {},
+                "toolset": "browser"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_04",
+                "output": "No browser.",
+                "is_error": true,
+                "data": {
+                  "type": "browser_state",
+                  "tabs": [
+                    {
+                      "tab_id": "t1",
+                      "title": "Blue Lantern",
+                      "url": "http://localhost/",
+                      "active": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-computer-result-without-screenshot",
+      "description": "A computer call is answered with a screenshot",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "computer",
+                "input": {
+                  "actions": [
+                    {
+                      "type": "click",
+                      "button": "left",
+                      "keys": null,
+                      "x": 500,
+                      "y": 330
+                    },
+                    {
+                      "type": "screenshot"
+                    }
+                  ]
+                },
+                "toolset": "computer_call"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-computer-result-two-screenshots",
+      "description": "A computer call is answered with one screenshot",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "computer",
+                "input": {
+                  "actions": [
+                    {
+                      "type": "click",
+                      "button": "left",
+                      "keys": null,
+                      "x": 500,
+                      "y": 330
+                    },
+                    {
+                      "type": "screenshot"
+                    }
+                  ]
+                },
+                "toolset": "computer_call"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  },
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-computer-result-with-text",
+      "description": "OpenAI has no place for text beside the screenshot",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "computer",
+                "input": {
+                  "actions": [
+                    {
+                      "type": "click",
+                      "button": "left",
+                      "keys": null,
+                      "x": 500,
+                      "y": 330
+                    },
+                    {
+                      "type": "screenshot"
+                    }
+                  ]
+                },
+                "toolset": "computer_call"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Clicked.",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-computer-result-is-error",
+      "description": "OpenAI has no error form for a computer call",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "computer",
+                "input": {
+                  "actions": [
+                    {
+                      "type": "click",
+                      "button": "left",
+                      "keys": null,
+                      "x": 500,
+                      "y": 330
+                    },
+                    {
+                      "type": "screenshot"
+                    }
+                  ]
+                },
+                "toolset": "computer_call"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "",
+                "is_error": true,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-gemini-strict-tool",
       "description": "Gemini has no strict field on a function declaration, so strict: true is refused",
       "mode": "unary",

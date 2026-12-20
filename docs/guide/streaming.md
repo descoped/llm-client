@@ -2,7 +2,7 @@
 title: Streaming
 description: >-
   Stream a response chunk by chunk with dispatch_stream and fold it into the same LlmResponse dispatch returns.
-order: 10
+order: 11
 section: Core
 ---
 
@@ -90,7 +90,7 @@ Each vendor adapter maps wire SSE frames into a closed set of fifteen `Streaming
 | `thinking_signature` | `ThinkingSignatureChunk` | `signature`; opaque signature fragment for the open thinking block |
 | `thinking_encrypted` | `ThinkingEncryptedChunk` | `encrypted`; encrypted reasoning fragment for the open thinking block |
 | `redacted_thinking` | `RedactedThinkingChunk` | `data`; opaque reasoning block withheld by the vendor |
-| `tool_use_start` | `ToolUseStartChunk` | `id`, `name`; opens a tool call |
+| `tool_use_start` | `ToolUseStartChunk` | `id`, `name`, optional `toolset`; opens a tool call |
 | `tool_use_delta` | `ToolUseDeltaChunk` | `partial_args`; JSON argument fragment for the open tool call |
 | `tool_use_signature` | `ToolUseSignatureChunk` | `signature`; opaque signature fragment for the open tool call |
 | `tool_use_stop` | `ToolUseStopChunk` | Closes the open tool call and parses its arguments as a JSON object |

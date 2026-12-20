@@ -12,6 +12,7 @@ import {
   MAX_MODEL_LIST_PAGES,
   preflightCheck,
   resolveClientOptions,
+  toolsetsById,
   type ChunkStream,
   type ClientOptions,
   type LlmProvider,
@@ -21,6 +22,7 @@ import {
   isPlainObject,
   citedText,
   type Citation,
+  type ComputerUse,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -75,6 +77,7 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ProviderCapability[] = [
   "web_search",
   "web_fetch",
   "code_execution",
+  "computer_use",
 ];
 
 export class AnthropicProvider implements LlmProvider {
@@ -439,6 +442,30 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
   }
 }
 
+/** The toolset of a call as Anthropic's field; another provider's mark is left out. */
+function toolsetName(toolset: string | undefined): { toolset_name?: string } {
+  return toolset === "computer" || toolset === "browser" ? { toolset_name: toolset } : {};
+}
+
+function wireComputerUse(computerUse: ComputerUse): Record<string, unknown> {
+  const excluded = computerUse.excluded_actions ?? [];
+  const configs = Object.fromEntries(excluded.map((action) => [action, { enabled: false }]));
+  const options = excluded.length > 0 ? { configs } : {};
+  switch (computerUse.environment) {
+    case "browser":
+      return { type: "browser_toolset_20260801", ...options };
+    case "desktop":
+      return { type: "computer_toolset_20260801", ...options };
+    case "mobile":
+      // Refused pre-flight (spec §2.5 step 12).
+      throw LlmClientError.configuration(
+        "Anthropic's computer use has a desktop and a browser, no mobile",
+      );
+    default:
+      return assertNever(computerUse.environment, "unhandled ComputerEnvironment");
+  }
+}
+
 function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
   const systemText = extractSingleSystemText(request.messages);
   const nonSystem = request.messages.filter((m) => m.role !== "system");
@@ -449,6 +476,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
     );
   }
 
+  const toolsets = toolsetsById(request.messages);
   const messages: unknown[] = [];
   for (const msg of nonSystem) {
     let role: "user" | "assistant";
@@ -492,14 +520,19 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
             id: block.id,
             name: block.name,
             input: block.input,
+            ...toolsetName(block.toolset),
           });
           break;
         case "tool_result":
           blocks.push({
             type: "tool_result",
             tool_use_id: block.tool_use_id,
-            content: textAndMedia(block.output, "text", (block.media ?? []).map(mediaBlock)),
+            content: textAndMedia(block.output, "text", [
+              ...(block.media ?? []).map(mediaBlock),
+              ...(block.data !== undefined ? [block.data] : []),
+            ]),
             is_error: block.is_error,
+            ...toolsetName(toolsets.get(block.tool_use_id)),
           });
           break;
         case "thinking": {
@@ -550,6 +583,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
       ...(t.strict !== undefined ? { strict: t.strict } : {}),
     })),
     ...(request.provider_tools ?? []).map(wireProviderTool),
+    ...(request.computer_use !== undefined ? [wireComputerUse(request.computer_use)] : []),
   ];
   if (tools.length > 0) {
     body["tools"] = tools;
@@ -790,7 +824,14 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
         } else {
           throw LlmClientError.parse("Anthropic tool_use.input must be a JSON object");
         }
-        content.push({ kind: "tool_use", id, name, input });
+        const toolset = asNonEmptyString(b["toolset_name"]);
+        content.push({
+          kind: "tool_use",
+          id,
+          name,
+          input,
+          ...(toolset !== undefined ? { toolset } : {}),
+        });
       } else if (PROVIDER_TOOL_BLOCKS.has(bType)) {
         content.push(providerToolBlock("anthropic", b));
       }
@@ -893,7 +934,13 @@ class AnthropicStreamTranslator {
           if (kind === "tool_use") {
             const id = asString(cb["id"]) ?? "";
             const name = asString(cb["name"]) ?? "";
-            chunks.push({ kind: "tool_use_start", id, name });
+            const toolset = asNonEmptyString(cb["toolset_name"]);
+            chunks.push({
+              kind: "tool_use_start",
+              id,
+              name,
+              ...(toolset !== undefined ? { toolset } : {}),
+            });
           } else if (kind === "redacted_thinking") {
             const d = asString(cb["data"]);
             if (d !== undefined) {

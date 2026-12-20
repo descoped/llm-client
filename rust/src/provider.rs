@@ -7,13 +7,13 @@ use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
-    CodeExecution, ContentBlock, FileFilter, FileSearch, LlmRequest, LlmResponse, MediaSource,
-    ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role,
-    StreamingChunk, ToolChoice, UserLocation,
+    CodeExecution, ComputerEnvironment, ContentBlock, FileFilter, FileSearch, LlmRequest,
+    LlmResponse, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
+    ReasoningEffort, ResponseFormat, Role, StreamingChunk, ToolChoice, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -204,6 +204,13 @@ pub fn preflight_check(
             return Err(LlmProviderError::CapabilityUnsupported { capability });
         }
     }
+    if request.computer_use.is_some()
+        && !(caps.contains(&ProviderCapability::ComputerUse) && has_computer_use(provider.kind()))
+    {
+        return Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::ComputerUse,
+        });
+    }
     if let ResponseFormat::JsonSchema { schema, .. } = &request.response_format {
         validate_dialect(schema).map_err(|v| {
             LlmProviderError::configuration(format!(
@@ -260,7 +267,103 @@ pub fn preflight_check(
             "gemini has no strict tools: leave ToolDefinition.strict unset",
         ));
     }
+    check_computer_use(provider.kind(), request)?;
+    check_result_data(provider.kind(), request)
+}
+
+/// Whether the provider's wire has a form for computer use, whatever the caller's capabilities say.
+fn has_computer_use(kind: ProviderKind) -> bool {
+    match kind {
+        ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
+        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => false,
+    }
+}
+
+/// Refuses computer use this provider cannot be sent (§2.5, step 12).
+fn check_computer_use(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
+    let Some(computer_use) = &request.computer_use else {
+        return Ok(());
+    };
+    let refused = match kind {
+        ProviderKind::Anthropic if computer_use.environment == ComputerEnvironment::Mobile => {
+            Some("Anthropic's computer use has a desktop and a browser, no mobile")
+        }
+        ProviderKind::Openai if !computer_use.excluded_actions.is_empty() => {
+            Some("OpenAI's computer use takes no excluded_actions")
+        }
+        ProviderKind::Gemini if request.tool_choice == Some(ToolChoice::None) => {
+            Some("Gemini uses the computer even when tool_choice is none; leave computer_use out")
+        }
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Openrouter
+        | ProviderKind::Gemini
+        | ProviderKind::Anthropic => None,
+    };
+    refused.map_or(Ok(()), |message| {
+        Err(LlmProviderError::configuration(message))
+    })
+}
+
+/// Refuses a tool result whose own form this provider cannot be sent (§2.5, step 12).
+fn check_result_data(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
+    let toolsets = toolsets_by_id(&request.messages);
+    for block in request.messages.iter().flat_map(|m| &m.content) {
+        let ContentBlock::ToolResult {
+            tool_use_id,
+            output,
+            is_error,
+            media,
+            data,
+        } = block
+        else {
+            continue;
+        };
+        let refused = match kind {
+            ProviderKind::OpenaiCompatible | ProviderKind::Openrouter if data.is_some() => {
+                Some("this provider has no place for the data of a tool result")
+            }
+            ProviderKind::Anthropic if data.is_some() && *is_error => {
+                Some("Anthropic takes only text in an error result")
+            }
+            ProviderKind::Openai
+                if toolsets.get(tool_use_id.as_str()) == Some(&OPENAI_COMPUTER_CALL) =>
+            {
+                let screenshot = matches!(media.as_slice(), [ContentBlock::Image { .. }]);
+                (!screenshot || !output.is_empty() || *is_error).then_some(
+                    "the result of an OpenAI computer call is one image, with no text and no error",
+                )
+            }
+            ProviderKind::Openai
+            | ProviderKind::OpenaiCompatible
+            | ProviderKind::Openrouter
+            | ProviderKind::Gemini
+            | ProviderKind::Anthropic => None,
+        };
+        if let Some(message) = refused {
+            return Err(LlmProviderError::configuration(message));
+        }
+    }
     Ok(())
+}
+
+/// The `toolset` of [`ContentBlock::ToolUse`] for a `computer_call` of OpenAI.
+pub(crate) const OPENAI_COMPUTER_CALL: &str = "computer_call";
+
+/// The toolset of each earlier call that has one, by the call's id.
+pub(crate) fn toolsets_by_id(messages: &[Message]) -> HashMap<&str, &str> {
+    let mut toolsets = HashMap::new();
+    for block in messages.iter().flat_map(|m| &m.content) {
+        if let ContentBlock::ToolUse {
+            id,
+            toolset: Some(toolset),
+            ..
+        } = block
+        {
+            toolsets.insert(id.as_str(), toolset.as_str());
+        }
+    }
+    toolsets
 }
 
 /// Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say.

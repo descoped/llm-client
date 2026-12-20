@@ -83,6 +83,7 @@ func NewAnthropicProvider(
 			CapabilityWebSearch,
 			CapabilityWebFetch,
 			CapabilityCodeExecution,
+			CapabilityComputerUse,
 		)
 	}
 
@@ -474,6 +475,51 @@ func anthropicProviderTool(tool ProviderTool) (map[string]any, error) {
 	return wire, nil
 }
 
+// toolsetOf is the toolset a tool_use block belongs to, nil when Anthropic names none.
+func toolsetOf(block map[string]any) *string {
+	if name, ok := jsonString(block, "toolset_name"); ok && name != "" {
+		return &name
+	}
+	return nil
+}
+
+// setToolset puts a call's toolset in Anthropic's field; another provider's mark is left out.
+func setToolset(wire map[string]any, toolset string) {
+	if toolset == "computer" || toolset == "browser" {
+		wire["toolset_name"] = toolset
+	}
+}
+
+// withData is the content of a result with the caller's own block after its text and media.
+func withData(content any, result ToolResultBlock) []any {
+	parts, isList := content.([]any)
+	if !isList && result.Output != "" {
+		parts = []any{map[string]any{"type": "text", "text": result.Output}}
+	}
+	return append(parts, result.Data)
+}
+
+func anthropicComputerUse(use ComputerUse) (map[string]any, error) {
+	wire := map[string]any{}
+	switch use.Environment {
+	case ComputerEnvironmentBrowser:
+		wire["type"] = "browser_toolset_20260801"
+	case ComputerEnvironmentDesktop:
+		wire["type"] = "computer_toolset_20260801"
+	case ComputerEnvironmentMobile:
+		// Refused pre-flight (spec §2.5 step 12).
+		return nil, NewConfigurationError("Anthropic's computer use has a desktop and a browser, no mobile")
+	}
+	if len(use.ExcludedActions) > 0 {
+		configs := make(map[string]any, len(use.ExcludedActions))
+		for _, action := range use.ExcludedActions {
+			configs[action] = map[string]any{"enabled": false}
+		}
+		wire["configs"] = configs
+	}
+	return wire, nil
+}
+
 func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	systemText, err := extractSingleSystemText(req.Messages)
 	if err != nil {
@@ -490,6 +536,7 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		return nil, NewInternalError("Anthropic conversation must end on a user turn or a paused answer")
 	}
 
+	toolsets := toolsetsByID(req.Messages)
 	messages := make([]any, 0, len(nonSystem))
 	for _, msg := range nonSystem {
 		role := "user"
@@ -520,23 +567,32 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 				if inp == nil {
 					inp = map[string]any{}
 				}
-				blocks = append(blocks, map[string]any{
+				wire := map[string]any{
 					"type":  "tool_use",
 					"id":    b.ID,
 					"name":  b.Name,
 					"input": inp,
-				})
+				}
+				if b.Toolset != nil {
+					setToolset(wire, *b.Toolset)
+				}
+				blocks = append(blocks, wire)
 			case ToolResultBlock:
 				content, err := textAndMedia(b.Output, "text", b.Media, anthropicMediaBlock)
 				if err != nil {
 					return nil, err
 				}
-				blocks = append(blocks, map[string]any{
+				if b.Data != nil {
+					content = withData(content, b)
+				}
+				wire := map[string]any{
 					"type":        "tool_result",
 					"tool_use_id": b.ToolUseID,
 					"content":     content,
 					"is_error":    b.IsError,
-				})
+				}
+				setToolset(wire, toolsets[b.ToolUseID])
+				blocks = append(blocks, wire)
 			case ThinkingBlock:
 				if b.Signature == nil || *b.Signature == "" {
 					return nil, NewConfigurationError("replayed Anthropic thinking block requires a non-empty signature")
@@ -570,7 +626,7 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if req.PromptCaching {
 		body["cache_control"] = map[string]any{"type": "ephemeral"}
 	}
-	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 {
+	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 || req.ComputerUse != nil {
 		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
 		for _, t := range req.Tools {
 			tool := map[string]any{
@@ -592,6 +648,13 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 			if code, ok := t.(CodeExecutionTool); ok && code.Container != nil {
 				body["container"] = *code.Container
 			}
+		}
+		if req.ComputerUse != nil {
+			wire, err := anthropicComputerUse(*req.ComputerUse)
+			if err != nil {
+				return nil, err
+			}
+			tools = append(tools, wire)
 		}
 		body["tools"] = tools
 	}
@@ -783,9 +846,10 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					return nil, NewParseError("Anthropic tool_use.input must be a JSON object")
 				}
 				content = append(content, ToolUseBlock{
-					ID:    id,
-					Name:  name,
-					Input: input,
+					ID:      id,
+					Name:    name,
+					Input:   input,
+					Toolset: toolsetOf(b),
 				})
 			default:
 				if isAnthropicProviderTool(ty) {
@@ -908,7 +972,7 @@ func (t *anthropicStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 			case "tool_use":
 				id, _ := jsonString(cb, "id")
 				name, _ := jsonString(cb, "name")
-				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
+				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name, Toolset: toolsetOf(cb)})
 			case "redacted_thinking":
 				if d, ok := jsonString(cb, "data"); ok {
 					chunks = append(chunks, RedactedThinkingChunk{Data: d})

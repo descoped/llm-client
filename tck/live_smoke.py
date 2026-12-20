@@ -167,6 +167,7 @@ EDGE_CHECKS = (
     "web_search",
     "web_fetch",
     "code_execution",
+    "computer_use",
     "thinking_replay",
     "cancel_stream",
     "error_unknown_model",
@@ -179,6 +180,8 @@ NO_PROMPT_CACHE = ("openrouter",)
 NO_WEB_FETCH = ("openai",)
 # OpenRouter has no code execution the library sends.
 NO_CODE_EXECUTION = ("openrouter",)
+# OpenRouter has no computer use the library sends.
+NO_COMPUTER_USE = ("openrouter",)
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
@@ -188,6 +191,7 @@ def checks_for(vendor: str) -> tuple[str, ...]:
         "prompt_cache": vendor in NO_PROMPT_CACHE,
         "web_fetch": vendor in NO_WEB_FETCH,
         "code_execution": vendor in NO_CODE_EXECUTION,
+        "computer_use": vendor in NO_COMPUTER_USE,
     }
     return tuple(c for c in EDGE_CHECKS if not left_out.get(c))
 
@@ -200,16 +204,17 @@ def paid_calls(vendor: str) -> int:
     the network), max_tokens, sampling (three; openai's top_k is refused before the network),
     structured_reasoning, tool_choice_required, tool_choice_named, parallel_tools (two),
     stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
-    web_fetch (not openai), code_execution (two, not openrouter), thinking_replay (two),
-    cancel_stream. A vendor bills each web search on top, and may bill a container.
+    web_fetch (not openai), code_execution (two, not openrouter), computer_use (two, not
+    openrouter), thinking_replay (two), cancel_stream. A vendor bills each web search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
         return 5
     return (
-        40
+        42
         - 2 * (vendor in NO_PROMPT_CACHE)
         - (vendor in NO_WEB_FETCH)
         - 2 * (vendor in NO_CODE_EXECUTION)
+        - 2 * (vendor in NO_COMPUTER_USE)
     )
 
 

@@ -6651,6 +6651,532 @@
           "model_id": "gemini-3.5-flash-lite"
         }
       }
+    },
+    {
+      "id": "wire/gemini/computer-use-unary",
+      "description": "An action is a call with Gemini's own name, beside the caller's tools, and its safety decision stays in the arguments",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "save",
+            "description": "Saves a picture.",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "computer_use": {
+          "environment": "browser",
+          "excluded_actions": [
+            "drag_and_drop"
+          ]
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "save",
+                      "description": "Saves a picture.",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": {}
+                      }
+                    }
+                  ]
+                },
+                {
+                  "computerUse": {
+                    "environment": "ENVIRONMENT_BROWSER",
+                    "excludedPredefinedFunctions": [
+                      "drag_and_drop"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "functionCall": {
+                          "name": "click",
+                          "args": {
+                            "x": 487,
+                            "y": 430,
+                            "intent": "Click the green button",
+                            "safety_decision": {
+                              "decision": "require_confirmation",
+                              "explanation": "This buys the item."
+                            }
+                          },
+                          "id": "call_1"
+                        },
+                        "thoughtSignature": "sig-x"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.5-flash-lite",
+              "usageMetadata": {
+                "promptTokenCount": 1310,
+                "candidatesTokenCount": 37,
+                "thoughtsTokenCount": 20
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "click",
+              "input": {
+                "x": 487,
+                "y": 430,
+                "intent": "Click the green button",
+                "safety_decision": {
+                  "decision": "require_confirmation",
+                  "explanation": "This buys the item."
+                }
+              },
+              "signature": "sig-x"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 1310,
+            "output_tokens": 57,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/computer-use-stream",
+      "description": "The same as a stream, beside a tool Gemini runs itself",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "computer_use": {
+          "environment": "desktop"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "codeExecution": {}
+                },
+                {
+                  "computerUse": {
+                    "environment": "ENVIRONMENT_DESKTOP"
+                  }
+                }
+              ],
+              "toolConfig": {
+                "includeServerSideToolInvocations": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"click\",\"args\":{\"x\":487,\"y\":430,\"intent\":\"Click the green button\",\"safety_decision\":{\"decision\":\"require_confirmation\",\"explanation\":\"This buys the item.\"}},\"id\":\"call_1\"},\"thoughtSignature\":\"sig-x\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-flash-lite\",\"usageMetadata\":{\"promptTokenCount\":1310,\"candidatesTokenCount\":37,\"thoughtsTokenCount\":20}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "call_1",
+            "name": "click"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"intent\":\"Click the green button\",\"safety_decision\":{\"decision\":\"require_confirmation\",\"explanation\":\"This buys the item.\"},\"x\":487,\"y\":430}"
+          },
+          {
+            "kind": "tool_use_signature",
+            "signature": "sig-x"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 1310,
+              "output_tokens": 57,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "click",
+              "input": {
+                "x": 487,
+                "y": 430,
+                "intent": "Click the green button",
+                "safety_decision": {
+                  "decision": "require_confirmation",
+                  "explanation": "This buys the item."
+                }
+              },
+              "signature": "sig-x"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 1310,
+            "output_tokens": 57,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/computer-use-replayed",
+      "description": "The result holds the screenshot and the confirmation; a field of data does not replace one of the adapter's",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "click",
+                "input": {
+                  "x": 487,
+                  "y": 430,
+                  "intent": "Click the green button",
+                  "safety_decision": {
+                    "decision": "require_confirmation",
+                    "explanation": "This buys the item."
+                  }
+                },
+                "signature": "sig-x"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Clicked.",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  }
+                ],
+                "data": {
+                  "safety_acknowledgement": true,
+                  "name": "other"
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "computer_use": {
+          "environment": "mobile"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Click the green button."
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "name": "click",
+                        "args": {
+                          "x": 487,
+                          "y": 430,
+                          "intent": "Click the green button",
+                          "safety_decision": {
+                            "decision": "require_confirmation",
+                            "explanation": "This buys the item."
+                          }
+                        },
+                        "id": "call_1"
+                      },
+                      "thoughtSignature": "sig-x"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "call_1",
+                        "name": "click",
+                        "response": {
+                          "name": "click",
+                          "content": "Clicked.",
+                          "safety_acknowledgement": true
+                        },
+                        "parts": [
+                          {
+                            "inlineData": {
+                              "mimeType": "image/png",
+                              "data": "iVBORw0KGgo="
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "computerUse": {
+                    "environment": "ENVIRONMENT_MOBILE"
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Done."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.5-flash-lite",
+              "usageMetadata": {
+                "promptTokenCount": 1310,
+                "candidatesTokenCount": 37,
+                "thoughtsTokenCount": 20
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1310,
+            "output_tokens": 57,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
     }
   ]
 }

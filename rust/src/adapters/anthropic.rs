@@ -9,13 +9,13 @@ use crate::egress::{
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
+    ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check, toolsets_by_id,
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo,
-    ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory,
-    StreamingChunk, TokenUsage, ToolChoice,
+    Citation, ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmRequest,
+    LlmResponse, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
+    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -60,6 +60,7 @@ impl AnthropicProvider {
                 ProviderCapability::WebSearch,
                 ProviderCapability::WebFetch,
                 ProviderCapability::CodeExecution,
+                ProviderCapability::ComputerUse,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -450,6 +451,29 @@ fn provider_tool(
     Ok(Value::Object(wire))
 }
 
+/// Whether the toolset of a call is one of Anthropic's, and not another provider's mark.
+fn is_toolset(name: &str) -> bool {
+    matches!(name, "computer" | "browser")
+}
+
+fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderError> {
+    let kind = match computer_use.environment {
+        ComputerEnvironment::Browser => "browser_toolset_20260801",
+        ComputerEnvironment::Desktop => "computer_toolset_20260801",
+        // Refused pre-flight (spec §2.5 step 12).
+        ComputerEnvironment::Mobile => {
+            return Err(LlmProviderError::configuration(
+                "Anthropic's computer use has a desktop and a browser, no mobile",
+            ));
+        }
+    };
+    let mut wire = json!({ "type": kind });
+    for action in &computer_use.excluded_actions {
+        wire["configs"][action] = json!({ "enabled": false });
+    }
+    Ok(wire)
+}
+
 fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
     let system_text = extract_single_system_text(&request.messages)?;
     let non_system: Vec<_> = request
@@ -466,6 +490,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         ));
     }
 
+    let toolsets = toolsets_by_id(&request.messages);
     let mut messages = Vec::with_capacity(non_system.len());
     for msg in non_system {
         let role = match msg.role {
@@ -493,31 +518,47 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     blocks.extend(media_block(block));
                 }
                 ContentBlock::ToolUse {
-                    id, name, input, ..
+                    id,
+                    name,
+                    input,
+                    toolset,
+                    ..
                 } => {
-                    blocks.push(json!({
+                    let mut wire = json!({
                         "type": "tool_use",
                         "id": id,
                         "name": name,
                         "input": input,
-                    }));
+                    });
+                    if let Some(toolset) = toolset.as_deref().filter(|t| is_toolset(t)) {
+                        wire["toolset_name"] = json!(toolset);
+                    }
+                    blocks.push(wire);
                 }
                 ContentBlock::ToolResult {
                     tool_use_id,
                     output,
                     is_error,
                     media,
+                    data,
                 } => {
-                    blocks.push(json!({
+                    let own = data.iter().cloned().map(Value::Object);
+                    let mut wire = json!({
                         "type": "tool_result",
                         "tool_use_id": tool_use_id,
                         "content": text_and_media(
                             output.clone(),
                             "text",
-                            media.iter().filter_map(media_block),
+                            media.iter().filter_map(media_block).chain(own),
                         ),
                         "is_error": is_error,
-                    }));
+                    });
+                    if let Some(toolset) =
+                        toolsets.get(tool_use_id.as_str()).filter(|t| is_toolset(t))
+                    {
+                        wire["toolset_name"] = json!(toolset);
+                    }
+                    blocks.push(wire);
                 }
                 ContentBlock::Thinking {
                     text, signature, ..
@@ -560,7 +601,10 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     if request.prompt_caching {
         body.insert("cache_control".into(), json!({ "type": "ephemeral" }));
     }
-    if !request.tools.is_empty() || !request.provider_tools.is_empty() {
+    if !request.tools.is_empty()
+        || !request.provider_tools.is_empty()
+        || request.computer_use.is_some()
+    {
         let mut tools: Vec<Value> = request
             .tools
             .iter()
@@ -575,6 +619,9 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             .collect();
         for tool in &request.provider_tools {
             tools.push(provider_tool(tool, &mut body)?);
+        }
+        if let Some(computer_use) = &request.computer_use {
+            tools.push(computer_use_tool(computer_use)?);
         }
         body.insert("tools".into(), Value::Array(tools));
     }
@@ -796,6 +843,7 @@ fn parse_anthropic_body(
                         id,
                         name,
                         input,
+                        toolset: non_empty(b, "toolset_name"),
                         signature: None,
                     });
                 }
@@ -922,7 +970,11 @@ impl AnthropicStreamTranslator {
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .to_string();
-                            chunks.push(StreamingChunk::ToolUseStart { id, name });
+                            chunks.push(StreamingChunk::ToolUseStart {
+                                id,
+                                name,
+                                toolset: non_empty(cb, "toolset_name"),
+                            });
                         }
                         "redacted_thinking" => {
                             if let Some(d) = cb.get("data").and_then(Value::as_str) {

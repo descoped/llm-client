@@ -6,6 +6,7 @@ import type { ProviderKind } from "./profile.js";
 import type { ChunkStream, LlmProvider } from "./provider.js";
 import {
   type Citation,
+  type ComputerUse,
   type ContentBlock,
   isPlainObject,
   type JsonObject,
@@ -114,6 +115,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         id: block.id,
         name: block.name,
         input: block.input,
+        ...(block.toolset !== undefined ? { toolset: block.toolset } : {}),
         ...(block.signature !== undefined ? { signature: block.signature } : {}),
       };
     case "tool_result":
@@ -125,6 +127,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         ...(block.media !== undefined && block.media.length > 0
           ? { media: block.media.map(serializeContentBlock) }
           : {}),
+        ...(block.data !== undefined ? { data: block.data } : {}),
       };
     case "thinking":
       return {
@@ -140,6 +143,14 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
     default:
       return assertNever(block, "unhandled ContentBlock");
   }
+}
+
+function serializeComputerUse(computerUse: ComputerUse): JsonObject {
+  const excluded = computerUse.excluded_actions ?? [];
+  return {
+    environment: computerUse.environment,
+    ...(excluded.length > 0 ? { excluded_actions: excluded } : {}),
+  };
 }
 
 function serializeProviderTool(tool: ProviderTool): JsonObject {
@@ -251,6 +262,9 @@ export function requestToJson(request: LlmRequest): JsonObject {
     })),
     ...(request.provider_tools !== undefined && request.provider_tools.length > 0
       ? { provider_tools: request.provider_tools.map(serializeProviderTool) }
+      : {}),
+    ...(request.computer_use !== undefined
+      ? { computer_use: serializeComputerUse(request.computer_use) }
       : {}),
     ...(request.tool_choice !== undefined
       ? { tool_choice: serializeToolChoice(request.tool_choice) }

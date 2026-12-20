@@ -25,6 +25,7 @@ constructors in each language.
 | `reasoning` | No | Absent | Optional `ReasoningEffort` level; see [Reasoning](reasoning.md) |
 | `prompt_caching` | No | `false` | Ask the provider to cache the prompt: `anthropic` sends its top-level `cache_control` marker, `openai` and `gemini` cache a long enough prefix on their own, and `openai_compatible` and `openrouter` refuse it |
 | `provider_tools` | No | Empty | `ProviderTool` items the provider runs itself (`web_search`, `web_fetch`, `code_execution`, `file_search`); see [Provider tools](provider-tools.md) |
+| `computer_use` | No | Absent | `ComputerUse`: gives the model the provider's own actions on a screen; see [Computer use](computer-use.md) |
 
 Each provider declares a `min_output_tokens()` floor. It is `16` for `openai` (Responses API) and `1` for
 `openai_compatible`, `gemini`, `anthropic`, and `openrouter`.
@@ -39,8 +40,8 @@ values.
 | `text` | `text`, optional `citations` | Plain text in `system`, `user`, or `assistant` turns |
 | `image` | `source` | An image for the model to read, in `user` turns or a tool result; see [Images and PDFs](#images-and-pdfs) |
 | `document` | `source`, optional `filename` | A PDF for the model to read, in `user` turns or a tool result; see [Images and PDFs](#images-and-pdfs) |
-| `tool_use` | `id`, `name`, `input`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
-| `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
+| `tool_use` | `id`, `name`, `input`, optional `toolset`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
+| `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media`, optional `data` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
 | `thinking` | `text`, optional `signature`, optional `encrypted` | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
 | `provider_tool` | `provider`, `data` | What a provider did with its own tool, in `assistant` turns; see [Provider tools](provider-tools.md) |
@@ -142,7 +143,7 @@ it is built). `top_k` is supported on `gemini` and `anthropic`, and preflight re
 Before any HTTP request leaves the client, every provider runs local guards in a fixed order. Cancellation is checked
 first, followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces ownership via `Drop`).
 `preflight_check` then validates the request fields, capabilities, schema dialect, `sampling`, `reasoning`,
-`image` and `document` blocks, and the options of `provider_tools`.
+`image` and `document` blocks, the options of `provider_tools`, and `computer_use`.
 
 ```mermaid
 flowchart LR
@@ -150,13 +151,14 @@ flowchart LR
     CL --> M["Non-blank model"]
     M --> MT["max_tokens >= min"]
     MT --> TN["Non-empty unique tool names; each provider tool once"]
-    TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools"]
+    TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools, computer_use"]
     CAP --> SD["Schema dialect (json_schema)"]
     SD --> TK["Finite temperature/top_p; no top_k on OpenAI family"]
     TK --> RN["No reasoning none on Gemini"]
     RN --> MD["Images and PDFs the provider can be sent"]
     MD --> PT["Provider tool options the provider can be sent"]
-    PT --> HTTP["Encode body & send HTTP"]
+    PT --> CU["Computer use and results the provider can be sent"]
+    CU --> HTTP["Encode body & send HTTP"]
 ```
 
 A cancelled token returns `cancelled`, a missing advertised capability returns `capability_unsupported`, and every
@@ -168,8 +170,9 @@ features such as `tool_use`, `structured_outputs`, `streaming`, or `prompt_cachi
 its [model list](models-and-routing.md#live-model-discovery). Every adapter advertises `basic_completion`, `streaming`,
 `tool_use`, `structured_outputs`, and `multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`,
 and `openai` (Responses), and the kinds of provider tools where [Provider tools](provider-tools.md) lists them.
-Prompt caching changes the wire only on `anthropic`: advertising `prompt_caching` on another kind lets the request
-through and sends nothing extra. A provider tool the kind's wire has no form for stays refused, whatever is advertised.
+`computer_use` is advertised on `anthropic`, `openai` and `gemini`. Prompt caching changes the wire only on `anthropic`:
+advertising `prompt_caching` on another kind lets the request through and sends nothing extra. A provider tool or
+computer use the kind's wire has no form for stays refused, whatever is advertised.
 
 ## Example
 

@@ -8706,6 +8706,860 @@
           "model_id": "gpt-6-luna"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/computer-use-unary",
+      "description": "A computer call is one tool_use block with its actions and the safety check it waits for; a tool of the caller may have the same name",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "computer",
+            "description": "Saves a picture.",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "computer",
+                  "description": "Saves a picture.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "strict": false
+                },
+                {
+                  "type": "computer"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "cu_1",
+                  "type": "computer_call",
+                  "status": "completed",
+                  "actions": [
+                    {
+                      "type": "click",
+                      "button": "left",
+                      "keys": null,
+                      "x": 500,
+                      "y": 330
+                    },
+                    {
+                      "type": "screenshot"
+                    }
+                  ],
+                  "call_id": "call_1",
+                  "pending_safety_checks": [
+                    {
+                      "id": "sc_1",
+                      "code": "malicious_instructions",
+                      "message": "Check the instructions on the screen."
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "id": "fc_1",
+                  "call_id": "call_2",
+                  "name": "computer",
+                  "arguments": "{}",
+                  "status": "completed"
+                }
+              ],
+              "usage": {
+                "input_tokens": 510,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 45,
+                "output_tokens_details": {
+                  "reasoning_tokens": 8
+                },
+                "total_tokens": 555
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "computer",
+              "input": {
+                "actions": [
+                  {
+                    "type": "click",
+                    "button": "left",
+                    "keys": null,
+                    "x": 500,
+                    "y": 330
+                  },
+                  {
+                    "type": "screenshot"
+                  }
+                ],
+                "pending_safety_checks": [
+                  {
+                    "id": "sc_1",
+                    "code": "malicious_instructions",
+                    "message": "Check the instructions on the screen."
+                  }
+                ]
+              },
+              "toolset": "computer_call"
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_2",
+              "name": "computer",
+              "input": {}
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 510,
+            "output_tokens": 45,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/computer-use-stream",
+      "description": "A stream has the whole call in its last event",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "computer_use": {
+          "environment": "desktop"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": true,
+              "tools": [
+                {
+                  "type": "computer"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6-luna\",\"output\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"cu_1\",\"type\":\"computer_call\",\"status\":\"in_progress\",\"call_id\":\"call_1\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"cu_1\",\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[{\"type\":\"click\",\"button\":\"left\",\"keys\":null,\"x\":500,\"y\":330},{\"type\":\"screenshot\"}],\"call_id\":\"call_1\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-luna\",\"output\":[{\"id\":\"cu_1\",\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[{\"type\":\"click\",\"button\":\"left\",\"keys\":null,\"x\":500,\"y\":330},{\"type\":\"screenshot\"}],\"call_id\":\"call_1\"}],\"usage\":{\"input_tokens\":510,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":45,\"output_tokens_details\":{\"reasoning_tokens\":8},\"total_tokens\":555}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "call_1",
+            "name": "computer",
+            "toolset": "computer_call"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"actions\":[{\"button\":\"left\",\"keys\":null,\"type\":\"click\",\"x\":500,\"y\":330},{\"type\":\"screenshot\"}]}"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "tool_use"
+            },
+            "usage": {
+              "input_tokens": 510,
+              "output_tokens": 45,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "computer",
+              "input": {
+                "actions": [
+                  {
+                    "type": "click",
+                    "button": "left",
+                    "keys": null,
+                    "x": 500,
+                    "y": 330
+                  },
+                  {
+                    "type": "screenshot"
+                  }
+                ]
+              },
+              "toolset": "computer_call"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 510,
+            "output_tokens": 45,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/computer-use-replayed",
+      "description": "The call goes back with its fields, and its result is the screenshot with the confirmed safety check",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "computer",
+                "input": {
+                  "actions": [
+                    {
+                      "type": "click",
+                      "button": "left",
+                      "keys": null,
+                      "x": 500,
+                      "y": 330
+                    },
+                    {
+                      "type": "screenshot"
+                    }
+                  ],
+                  "pending_safety_checks": [
+                    {
+                      "id": "sc_1",
+                      "code": "malicious_instructions",
+                      "message": "Check the instructions on the screen."
+                    }
+                  ]
+                },
+                "toolset": "computer_call"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  }
+                ],
+                "data": {
+                  "acknowledged_safety_checks": [
+                    {
+                      "id": "sc_1",
+                      "code": "malicious_instructions",
+                      "message": "Check the instructions on the screen."
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                },
+                {
+                  "type": "computer_call",
+                  "call_id": "call_1",
+                  "actions": [
+                    {
+                      "type": "click",
+                      "button": "left",
+                      "keys": null,
+                      "x": 500,
+                      "y": 330
+                    },
+                    {
+                      "type": "screenshot"
+                    }
+                  ],
+                  "pending_safety_checks": [
+                    {
+                      "id": "sc_1",
+                      "code": "malicious_instructions",
+                      "message": "Check the instructions on the screen."
+                    }
+                  ]
+                },
+                {
+                  "type": "computer_call_output",
+                  "call_id": "call_1",
+                  "output": {
+                    "type": "computer_screenshot",
+                    "image_url": "data:image/png;base64,iVBORw0KGgo="
+                  },
+                  "acknowledged_safety_checks": [
+                    {
+                      "id": "sc_1",
+                      "code": "malicious_instructions",
+                      "message": "Check the instructions on the screen."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "computer"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "logprobs": [],
+                      "text": "Done."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 510,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 45,
+                "output_tokens_details": {
+                  "reasoning_tokens": 8
+                },
+                "total_tokens": 555
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 510,
+            "output_tokens": 45,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/computer-use-cut-off-unary",
+      "description": "A call that max_output_tokens cut off has no actions and is left out",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "computer"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "incomplete",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "logprobs": [],
+                      "text": "I will click it."
+                    }
+                  ]
+                },
+                {
+                  "id": "cu_1",
+                  "type": "computer_call",
+                  "status": "incomplete",
+                  "call_id": "call_1"
+                }
+              ],
+              "usage": {
+                "input_tokens": 510,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 45,
+                "output_tokens_details": {
+                  "reasoning_tokens": 8
+                },
+                "total_tokens": 555
+              },
+              "incomplete_details": {
+                "reason": "max_output_tokens"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I will click it."
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 510,
+            "output_tokens": 45,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/computer-use-no-actions-unary",
+      "description": "A finished call that OpenAI sends without actions has an empty list of them",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "computer"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "logprobs": [],
+                      "text": "I will click it."
+                    }
+                  ]
+                },
+                {
+                  "id": "cu_1",
+                  "type": "computer_call",
+                  "status": "completed",
+                  "call_id": "call_1"
+                }
+              ],
+              "usage": {
+                "input_tokens": 510,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 45,
+                "output_tokens_details": {
+                  "reasoning_tokens": 8
+                },
+                "total_tokens": 555
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I will click it."
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "computer",
+              "input": { "actions": [] },
+              "toolset": "computer_call"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 510,
+            "output_tokens": 45,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }

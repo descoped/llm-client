@@ -154,6 +154,7 @@ map (`openrouter` has no `prompt_cache`):
 | `web_search` | The provider's web search beside a tool of the caller, streamed: every source has an address and lies inside its text. The answer then goes back whole for a second turn. |
 | `web_fetch` | The provider reads `https://example.com` and quotes its heading (`openai` has no such tool). |
 | `code_execution` | The provider runs code the model writes and gives the sum it printed, streamed. The answer then goes back whole, in the same container, for a second run (`openrouter` has no such tool here). |
+| `computer_use` | The model asks for a screenshot through its provider's own tool, streamed. The call then goes back whole with the PNG as the answer, and the model names its color (`openrouter` has no such tool here). |
 | `thinking_replay` | Streamed reasoning (signed, encrypted on `openai` and `openrouter`, a signed tool call on `gemini`) replayed verbatim with a tool result. |
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
 | `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` (`400` on `openrouter`) and `401` (`400` for a key on `gemini`). |
@@ -169,7 +170,7 @@ decides for itself whether to reason: a `thinking_replay` turn 1 that comes back
 `web_search` answer without a source as `not_cited`. The summary lists the refused checks and values and what a model
 left out.
 
-Each target makes at most five paid calls per language (36 for `anthropic` and `gemini`, 35 for `openai`, 34 for
+Each target makes at most five paid calls per language (42 for `anthropic` and `gemini`, 41 for `openai`, 36 for
 `openrouter`). Refusals and the error checks are not billed, and the vendors bill searches on top of tokens. A target
 stops at its first failed check. A target that fails in one language is skipped in the languages after it, so a wrong
 key or a retired model costs one call (`--keep-going` runs it

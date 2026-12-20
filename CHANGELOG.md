@@ -93,6 +93,24 @@ All notable changes to `descoped/llm-client` are documented here.
   - `code_execution` in `list_models` says which Anthropic models can run code, and `ProviderCapability` has the two new
     values.
   - OpenAI counts the calls of all its tools together, so `max_uses` beside a second provider tool is refused there.
+- **All five languages:** computer use. `computer_use` on a request gives the model its provider's own actions on a
+  screen, for a `browser`, `mobile` or `desktop` environment, on `anthropic`, `openai` and `gemini`. The model asks for
+  clicks, typing and screenshots as `tool_use` blocks; the caller carries them out and answers with a screenshot in
+  `media`.
+  - `excluded_actions` names actions the model may not ask for, on `anthropic` and `gemini`.
+  - A `tool_use` block has the optional `toolset`, the provider's mark of such a call, and `tool_use_start` on a stream
+    has it too. `to_assistant_message` sends it back.
+  - A `tool_result` has the optional `data`, a JSON object with a provider's own fields, such as the safety checks a
+    person has accepted on `openai` and `gemini`, or the open tabs on `anthropic`. The library never accepts a safety
+    check itself.
+  - What a provider cannot be sent is refused before the network: a `mobile` environment on `anthropic`,
+    `excluded_actions` on `openai`, `tool_choice: none` on `gemini`, `data` on `openai_compatible` and `openrouter`,
+    and any answer but one screenshot to a computer call on `openai`.
+  - **Breaking for exhaustive matches:** `ProviderCapability` has the new value `computer_use`.
+  - **Breaking in Rust and Java:** code that builds or matches a request, a tool use, a tool result or a
+    `tool_use_start` chunk field by field gets the new fields. `LlmRequest::new`, Java's request builder and the shorter
+    Java constructors of the other three work as before.
+- **Live tests:** `anthropic`, `openai` and `gemini` take a screenshot through computer use and name its color.
 - **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` search the web and send the answer back for a second
   turn, and all but `openai` fetch a page. All but `openrouter` run code, and `anthropic` and `openai` go
   on in the same container.

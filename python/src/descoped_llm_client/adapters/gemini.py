@@ -44,6 +44,8 @@ from descoped_llm_client.types import (
     Citation,
     CitationChunk,
     CodeExecution,
+    ComputerEnvironment,
+    ComputerUse,
     ContentBlock,
     DocumentBlock,
     FileSearch,
@@ -112,6 +114,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.WEB_FETCH,
         ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.COMPUTER_USE,
         ProviderCapability.FILE_SEARCH,
     }
 )
@@ -423,6 +426,22 @@ def _block_media(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
     return _media_part(block.source, url_type)
 
 
+def _wire_computer_use(computer_use: ComputerUse) -> dict[str, Any]:
+    match computer_use.environment:
+        case ComputerEnvironment.BROWSER:
+            environment = "ENVIRONMENT_BROWSER"
+        case ComputerEnvironment.MOBILE:
+            environment = "ENVIRONMENT_MOBILE"
+        case ComputerEnvironment.DESKTOP:
+            environment = "ENVIRONMENT_DESKTOP"
+        case _:
+            assert_never(computer_use.environment)
+    wire: dict[str, Any] = {"environment": environment}
+    if computer_use.excluded_actions:
+        wire["excludedPredefinedFunctions"] = list(computer_use.excluded_actions)
+    return wire
+
+
 def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
     system_text = extract_single_system_text(request.messages)
 
@@ -470,7 +489,7 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                         p["thoughtSignature"] = sig
                     parts.append(p)
                 case ToolResultBlock(
-                    tool_use_id=tid, output=output, is_error=is_error, media=media
+                    tool_use_id=tid, output=output, is_error=is_error, media=media, data=own
                 ):
                     tool_name = id_to_name.get(tid)
                     if tool_name is None:
@@ -482,11 +501,11 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                     if real_id is not None:
                         fr["id"] = real_id
                     fr["name"] = tool_name
-                    fr["response"] = (
-                        {"name": tool_name, "error": output}
-                        if is_error
-                        else {"name": tool_name, "content": output}
-                    )
+                    fr["response"] = {
+                        **(own or {}),
+                        "name": tool_name,
+                        "error" if is_error else "content": output,
+                    }
                     if media:
                         fr["parts"] = [_block_media(item) for item in media]
                     parts.append({"functionResponse": fr})
@@ -575,10 +594,12 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                 tools.append({"fileSearch": search})
             case _:
                 assert_never(provider_tool)
+    if request.computer_use is not None:
+        tools.append({"computerUse": _wire_computer_use(request.computer_use)})
     if tools:
         body["tools"] = tools
-    if request.tools and request.provider_tools:
-        # Without it Gemini answers 400 to its own tools beside the caller's.
+    if request.provider_tools and len(tools) > len(request.provider_tools):
+        # Without it Gemini answers 400 to its own tools beside those the caller runs.
         tool_config["includeServerSideToolInvocations"] = True
     if request.tool_choice is not None:
         tc = request.tool_choice

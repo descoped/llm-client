@@ -38,11 +38,13 @@ from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, Htt
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
+    OPENAI_COMPUTER_CALL,
     CancellationToken,
     ClientOptions,
     LlmProvider,
     coerce_request,
     preflight_check,
+    toolsets_by_id,
 )
 from descoped_llm_client.schema import is_strict_conformant
 from descoped_llm_client.sse import SseEvent
@@ -111,6 +113,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.PROMPT_CACHING,
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.COMPUTER_USE,
         ProviderCapability.FILE_SEARCH,
     }
 )
@@ -365,9 +368,37 @@ def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
             assert_never(block)
 
 
+#: The name of a computer call, which has none on the wire.
+_COMPUTER = "computer"
+
+
+def _computer_call_id(item: Mapping[str, Any]) -> str:
+    return non_empty_str(item.get("call_id")) or ""
+
+
+def _computer_input(item: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What a ``computer_call`` item asks for, or ``None`` when it was cut off."""
+    if item.get("status") == "incomplete":
+        return None
+    actions, checks = item.get("actions"), item.get("pending_safety_checks")
+    # OpenAI sends a finished call without actions at times, and refuses it back without the list.
+    out: dict[str, Any] = {"actions": [] if actions is None else actions}
+    if checks is not None:
+        out["pending_safety_checks"] = checks
+    return out
+
+
+def _computer_screenshot(media: tuple[ImageBlock | DocumentBlock, ...]) -> dict[str, Any]:
+    """The answer to a computer call; pre-flight has checked that it is one image."""
+    if len(media) != 1:
+        raise LlmProviderError.internal("the result of a computer call is not one image")
+    return {"type": "computer_screenshot", "image_url": media_url(media[0].source)}
+
+
 def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
     instructions = extract_single_system_text(request.messages)
     input_items: list[dict[str, Any]] = []
+    toolsets = toolsets_by_id(request.messages)
 
     for msg in request.messages:
         if msg.role is Role.SYSTEM:
@@ -400,6 +431,11 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     pending_parts.append({"type": text_part_type, "text": text})
                 case ImageBlock() | DocumentBlock():
                     pending_parts.append(_media_part(block))
+                case ToolUseBlock(id=id_, input=inp, toolset=toolset) if (
+                    toolset == OPENAI_COMPUTER_CALL
+                ):
+                    _flush_parts()
+                    input_items.append({**inp, "type": OPENAI_COMPUTER_CALL, "call_id": id_})
                 case ToolUseBlock(id=id_, name=name, input=inp):
                     _flush_parts()
                     input_items.append(
@@ -410,8 +446,20 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                             "arguments": json_in_string(inp),
                         }
                     )
+                case ToolResultBlock(tool_use_id=tid, media=media, data=data) if (
+                    toolsets.get(tid) == OPENAI_COMPUTER_CALL
+                ):
+                    _flush_parts()
+                    input_items.append(
+                        {
+                            **(data or {}),
+                            "type": "computer_call_output",
+                            "call_id": tid,
+                            "output": _computer_screenshot(media),
+                        }
+                    )
                 case ToolResultBlock(
-                    tool_use_id=tid, output=output, is_error=is_error, media=media
+                    tool_use_id=tid, output=output, is_error=is_error, media=media, data=data
                 ):
                     _flush_parts()
                     wire_out = tool_result_output(
@@ -422,6 +470,7 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     )
                     input_items.append(
                         {
+                            **(data or {}),
                             "type": "function_call_output",
                             "call_id": tid,
                             "output": wire_out,
@@ -457,7 +506,7 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     }
     if instructions is not None:
         body["instructions"] = instructions
-    if request.tools or request.provider_tools:
+    if request.tools or request.provider_tools or request.computer_use is not None:
         body["tools"] = [
             *(
                 {
@@ -472,6 +521,7 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                 for t in request.tools
             ),
             *(_wire_provider_tool(t) for t in request.provider_tools),
+            *([{"type": "computer"}] if request.computer_use is not None else []),
         ]
     for provider_tool in request.provider_tools:
         # OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
@@ -655,6 +705,22 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                     continue
                 saw_tool_call = True
                 content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=None))
+            elif ty == OPENAI_COMPUTER_CALL:
+                if saw_cut_call:
+                    raise LlmProviderError.parse("OpenAI computer_call item after a cut-off call")
+                inp = _computer_input(item)
+                if inp is None:
+                    saw_cut_call = True
+                    continue
+                saw_tool_call = True
+                content.append(
+                    ToolUseBlock(
+                        id=_computer_call_id(item),
+                        name=_COMPUTER,
+                        input=inp,
+                        toolset=OPENAI_COMPUTER_CALL,
+                    )
+                )
             elif ty in _PROVIDER_TOOL_ITEMS:
                 content.append(ProviderToolBlock(provider=ProviderKind.OPENAI, data=item))
             elif ty == "refusal":
@@ -790,6 +856,17 @@ class _ResponsesStreamTranslator:
                 # max_tokens or filtered and fails closed otherwise (spec §7).
                 if item_status != "incomplete" and _tool_args_object(args) is not None:
                     self._saw_tool_call = True
+                    chunks.append(ToolUseStopChunk())
+            elif ty_str == OPENAI_COMPUTER_CALL and isinstance(item, dict):
+                chunks.append(
+                    ToolUseStartChunk(
+                        id=_computer_call_id(item), name=_COMPUTER, toolset=OPENAI_COMPUTER_CALL
+                    )
+                )
+                inp = _computer_input(item)
+                if inp is not None:
+                    self._saw_tool_call = True
+                    chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(inp)))
                     chunks.append(ToolUseStopChunk())
             elif ty_str == "reasoning" and isinstance(item, dict):
                 enc = item.get("encrypted_content")

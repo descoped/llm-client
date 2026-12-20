@@ -144,6 +144,10 @@ pub enum ContentBlock {
         id: String,
         name: String,
         input: Map<String, Value>,
+        /// The provider's own mark of a call that belongs to its computer use, not to
+        /// [`LlmRequest::tools`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toolset: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signature: Option<String>,
     },
@@ -159,6 +163,10 @@ pub enum ContentBlock {
             deserialize_with = "deserialize_media"
         )]
         media: Vec<ContentBlock>,
+        /// What the provider takes with a result in a form of its own, such as the open tabs of a
+        /// browser or a confirmed safety check (`spec/v0.1.md` §7).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: Option<Map<String, Value>>,
     },
     Thinking {
         text: String,
@@ -270,6 +278,7 @@ impl ContentBlock {
             output: output.into(),
             is_error: false,
             media: Vec::new(),
+            data: None,
         }
     }
 
@@ -284,6 +293,24 @@ impl ContentBlock {
             output: output.into(),
             is_error: false,
             media,
+            data: None,
+        }
+    }
+
+    /// A tool result with the provider's own `data`, such as a confirmed safety check, after its
+    /// text and media.
+    pub fn tool_result_with_data(
+        tool_use_id: impl Into<String>,
+        output: impl Into<String>,
+        media: Vec<ContentBlock>,
+        data: Map<String, Value>,
+    ) -> Self {
+        Self::ToolResult {
+            tool_use_id: tool_use_id.into(),
+            output: output.into(),
+            is_error: false,
+            media,
+            data: Some(data),
         }
     }
 
@@ -293,6 +320,7 @@ impl ContentBlock {
             output: error.into(),
             is_error: true,
             media: Vec::new(),
+            data: None,
         }
     }
 }
@@ -303,6 +331,8 @@ pub struct ToolUseRef<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub input: &'a Map<String, Value>,
+    /// Set for an action of the provider's computer use.
+    pub toolset: Option<&'a str>,
     pub signature: Option<&'a str>,
 }
 
@@ -474,6 +504,39 @@ impl From<FileFilter> for Value {
     }
 }
 
+/// Gives the model the provider's own actions on a screen (`spec/v0.1.md` §7). The caller carries
+/// them out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerUse {
+    pub environment: ComputerEnvironment,
+    /// Actions the model may not take, by the provider's own names.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "null_as_default"
+    )]
+    pub excluded_actions: Vec<String>,
+}
+
+impl ComputerUse {
+    pub fn new(environment: ComputerEnvironment) -> Self {
+        Self {
+            environment,
+            excluded_actions: Vec::new(),
+        }
+    }
+}
+
+/// The screen the caller has for the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerEnvironment {
+    Browser,
+    Mobile,
+    Desktop,
+}
+
 /// An approximate place to search from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -569,6 +632,8 @@ pub struct LlmRequest {
     )]
     pub provider_tools: Vec<ProviderTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer_use: Option<ComputerUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub response_format: ResponseFormat,
@@ -593,6 +658,7 @@ impl LlmRequest {
             max_tokens,
             tools: Vec::new(),
             provider_tools: Vec::new(),
+            computer_use: None,
             tool_choice: None,
             response_format: ResponseFormat::Auto,
             sampling: Sampling::default(),
@@ -608,6 +674,11 @@ impl LlmRequest {
 
     pub fn with_provider_tools(mut self, provider_tools: Vec<ProviderTool>) -> Self {
         self.provider_tools = provider_tools;
+        self
+    }
+
+    pub fn with_computer_use(mut self, computer_use: ComputerUse) -> Self {
+        self.computer_use = Some(computer_use);
         self
     }
 
@@ -763,11 +834,13 @@ impl LlmResponse {
                     id,
                     name,
                     input,
+                    toolset,
                     signature,
                 } => out.push(ToolUseRef {
                     id: id.as_str(),
                     name: name.as_str(),
                     input,
+                    toolset: toolset.as_deref(),
                     signature: signature.as_deref(),
                 }),
                 ContentBlock::Text { .. }
@@ -834,6 +907,7 @@ pub enum ProviderCapability {
     WebFetch,
     CodeExecution,
     FileSearch,
+    ComputerUse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -910,6 +984,8 @@ pub enum StreamingChunk {
     ToolUseStart {
         id: String,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toolset: Option<String>,
     },
     ToolUseDelta {
         partial_args: String,

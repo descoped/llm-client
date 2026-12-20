@@ -20,7 +20,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 
 | Responsibility | What each concrete adapter implements |
 |---|---|
-| Request construction | Extracts system text and maps messages, images and PDFs, tools, provider tools, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
+| Request construction | Extracts system text and maps messages, images and PDFs, tools, provider tools, computer use, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
 | Auth injection | Checks credential compatibility eagerly, owns a secret copy wiped on close, and injects auth headers per request (`Authorization: Bearer`, `api-key`, `x-goog-api-key`, or `x-api-key` plus `anthropic-version` and OAuth `anthropic-beta`). |
 | Unary and stream translation | Parses unary JSON into `LlmResponse`, emits an initial `ModelId` chunk on streams, and maps vendor SSE frames into `StreamingChunk` events without double-counting reasoning tokens. `OpenAiChatProvider` also extracts OpenRouter `UpstreamRoute`. |
 | Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and reads each non-`2xx` response's delay hint. |
@@ -63,8 +63,9 @@ implementations.
 - **Default capability sets**: every kind advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`
   and `multi_turn_reasoning`. `openai`, `gemini` and `anthropic` add `prompt_caching`; those three and `openrouter` add
   `web_search`; `gemini`, `anthropic` and `openrouter` add `web_fetch`; `openai`, `gemini` and `anthropic` add
-  `code_execution`; `openai` and `gemini` add `file_search`. Callers can replace defaults through
-  `ClientOptions.capabilities_override`, but a provider tool without a form on the kind's wire stays refused.
+  `code_execution`; `openai` and `gemini` add `file_search`; `openai`, `gemini` and `anthropic` add `computer_use`.
+  Callers can replace defaults through `ClientOptions.capabilities_override`, but a provider tool or computer use
+  without a form on the kind's wire stays refused.
 - **Capabilities are the adapter's, not a model's**: `capabilities()` says what the adapter can send, and
   `preflight_check` reads it. Facts about a model come only from the vendor's list, through `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, all four timeouts, and
@@ -93,8 +94,8 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `resolve_model_route` and `reconcile_catalog`.
 4. **Profile validation and pre-flight matches in all five implementations**: update `ProviderProfile` rules for base
    URL requirements, kind-specific fields, and authless eligibility. Update the exhaustive `ProviderKind` matches of
-   `preflight_check` (Java `Preflight.check`), which gate `sampling.top_k`, reasoning `none`, media, provider tools and
-   `strict`, and those that read a `429`: the rate limit reason and the delay hint in the body.
+   `preflight_check` (Java `Preflight.check`), which gate `sampling.top_k`, reasoning `none`, media, provider tools,
+   `strict` and computer use, and those that read a `429`: the rate limit reason and the delay hint in the body.
 5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter
    (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities, and
    `min_output_tokens`). Wire it into `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and

@@ -64,6 +64,8 @@ export type ContentBlock =
       readonly id: string;
       readonly name: string;
       readonly input: JsonObject;
+      /** The provider's own mark of a call that belongs to its computer use, not to `tools`. */
+      readonly toolset?: string;
       readonly signature?: string;
     }
   | {
@@ -73,6 +75,11 @@ export type ContentBlock =
       readonly is_error: boolean;
       /** The images and documents the tool gave besides its text, such as a screenshot. */
       readonly media?: readonly MediaBlock[];
+      /**
+       * What the provider takes with a result in a form of its own, such as the open tabs of a
+       * browser or a confirmed safety check.
+       */
+      readonly data?: JsonObject;
     }
   | {
       readonly kind: "thinking";
@@ -133,6 +140,7 @@ export function toolResultBlock(
   output: string,
   isError = false,
   media: readonly MediaBlock[] = [],
+  data?: JsonObject,
 ): Extract<ContentBlock, { kind: "tool_result" }> {
   const toolUseId = typeof idOrCall === "string" ? idOrCall : idOrCall.id;
   return {
@@ -141,6 +149,7 @@ export function toolResultBlock(
     output,
     is_error: isError,
     ...(media.length > 0 ? { media } : {}),
+    ...(data !== undefined ? { data } : {}),
   };
 }
 
@@ -241,6 +250,22 @@ export type ProviderTool =
       readonly filter?: string | JsonObject;
     };
 
+/** The screen the caller has for the model. */
+export type ComputerEnvironment = "browser" | "mobile" | "desktop";
+
+export const ALL_COMPUTER_ENVIRONMENTS: readonly ComputerEnvironment[] = [
+  "browser",
+  "mobile",
+  "desktop",
+] as const;
+
+/** Gives the model the provider's own actions on a screen. The caller carries them out. */
+export interface ComputerUse {
+  readonly environment: ComputerEnvironment;
+  /** Actions the model may not take, by the provider's own names. */
+  readonly excluded_actions?: readonly string[];
+}
+
 export type ToolChoice =
   | { readonly kind: "auto" }
   | { readonly kind: "none" }
@@ -276,6 +301,7 @@ export interface LlmRequest {
   readonly tools: readonly ToolDefinition[];
   /** Tools the provider runs itself; omitted from the JSON form when empty. */
   readonly provider_tools?: readonly ProviderTool[];
+  readonly computer_use?: ComputerUse;
   readonly tool_choice?: ToolChoice;
   readonly response_format: ResponseFormat;
   readonly sampling: Sampling;
@@ -290,6 +316,7 @@ export interface LlmRequestInput {
   readonly max_tokens: number;
   readonly tools?: readonly ToolDefinition[];
   readonly provider_tools?: readonly ProviderTool[];
+  readonly computer_use?: ComputerUse;
   readonly tool_choice?: ToolChoice;
   readonly response_format?: ResponseFormat;
   readonly sampling?: Sampling;
@@ -306,6 +333,7 @@ export function createRequest(input: LlmRequestInput): LlmRequest {
     ...(input.provider_tools !== undefined && input.provider_tools.length > 0
       ? { provider_tools: input.provider_tools }
       : {}),
+    ...(input.computer_use !== undefined ? { computer_use: input.computer_use } : {}),
     ...(input.tool_choice !== undefined ? { tool_choice: input.tool_choice } : {}),
     response_format: input.response_format ?? { kind: "auto" },
     sampling: input.sampling ?? {},
@@ -578,7 +606,8 @@ export type ProviderCapability =
   | "web_search"
   | "web_fetch"
   | "code_execution"
-  | "file_search";
+  | "file_search"
+  | "computer_use";
 
 export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "basic_completion",
@@ -591,6 +620,7 @@ export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "web_fetch",
   "code_execution",
   "file_search",
+  "computer_use",
 ] as const;
 
 export interface ModelSpec {
@@ -646,7 +676,12 @@ export type StreamingChunk =
       readonly provider: ProviderKind;
       readonly data: JsonObject;
     }
-  | { readonly kind: "tool_use_start"; readonly id: string; readonly name: string }
+  | {
+      readonly kind: "tool_use_start";
+      readonly id: string;
+      readonly name: string;
+      readonly toolset?: string;
+    }
   | { readonly kind: "tool_use_delta"; readonly partial_args: string }
   | { readonly kind: "tool_use_signature"; readonly signature: string }
   | { readonly kind: "tool_use_stop" }
@@ -853,8 +888,15 @@ const CONTENT_IMAGE_KEYS = new Set(["kind", "source"]);
 const CONTENT_DOCUMENT_KEYS = new Set(["kind", "source", "filename"]);
 const SOURCE_BASE64_KEYS = new Set(["kind", "media_type", "data"]);
 const SOURCE_URL_KEYS = new Set(["kind", "url"]);
-const CONTENT_TOOL_USE_KEYS = new Set(["kind", "id", "name", "input", "signature"]);
-const CONTENT_TOOL_RESULT_KEYS = new Set(["kind", "tool_use_id", "output", "is_error", "media"]);
+const CONTENT_TOOL_USE_KEYS = new Set(["kind", "id", "name", "input", "toolset", "signature"]);
+const CONTENT_TOOL_RESULT_KEYS = new Set([
+  "kind",
+  "tool_use_id",
+  "output",
+  "is_error",
+  "media",
+  "data",
+]);
 const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted"]);
 const CONTENT_REDACTED_KEYS = new Set(["kind", "data"]);
 
@@ -941,11 +983,13 @@ export function parseContentBlock(value: unknown): ContentBlock {
     case "tool_use": {
       rejectUnknownKeys(obj, CONTENT_TOOL_USE_KEYS, "ContentBlock.tool_use");
       const sig = optionalString(obj, "signature", "ContentBlock.tool_use");
+      const toolset = optionalString(obj, "toolset", "ContentBlock.tool_use");
       return {
         kind: "tool_use",
         id: requireString(obj, "id", "ContentBlock.tool_use"),
         name: requireString(obj, "name", "ContentBlock.tool_use"),
         input: requireJsonObject(obj, "input", "ContentBlock.tool_use"),
+        ...(toolset !== undefined ? { toolset } : {}),
         ...(sig !== undefined ? { signature: sig } : {}),
       };
     }
@@ -956,6 +1000,9 @@ export function parseContentBlock(value: unknown): ContentBlock {
         requireString(obj, "output", "ContentBlock.tool_result"),
         requireBoolean(obj, "is_error", "ContentBlock.tool_result"),
         (optionalArray(obj, "media", "ContentBlock.tool_result") ?? []).map(parseMediaBlock),
+        obj["data"] === undefined || obj["data"] === null
+          ? undefined
+          : requireJsonObject(obj, "data", "ContentBlock.tool_result"),
       );
     case "thinking": {
       rejectUnknownKeys(obj, CONTENT_THINKING_KEYS, "ContentBlock.thinking");
@@ -1127,6 +1174,20 @@ export function parseProviderTool(value: unknown): ProviderTool {
   }
 }
 
+const COMPUTER_USE_KEYS = new Set(["environment", "excluded_actions"]);
+
+export function parseComputerUse(value: unknown): ComputerUse {
+  const obj = assertObject(value, "ComputerUse");
+  rejectUnknownKeys(obj, COMPUTER_USE_KEYS, "ComputerUse");
+  const name = requireString(obj, "environment", "ComputerUse");
+  const environment = ALL_COMPUTER_ENVIRONMENTS.find((known) => known === name);
+  if (environment === undefined) {
+    throw LlmClientError.configuration(`unknown ComputerUse environment '${name}'`);
+  }
+  const excluded = parseStrings(obj, "excluded_actions", "ComputerUse") ?? [];
+  return { environment, ...(excluded.length > 0 ? { excluded_actions: excluded } : {}) };
+}
+
 const TOOL_CHOICE_SIMPLE_KEYS = new Set(["kind"]);
 const TOOL_CHOICE_TOOL_KEYS = new Set(["kind", "name"]);
 
@@ -1190,6 +1251,7 @@ const REQUEST_KEYS = new Set([
   "max_tokens",
   "tools",
   "provider_tools",
+  "computer_use",
   "tool_choice",
   "response_format",
   "sampling",
@@ -1219,6 +1281,11 @@ export function parseLlmRequest(value: unknown): LlmRequest {
   const provider_tools = (optionalArray(obj, "provider_tools", "LlmRequest") ?? []).map(
     parseProviderTool,
   );
+
+  let computer_use: ComputerUse | undefined;
+  if (obj["computer_use"] !== undefined && obj["computer_use"] !== null) {
+    computer_use = parseComputerUse(obj["computer_use"]);
+  }
 
   let tool_choice: ToolChoice | undefined;
   if (obj["tool_choice"] !== undefined && obj["tool_choice"] !== null) {
@@ -1251,6 +1318,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     max_tokens,
     tools,
     ...(provider_tools.length > 0 ? { provider_tools } : {}),
+    ...(computer_use !== undefined ? { computer_use } : {}),
     ...(tool_choice !== undefined ? { tool_choice } : {}),
     response_format,
     sampling,
@@ -1422,7 +1490,7 @@ const CHUNK_TEXT_KEYS = new Set(["kind", "text"]);
 const CHUNK_SIG_KEYS = new Set(["kind", "signature"]);
 const CHUNK_ENC_KEYS = new Set(["kind", "encrypted"]);
 const CHUNK_DATA_KEYS = new Set(["kind", "data"]);
-const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name"]);
+const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name", "toolset"]);
 const CHUNK_TU_DELTA_KEYS = new Set(["kind", "partial_args"]);
 const CHUNK_STOP_KEYS = new Set(["kind"]);
 const CHUNK_CITATION_KEYS = new Set(["kind", "citation"]);
@@ -1474,13 +1542,16 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
         provider: parseProviderKind(obj["provider"]),
         data: requireJsonObject(obj, "data", "StreamingChunk.provider_tool"),
       };
-    case "tool_use_start":
+    case "tool_use_start": {
       rejectUnknownKeys(obj, CHUNK_TU_START_KEYS, "StreamingChunk.tool_use_start");
+      const toolset = optionalString(obj, "toolset", "StreamingChunk.tool_use_start");
       return {
         kind: "tool_use_start",
         id: requireString(obj, "id", "StreamingChunk.tool_use_start"),
         name: requireString(obj, "name", "StreamingChunk.tool_use_start"),
+        ...(toolset !== undefined ? { toolset } : {}),
       };
+    }
     case "tool_use_delta":
       rejectUnknownKeys(obj, CHUNK_TU_DELTA_KEYS, "StreamingChunk.tool_use_delta");
       return {

@@ -19,8 +19,10 @@ import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -67,6 +69,37 @@ public final class AdapterSupport {
      * I-JSON interoperable range (RFC 7493 §2.2).
      */
     static final long MAX_TOKEN_COUNT = (1L << 53) - 1;
+
+    /** The toolset of a {@link ContentBlock.ToolUse} for a {@code computer_call} of OpenAI. */
+    public static final String OPENAI_COMPUTER_CALL = "computer_call";
+
+    /**
+     * The toolset of each earlier call that has one, by the call's id.
+     *
+     * @param messages conversation messages
+     * @return toolsets by tool call id
+     */
+    public static Map<String, String> toolsetsById(List<Message> messages) {
+        Map<String, String> toolsets = new HashMap<>();
+        for (Message message : messages) {
+            for (ContentBlock block : message.content()) {
+                if (block instanceof ContentBlock.ToolUse(var id, _, _, _, var toolset)
+                        && toolset != null) {
+                    toolsets.put(id, toolset);
+                }
+            }
+        }
+        return toolsets;
+    }
+
+    /** A builder that starts with the fields of {@code data}; a later field of the same name wins. */
+    static JsonValue.JsonObject.Builder startingWith(JsonValue.@Nullable JsonObject data) {
+        JsonValue.JsonObject.Builder builder = JsonValue.objectBuilder();
+        if (data != null) {
+            data.fields().forEach((String key, JsonValue value) -> builder.put(key, value));
+        }
+        return builder;
+    }
 
     /**
      * Reads a vendor token count: a non-negative integer up to {@link #MAX_TOKEN_COUNT}, or empty

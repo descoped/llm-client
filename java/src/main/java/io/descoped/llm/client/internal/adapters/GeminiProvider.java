@@ -3,6 +3,7 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.ComputerUse;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
@@ -71,6 +72,7 @@ public final class GeminiProvider implements LlmProvider {
                             ProviderCapability.WEB_SEARCH,
                             ProviderCapability.WEB_FETCH,
                             ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.COMPUTER_USE,
                             ProviderCapability.FILE_SEARCH));
 
     /** Optional Vertex AI coordinates when using {@code gcp_adc}. */
@@ -445,7 +447,7 @@ public final class GeminiProvider implements LlmProvider {
         Map<String, String> idToName = new HashMap<>();
         for (Message msg : request.messages()) {
             for (ContentBlock block : msg.content()) {
-                if (block instanceof ContentBlock.ToolUse(var id, var name, _, _)) {
+                if (block instanceof ContentBlock.ToolUse(var id, var name, _, _, _)) {
                     idToName.put(id, name);
                 }
             }
@@ -478,7 +480,7 @@ public final class GeminiProvider implements LlmProvider {
                         }
                         parts.add(p.build());
                     }
-                    case ContentBlock.ToolUse(var id, var name, var input, var signature) -> {
+                    case ContentBlock.ToolUse(var id, var name, var input, var signature, _) -> {
                         JsonValue.JsonObject.Builder fc = JsonValue.objectBuilder();
                         String realId = outboundCallId(id);
                         if (realId != null) {
@@ -492,7 +494,8 @@ public final class GeminiProvider implements LlmProvider {
                         }
                         parts.add(p.build());
                     }
-                    case ContentBlock.ToolResult(var toolUseId, var output, var isError, var media) -> {
+                    case ContentBlock.ToolResult(
+                                    var toolUseId, var output, var isError, var media, var data) -> {
                         String name = idToName.get(toolUseId);
                         if (name == null) {
                             throw new LlmProviderError.Internal(
@@ -507,17 +510,12 @@ public final class GeminiProvider implements LlmProvider {
                             fr.put("id", realId);
                         }
                         fr.put("name", name);
-                        JsonValue.JsonObject respObj =
-                                isError
-                                        ? JsonValue.objectBuilder()
-                                                .put("name", name)
-                                                .put("error", output)
-                                                .build()
-                                        : JsonValue.objectBuilder()
-                                                .put("name", name)
-                                                .put("content", output)
-                                                .build();
-                        fr.put("response", respObj);
+                        fr.put(
+                                "response",
+                                AdapterSupport.startingWith(data)
+                                        .put("name", name)
+                                        .put(isError ? "error" : "content", output)
+                                        .build());
                         if (!media.isEmpty()) {
                             fr.put(
                                     "parts",
@@ -640,13 +638,19 @@ public final class GeminiProvider implements LlmProvider {
                     JsonValue.objectBuilder()
                             .put("functionDeclarations", JsonValue.array(decls))
                             .build());
-            if (!request.providerTools().isEmpty()) {
-                // Without it Gemini answers 400 to its own tools beside the caller's.
-                toolConfig.put("includeServerSideToolInvocations", true);
-            }
         }
         for (ProviderTool tool : request.providerTools()) {
             tools.add(wireProviderTool(tool));
+        }
+        if (request.computerUse() != null) {
+            tools.add(
+                    JsonValue.objectBuilder()
+                            .put("computerUse", wireComputerUse(request.computerUse()))
+                            .build());
+        }
+        if (!request.providerTools().isEmpty() && tools.size() > request.providerTools().size()) {
+            // Without it Gemini answers 400 to its own tools beside those the caller runs.
+            toolConfig.put("includeServerSideToolInvocations", true);
         }
         if (!tools.isEmpty()) {
             body.put("tools", JsonValue.array(tools));
@@ -708,6 +712,26 @@ public final class GeminiProvider implements LlmProvider {
         long cachedTokens = AdapterSupport.tokenCount(u, "cachedContentTokenCount").orElse(0L);
         long outputTokens = AdapterSupport.sumTokenCounts(cand, thoughts);
         return new TokenUsage(inputTokens, outputTokens, cachedTokens);
+    }
+
+    private static JsonValue.JsonObject wireComputerUse(ComputerUse computerUse) {
+        String environment =
+                switch (computerUse.environment()) {
+                    case BROWSER -> "ENVIRONMENT_BROWSER";
+                    case MOBILE -> "ENVIRONMENT_MOBILE";
+                    case DESKTOP -> "ENVIRONMENT_DESKTOP";
+                };
+        JsonValue.JsonObject.Builder wire =
+                JsonValue.objectBuilder().put("environment", environment);
+        if (!computerUse.excludedActions().isEmpty()) {
+            wire.put(
+                    "excludedPredefinedFunctions",
+                    JsonValue.array(
+                            computerUse.excludedActions().stream()
+                                    .<JsonValue>map(JsonValue::of)
+                                    .toList()));
+        }
+        return wire.build();
     }
 
     private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {

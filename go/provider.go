@@ -305,6 +305,9 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 			return NewCapabilityUnsupportedError(kind)
 		}
 	}
+	if req.ComputerUse != nil && !(caps.Has(CapabilityComputerUse) && hasComputerUse(provider.Kind())) {
+		return NewCapabilityUnsupportedError(CapabilityComputerUse)
+	}
 	if js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema); isSchema {
 		if v := ValidateDialect(js.Schema); v != nil {
 			return NewConfigurationError(fmt.Sprintf(
@@ -348,6 +351,12 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 				return NewConfigurationError("gemini has no strict tools: leave ToolDefinition.Strict unset")
 			}
 		}
+	}
+	if err := checkComputerUse(provider.Kind(), req); err != nil {
+		return err
+	}
+	if err := checkResultData(provider.Kind(), req); err != nil {
+		return err
 	}
 	if err := refuseNonValueVariants(req); err != nil {
 		return err
@@ -617,13 +626,16 @@ func wellFormedText(v reflect.Value, seen map[visit]bool) bool {
 
 // refuseNonValueVariants fails closed on request values that satisfy a closed type but that no
 // adapter matches. The sum types (ToolChoice, ResponseFormat, ContentBlock, MediaSource) are matched as values, so
-// &ToolChoiceNone{} would satisfy ToolChoice, match no case, and be silently ignored. Role and
-// ReasoningEffort are string types, so a Go literal can hold a value outside their vocabulary that
+// &ToolChoiceNone{} would satisfy ToolChoice, match no case, and be silently ignored. Role,
+// ReasoningEffort and ComputerEnvironment are string types, so a Go literal can hold a value outside their vocabulary that
 // an adapter would drop or send as another value. Go-only, so it runs after the normative guards and
 // changes none of their order.
 func refuseNonValueVariants(req LlmRequest) error {
 	if req.Reasoning != nil && !req.Reasoning.IsValid() {
 		return NewConfigurationError("request.reasoning must be a ReasoningEffort of the closed vocabulary")
+	}
+	if req.ComputerUse != nil && !req.ComputerUse.Environment.IsValid() {
+		return NewConfigurationError("request.computer_use.environment must be a ComputerEnvironment of the closed vocabulary")
 	}
 	if isPointerVariant(req.ToolChoice) {
 		return NewConfigurationError("request.tool_choice must be a ToolChoice value, not a pointer")

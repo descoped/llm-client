@@ -1739,6 +1739,13 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 			t.Fatalf("unhandled ReasoningEffort: %v", e)
 		}
 	}
+	for _, e := range AllComputerEnvironments() {
+		switch e {
+		case ComputerEnvironmentBrowser, ComputerEnvironmentMobile, ComputerEnvironmentDesktop:
+		default:
+			t.Fatalf("unhandled ComputerEnvironment: %v", e)
+		}
+	}
 	for _, f := range AllReasoningFields() {
 		switch f {
 		case ReasoningFieldReasoningContent, ReasoningFieldReasoning:
@@ -1749,7 +1756,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, c := range AllProviderCapabilities() {
 		switch c {
 		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
-			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch:
+			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityComputerUse:
 		default:
 			t.Fatalf("unhandled ProviderCapability: %v", c)
 		}

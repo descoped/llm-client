@@ -55,6 +55,7 @@ from descoped_llm_client.types import (
 class _ToolUseInFlight:
     id: str
     name: str
+    toolset: str | None
     args: list[str]
     signature: list[str] | None = None
 
@@ -132,12 +133,12 @@ class StreamAggregator:
                 self._flush_text()
                 self._flush_thinking()
                 self._content.append(ProviderToolBlock(provider=provider, data=tool_data))
-            case ToolUseStartChunk(id=id_, name=name):
+            case ToolUseStartChunk(id=id_, name=name, toolset=toolset):
                 self._flush_text()
                 self._flush_thinking()
                 if self._tool_use_buf is not None:
                     raise AggregatorError(OverlappingToolUseStartDetail())
-                self._tool_use_buf = _ToolUseInFlight(id=id_, name=name, args=[], signature=None)
+                self._tool_use_buf = _ToolUseInFlight(id=id_, name=name, toolset=toolset, args=[])
             case ToolUseDeltaChunk(partial_args=partial_args):
                 if self._tool_use_buf is None:
                     raise AggregatorError(UnstartedToolUseDeltaDetail())
@@ -178,6 +179,7 @@ class StreamAggregator:
                         name=in_flight.name,
                         input=parsed_input,
                         signature=sig,
+                        toolset=in_flight.toolset,
                     )
                 )
                 self._saw_tool_use = True
