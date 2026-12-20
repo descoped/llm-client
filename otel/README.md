@@ -12,6 +12,8 @@ application they do nothing.
 | Java | `io.descoped.llm:llm-client-otel` | [`java/`](java/README.md) |
 | Go | `github.com/descoped/llm-client/otel/go` | [`go/`](go/README.md) |
 
+A [Grafana dashboard](grafana/README.md) shows what they report.
+
 This page is the contract every package follows, and [`vectors.json`](vectors.json) holds the cases that check it:
 observer events in, spans and measurements out. The names come from the [OpenTelemetry conventions for generative
 AI](https://github.com/open-telemetry/semantic-conventions-genai), release 0.1.0. Those conventions are still in

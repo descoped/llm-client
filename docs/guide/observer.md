@@ -114,7 +114,7 @@ stream. Python catches `Exception` so `asyncio.CancelledError` still propagates,
 Each language has an optional package with an observer that reports every call as an OpenTelemetry span and as metrics,
 in the names of the OpenTelemetry conventions for generative AI. Your application chooses where the data goes. One
 observer passed to every provider covers the whole application. The packages are built from this repository and not yet
-published; see [`otel/`](../../otel/README.md) for what they report and how to set them up.
+published; see [`otel/`](../../otel/README.md) for what they report, how to set them up, and a Grafana dashboard.
 
 ## Example
 

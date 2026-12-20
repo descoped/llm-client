@@ -43,7 +43,8 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** an optional OpenTelemetry package in `otel/` that reports every call as a span and as metrics:
   duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and the wait for a
   limiter. It is an observer in a package of its own, so the client gets no new dependency. Prompts, answers and headers
-  are never reported.
+  are never reported. `otel/grafana` holds a Grafana dashboard for their metrics: calls, errors, duration, tokens, rate
+  limits, retries and waiting time, by application, provider and model.
 - **All five languages:** an attempt event names its provider and model: `provider` (the profile `id`), `provider_kind`
   and `model`, as the call event already does. An observer shared by several providers could not tell whose rate limit
   it saw, because the call number starts again in each provider. Code that builds an `AttemptEndEvent` itself, such as a
