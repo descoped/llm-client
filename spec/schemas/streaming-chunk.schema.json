@@ -145,7 +145,7 @@
     "Citation": {
       "type": "object",
       "additionalProperties": false,
-      "minProperties": 1,
+      "anyOf": [{ "required": ["url"] }, { "required": ["file_id"] }, { "required": ["title"] }],
       "properties": {
         "url": { "type": "string", "minLength": 1 },
         "file_id": { "type": "string", "minLength": 1 },

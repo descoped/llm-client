@@ -94,7 +94,8 @@ All notable changes to `descoped/llm-client` are documented here.
     values.
   - OpenAI counts the calls of all its tools together, so `max_uses` beside a second provider tool is refused there.
 - **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` search the web and send the answer back for a second
-  turn, and all but `openai` fetch a page. All but `openrouter` run code, and go on in the same container.
+  turn, and all but `openai` fetch a page. All but `openrouter` run code, and `anthropic` and `openai` go
+  on in the same container.
 - **All five languages:** a tool result can hold images and PDFs, such as a screenshot: `tool_result` has the new field
   `media`, a list of `image` and `document` blocks sent after the text. `openai` and `gemini` take both, `anthropic` takes
   both unless the result is an error, and `openrouter` takes images. Anything else is refused as `configuration` before
