@@ -107,6 +107,39 @@ func parseTCKCredential(m map[string]any) (*ProviderCredential, error) {
 	}
 }
 
+// setMCPAuthorization gives the request's MCP servers the credentials the scenario names
+// (mcp_authorization), which the JSON form of a request cannot hold.
+func setMCPAuthorization(req LlmRequest, auth any) error {
+	byName, _ := auth.(map[string]any)
+	for name, value := range byName {
+		server := findMCPServer(req, name)
+		if server == nil {
+			return fmt.Errorf("mcp_authorization names no server %q", name)
+		}
+		spec, _ := value.(map[string]any)
+		credential, err := parseTCKCredential(spec)
+		if err != nil {
+			return fmt.Errorf("mcp_authorization: %w", err)
+		}
+		server.Authorization = credential
+	}
+	return nil
+}
+
+// findMCPServer is the request's MCP server of that name, nil when there is none.
+func findMCPServer(req LlmRequest, name string) *MCPServer {
+	for _, tool := range req.ProviderTools {
+		if mcp, ok := tool.(MCPTool); ok {
+			for i := range mcp.Servers {
+				if mcp.Servers[i].Name == name {
+					return &mcp.Servers[i]
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func canonicalEqual(a, b any) bool {
 	ca, err1 := JcsCanonicalize(a)
 	cb, err2 := JcsCanonicalize(b)
@@ -1576,6 +1609,9 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	if err := json.Unmarshal(reqBytes, &req); err != nil {
 		return fmt.Errorf("parse LlmRequest: %w", err)
 	}
+	if err := setMCPAuthorization(req, sc["mcp_authorization"]); err != nil {
+		return err
+	}
 
 	received := []StreamingChunk{}
 	abandoned := false
@@ -2032,7 +2068,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, c := range AllProviderCapabilities() {
 		switch c {
 		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
-			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityComputerUse:
+			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityComputerUse:
 		default:
 			t.Fatalf("unhandled ProviderCapability: %v", c)
 		}
@@ -2193,10 +2229,10 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		}
 	}
 
-	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}, CodeExecutionTool{}, FileSearchTool{}}
+	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}, CodeExecutionTool{}, FileSearchTool{}, MCPTool{}}
 	for _, tool := range providerTools {
 		switch tool.(type) {
-		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool:
+		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool, MCPTool:
 		default:
 			t.Fatalf("unhandled ProviderTool: %T", tool)
 		}

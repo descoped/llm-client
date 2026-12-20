@@ -6,7 +6,7 @@ import (
 )
 
 // ProviderTool is a tool the provider runs itself: a closed sum type (WebSearchTool, WebFetchTool,
-// CodeExecutionTool, FileSearchTool) sealed by an unexported marker method.
+// CodeExecutionTool, FileSearchTool, MCPTool) sealed by an unexported marker method.
 type ProviderTool interface {
 	isProviderTool()
 	ProviderToolKind() string
@@ -52,6 +52,64 @@ type FileSearchTool struct {
 	Filter FileFilter
 }
 
+// MCPTool lets the provider connect to remote MCP servers, list their tools and call them itself.
+type MCPTool struct {
+	// Servers are the servers the provider reaches, at least one, each with a name of its own.
+	Servers []MCPServer
+}
+
+// MCPServer is one remote MCP server the provider reaches over HTTPS (spec §2.4).
+//
+// Authorization is a secret: formatting a server or a request that holds one shows
+// <redacted:oauth_bearer>, and it is never part of the JSON form, so the request_digest and a
+// cassette do not hold it and decoding refuses the key. The credential stays the caller's: the
+// provider reads it when it writes the request, so the caller closes it after the call.
+type MCPServer struct {
+	// Name is the caller's name for the server, unique in the request.
+	Name string
+	// URL is the server's absolute https:// URL.
+	URL string
+	// Authorization is the OAuth access token the server takes, an oauth_bearer credential; nil for none.
+	Authorization *ProviderCredential
+	// AllowedTools are the only tools of the server the model may call; nil for all of them.
+	AllowedTools []string
+}
+
+// MarshalJSON writes the server's JSON form, which never holds Authorization.
+func (s MCPServer) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Name         string   `json:"name"`
+		URL          string   `json:"url"`
+		AllowedTools []string `json:"allowed_tools,omitzero"`
+	}{s.Name, s.URL, s.AllowedTools})
+}
+
+// UnmarshalJSON strictly decodes a server; an authorization key is refused as unknown.
+func (s *MCPServer) UnmarshalJSON(data []byte) error {
+	raw, err := decodeStrictObject(data, allowedKeys("name", "url", "allowed_tools"))
+	if err != nil {
+		return err
+	}
+	var out MCPServer
+	for _, field := range []struct {
+		key string
+		to  *string
+	}{{"name", &out.Name}, {"url", &out.URL}} {
+		val, ok := raw[field.key]
+		if !ok {
+			return fmt.Errorf("MCP server missing required field %q", field.key)
+		}
+		if *field.to, err = decodeExactString(val); err != nil {
+			return fmt.Errorf("field %q: %w", field.key, err)
+		}
+	}
+	if out.AllowedTools, err = decodeOptionalStrings(raw, "allowed_tools"); err != nil {
+		return err
+	}
+	*s = out
+	return nil
+}
+
 // FileFilter is what limits the files of a FileSearchTool: a closed sum type (FileFilterExpression,
 // FileFilterObject) sealed by an unexported marker method.
 type FileFilter interface {
@@ -71,11 +129,13 @@ func (WebSearchTool) isProviderTool()     {}
 func (WebFetchTool) isProviderTool()      {}
 func (CodeExecutionTool) isProviderTool() {}
 func (FileSearchTool) isProviderTool()    {}
+func (MCPTool) isProviderTool()           {}
 
 func (WebSearchTool) ProviderToolKind() string     { return "web_search" }
 func (WebFetchTool) ProviderToolKind() string      { return "web_fetch" }
 func (CodeExecutionTool) ProviderToolKind() string { return "code_execution" }
 func (FileSearchTool) ProviderToolKind() string    { return "file_search" }
+func (MCPTool) ProviderToolKind() string           { return "mcp" }
 
 func (t WebSearchTool) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
@@ -115,6 +175,17 @@ func (t FileSearchTool) MarshalJSON() ([]byte, error) {
 		MaxResults *uint32    `json:"max_results,omitempty"`
 		Filter     FileFilter `json:"filter,omitempty"`
 	}{"file_search", stores, t.MaxResults, t.Filter})
+}
+
+func (t MCPTool) MarshalJSON() ([]byte, error) {
+	servers := t.Servers
+	if servers == nil {
+		servers = []MCPServer{}
+	}
+	return json.Marshal(struct {
+		Kind    string      `json:"kind"`
+		Servers []MCPServer `json:"servers"`
+	}{"mcp", servers})
 }
 
 // UnmarshalProviderTool strictly decodes a tagged ProviderTool JSON object.
@@ -187,6 +258,18 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 			return nil, err
 		}
 		return t, nil
+	case "mcp":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "servers")); err != nil {
+			return nil, err
+		}
+		servers, err := decodeOptional[[]MCPServer](raw, "servers")
+		if err != nil {
+			return nil, err
+		}
+		if servers == nil {
+			return nil, fmt.Errorf("mcp missing required field \"servers\"")
+		}
+		return MCPTool{Servers: *servers}, nil
 	default:
 		return nil, fmt.Errorf("unknown provider tool kind %q", kind)
 	}

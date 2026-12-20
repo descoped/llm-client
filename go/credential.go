@@ -243,6 +243,16 @@ func (c *ProviderCredential) Close() error {
 	return nil
 }
 
+// isClosed reports whether Close has been called; a closed credential can no longer be sent.
+func (c *ProviderCredential) isClosed() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.closed
+}
+
 // exposeAPIKey returns a copy of the API key bytes if this credential is api_key.
 func (c *ProviderCredential) exposeAPIKey() ([]byte, bool) {
 	if c == nil {

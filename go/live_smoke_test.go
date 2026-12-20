@@ -1423,6 +1423,44 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "computer_use", turn1.Usage, turn2.Usage)
 		}},
+		// mcp: the provider lists a public MCP server's tools and calls them itself; the answer then
+		// goes back whole for a second turn, which the vendor must take.
+		{"mcp", func(t *testing.T) {
+			if vendor.kind == ProviderKindOpenRouter {
+				return
+			}
+			mcp := []ProviderTool{MCPTool{Servers: []MCPServer{{Name: smokeMCPServerName, URL: smokeMCPServerURL}}}}
+			req := LlmRequest{
+				Model:         model,
+				Messages:      []Message{UserMessage("Use the docs server to find what the Responses API is. Answer in one sentence.")},
+				MaxTokens:     4096,
+				ProviderTools: mcp,
+			}
+			turn1, err := direct.Dispatch(ctx, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "mcp", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/mcp: turn 1 dispatch failed: %v", targetName, err)
+			}
+			if !smokeHasProviderTool(turn1) {
+				t.Fatalf("%s/mcp: turn 1 has no provider_tool block", targetName)
+			}
+			if strings.TrimSpace(turn1.Text()) == "" {
+				t.Fatalf("%s/mcp: turn 1 has no text", targetName)
+			}
+			req.Messages = append(req.Messages, turn1.ToAssistantMessage(),
+				UserMessage("Now name one built-in tool of that API, in a few words."))
+			turn2, err := direct.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/mcp: turn 2 dispatch failed: %v", targetName, err)
+			}
+			if strings.TrimSpace(turn2.Text()) == "" {
+				t.Fatalf("%s/mcp: turn 2 has no text", targetName)
+			}
+			logSmokeOK(t, targetName, model, "mcp", turn1.Usage, turn2.Usage)
+		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
 		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
 		// the tool result; the vendor checks it. A model without reasoning refuses the level.
@@ -1694,6 +1732,14 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 		}
 	}
 }
+
+const (
+	// smokeMCPServerURL is a public MCP server that takes no token, which every provider with MCP
+	// servers can reach.
+	smokeMCPServerURL = "https://developers.openai.com/mcp"
+	// smokeMCPServerName is the server's name: Gemini takes no - in it.
+	smokeMCPServerName = "openai_docs"
+)
 
 func smokeHasProviderTool(resp *LlmResponse) bool {
 	return slices.ContainsFunc(resp.Content, func(block ContentBlock) bool {
