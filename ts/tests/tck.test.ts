@@ -109,6 +109,7 @@ import {
   type ImageResponse,
   type SpeechChunk,
   type SpeechResponse,
+  type LlmRequest,
   type LlmResponse,
   type ModelInfo,
   type ModelSpec,
@@ -163,6 +164,38 @@ function deepEqual(a: unknown, b: unknown): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * The request with the credentials the scenario names for its MCP servers (`mcp_authorization`),
+ * which the JSON form of a request cannot hold.
+ */
+function withMcpAuthorization(request: LlmRequest, auth: unknown): LlmRequest {
+  if (auth === undefined || auth === null) {
+    return request;
+  }
+  const remaining = new Map(
+    Object.entries(auth as Record<string, Record<string, unknown>>).map(([name, value]) => [
+      name,
+      parseCredentialFixture(value),
+    ]),
+  );
+  const providerTools = (request.provider_tools ?? []).map((tool) =>
+    tool.kind !== "mcp"
+      ? tool
+      : {
+          ...tool,
+          servers: tool.servers.map((server) => {
+            const authorization = remaining.get(server.name);
+            remaining.delete(server.name);
+            return authorization === undefined ? server : { ...server, authorization };
+          }),
+        },
+  );
+  for (const name of remaining.keys()) {
+    throw new Error(`mcp_authorization names no server '${name}'`);
+  }
+  return { ...request, provider_tools: providerTools };
 }
 
 function parseCredentialFixture(val: Record<string, unknown>): ProviderCredential {
@@ -1813,10 +1846,10 @@ async function executeWireScenario(
         heard.push(next.value);
       }
     } else if (mode === "unary") {
-      const request = parseLlmRequest(sc["request"]);
+      const request = withMcpAuthorization(parseLlmRequest(sc["request"]), sc["mcp_authorization"]);
       response = await provider.dispatch(request, ac.signal);
     } else if (mode === "stream") {
-      const request = parseLlmRequest(sc["request"]);
+      const request = withMcpAuthorization(parseLlmRequest(sc["request"]), sc["mcp_authorization"]);
       const stream = await provider.dispatchStream(request, ac.signal);
       if (typeof sc["abandon_after_chunks"] === "number") {
         const iterator = stream[Symbol.asyncIterator]();
@@ -2579,6 +2612,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "web_fetch":
         case "code_execution":
         case "file_search":
+        case "mcp":
         case "computer_use":
           break;
         default:

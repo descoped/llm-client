@@ -248,6 +248,7 @@ export {
   type LlmRequest,
   type LlmRequestInput,
   type LlmResponse,
+  type McpServer,
   type MediaBlock,
   type MediaSource,
   type Message,

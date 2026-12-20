@@ -34,6 +34,7 @@ import {
   type JsonObject,
   type LlmRequest,
   type LlmResponse,
+  type McpServer,
   type ModelInfo,
   type ProviderCapability,
   type ProviderTool,
@@ -59,6 +60,7 @@ import {
   sumTokenCounts,
   citation,
   citationsIn,
+  mcpToken,
   setOptions,
   providerToolBlock,
   jsonAnswer,
@@ -88,6 +90,7 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
   "web_search",
   "web_fetch",
   "code_execution",
+  "mcp",
   "computer_use",
   "file_search",
 ];
@@ -587,8 +590,13 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
         case "redacted_thinking":
           break;
         case "provider_tool":
-          // The metadata of an answer is not a part, so it is not sent (spec §7).
-          if (block.provider === "gemini" && isProviderToolPart(block.data)) {
+          // The metadata of an answer is not a part, and Gemini refuses an MCP call back
+          // (spec §7), so neither is sent.
+          if (
+            block.provider === "gemini" &&
+            isProviderToolPart(block.data) &&
+            !isUntypedToolPart(block.data)
+          ) {
             parts.push(block.data);
           }
           break;
@@ -674,8 +682,12 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
   if (request.computer_use !== undefined) {
     tools.push({ computerUse: wireComputerUse(request.computer_use) });
   }
-  if (tools.length > providerTools.length && providerTools.length > 0) {
-    // Without it Gemini answers 400 to its own tools beside those the caller runs.
+  if (
+    (tools.length > providerTools.length && providerTools.length > 0) ||
+    providerTools.some((tool) => tool.kind === "mcp")
+  ) {
+    // Without it Gemini answers 400 to its own tools beside those the caller runs, and answers
+    // an MCP server's calls with text alone, without a record of them.
     toolConfig["includeServerSideToolInvocations"] = true;
   }
   if (tools.length > 0) {
@@ -739,9 +751,36 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
           metadataFilter: tool.filter,
         }),
       };
+    case "mcp":
+      return { mcpServers: tool.servers.map(wireMcpServer) };
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
+}
+
+/** One MCP server, its token as a bearer header (spec §7). */
+function wireMcpServer(server: McpServer): Record<string, unknown> {
+  const authorization = server.authorization;
+  return {
+    name: server.name,
+    streamableHttpTransport: {
+      url: server.url,
+      ...(authorization !== undefined
+        ? { headers: { Authorization: `Bearer ${mcpToken(authorization)}` } }
+        : {}),
+    },
+  };
+}
+
+/** A `toolCall` or `toolResponse` part without a `toolType`: a call of an MCP server's tool. */
+function isUntypedToolPart(part: Record<string, unknown>): boolean {
+  return ["toolCall", "toolResponse"].some((name) => {
+    if (!(name in part)) {
+      return false;
+    }
+    const call = asRecord(part[name]);
+    return call === undefined || !("toolType" in call);
+  });
 }
 
 const PROVIDER_TOOL_PARTS = [

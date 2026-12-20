@@ -677,6 +677,11 @@ function replayProof(
   }
 }
 
+/** A public MCP server that takes no token, which every provider with MCP servers can reach. */
+const MCP_SERVER_URL = "https://developers.openai.com/mcp";
+/** The server's name: Gemini takes no `-` in it. */
+const MCP_SERVER_NAME = "openai_docs";
+
 function hasProviderTool(resp: LlmResponse): boolean {
   return resp.content.some((block) => block.kind === "provider_tool");
 }
@@ -1489,6 +1494,56 @@ export async function runEdges(
         throw fail("computer_use", `unexpected answer ${text}`);
       }
       report(targetName, model, "computer_use", [turn1.usage, turn2.usage]);
+    }
+  }
+
+  // mcp: the provider lists a public MCP server's tools and calls them itself; the answer then
+  // goes back whole for a second turn, which the vendor must take.
+  if (vendor.kind !== "openrouter") {
+    const mcpRequest = (messages: readonly Message[]): LlmRequest =>
+      createRequest({
+        model,
+        messages,
+        max_tokens: 4096,
+        provider_tools: [
+          { kind: "mcp", servers: [{ name: MCP_SERVER_NAME, url: MCP_SERVER_URL }] },
+        ],
+      });
+    const question = userMessage(
+      "Use the docs server to find what the Responses API is. Answer in one sentence.",
+    );
+    let turn1: LlmResponse | undefined;
+    try {
+      turn1 = await direct.dispatch(mcpRequest([question]));
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("mcp", `turn 1 dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "mcp", e);
+    }
+    if (turn1 !== undefined) {
+      if (!hasProviderTool(turn1)) {
+        throw fail("mcp", "turn 1 has no provider_tool block");
+      }
+      if (concatText(turn1.content).trim().length === 0) {
+        throw fail("mcp", "turn 1 has no text");
+      }
+      let turn2: LlmResponse;
+      try {
+        turn2 = await direct.dispatch(
+          mcpRequest([
+            question,
+            toAssistantMessage(turn1),
+            userMessage("Now name one built-in tool of that API, in a few words."),
+          ]),
+        );
+      } catch (e) {
+        throw fail("mcp", `turn 2 dispatch failed: ${errorText(e)}`);
+      }
+      if (concatText(turn2.content).trim().length === 0) {
+        throw fail("mcp", "turn 2 has no text");
+      }
+      report(targetName, model, "mcp", [turn1.usage, turn2.usage]);
     }
   }
 

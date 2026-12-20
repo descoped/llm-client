@@ -1,3 +1,4 @@
+import type { ProviderCredential } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import { isProviderKind, type ProviderKind } from "./profile.js";
@@ -215,10 +216,29 @@ export interface UserLocation {
 }
 
 /**
+ * One remote MCP server the provider reaches over HTTPS (`spec/v0.1.md` §2.4).
+ *
+ * `authorization` is a secret: it formats as `<redacted:oauth_bearer>` and is never part of the
+ * JSON form of a request (`requestToJson`), so the `request_digest` and a cassette do not hold
+ * it, and decoding refuses the key. The credential stays the caller's: the provider reads it when
+ * it writes the request.
+ */
+export interface McpServer {
+  /** The caller's name for the server, unique in the request. */
+  readonly name: string;
+  /** The server's absolute `https://` URL. */
+  readonly url: string;
+  /** The OAuth access token the server takes, of kind `oauth_bearer`. */
+  readonly authorization?: ProviderCredential;
+  /** The only tools of the server the model may call; all when absent. */
+  readonly allowed_tools?: readonly string[];
+}
+
+/**
  * A tool the provider runs itself (`spec/v0.1.md` §2.4): a search of the web, reading pages by
- * their address, running code the model writes, or a search of files the caller has given the
- * provider. A provider refuses an option it has no field for. A tool takes `allowed_domains` or
- * `blocked_domains`, not both.
+ * their address, running code the model writes, a search of files the caller has given the
+ * provider, or the tools of remote MCP servers. A provider refuses an option it has no field for.
+ * A tool takes `allowed_domains` or `blocked_domains`, not both.
  */
 export type ProviderTool =
   | {
@@ -248,6 +268,11 @@ export type ProviderTool =
       readonly max_results?: number;
       /** Limits the files, in the provider's own form: an object on `openai`, a string on `gemini`. */
       readonly filter?: string | JsonObject;
+    }
+  | {
+      readonly kind: "mcp";
+      /** The servers the provider connects to, lists the tools of and calls itself. */
+      readonly servers: readonly McpServer[];
     };
 
 /** The screen the caller has for the model. */
@@ -611,6 +636,7 @@ export type ProviderCapability =
   | "web_fetch"
   | "code_execution"
   | "file_search"
+  | "mcp"
   | "computer_use";
 
 export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
@@ -624,6 +650,7 @@ export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "web_fetch",
   "code_execution",
   "file_search",
+  "mcp",
   "computer_use",
 ] as const;
 
@@ -1082,6 +1109,9 @@ export function parseToolDefinition(value: unknown): ToolDefinition {
 
 const CODE_EXECUTION_KEYS = new Set(["kind", "container"]);
 const FILE_SEARCH_KEYS = new Set(["kind", "stores", "max_results", "filter"]);
+const MCP_KEYS = new Set(["kind", "servers"]);
+/** No `authorization`: the token is never part of the JSON form, so decoding refuses the key. */
+const MCP_SERVER_KEYS = new Set(["name", "url", "allowed_tools"]);
 const WEB_SEARCH_KEYS = new Set([
   "kind",
   "max_uses",
@@ -1131,6 +1161,18 @@ function parseFileFilter(value: unknown): string | JsonObject | undefined {
     return value ?? undefined;
   }
   return requireJsonObject({ filter: value }, "filter", "ProviderTool.file_search");
+}
+
+function parseMcpServer(value: unknown): McpServer {
+  const label = "McpServer";
+  const obj = assertObject(value, label);
+  rejectUnknownKeys(obj, MCP_SERVER_KEYS, label);
+  const allowed_tools = parseStrings(obj, "allowed_tools", label);
+  return {
+    name: requireString(obj, "name", label),
+    url: requireString(obj, "url", label),
+    ...(allowed_tools !== undefined ? { allowed_tools } : {}),
+  };
 }
 
 export function parseProviderTool(value: unknown): ProviderTool {
@@ -1187,6 +1229,14 @@ export function parseProviderTool(value: unknown): ProviderTool {
         ...(max_results !== undefined ? { max_results } : {}),
         ...(filter !== undefined ? { filter } : {}),
       };
+    }
+    case "mcp": {
+      rejectUnknownKeys(obj, MCP_KEYS, label);
+      const servers = optionalArray(obj, "servers", label);
+      if (servers === undefined) {
+        throw LlmClientError.configuration(`${label}.servers is required`);
+      }
+      return { kind, servers: servers.map(parseMcpServer) };
     }
     default:
       throw LlmClientError.configuration(`unknown ProviderTool kind '${kind}'`);

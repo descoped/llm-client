@@ -1,5 +1,5 @@
 import { StreamAggregator } from "./aggregator.js";
-import type { ProviderAuthMode } from "./credential.js";
+import { ProviderCredential, type ProviderAuthMode } from "./credential.js";
 import { LlmClientError, StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { Limiter } from "./limiter.js";
@@ -393,7 +393,7 @@ export function preflightCheck(
     }
   }
   for (const tool of providerTools) {
-    checkProviderTool(kind, request, tool);
+    checkProviderTool(provider, request, tool);
   }
   if (kind === "gemini" && request.tools.some((tool) => tool.strict === true)) {
     throw LlmClientError.configuration(
@@ -559,13 +559,26 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         default:
           return assertNever(kind, "unhandled ProviderKind");
       }
+    case "mcp":
+      switch (kind) {
+        case "openai":
+        case "gemini":
+        case "anthropic":
+          return true;
+        case "openrouter":
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
 }
 
 /** Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10). */
-function checkProviderTool(kind: ProviderKind, request: LlmRequest, tool: ProviderTool): void {
+function checkProviderTool(provider: LlmProvider, request: LlmRequest, tool: ProviderTool): void {
+  const kind = provider.kind();
   if (kind === "gemini" && request.tool_choice?.kind === "none") {
     throw LlmClientError.configuration(
       "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
@@ -597,9 +610,80 @@ function checkProviderTool(kind: ProviderKind, request: LlmRequest, tool: Provid
         throw LlmClientError.configuration("Gemini's file_search.filter is a string");
       }
       break;
+    case "mcp":
+      checkMcp(provider, tool);
+      break;
     default:
       assertNever(tool, "unhandled ProviderTool");
   }
+}
+
+function checkMcp(provider: LlmProvider, tool: Extract<ProviderTool, { kind: "mcp" }>): void {
+  if (tool.servers.length === 0) {
+    throw LlmClientError.configuration("mcp needs at least one server");
+  }
+  if (provider.kind() === "gemini" && provider.authMode() === "gcp_adc") {
+    throw LlmClientError.configuration("Vertex AI has no MCP servers in generateContent");
+  }
+  const names = new Set<string>();
+  for (const server of tool.servers) {
+    if (isBlank(server.name)) {
+      throw LlmClientError.configuration("an MCP server's name must not be empty");
+    }
+    if (names.has(server.name)) {
+      throw LlmClientError.configuration(`two MCP servers are named '${server.name}'`);
+    }
+    names.add(server.name);
+    if (!isHttpsUrl(server.url)) {
+      throw LlmClientError.configuration(
+        `MCP server '${server.name}' needs an https:// URL with a host`,
+      );
+    }
+    const allowed = server.allowed_tools;
+    if (allowed !== undefined) {
+      if (allowed.length === 0 || allowed.includes("") || new Set(allowed).size < allowed.length) {
+        throw LlmClientError.configuration(
+          `allowed_tools of MCP server '${server.name}' must name each tool once, and at least one`,
+        );
+      }
+      if (provider.kind() === "gemini") {
+        throw LlmClientError.configuration(
+          "Gemini has no field for an MCP server's allowed tools",
+        );
+      }
+    }
+    const credential = server.authorization;
+    if (credential !== undefined) {
+      // A JavaScript caller can put any value here; only a credential is one.
+      if (!(credential instanceof ProviderCredential) || credential.authMode() !== "oauth_bearer") {
+        throw LlmClientError.configuration(
+          `the authorization of MCP server '${server.name}' must be an oauth_bearer credential`,
+        );
+      }
+      if (credential.isClosed) {
+        throw LlmClientError.configuration(
+          `the authorization of MCP server '${server.name}' has been closed`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * `https://` (the scheme in any case) and a non-empty authority, which ends at the first `/`, `?`
+ * or `#`, with no whitespace (Unicode White_Space) or control character anywhere (§2.5, step 10).
+ */
+function isHttpsUrl(url: string): boolean {
+  if (/[\p{White_Space}\p{Cc}]/u.test(url)) {
+    return false;
+  }
+  const at = url.indexOf("://");
+  if (at < 0) {
+    return false;
+  }
+  const authority = url.slice(at + 3).split(/[/?#]/, 1)[0] ?? "";
+  // Without the `u` flag, `i` folds no character outside ASCII onto an ASCII one.
+  return /^https$/i.test(url.slice(0, at)) && authority.length > 0;
 }
 
 function checkWebTool(

@@ -177,6 +177,16 @@ function serializeProviderTool(tool: ProviderTool): JsonObject {
         ...(tool.max_results !== undefined ? { max_results: tool.max_results } : {}),
         ...(tool.filter !== undefined ? { filter: tool.filter } : {}),
       };
+    case "mcp":
+      // An `authorization` is a secret and never part of the JSON form (spec §1.6, §2.4).
+      return {
+        kind: tool.kind,
+        servers: tool.servers.map((server) => ({
+          name: server.name,
+          url: server.url,
+          ...(server.allowed_tools !== undefined ? { allowed_tools: server.allowed_tools } : {}),
+        })),
+      };
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
