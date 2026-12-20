@@ -98,9 +98,14 @@ public sealed interface StreamingChunk
                 yield new ProviderTool(provider, reqObject(obj, "data", kind));
             }
             case "tool_use_start" -> {
-                rejectUnknown(obj, Set.of("kind", "id", "name"), kind);
+                rejectUnknown(obj, Set.of("kind", "id", "name", "toolset"), kind);
+                JsonValue toolset = obj.get("toolset");
                 yield new ToolUseStart(
-                        reqString(obj, "id", kind), reqString(obj, "name", kind));
+                        reqString(obj, "id", kind),
+                        reqString(obj, "name", kind),
+                        toolset == null || toolset.isNull()
+                                ? null
+                                : reqString(obj, "toolset", kind));
             }
             case "tool_use_delta" -> {
                 rejectUnknown(obj, Set.of("kind", "partial_args"), kind);
@@ -281,12 +286,25 @@ public sealed interface StreamingChunk
      *
      * @param id tool call ID
      * @param name tool name
+     * @param toolset optional mark of a call that belongs to the provider's computer use
      */
-    record ToolUseStart(String id, String name) implements StreamingChunk {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record ToolUseStart(String id, String name, @Nullable String toolset)
+            implements StreamingChunk {
         /** Compact constructor checking non-null fields. */
         public ToolUseStart {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(name, "name");
+        }
+
+        /**
+         * Starts a call of one of the request's tools.
+         *
+         * @param id tool call ID
+         * @param name tool name
+         */
+        public ToolUseStart(String id, String name) {
+            this(id, name, null);
         }
     }
 

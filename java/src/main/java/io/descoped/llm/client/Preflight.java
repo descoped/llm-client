@@ -1,12 +1,14 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.DialectViolation;
 import io.descoped.llm.client.schema.SchemaValidator;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -33,7 +35,7 @@ public final class Preflight {
      * Runs all normative pre-flight guards in exact §2.5 order:
      * cancel -> model -> min_output_tokens -> duplicate tools -> tool_use capability ->
      * structured_outputs capability -> streaming capability -> dialect validation -> top_k check ->
-     * image and document blocks -> provider tool options.
+     * image and document blocks -> provider tool options -> strict tools -> computer use.
      *
      * @param provider target provider
      * @param request completion request
@@ -116,6 +118,12 @@ public final class Preflight {
                 throw new LlmProviderError.CapabilityUnsupported(tool.capability()).toException();
             }
         }
+        if (request.computerUse() != null
+                && !(caps.contains(ProviderCapability.COMPUTER_USE)
+                        && hasComputerUse(provider.kind()))) {
+            throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.COMPUTER_USE)
+                    .toException();
+        }
         if (request.responseFormat() instanceof ResponseFormat.JsonSchema(_, var schema)) {
             Optional<DialectViolation> violation = SchemaValidator.validateDialect(schema);
             if (violation.isPresent()) {
@@ -158,6 +166,96 @@ public final class Preflight {
             throw new LlmProviderError.Configuration(
                             "gemini has no strict tools: leave ToolDefinition.strict unset")
                     .toException();
+        }
+        checkComputerUse(provider.kind(), request);
+        checkResultData(provider.kind(), request);
+    }
+
+    /**
+     * Whether the provider's wire has a form for computer use, whatever the caller's capabilities
+     * say.
+     */
+    private static boolean hasComputerUse(ProviderKind kind) {
+        return switch (kind) {
+            case OPENAI, GEMINI, ANTHROPIC -> true;
+            case OPENAI_COMPATIBLE, OPENROUTER -> false;
+        };
+    }
+
+    /** Refuses computer use this provider cannot be sent (spec §2.5, step 12). */
+    private static void checkComputerUse(ProviderKind kind, LlmRequest request) {
+        ComputerUse computerUse = request.computerUse();
+        if (computerUse == null) {
+            return;
+        }
+        switch (kind) {
+            case ANTHROPIC -> {
+                if (computerUse.environment() == ComputerEnvironment.MOBILE) {
+                    throw new LlmProviderError.Configuration(
+                                    "Anthropic's computer use has a desktop and a browser, no mobile")
+                            .toException();
+                }
+            }
+            case OPENAI -> {
+                if (!computerUse.excludedActions().isEmpty()) {
+                    throw new LlmProviderError.Configuration(
+                                    "OpenAI's computer use takes no excluded_actions")
+                            .toException();
+                }
+            }
+            case GEMINI -> {
+                if (request.toolChoice() instanceof ToolChoice.None) {
+                    throw new LlmProviderError.Configuration(
+                                    "Gemini uses the computer even when tool_choice is none; leave computer_use out")
+                            .toException();
+                }
+            }
+            case OPENAI_COMPATIBLE, OPENROUTER -> {}
+        }
+    }
+
+    /** Refuses a tool result whose own form this provider cannot be sent (spec §2.5, step 12). */
+    private static void checkResultData(ProviderKind kind, LlmRequest request) {
+        Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
+        for (Message message : request.messages()) {
+            for (ContentBlock block : message.content()) {
+                if (block instanceof ContentBlock.ToolResult result) {
+                    checkResultData(kind, result, toolsets.get(result.toolUseId()));
+                }
+            }
+        }
+    }
+
+    private static void checkResultData(
+            ProviderKind kind, ContentBlock.ToolResult result, @Nullable String toolset) {
+        switch (kind) {
+            case OPENAI_COMPATIBLE, OPENROUTER -> {
+                if (result.data() != null) {
+                    throw new LlmProviderError.Configuration(
+                                    "this provider has no place for the data of a tool result")
+                            .toException();
+                }
+            }
+            case ANTHROPIC -> {
+                if (result.data() != null && result.isError()) {
+                    throw new LlmProviderError.Configuration(
+                                    "Anthropic takes only text in an error result")
+                            .toException();
+                }
+            }
+            case OPENAI -> {
+                boolean oneImage =
+                        result.media().size() == 1
+                                && result.media().getFirst() instanceof ContentBlock.Image
+                                && result.output().isEmpty()
+                                && !result.isError();
+                if (AdapterSupport.OPENAI_COMPUTER_CALL.equals(toolset) && !oneImage) {
+                    throw new LlmProviderError.Configuration(
+                                    "the result of an OpenAI computer call is one image, with no text and no error")
+                            .toException();
+                }
+            }
+            case GEMINI -> {}
         }
     }
 
@@ -312,7 +410,7 @@ public final class Preflight {
                     }
                 }
             }
-            case ContentBlock.ToolResult(_, _, var isError, var media) -> {
+            case ContentBlock.ToolResult(_, _, var isError, var media, _) -> {
                 for (ContentBlock.Media item : media) {
                     checkResultMedia(provider.kind(), item, isError);
                     checkMedia(provider, role, item);

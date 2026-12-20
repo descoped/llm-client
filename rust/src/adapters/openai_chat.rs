@@ -590,6 +590,7 @@ fn build_chat_body(
                             output,
                             is_error,
                             media,
+                            ..
                         } => {
                             let content = tool_result_output(
                                 output,
@@ -1021,6 +1022,7 @@ fn parse_chat_body(
                         id,
                         name,
                         input,
+                        toolset: None,
                         signature: None,
                     });
                 }
@@ -1286,6 +1288,7 @@ impl ChatStreamTranslator {
                                 chunks.push(StreamingChunk::ToolUseStart {
                                     id,
                                     name: name.to_string(),
+                                    toolset: None,
                                 });
                             }
                         }

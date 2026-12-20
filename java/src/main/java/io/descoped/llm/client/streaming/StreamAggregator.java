@@ -13,6 +13,7 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Normative {@code StreamAggregator} state machine ({@code spec/v0.1.md} §4.2).
@@ -96,13 +97,13 @@ public final class StreamAggregator {
                 flushThinking();
                 content.add(new ContentBlock.ProviderTool(provider, data));
             }
-            case StreamingChunk.ToolUseStart(var id, var name) -> {
+            case StreamingChunk.ToolUseStart(var id, var name, var toolset) -> {
                 flushText();
                 flushThinking();
                 if (toolUseBuf != null) {
                     throw new AggregatorError.OverlappingToolUseStart().toException();
                 }
-                toolUseBuf = new ToolUseInFlight(id, name);
+                toolUseBuf = new ToolUseInFlight(id, name, toolset);
             }
             case StreamingChunk.ToolUseDelta(var partialArgs) -> {
                 if (toolUseBuf == null) {
@@ -151,7 +152,8 @@ public final class StreamAggregator {
                                 inFlight.id,
                                 inFlight.name,
                                 input,
-                                inFlight.signature == null ? null : inFlight.signature.toString()));
+                                inFlight.signature == null ? null : inFlight.signature.toString(),
+                                inFlight.toolset));
                 sawToolUse = true;
             }
             case StreamingChunk.MessageDelta(var fr, var u) -> {
@@ -232,12 +234,14 @@ public final class StreamAggregator {
     private static final class ToolUseInFlight {
         final String id;
         final String name;
+        final @Nullable String toolset;
         final StringBuilder args = new StringBuilder();
         StringBuilder signature;
 
-        ToolUseInFlight(String id, String name) {
+        ToolUseInFlight(String id, String name, @Nullable String toolset) {
             this.id = id;
             this.name = name;
+            this.toolset = toolset;
         }
     }
 }

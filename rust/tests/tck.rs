@@ -2296,6 +2296,7 @@ fn direct_vendor_factories_validate_and_fail_closed() {
             id: "call_ref_1".into(),
             name: "lookup".into(),
             input: serde_json::Map::new(),
+            toolset: None,
             signature: None,
         }],
         finish_reason: FinishReason::ToolUse,
@@ -2457,6 +2458,7 @@ fn closed_vocabulary_exhaustive_canaries() {
             id: "1".into(),
             name: "n".into(),
             input: Default::default(),
+            toolset: None,
             signature: None,
         },
         ContentBlock::ToolResult {
@@ -2464,6 +2466,7 @@ fn closed_vocabulary_exhaustive_canaries() {
             output: "ok".into(),
             is_error: false,
             media: Vec::new(),
+            data: None,
         },
         ContentBlock::Thinking {
             text: "t".into(),

@@ -3,7 +3,7 @@ title: Retries and timeouts
 description: >-
   Configure the four egress timeouts and the retry policy, and see how attempts are retried, redirects refused and
   response bodies capped.
-order: 13
+order: 14
 section: Reliability and security
 ---
 

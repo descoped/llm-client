@@ -17,6 +17,7 @@ import type {
   ToolChoice,
   StreamingChunk,
   ContentBlock,
+  Message,
   Role,
 } from "./types.js";
 
@@ -279,6 +280,12 @@ export function preflightCheck(
       throw LlmClientError.capabilityUnsupported(tool.kind);
     }
   }
+  if (
+    request.computer_use !== undefined &&
+    !(caps.has("computer_use") && hasComputerUse(provider.kind()))
+  ) {
+    throw LlmClientError.capabilityUnsupported("computer_use");
+  }
   if (request.response_format.kind === "json_schema") {
     try {
       validateDialect(request.response_format.schema);
@@ -331,6 +338,112 @@ export function preflightCheck(
       "gemini has no strict tools: leave ToolDefinition.strict unset",
     );
   }
+  checkComputerUse(kind, request);
+  checkResultData(kind, request);
+}
+
+/** Whether the provider's wire has a form for computer use, whatever the caller's capabilities say. */
+function hasComputerUse(kind: ProviderKind): boolean {
+  switch (kind) {
+    case "openai":
+    case "gemini":
+    case "anthropic":
+      return true;
+    case "openai_compatible":
+    case "openrouter":
+      return false;
+    default:
+      return assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/** Refuses computer use this provider cannot be sent (§2.5, step 12). */
+function checkComputerUse(kind: ProviderKind, request: LlmRequest): void {
+  const computerUse = request.computer_use;
+  if (computerUse === undefined) {
+    return;
+  }
+  switch (kind) {
+    case "anthropic":
+      if (computerUse.environment === "mobile") {
+        throw LlmClientError.configuration(
+          "Anthropic's computer use has a desktop and a browser, no mobile",
+        );
+      }
+      return;
+    case "openai":
+      if ((computerUse.excluded_actions ?? []).length > 0) {
+        throw LlmClientError.configuration("OpenAI's computer use takes no excluded_actions");
+      }
+      return;
+    case "gemini":
+      if (request.tool_choice?.kind === "none") {
+        throw LlmClientError.configuration(
+          "Gemini uses the computer even when tool_choice is none; leave computer_use out",
+        );
+      }
+      return;
+    case "openai_compatible":
+    case "openrouter":
+      return;
+    default:
+      assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/** Refuses a tool result whose own form this provider cannot be sent (§2.5, step 12). */
+function checkResultData(kind: ProviderKind, request: LlmRequest): void {
+  const toolsets = toolsetsById(request.messages);
+  for (const block of request.messages.flatMap((message) => message.content)) {
+    if (block.kind !== "tool_result") {
+      continue;
+    }
+    switch (kind) {
+      case "openai_compatible":
+      case "openrouter":
+        if (block.data !== undefined) {
+          throw LlmClientError.configuration(
+            "this provider has no place for the data of a tool result",
+          );
+        }
+        break;
+      case "anthropic":
+        if (block.data !== undefined && block.is_error) {
+          throw LlmClientError.configuration("Anthropic takes only text in an error result");
+        }
+        break;
+      case "openai": {
+        const media = block.media ?? [];
+        if (
+          toolsets.get(block.tool_use_id) === OPENAI_COMPUTER_CALL &&
+          (media.length !== 1 || media[0]?.kind !== "image" || block.output !== "" || block.is_error)
+        ) {
+          throw LlmClientError.configuration(
+            "the result of an OpenAI computer call is one image, with no text and no error",
+          );
+        }
+        break;
+      }
+      case "gemini":
+        break;
+      default:
+        assertNever(kind, "unhandled ProviderKind");
+    }
+  }
+}
+
+/** The `toolset` of a `tool_use` block for a `computer_call` of OpenAI. */
+export const OPENAI_COMPUTER_CALL = "computer_call";
+
+/** The toolset of each earlier call that has one, by the call's id. */
+export function toolsetsById(messages: readonly Message[]): ReadonlyMap<string, string> {
+  const toolsets = new Map<string, string>();
+  for (const block of messages.flatMap((message) => message.content)) {
+    if (block.kind === "tool_use" && block.toolset !== undefined) {
+      toolsets.set(block.id, block.toolset);
+    }
+  }
+  return toolsets;
 }
 
 /** Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say. */

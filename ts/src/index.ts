@@ -164,6 +164,7 @@ export {
   type SseParseError,
 } from "./sse.js";
 export {
+  ALL_COMPUTER_ENVIRONMENTS,
   ALL_PROVIDER_CAPABILITIES,
   ALL_REASONING_EFFORTS,
   ALL_ROLES,
@@ -174,6 +175,7 @@ export {
   isProviderCapability,
   isReasoningEffort,
   parseCitation,
+  parseComputerUse,
   parseContentBlock,
   parseFinishReason,
   parseLlmRequest,
@@ -206,6 +208,8 @@ export {
   toolResultsMessage,
   userMessage,
   type Citation,
+  type ComputerEnvironment,
+  type ComputerUse,
   type ContentBlock,
   type FinishReason,
   type JsonArray,

@@ -25,7 +25,9 @@ public enum ProviderCapability {
     /** Code the provider runs itself. */
     CODE_EXECUTION("code_execution"),
     /** Search of stored files the provider runs itself. */
-    FILE_SEARCH("file_search");
+    FILE_SEARCH("file_search"),
+    /** Actions on a screen, which the caller carries out. */
+    COMPUTER_USE("computer_use");
 
     private final String wireValue;
 
@@ -62,6 +64,7 @@ public enum ProviderCapability {
             case "web_fetch" -> WEB_FETCH;
             case "code_execution" -> CODE_EXECUTION;
             case "file_search" -> FILE_SEARCH;
+            case "computer_use" -> COMPUTER_USE;
             default ->
                     throw new IllegalArgumentException(
                             "Unknown ProviderCapability: '" + raw + "'");

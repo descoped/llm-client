@@ -720,6 +720,7 @@ type smokeMediaDoc struct {
 		Filename  string `json:"filename"`
 	} `json:"document"`
 	AnswerContains     []string       `json:"answer_contains"`
+	ScreenQuestion     string         `json:"screen_question"`
 	ToolQuestion       string         `json:"tool_question"`
 	Tool               ToolDefinition `json:"tool"`
 	ToolAnswerContains []string       `json:"tool_answer_contains"`
@@ -1317,6 +1318,57 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				t.Fatalf("%s/code_execution: expected 600, got %q", targetName, turn2.Text())
 			}
 			logSmokeOK(t, targetName, model, "code_execution", turn1.Usage, turn2.Usage)
+		}},
+		// computer_use: the model asks for a screenshot by its provider's own tool, streamed; the call
+		// then goes back whole with a picture as the answer. Gemini wants the page's address beside it.
+		{"computer_use", func(t *testing.T) {
+			if vendor.kind == ProviderKindOpenRouter {
+				return
+			}
+			doc := readSmokeMedia(t)
+			req := LlmRequest{
+				Model:       model,
+				Messages:    []Message{UserMessage(doc.ScreenQuestion)},
+				MaxTokens:   2048,
+				ComputerUse: &ComputerUse{Environment: ComputerEnvironmentBrowser},
+			}
+			turn1, _, err := smokeStreamCollect(ctx, direct, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "computer_use", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/computer_use: turn 1 stream failed: %v", targetName, err)
+			}
+			gemini := vendor.kind == ProviderKindGemini
+			var data map[string]any
+			if gemini {
+				data = map[string]any{"url": "https://example.com/"}
+			}
+			var results []ToolResultBlock
+			for _, call := range turn1.ToolUses() {
+				if (call.Toolset == nil) != gemini {
+					t.Fatalf("%s/computer_use: turn 1 made no marked call: %#v", targetName, call)
+				}
+				picture := ImageBlock{Source: Base64Source{MediaType: doc.Image.MediaType, Data: doc.Image.Data}}
+				results = append(results, ToolResultBlock{ToolUseID: call.ID, Media: []MediaBlock{picture}, Data: data})
+			}
+			resultMessage, err := ToolResultsMessage(results...)
+			if err != nil {
+				t.Fatalf("%s/computer_use: turn 1 made no call: %v", targetName, err)
+			}
+			req.Messages = append(req.Messages, turn1.ToAssistantMessage(), resultMessage)
+			turn2, err := direct.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/computer_use: turn 2 dispatch failed: %v", targetName, err)
+			}
+			text := strings.ToLower(turn2.Text())
+			for _, word := range doc.ToolAnswerContains {
+				if !strings.Contains(text, word) {
+					t.Fatalf("%s/computer_use: unexpected answer %q", targetName, text)
+				}
+			}
+			logSmokeOK(t, targetName, model, "computer_use", turn1.Usage, turn2.Usage)
 		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
 		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

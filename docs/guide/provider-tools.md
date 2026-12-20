@@ -9,7 +9,8 @@ section: Core
 
 Providers offer tools that run on their own servers. Name one in `LlmRequest.provider_tools` and the model uses it while
 it writes the answer, inside the same call. Your code runs nothing and sends no result back, unlike the tools in
-[Tool use](tool-use.md). Both sorts can be in one request.
+[Tool use](tool-use.md). Both sorts can be in one request. Actions on a screen, which your code carries out, are
+[computer use](computer-use.md).
 
 | `ProviderTool` kind | What the provider does | Provider kinds |
 |---|---|---|

@@ -9,7 +9,9 @@ use crate::egress::{
 };
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
-use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
+use crate::provider::{
+    ChunkStream, ClientOptions, LlmProvider, OPENAI_COMPUTER_CALL, preflight_check, toolsets_by_id,
+};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
@@ -57,6 +59,7 @@ impl OpenAiResponsesProvider {
                 ProviderCapability::PromptCaching,
                 ProviderCapability::WebSearch,
                 ProviderCapability::CodeExecution,
+                ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
             ])
         });
@@ -308,9 +311,20 @@ fn media_part(block: &ContentBlock) -> Option<Value> {
     })
 }
 
+/// The answer to a computer call; pre-flight has checked that it is one image.
+fn computer_screenshot(media: &[ContentBlock]) -> Result<Value, LlmProviderError> {
+    let [ContentBlock::Image { source }] = media else {
+        return Err(LlmProviderError::internal(
+            "the result of a computer call is not one image",
+        ));
+    };
+    Ok(json!({ "type": "computer_screenshot", "image_url": media_url(source) }))
+}
+
 fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
     let instructions = extract_single_system_text(&request.messages)?;
     let mut input_items: Vec<Value> = Vec::new();
+    let toolsets = toolsets_by_id(&request.messages);
 
     for msg in &request.messages {
         if msg.role == Role::System {
@@ -345,6 +359,15 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     pending_parts.extend(media_part(block));
                 }
                 ContentBlock::ToolUse {
+                    id, input, toolset, ..
+                } if toolset.as_deref() == Some(OPENAI_COMPUTER_CALL) => {
+                    flush_parts(&mut pending_parts, &mut input_items);
+                    let mut item = input.clone();
+                    item.insert("type".into(), json!(OPENAI_COMPUTER_CALL));
+                    item.insert("call_id".into(), json!(id));
+                    input_items.push(Value::Object(item));
+                }
+                ContentBlock::ToolUse {
                     id, name, input, ..
                 } => {
                     flush_parts(&mut pending_parts, &mut input_items);
@@ -363,19 +386,25 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     output,
                     is_error,
                     media,
+                    data,
                 } => {
                     flush_parts(&mut pending_parts, &mut input_items);
-                    let wire_out = tool_result_output(
-                        output,
-                        *is_error,
-                        "input_text",
-                        media.iter().filter_map(media_part),
-                    );
-                    input_items.push(json!({
-                        "type": "function_call_output",
-                        "call_id": tool_use_id,
-                        "output": wire_out,
-                    }));
+                    let mut item = data.clone().unwrap_or_default();
+                    item.insert("call_id".into(), json!(tool_use_id));
+                    if toolsets.get(tool_use_id.as_str()) == Some(&OPENAI_COMPUTER_CALL) {
+                        item.insert("type".into(), json!("computer_call_output"));
+                        item.insert("output".into(), computer_screenshot(media)?);
+                    } else {
+                        let wire_out = tool_result_output(
+                            output,
+                            *is_error,
+                            "input_text",
+                            media.iter().filter_map(media_part),
+                        );
+                        item.insert("type".into(), json!("function_call_output"));
+                        item.insert("output".into(), wire_out);
+                    }
+                    input_items.push(Value::Object(item));
                 }
                 ContentBlock::Thinking {
                     text, encrypted, ..
@@ -421,7 +450,10 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     if let Some(inst) = instructions {
         body.insert("instructions".into(), json!(inst));
     }
-    if !request.tools.is_empty() || !request.provider_tools.is_empty() {
+    if !request.tools.is_empty()
+        || !request.provider_tools.is_empty()
+        || request.computer_use.is_some()
+    {
         let mut tools: Vec<Value> = request
             .tools
             .iter()
@@ -437,6 +469,9 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             .collect();
         for tool in &request.provider_tools {
             tools.push(provider_tool(tool, &mut body)?);
+        }
+        if request.computer_use.is_some() {
+            tools.push(json!({ "type": "computer" }));
         }
         body.insert("tools".into(), Value::Array(tools));
         let include: Vec<_> = request
@@ -545,6 +580,30 @@ fn is_provider_tool_item(kind: &str) -> bool {
         "web_search_call" | "code_interpreter_call" | "file_search_call"
     )
 }
+
+/// The call of a `computer_call` item: its id and its actions, or `None` when it was cut off.
+fn computer_call(item: &Value) -> (String, Option<Map<String, Value>>) {
+    let id = item.get("call_id").and_then(Value::as_str).unwrap_or("");
+    if item.get("status").and_then(Value::as_str) == Some("incomplete") {
+        return (id.to_owned(), None);
+    }
+    let mut input = Map::new();
+    let set = |key| item.get(key).filter(|v: &&Value| !v.is_null());
+    // OpenAI sends a finished call without actions at times, and refuses it back without the list.
+    input.insert(
+        "actions".into(),
+        set("actions").cloned().unwrap_or(json!([])),
+    );
+    put(
+        &mut input,
+        "pending_safety_checks",
+        set("pending_safety_checks"),
+    );
+    (id.to_owned(), Some(input))
+}
+
+/// The name of a computer call, which has none on the wire.
+const COMPUTER: &str = "computer";
 
 fn parse_responses_body(
     val: &Value,
@@ -658,6 +717,26 @@ fn parse_responses_body(
                         id,
                         name,
                         input,
+                        toolset: None,
+                        signature: None,
+                    });
+                }
+                OPENAI_COMPUTER_CALL => {
+                    if saw_cut_call {
+                        return Err(LlmProviderError::parse(
+                            "OpenAI computer_call item after a cut-off call",
+                        ));
+                    }
+                    let (id, Some(input)) = computer_call(item) else {
+                        saw_cut_call = true;
+                        continue;
+                    };
+                    saw_tool_call = true;
+                    content.push(ContentBlock::ToolUse {
+                        id,
+                        name: COMPUTER.into(),
+                        input,
+                        toolset: Some(OPENAI_COMPUTER_CALL.into()),
                         signature: None,
                     });
                 }
@@ -901,7 +980,11 @@ impl ResponsesStreamTranslator {
                             .unwrap_or("")
                             .to_string();
                         self.call_args.insert(idx, String::new());
-                        chunks.push(StreamingChunk::ToolUseStart { id, name });
+                        chunks.push(StreamingChunk::ToolUseStart {
+                            id,
+                            name,
+                            toolset: None,
+                        });
                     }
                 }
             }
@@ -918,6 +1001,22 @@ impl ResponsesStreamTranslator {
                         // under max_tokens or filtered and fails closed otherwise (spec §7).
                         if item_status != Some("incomplete") && tool_args_object(&args).is_some() {
                             self.saw_tool_call = true;
+                            chunks.push(StreamingChunk::ToolUseStop);
+                        }
+                    } else if ty == OPENAI_COMPUTER_CALL
+                        && let Some(item) = val.get("item")
+                    {
+                        let (id, input) = computer_call(item);
+                        chunks.push(StreamingChunk::ToolUseStart {
+                            id,
+                            name: COMPUTER.into(),
+                            toolset: Some(OPENAI_COMPUTER_CALL.into()),
+                        });
+                        if let Some(input) = input {
+                            self.saw_tool_call = true;
+                            chunks.push(StreamingChunk::ToolUseDelta {
+                                partial_args: Value::Object(input).to_string(),
+                            });
                             chunks.push(StreamingChunk::ToolUseStop);
                         }
                     } else if ty == "reasoning"

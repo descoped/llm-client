@@ -578,7 +578,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                                             var toolUseId,
                                             var output,
                                             var isError,
-                                            var media) -> {
+                                            var media,
+                                            _) -> {
                                 JsonValue content =
                                         AdapterSupport.toolResultOutput(
                                                 output,
@@ -637,7 +638,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
                             case ContentBlock.Text(var text, _) -> textParts.append(text);
-                            case ContentBlock.ToolUse(var id, var name, var input, _) -> {
+                            case ContentBlock.ToolUse(var id, var name, var input, _, _) -> {
                                 String args = AdapterSupport.jsonInString(input);
                                 toolCalls.add(
                                         JsonValue.objectBuilder()

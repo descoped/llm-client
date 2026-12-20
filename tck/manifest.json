@@ -26,7 +26,8 @@
         "vectors/cassette/err-unknown-capability",
         "vectors/cassette/jcs-provider-tools-request",
         "vectors/cassette/jcs-tool-result-media-request",
-        "vectors/cassette/jcs-code-execution-and-file-search-request"
+        "vectors/cassette/jcs-code-execution-and-file-search-request",
+        "vectors/cassette/jcs-computer-use-request"
       ]
     },
     {
@@ -198,6 +199,11 @@
         "vectors/request/err-file-search-number-filter",
         "vectors/request/err-file-search-missing-stores",
         "vectors/request/err-unknown-key-on-code-execution",
+        "vectors/request/ok-computer-use",
+        "vectors/request/err-unknown-key-on-computer-use",
+        "vectors/request/err-unknown-computer-use-environment",
+        "vectors/request/err-computer-use-without-environment",
+        "vectors/request/err-tool-result-data-not-an-object",
         "vectors/request/ok-provider-tools-and-replayed-search",
         "vectors/request/err-unknown-key-on-provider-tool",
         "vectors/request/ok-tool-strict-null",
@@ -436,6 +442,7 @@
         "vectors/aggregator/empty-text-signed-thinking",
         "vectors/aggregator/signature-splits-subsequent-thinking",
         "vectors/aggregator/tool-use-with-signature-and-end-turn-parity",
+        "vectors/aggregator/tool-use-toolset",
         "vectors/aggregator/tool-use-empty-args-object",
         "vectors/aggregator/tool-use-null-args-object",
         "vectors/aggregator/truncated-tool-use-dropped-on-max-tokens",
@@ -503,6 +510,9 @@
         "wire/anthropic/code-execution-stream",
         "wire/anthropic/code-execution-continued",
         "wire/anthropic/code-execution-cut-off-unary",
+        "wire/anthropic/computer-use-unary",
+        "wire/anthropic/computer-use-stream",
+        "wire/anthropic/computer-use-replayed",
         "wire/anthropic/web-fetch-failed-page",
         "wire/anthropic/web-search-cut-off-unary",
         "wire/anthropic/web-search-cut-off-stream"
@@ -579,7 +589,10 @@
         "wire/gemini/code-execution-unary",
         "wire/gemini/code-execution-stream",
         "wire/gemini/code-execution-replayed",
-        "wire/gemini/file-search-unary"
+        "wire/gemini/file-search-unary",
+        "wire/gemini/computer-use-unary",
+        "wire/gemini/computer-use-stream",
+        "wire/gemini/computer-use-replayed"
       ]
     },
     {
@@ -754,7 +767,12 @@
         "wire/openai-responses/code-execution-stream",
         "wire/openai-responses/file-search-unary",
         "wire/openai-responses/file-search-stream",
-        "wire/openai-responses/code-execution-replayed"
+        "wire/openai-responses/code-execution-replayed",
+        "wire/openai-responses/computer-use-unary",
+        "wire/openai-responses/computer-use-stream",
+        "wire/openai-responses/computer-use-replayed",
+        "wire/openai-responses/computer-use-cut-off-unary",
+        "wire/openai-responses/computer-use-no-actions-unary"
       ]
     },
     {
@@ -861,6 +879,18 @@
         "wire/preflight/err-openai-file-search-string-filter",
         "wire/preflight/err-gemini-file-search-object-filter",
         "wire/preflight/err-openai-max-uses-beside-other-provider-tool",
+        "wire/preflight/err-capability-unsupported-computer-use",
+        "wire/preflight/err-computer-use-without-wire-form-despite-override",
+        "wire/preflight/err-anthropic-computer-use-mobile",
+        "wire/preflight/err-openai-computer-use-excluded-actions",
+        "wire/preflight/err-gemini-computer-use-tool-choice-none",
+        "wire/preflight/err-openai-compatible-tool-result-data",
+        "wire/preflight/err-openrouter-tool-result-data",
+        "wire/preflight/err-anthropic-error-result-with-data",
+        "wire/preflight/err-openai-computer-result-without-screenshot",
+        "wire/preflight/err-openai-computer-result-two-screenshots",
+        "wire/preflight/err-openai-computer-result-with-text",
+        "wire/preflight/err-openai-computer-result-is-error",
         "wire/preflight/err-gemini-strict-tool"
       ]
     }

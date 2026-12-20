@@ -3,6 +3,7 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.ComputerUse;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
@@ -70,7 +71,8 @@ public final class AnthropicProvider implements LlmProvider {
                             ProviderCapability.PROMPT_CACHING,
                             ProviderCapability.WEB_SEARCH,
                             ProviderCapability.WEB_FETCH,
-                            ProviderCapability.CODE_EXECUTION));
+                            ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.COMPUTER_USE));
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
@@ -462,6 +464,37 @@ public final class AnthropicProvider implements LlmProvider {
         return AdapterSupport.putOptions(wire, tool, "blocked_domains").build();
     }
 
+    /** Adds a call's toolset as Anthropic's field; another provider's mark is left out. */
+    private static JsonValue.JsonObject withToolset(
+            JsonValue.JsonObject.Builder block, @Nullable String toolset) {
+        if ("computer".equals(toolset) || "browser".equals(toolset)) {
+            block.put("toolset_name", toolset);
+        }
+        return block.build();
+    }
+
+    private static JsonValue.JsonObject wireComputerUse(ComputerUse computerUse) {
+        String type =
+                switch (computerUse.environment()) {
+                    case BROWSER -> "browser_toolset_20260801";
+                    case DESKTOP -> "computer_toolset_20260801";
+                    // Refused pre-flight (spec §2.5 step 12).
+                    case MOBILE ->
+                            throw new LlmProviderError.Configuration(
+                                            "Anthropic's computer use has a desktop and a browser, no mobile")
+                                    .toException();
+                };
+        JsonValue.JsonObject.Builder wire = JsonValue.objectBuilder().put("type", type);
+        if (!computerUse.excludedActions().isEmpty()) {
+            JsonValue.JsonObject.Builder configs = JsonValue.objectBuilder();
+            for (String action : computerUse.excludedActions()) {
+                configs.put(action, JsonValue.objectBuilder().put("enabled", false).build());
+            }
+            wire.put("configs", configs.build());
+        }
+        return wire.build();
+    }
+
     private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
         Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
         List<Message> nonSystem = new ArrayList<>();
@@ -478,6 +511,7 @@ public final class AnthropicProvider implements LlmProvider {
                     .toException();
         }
 
+        Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
         List<JsonValue> messages = new ArrayList<>(nonSystem.size());
         for (Message msg : nonSystem) {
             String role =
@@ -504,31 +538,37 @@ public final class AnthropicProvider implements LlmProvider {
                         }
                     }
                     case ContentBlock.Media media -> blocks.add(mediaBlock(media));
-                    case ContentBlock.ToolUse(var id, var name, var input, _) ->
+                    case ContentBlock.ToolUse(
+                                    var id, var name, var input, _, var toolset) ->
                             blocks.add(
-                                    JsonValue.objectBuilder()
-                                            .put("type", "tool_use")
-                                            .put("id", id)
-                                            .put("name", name)
-                                            .put("input", input)
-                                            .build());
-                    case ContentBlock.ToolResult(var toolUseId, var output, var isError, var media) ->
-                            blocks.add(
-                                    JsonValue.objectBuilder()
-                                            .put("type", "tool_result")
-                                            .put("tool_use_id", toolUseId)
-                                            .put(
-                                                    "content",
-                                                    AdapterSupport.textAndMedia(
-                                                            output,
-                                                            "text",
-                                                            media.stream()
-                                                                    .map(
-                                                                            AnthropicProvider
-                                                                                    ::mediaBlock)
-                                                                    .toList()))
-                                            .put("is_error", isError)
-                                            .build());
+                                    withToolset(
+                                            JsonValue.objectBuilder()
+                                                    .put("type", "tool_use")
+                                                    .put("id", id)
+                                                    .put("name", name)
+                                                    .put("input", input),
+                                            toolset));
+                    case ContentBlock.ToolResult(
+                                    var toolUseId, var output, var isError, var media, var data) -> {
+                        List<JsonValue> besidesText = new ArrayList<>();
+                        for (ContentBlock.Media item : media) {
+                            besidesText.add(mediaBlock(item));
+                        }
+                        if (data != null) {
+                            besidesText.add(data);
+                        }
+                        blocks.add(
+                                withToolset(
+                                        JsonValue.objectBuilder()
+                                                .put("type", "tool_result")
+                                                .put("tool_use_id", toolUseId)
+                                                .put(
+                                                        "content",
+                                                        AdapterSupport.textAndMedia(
+                                                                output, "text", besidesText))
+                                                .put("is_error", isError),
+                                        toolsets.get(toolUseId)));
+                    }
                     case ContentBlock.Thinking(var text, var signature, _) -> {
                         if (signature == null || signature.isEmpty()) {
                             throw new LlmProviderError.Configuration(
@@ -570,7 +610,9 @@ public final class AnthropicProvider implements LlmProvider {
         if (request.promptCaching()) {
             body.put("cache_control", JsonValue.objectBuilder().put("type", "ephemeral").build());
         }
-        if (!request.tools().isEmpty() || !request.providerTools().isEmpty()) {
+        if (!request.tools().isEmpty()
+                || !request.providerTools().isEmpty()
+                || request.computerUse() != null) {
             List<JsonValue> tools = new ArrayList<>();
             for (ToolDefinition t : request.tools()) {
                 JsonValue.JsonObject.Builder tool =
@@ -589,6 +631,9 @@ public final class AnthropicProvider implements LlmProvider {
                         && container != null) {
                     body.put("container", container);
                 }
+            }
+            if (request.computerUse() != null) {
+                tools.add(wireComputerUse(request.computerUse()));
             }
             body.put("tools", JsonValue.array(tools));
         }
@@ -794,7 +839,13 @@ public final class AnthropicProvider implements LlmProvider {
                                             "Anthropic tool_use.input must be a JSON object")
                                     .toException();
                         }
-                        content.add(new ContentBlock.ToolUse(id, name, input, null));
+                        content.add(
+                                new ContentBlock.ToolUse(
+                                        id,
+                                        name,
+                                        input,
+                                        null,
+                                        AdapterSupport.nonEmpty(b, "toolset_name").orElse(null)));
                     }
                     default -> {
                         if (isProviderToolBlock(ty)) {
@@ -939,7 +990,10 @@ public final class AnthropicProvider implements LlmProvider {
                                             chunks.add(
                                                     new StreamingChunk.ToolUseStart(
                                                             cb.getString("id").orElse(""),
-                                                            cb.getString("name").orElse("")));
+                                                            cb.getString("name").orElse(""),
+                                                            AdapterSupport.nonEmpty(
+                                                                            cb, "toolset_name")
+                                                                    .orElse(null)));
                                         } else if ("redacted_thinking".equals(kind)) {
                                             cb.getString("data")
                                                     .ifPresent(

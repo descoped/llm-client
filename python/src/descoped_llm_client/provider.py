@@ -8,7 +8,7 @@ import math
 import re
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Self, assert_never
 
@@ -22,12 +22,14 @@ from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     Base64Source,
     CodeExecution,
+    ComputerEnvironment,
     ContentBlock,
     DocumentBlock,
     FileSearch,
     ImageBlock,
     LlmRequest,
     LlmResponse,
+    Message,
     ModelInfo,
     ProviderAuthMode,
     ProviderCapability,
@@ -278,6 +280,11 @@ def preflight_check(
         if capability not in caps or not _has_wire_form(provider.kind(), provider_tool):
             raise LlmProviderError.capability_unsupported(capability)
 
+    if request.computer_use is not None and not (
+        ProviderCapability.COMPUTER_USE in caps and _has_computer_use(provider.kind())
+    ):
+        raise LlmProviderError.capability_unsupported(ProviderCapability.COMPUTER_USE)
+
     if isinstance(request.response_format, ResponseFormatJsonSchema):
         try:
             validate_dialect(request.response_format.schema)
@@ -319,6 +326,93 @@ def preflight_check(
         raise LlmProviderError.configuration(
             "gemini has no strict tools: leave ToolDefinition.strict unset"
         )
+    _check_computer_use(kind, request)
+    _check_result_data(kind, request)
+
+
+def _has_computer_use(kind: ProviderKind) -> bool:
+    """Whether the provider's wire has a form for computer use, whatever the caller's
+    capabilities say."""
+    match kind:
+        case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
+            return True
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+            return False
+        case _:
+            assert_never(kind)
+
+
+def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
+    """Refuse computer use this provider cannot be sent (§2.5, step 12)."""
+    computer_use = request.computer_use
+    if computer_use is None:
+        return
+    match kind:
+        case ProviderKind.ANTHROPIC:
+            if computer_use.environment is ComputerEnvironment.MOBILE:
+                raise LlmProviderError.configuration(
+                    "Anthropic's computer use has a desktop and a browser, no mobile"
+                )
+        case ProviderKind.OPENAI:
+            if computer_use.excluded_actions:
+                raise LlmProviderError.configuration(
+                    "OpenAI's computer use takes no excluded_actions"
+                )
+        case ProviderKind.GEMINI:
+            if isinstance(request.tool_choice, ToolChoiceNone):
+                raise LlmProviderError.configuration(
+                    "Gemini uses the computer even when tool_choice is none; leave computer_use out"
+                )
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+            pass
+        case _:
+            assert_never(kind)
+
+
+def _check_result_data(kind: ProviderKind, request: LlmRequest) -> None:
+    """Refuse a tool result whose own form this provider cannot be sent (§2.5, step 12)."""
+    toolsets = toolsets_by_id(request.messages)
+    for block in (block for message in request.messages for block in message.content):
+        if not isinstance(block, ToolResultBlock):
+            continue
+        match kind:
+            case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+                if block.data is not None:
+                    raise LlmProviderError.configuration(
+                        "this provider has no place for the data of a tool result"
+                    )
+            case ProviderKind.ANTHROPIC:
+                if block.data is not None and block.is_error:
+                    raise LlmProviderError.configuration(
+                        "Anthropic takes only text in an error result"
+                    )
+            case ProviderKind.OPENAI:
+                one_image = len(block.media) == 1 and isinstance(block.media[0], ImageBlock)
+                if toolsets.get(block.tool_use_id) == OPENAI_COMPUTER_CALL and (
+                    not one_image or block.output or block.is_error
+                ):
+                    raise LlmProviderError.configuration(
+                        "the result of an OpenAI computer call is one image, "
+                        "with no text and no error"
+                    )
+            case ProviderKind.GEMINI:
+                pass
+            case _:
+                assert_never(kind)
+
+
+#: The ``toolset`` of a ``tool_use`` block for a ``computer_call`` of OpenAI.
+OPENAI_COMPUTER_CALL = "computer_call"
+
+
+def toolsets_by_id(messages: Sequence[Message]) -> dict[str, str]:
+    """The toolset of each earlier call that has one, by the call's id."""
+    return {
+        block.id: block.toolset
+        for message in messages
+        for block in message.content
+        if isinstance(block, ToolUseBlock) and block.toolset is not None
+    }
 
 
 def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:

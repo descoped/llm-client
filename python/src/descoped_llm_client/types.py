@@ -71,6 +71,7 @@ class ProviderCapability(StrEnum):
     WEB_FETCH = "web_fetch"
     CODE_EXECUTION = "code_execution"
     FILE_SEARCH = "file_search"
+    COMPUTER_USE = "computer_use"
 
 
 def _config_error(message: str) -> Exception:
@@ -563,21 +564,33 @@ class DocumentBlock:
 
 @dataclass(frozen=True, slots=True)
 class ToolUseBlock:
+    """A call the model asks the caller to run.
+
+    ``toolset`` is the provider's own mark of a call that belongs to its computer use, not to
+    ``LlmRequest.tools``.
+    """
+
     id: str
     name: str
     input: dict[str, Any]
     signature: str | None = None
+    toolset: str | None = None
     kind: Literal["tool_use"] = "tool_use"
 
 
 @dataclass(frozen=True, slots=True)
 class ToolResultBlock:
-    """What a tool gave: its text, and the images and documents besides it, such as a screenshot."""
+    """What a tool gave: its text, and the images and documents besides it, such as a screenshot.
+
+    ``data`` is what the provider takes with a result in a form of its own, such as the open tabs of
+    a browser or a confirmed safety check.
+    """
 
     tool_use_id: str
     output: str
     is_error: bool
     media: tuple[ImageBlock | DocumentBlock, ...] = ()
+    data: dict[str, Any] | None = None
     kind: Literal["tool_result"] = "tool_result"
 
 
@@ -636,17 +649,21 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             if filename is not None:
                 document["filename"] = filename
             return document
-        case ToolUseBlock(id=id_, name=name, input=inp, signature=sig):
+        case ToolUseBlock(id=id_, name=name, input=inp, signature=sig, toolset=toolset):
             out: dict[str, Any] = {
                 "kind": "tool_use",
                 "id": id_,
                 "name": name,
                 "input": inp,
             }
+            if toolset is not None:
+                out["toolset"] = toolset
             if sig is not None:
                 out["signature"] = sig
             return out
-        case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error, media=media):
+        case ToolResultBlock(
+            tool_use_id=tid, output=output, is_error=is_error, media=media, data=own
+        ):
             result: dict[str, Any] = {
                 "kind": "tool_result",
                 "tool_use_id": tid,
@@ -655,6 +672,8 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             }
             if media:
                 result["media"] = [content_block_to_dict(item) for item in media]
+            if own is not None:
+                result["data"] = own
             return result
         case ThinkingBlock(text=text, signature=sig, encrypted=enc):
             out = {"kind": "thinking", "text": text}
@@ -717,7 +736,9 @@ def content_block_from_dict(value: Any) -> ContentBlock:
             )
         case "tool_use":
             _check_unknown_keys(
-                data, frozenset({"kind", "id", "name", "input", "signature"}), "ContentBlock"
+                data,
+                frozenset({"kind", "id", "name", "input", "toolset", "signature"}),
+                "ContentBlock",
             )
             inp = data.get("input")
             if not isinstance(inp, dict):
@@ -727,11 +748,12 @@ def content_block_from_dict(value: Any) -> ContentBlock:
                 name=_require_str(data, "name", "ContentBlock"),
                 input=dict(inp),
                 signature=_optional_str(data, "signature", "ContentBlock"),
+                toolset=_optional_str(data, "toolset", "ContentBlock"),
             )
         case "tool_result":
             _check_unknown_keys(
                 data,
-                frozenset({"kind", "tool_use_id", "output", "is_error", "media"}),
+                frozenset({"kind", "tool_use_id", "output", "is_error", "media", "data"}),
                 "ContentBlock",
             )
             return ToolResultBlock(
@@ -741,6 +763,11 @@ def content_block_from_dict(value: Any) -> ContentBlock:
                 media=tuple(
                     _media_block_from_dict(item)
                     for item in _optional_list(data, "media", "ContentBlock") or ()
+                ),
+                data=(
+                    None
+                    if data.get("data") is None
+                    else dict(_require_mapping(data["data"], "ContentBlock.data"))
                 ),
             )
         case "thinking":
@@ -908,6 +935,12 @@ class UserLocation:
         )
 
 
+def _refuse_bare_string(value: Sequence[str] | None, name: str) -> None:
+    """A ``str`` is a sequence of its letters, so a type checker lets one pass for a list."""
+    if isinstance(value, str):
+        raise _config_error(f"{name} must be a list of strings, not a string")
+
+
 @dataclass(frozen=True, slots=True)
 class WebSearch:
     """The provider searches the web (spec/v0.1.md §2.4).
@@ -921,6 +954,10 @@ class WebSearch:
     blocked_domains: Sequence[str] | None = None
     user_location: UserLocation | None = None
     kind: Literal["web_search"] = "web_search"
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.allowed_domains, "allowed_domains")
+        _refuse_bare_string(self.blocked_domains, "blocked_domains")
 
 
 @dataclass(frozen=True, slots=True)
@@ -937,6 +974,10 @@ class WebFetch:
     blocked_domains: Sequence[str] | None = None
     max_content_tokens: int | None = None
     kind: Literal["web_fetch"] = "web_fetch"
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.allowed_domains, "allowed_domains")
+        _refuse_bare_string(self.blocked_domains, "blocked_domains")
 
 
 @dataclass(frozen=True, slots=True)
@@ -964,6 +1005,52 @@ class FileSearch:
     max_results: int | None = None
     filter: str | dict[str, Any] | None = None
     kind: Literal["file_search"] = "file_search"
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.stores, "stores")
+
+
+class ComputerEnvironment(StrEnum):
+    """The screen the caller has for the model."""
+
+    BROWSER = "browser"
+    MOBILE = "mobile"
+    DESKTOP = "desktop"
+
+
+@dataclass(frozen=True, slots=True)
+class ComputerUse:
+    """Gives the model the provider's own actions on a screen (spec/v0.1.md §2.4).
+
+    The caller carries the actions out. ``excluded_actions`` are the ones the model may not take, by
+    the provider's own names.
+    """
+
+    environment: ComputerEnvironment
+    excluded_actions: Sequence[str] = ()
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.excluded_actions, "excluded_actions")
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"environment": self.environment.value}
+        if self.excluded_actions:
+            out["excluded_actions"] = list(self.excluded_actions)
+        return out
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ComputerUse:
+        data = _require_mapping(value, "ComputerUse")
+        _check_unknown_keys(data, frozenset({"environment", "excluded_actions"}), "ComputerUse")
+        name = _require_str(data, "environment", "ComputerUse")
+        try:
+            environment = ComputerEnvironment(name)
+        except ValueError as exc:
+            raise _config_error(f"unknown ComputerUse.environment '{name}'") from exc
+        return cls(
+            environment=environment,
+            excluded_actions=_strings(data, "excluded_actions", "ComputerUse") or (),
+        )
 
 
 ProviderTool: TypeAlias = WebSearch | WebFetch | CodeExecution | FileSearch
@@ -1005,12 +1092,14 @@ def _web_tool_to_dict(tool: WebSearch | WebFetch) -> dict[str, Any]:
     return out
 
 
-def _strings(data: Mapping[str, Any], key: str) -> tuple[str, ...] | None:
-    items = _optional_list(data, key, "ProviderTool")
+def _strings(
+    data: Mapping[str, Any], key: str, label: str = "ProviderTool"
+) -> tuple[str, ...] | None:
+    items = _optional_list(data, key, label)
     if items is None:
         return None
     if not all(isinstance(item, str) for item in items):
-        raise _config_error(f"ProviderTool.{key} entries must be strings")
+        raise _config_error(f"{label}.{key} entries must be strings")
     return tuple(items)
 
 
@@ -1210,6 +1299,8 @@ class LlmRequest:
     prompt_caching: bool = False
     #: Tools the provider runs itself; omitted from the JSON form when empty.
     provider_tools: Sequence[ProviderTool] = ()
+    #: Gives the model actions on a screen that the caller carries out.
+    computer_use: ComputerUse | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.messages, tuple):
@@ -1236,6 +1327,8 @@ class LlmRequest:
             out["prompt_caching"] = True
         if self.provider_tools:
             out["provider_tools"] = [provider_tool_to_dict(t) for t in self.provider_tools]
+        if self.computer_use is not None:
+            out["computer_use"] = self.computer_use.to_dict()
         return out
 
     @classmethod
@@ -1255,6 +1348,7 @@ class LlmRequest:
                     "reasoning",
                     "prompt_caching",
                     "provider_tools",
+                    "computer_use",
                 }
             ),
             "LlmRequest",
@@ -1316,6 +1410,11 @@ class LlmRequest:
             provider_tools=tuple(
                 provider_tool_from_dict(t)
                 for t in _optional_list(data, "provider_tools", "LlmRequest") or ()
+            ),
+            computer_use=(
+                None
+                if data.get("computer_use") is None
+                else ComputerUse.from_dict(data["computer_use"])
             ),
         )
 
@@ -1700,6 +1799,7 @@ class ProviderToolChunk:
 class ToolUseStartChunk:
     id: str
     name: str
+    toolset: str | None = None
     kind: Literal["tool_use_start"] = "tool_use_start"
 
 
@@ -1791,10 +1891,13 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
             provider, tool_data = _provider_tool_fields(data, "StreamingChunk")
             return ProviderToolChunk(provider=provider, data=tool_data)
         case "tool_use_start":
-            _check_unknown_keys(data, frozenset({"kind", "id", "name"}), "StreamingChunk")
+            _check_unknown_keys(
+                data, frozenset({"kind", "id", "name", "toolset"}), "StreamingChunk"
+            )
             return ToolUseStartChunk(
                 id=_require_str(data, "id", "StreamingChunk"),
                 name=_require_str(data, "name", "StreamingChunk"),
+                toolset=_optional_str(data, "toolset", "StreamingChunk"),
             )
         case "tool_use_delta":
             _check_unknown_keys(data, frozenset({"kind", "partial_args"}), "StreamingChunk")

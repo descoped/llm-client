@@ -1,10 +1,10 @@
 use descoped_llm_client::{
     AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, CodeExecution,
-    ContentBlock, FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest,
-    LlmResponse, MediaSource, Message, Operation, ProviderCredential, ProviderKind,
-    ProviderProfile, ProviderProfileParams, ProviderTool, ReasoningEffort, RecordingProvider,
-    ResilientRetry, ResponseFormat, RetrySource, Role, Sampling, StreamAggregator, StreamingChunk,
-    TokenUsage, ToolChoice, ToolDefinition, create_provider,
+    ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmObserver, LlmProvider,
+    LlmProviderError, LlmRequest, LlmResponse, MediaSource, Message, Operation, ProviderCredential,
+    ProviderKind, ProviderProfile, ProviderProfileParams, ProviderTool, ReasoningEffort,
+    RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role, Sampling,
+    StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -435,6 +435,7 @@ async fn run_smoke_target(
                 id,
                 name,
                 input,
+                toolset: _,
                 signature: _,
             } => {
                 if id.trim().is_empty() {
@@ -459,6 +460,7 @@ async fn run_smoke_target(
                     output: WEATHER_TOOL_OUTPUT.into(),
                     is_error: false,
                     media: Vec::new(),
+                    data: None,
                 });
             }
             ContentBlock::Text { .. }
@@ -1524,6 +1526,78 @@ async fn run_edges(
                     target_name,
                     model,
                     "code_execution",
+                    &[&turn1.usage, &turn2.usage],
+                );
+            }
+        }
+    }
+
+    // computer_use: the model asks for a screenshot by its provider's own tool, streamed; the call
+    // then goes back whole with a picture as the answer. Gemini wants the page's address beside it.
+    if vendor.kind != ProviderKind::Openrouter {
+        let question = media["screen_question"].as_str().expect("screen_question");
+        let mut messages = vec![Message::user(question)];
+        let screen_request = |messages: &[Message]| {
+            LlmRequest::new(model, messages.to_vec(), 2048)
+                .with_computer_use(ComputerUse::new(ComputerEnvironment::Browser))
+        };
+        match stream_collect(direct, screen_request(&messages), &cancel).await {
+            Err(e) if refused_by_model(&e) => {
+                report_refused(target_name, model, "computer_use", &e);
+            }
+            Err(e) => {
+                return Err(fail("computer_use", format!("turn 1 stream failed: {e}")));
+            }
+            Ok((turn1, _)) => {
+                let calls = turn1.tool_uses();
+                let gemini = vendor.kind == ProviderKind::Gemini;
+                if calls.is_empty() || calls.iter().any(|c| c.toolset.is_none() != gemini) {
+                    return Err(fail(
+                        "computer_use",
+                        format!("turn 1 made no marked call: {:?}", turn1.content),
+                    ));
+                }
+                let results = calls
+                    .iter()
+                    .map(|call| ContentBlock::ToolResult {
+                        tool_use_id: call.id.to_owned(),
+                        output: String::new(),
+                        is_error: false,
+                        media: vec![ContentBlock::image(MediaSource::base64(
+                            field("image", "media_type"),
+                            field("image", "data"),
+                        ))],
+                        data: gemini.then(|| {
+                            serde_json::Map::from_iter([(
+                                "url".to_owned(),
+                                "https://example.com/".into(),
+                            )])
+                        }),
+                    })
+                    .collect();
+                messages.push(turn1.to_assistant_message());
+                messages.push(
+                    Message::tool_results(results)
+                        .map_err(|e| fail("computer_use", e.to_string()))?,
+                );
+                let turn2 = direct
+                    .dispatch(screen_request(&messages), &cancel)
+                    .await
+                    .map_err(|e| fail("computer_use", format!("turn 2 dispatch failed: {e}")))?;
+                let text = collect_text(&turn2.content).to_lowercase();
+                let expected = media["tool_answer_contains"]
+                    .as_array()
+                    .expect("tool_answer_contains");
+                if !expected
+                    .iter()
+                    .all(|word| text.contains(word.as_str().expect("a word")))
+                {
+                    return Err(fail("computer_use", format!("unexpected answer {text:?}")));
+                }
+                report(
+                    target_name,
+                    model,
+                    "computer_use",
                     &[&turn1.usage, &turn2.usage],
                 );
             }

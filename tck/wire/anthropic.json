@@ -4607,6 +4607,672 @@
       }
     },
     {
+      "id": "wire/anthropic/computer-use-unary",
+      "description": "Actions on a desktop carry their toolset, and a tool of the caller with the same name does not",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "screenshot",
+            "description": "Saves a picture.",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "computer_use": {
+          "environment": "desktop",
+          "excluded_actions": [
+            "zoom",
+            "wait"
+          ]
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "screenshot",
+                  "description": "Saves a picture.",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {}
+                  }
+                },
+                {
+                  "type": "computer_toolset_20260801",
+                  "configs": {
+                    "zoom": {
+                      "enabled": false
+                    },
+                    "wait": {
+                      "enabled": false
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_01",
+                  "name": "left_click",
+                  "input": {
+                    "coordinate": [
+                      500,
+                      330
+                    ]
+                  },
+                  "toolset_name": "computer",
+                  "caller": {
+                    "type": "direct"
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_02",
+                  "name": "screenshot",
+                  "input": {},
+                  "toolset_name": "computer",
+                  "caller": {
+                    "type": "direct"
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_03",
+                  "name": "screenshot",
+                  "input": {},
+                  "caller": {
+                    "type": "direct"
+                  }
+                }
+              ],
+              "stop_reason": "tool_use",
+              "usage": {
+                "input_tokens": 6331,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 89
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "toolu_01",
+              "name": "left_click",
+              "input": {
+                "coordinate": [
+                  500,
+                  330
+                ]
+              },
+              "toolset": "computer"
+            },
+            {
+              "kind": "tool_use",
+              "id": "toolu_02",
+              "name": "screenshot",
+              "input": {},
+              "toolset": "computer"
+            },
+            {
+              "kind": "tool_use",
+              "id": "toolu_03",
+              "name": "screenshot",
+              "input": {}
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 6331,
+            "output_tokens": 89,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/computer-use-stream",
+      "description": "A browser action in a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "browser_toolset_20260801"
+                }
+              ],
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":6331,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_05\",\"name\":\"navigate\",\"input\":{},\"toolset_name\":\"browser\",\"caller\":{\"type\":\"direct\"}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"url\\\":\\\"http://localhost/\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"input_tokens\":6331,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":89}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "toolu_05",
+            "name": "navigate",
+            "toolset": "browser"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"url\":\"http://localhost/\"}"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "tool_use"
+            },
+            "usage": {
+              "input_tokens": 6331,
+              "output_tokens": 89,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "toolu_05",
+              "name": "navigate",
+              "input": {
+                "url": "http://localhost/"
+              },
+              "toolset": "browser"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 6331,
+            "output_tokens": 89,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/computer-use-replayed",
+      "description": "Each result repeats the toolset of its call; the state of the browser is a block after the text and the picture",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "toolu_04",
+                "name": "list_tabs",
+                "input": {},
+                "toolset": "browser"
+              },
+              {
+                "kind": "tool_use",
+                "id": "toolu_05",
+                "name": "navigate",
+                "input": {
+                  "url": "http://localhost/"
+                },
+                "toolset": "browser"
+              },
+              {
+                "kind": "tool_use",
+                "id": "toolu_06",
+                "name": "left_click",
+                "input": {
+                  "ref": "ref_3"
+                },
+                "toolset": "browser"
+              },
+              {
+                "kind": "tool_use",
+                "id": "toolu_03",
+                "name": "screenshot",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_04",
+                "output": "",
+                "is_error": false,
+                "data": {
+                  "type": "browser_state",
+                  "tabs": [
+                    {
+                      "tab_id": "t1",
+                      "title": "Blue Lantern",
+                      "url": "http://localhost/",
+                      "active": true
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_05",
+                "output": "Loaded.",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  }
+                ],
+                "data": {
+                  "type": "browser_state",
+                  "tabs": [
+                    {
+                      "tab_id": "t1",
+                      "title": "Blue Lantern",
+                      "url": "http://localhost/",
+                      "active": true
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_06",
+                "output": "No such element.",
+                "is_error": true
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_03",
+                "output": "Saved.",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "screenshot",
+            "description": "Saves a picture.",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_04",
+                      "name": "list_tabs",
+                      "input": {},
+                      "toolset_name": "browser"
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_05",
+                      "name": "navigate",
+                      "input": {
+                        "url": "http://localhost/"
+                      },
+                      "toolset_name": "browser"
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_06",
+                      "name": "left_click",
+                      "input": {
+                        "ref": "ref_3"
+                      },
+                      "toolset_name": "browser"
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_03",
+                      "name": "screenshot",
+                      "input": {}
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_04",
+                      "toolset_name": "browser",
+                      "content": [
+                        {
+                          "type": "browser_state",
+                          "tabs": [
+                            {
+                              "tab_id": "t1",
+                              "title": "Blue Lantern",
+                              "url": "http://localhost/",
+                              "active": true
+                            }
+                          ]
+                        }
+                      ],
+                      "is_error": false
+                    },
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_05",
+                      "toolset_name": "browser",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Loaded."
+                        },
+                        {
+                          "type": "image",
+                          "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": "iVBORw0KGgo="
+                          }
+                        },
+                        {
+                          "type": "browser_state",
+                          "tabs": [
+                            {
+                              "tab_id": "t1",
+                              "title": "Blue Lantern",
+                              "url": "http://localhost/",
+                              "active": true
+                            }
+                          ]
+                        }
+                      ],
+                      "is_error": false
+                    },
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_06",
+                      "toolset_name": "browser",
+                      "content": "No such element.",
+                      "is_error": true
+                    },
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_03",
+                      "content": "Saved.",
+                      "is_error": false
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "screenshot",
+                  "description": "Saves a picture.",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {}
+                  }
+                },
+                {
+                  "type": "browser_toolset_20260801"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Done."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 6331,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 89
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6331,
+            "output_tokens": 89,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/web-fetch-failed-page",
       "description": "A page that could not be read is a result like any other, not an error of the call",
       "mode": "unary",

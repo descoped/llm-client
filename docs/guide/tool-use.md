@@ -80,6 +80,9 @@ Preflight refuses the rest with `configuration`, because the API would refuse it
 showing it to the model. Send such a file in a `user` message after the results. Google offers files
 in a tool result for its Gemini 3 models; what another model does with one is Google's decision.
 
+A result can also carry `data`, a JSON object with a provider's own fields, which [computer use](computer-use.md) needs.
+`openai`, `gemini` and `anthropic` take it; `openai_compatible` and `openrouter` refuse it.
+
 ## Wire and replay guarantees
 
 - **Verbatim signature replay.** `response.to_assistant_message()` wraps `response.content` unchanged with role

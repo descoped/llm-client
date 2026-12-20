@@ -89,6 +89,7 @@ func NewGeminiProvider(
 			CapabilityWebSearch,
 			CapabilityWebFetch,
 			CapabilityCodeExecution,
+			CapabilityComputerUse,
 			CapabilityFileSearch,
 		)
 	}
@@ -444,6 +445,22 @@ func geminiMediaPart(source MediaSource, urlType string) (map[string]any, error)
 	return nil, NewInternalError(fmt.Sprintf("unreachable media source %T", source))
 }
 
+func geminiComputerUse(use ComputerUse) map[string]any {
+	wire := map[string]any{}
+	switch use.Environment {
+	case ComputerEnvironmentBrowser:
+		wire["environment"] = "ENVIRONMENT_BROWSER"
+	case ComputerEnvironmentMobile:
+		wire["environment"] = "ENVIRONMENT_MOBILE"
+	case ComputerEnvironmentDesktop:
+		wire["environment"] = "ENVIRONMENT_DESKTOP"
+	}
+	if len(use.ExcludedActions) > 0 {
+		wire["excludedPredefinedFunctions"] = use.ExcludedActions
+	}
+	return wire
+}
+
 func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 	systemText, err := extractSingleSystemText(req.Messages)
 	if err != nil {
@@ -513,11 +530,14 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 				if realID, ok := outboundCallID(b.ToolUseID); ok {
 					fr["id"] = realID
 				}
+				response := startingWith(b.Data)
+				response["name"] = name
 				if b.IsError {
-					fr["response"] = map[string]any{"name": name, "error": b.Output}
+					response["error"] = b.Output
 				} else {
-					fr["response"] = map[string]any{"name": name, "content": b.Output}
+					response["content"] = b.Output
 				}
+				fr["response"] = response
 				if len(b.Media) > 0 {
 					files, err := mediaParts(b.Media, geminiBlockMedia)
 					if err != nil {
@@ -596,10 +616,6 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 			})
 		}
 		tools = append(tools, map[string]any{"functionDeclarations": decls})
-		if len(req.ProviderTools) > 0 {
-			// Without it Gemini answers 400 to its own tools beside the caller's.
-			toolConfig["includeServerSideToolInvocations"] = true
-		}
 	}
 	for _, t := range req.ProviderTools {
 		switch tool := t.(type) {
@@ -619,6 +635,13 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 			}
 			tools = append(tools, map[string]any{"fileSearch": search})
 		}
+	}
+	if req.ComputerUse != nil {
+		tools = append(tools, map[string]any{"computerUse": geminiComputerUse(*req.ComputerUse)})
+	}
+	if len(req.ProviderTools) > 0 && len(tools) > len(req.ProviderTools) {
+		// Without it Gemini answers 400 to its own tools beside those the caller runs.
+		toolConfig["includeServerSideToolInvocations"] = true
 	}
 	if len(tools) > 0 {
 		body["tools"] = tools

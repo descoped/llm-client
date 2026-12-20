@@ -1,7 +1,7 @@
 ---
 title: Reasoning
 description: Set reasoning effort across dialects and preserve thinking blocks, signatures and redacted reasoning verbatim.
-order: 8
+order: 9
 section: Core
 ---
 

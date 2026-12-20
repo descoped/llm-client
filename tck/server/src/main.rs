@@ -1252,9 +1252,9 @@ mod tests {
         // prompt_cache's two and their edge checks (openai's top_k and
         // gemini's reasoning none are refused before the network, and openai has no web fetch).
         for (id, exchanges) in [
-            ("smoke/openai", 38),
-            ("smoke/gemini", 39),
-            ("smoke/anthropic", 40),
+            ("smoke/openai", 40),
+            ("smoke/gemini", 41),
+            ("smoke/anthropic", 42),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),
             ("smoke/compat", 6),

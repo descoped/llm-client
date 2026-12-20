@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
  *     the JSON form when {@code false})
  * @param providerTools tools the provider runs itself, each kind at most once (default empty;
  *     omitted from the JSON form when empty)
+ * @param computerUse optional actions on a screen, which the caller carries out
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record LlmRequest(
@@ -36,7 +37,8 @@ public record LlmRequest(
         Sampling sampling,
         @Nullable ReasoningEffort reasoning,
         boolean promptCaching,
-        List<ProviderTool> providerTools) {
+        List<ProviderTool> providerTools,
+        @Nullable ComputerUse computerUse) {
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -49,7 +51,8 @@ public record LlmRequest(
                     "sampling",
                     "reasoning",
                     "prompt_caching",
-                    "provider_tools");
+                    "provider_tools",
+                    "computer_use");
 
     /** Compact constructor enforcing defaults and defensive immutable copies. */
     public LlmRequest {
@@ -109,6 +112,9 @@ public record LlmRequest(
                     "provider_tools",
                     JsonValue.array(
                             providerTools.stream().<JsonValue>map(ProviderTool::toJson).toList()));
+        }
+        if (computerUse != null) {
+            b.put("computer_use", computerUse.toJson());
         }
         return b.build();
     }
@@ -241,6 +247,12 @@ public record LlmRequest(
                                                     .toException());
         }
 
+        ComputerUse computerUse = null;
+        JsonValue cuVal = obj.get("computer_use");
+        if (cuVal != null && !cuVal.isNull()) {
+            computerUse = ComputerUse.fromJson(cuVal);
+        }
+
         return new LlmRequest(
                 model,
                 messages,
@@ -252,7 +264,8 @@ public record LlmRequest(
                 reasoning,
                 promptCaching,
                 new JsonFields(obj, "LlmRequest")
-                        .optionalList("provider_tools", ProviderTool::fromJson));
+                        .optionalList("provider_tools", ProviderTool::fromJson),
+                computerUse);
     }
 
     /** Fluent builder for {@link LlmRequest}. */
@@ -267,6 +280,7 @@ public record LlmRequest(
         private @Nullable ReasoningEffort reasoning;
         private boolean promptCaching;
         private List<ProviderTool> providerTools = List.of();
+        private @Nullable ComputerUse computerUse;
 
         private Builder(String model, List<Message> messages, int maxTokens) {
             this.model = Objects.requireNonNull(model, "model");
@@ -352,6 +366,17 @@ public record LlmRequest(
         }
 
         /**
+         * Sets the actions on a screen that the model gets and the caller carries out.
+         *
+         * @param computerUse computer use
+         * @return this builder
+         */
+        public Builder computerUse(@Nullable ComputerUse computerUse) {
+            this.computerUse = computerUse;
+            return this;
+        }
+
+        /**
          * Builds the immutable {@link LlmRequest}.
          *
          * @return request
@@ -367,7 +392,8 @@ public record LlmRequest(
                     sampling,
                     reasoning,
                     promptCaching,
-                    providerTools);
+                    providerTools,
+                    computerUse);
         }
     }
 }

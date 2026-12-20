@@ -10,8 +10,10 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
+  OPENAI_COMPUTER_CALL,
   preflightCheck,
   resolveClientOptions,
+  toolsetsById,
   type ChunkStream,
   type ClientOptions,
   type LlmProvider,
@@ -25,6 +27,7 @@ import {
   type ContentBlock,
   type FinishReason,
   type JsonObject,
+  type JsonValue,
   type LlmRequest,
   type LlmResponse,
   type ModelInfo,
@@ -71,6 +74,7 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
   "prompt_caching",
   "web_search",
   "code_execution",
+  "computer_use",
   "file_search",
 ];
 
@@ -358,6 +362,7 @@ function mediaPart(block: MediaBlock): Record<string, unknown> {
 function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
   const instructions = extractSingleSystemText(request.messages);
   const inputItems: unknown[] = [];
+  const toolsets = toolsetsById(request.messages);
 
   for (const msg of request.messages) {
     if (msg.role === "system") {
@@ -394,6 +399,10 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
           break;
         case "tool_use":
           flushParts();
+          if (block.toolset === OPENAI_COMPUTER_CALL) {
+            inputItems.push({ ...block.input, type: OPENAI_COMPUTER_CALL, call_id: block.id });
+            break;
+          }
           inputItems.push({
             type: "function_call",
             call_id: block.id,
@@ -403,7 +412,17 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
           break;
         case "tool_result":
           flushParts();
+          if (toolsets.get(block.tool_use_id) === OPENAI_COMPUTER_CALL) {
+            inputItems.push({
+              ...block.data,
+              type: "computer_call_output",
+              call_id: block.tool_use_id,
+              output: computerScreenshot(block.media ?? []),
+            });
+            break;
+          }
           inputItems.push({
+            ...block.data,
             type: "function_call_output",
             call_id: block.tool_use_id,
             output: toolResultOutput(block, "input_text", mediaPart),
@@ -453,7 +472,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
   }
 
   const providerTools = request.provider_tools ?? [];
-  if (request.tools.length > 0 || providerTools.length > 0) {
+  if (request.tools.length > 0 || providerTools.length > 0 || request.computer_use !== undefined) {
     body["tools"] = [
       ...request.tools.map((t) => ({
         type: "function",
@@ -463,6 +482,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
         strict: t.strict ?? isStrictConformant(t.input_schema),
       })),
       ...providerTools.map(wireProviderTool),
+      ...(request.computer_use !== undefined ? [{ type: "computer" }] : []),
     ];
   }
   for (const tool of providerTools) {
@@ -602,6 +622,31 @@ function mapIncompleteReason(reason: string | undefined): FinishReason {
   return { kind: "max_tokens" };
 }
 
+/** The name of a computer call, which has none on the wire. */
+const COMPUTER = "computer";
+
+/** What a `computer_call` item asks for, or `undefined` when it was cut off. */
+function computerInput(item: Record<string, unknown>): JsonObject | undefined {
+  if (item["status"] === "incomplete") {
+    return undefined;
+  }
+  const checks = item["pending_safety_checks"] ?? undefined;
+  return {
+    // OpenAI sends a finished call without actions at times, and refuses it back without the list.
+    actions: (item["actions"] ?? []) as JsonValue,
+    ...(checks !== undefined ? { pending_safety_checks: checks as JsonValue } : {}),
+  };
+}
+
+/** The answer to a computer call; pre-flight has checked that it is one image. */
+function computerScreenshot(media: readonly MediaBlock[]): Record<string, unknown> {
+  const [screenshot] = media;
+  if (screenshot === undefined) {
+    throw LlmClientError.internal("the result of a computer call is not one image");
+  }
+  return { type: "computer_screenshot", image_url: mediaUrl(screenshot.source) };
+}
+
 function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   const root = asRecord(val);
   if (root === undefined) {
@@ -686,6 +731,23 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
         }
         sawToolCall = true;
         content.push({ kind: "tool_use", id, name, input });
+      } else if (ty === OPENAI_COMPUTER_CALL) {
+        if (sawCutCall) {
+          throw LlmClientError.parse("OpenAI computer_call item after a cut-off call");
+        }
+        const input = computerInput(item);
+        if (input === undefined) {
+          sawCutCall = true;
+          continue;
+        }
+        sawToolCall = true;
+        content.push({
+          kind: "tool_use",
+          id: asString(item["call_id"]) ?? "",
+          name: COMPUTER,
+          input,
+          toolset: OPENAI_COMPUTER_CALL,
+        });
       } else if (PROVIDER_TOOL_ITEMS.has(ty)) {
         content.push(providerToolBlock("openai", item));
       } else if (ty === "refusal") {
@@ -827,6 +889,21 @@ class ResponsesStreamTranslator {
           if (itemStatus !== "incomplete" && toolArgsObject(open.args) !== undefined) {
             this.#sawToolCall = true;
             chunks.push({ kind: "tool_use_stop" });
+          }
+        } else if (open?.kind === OPENAI_COMPUTER_CALL && item !== undefined) {
+          chunks.push({
+            kind: "tool_use_start",
+            id: asString(item["call_id"]) ?? "",
+            name: COMPUTER,
+            toolset: OPENAI_COMPUTER_CALL,
+          });
+          const input = computerInput(item);
+          if (input !== undefined) {
+            this.#sawToolCall = true;
+            chunks.push(
+              { kind: "tool_use_delta", partial_args: jsonInString(input) },
+              { kind: "tool_use_stop" },
+            );
           }
         } else if (open?.kind === "reasoning") {
           const enc = asNonEmptyString(item?.["encrypted_content"]);

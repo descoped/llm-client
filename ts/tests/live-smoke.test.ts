@@ -103,6 +103,7 @@ const SMOKE_MEDIA = JSON.parse(
     readonly filename: string;
   };
   readonly answer_contains: readonly string[];
+  readonly screen_question: string;
   readonly tool_question: string;
   readonly tool: ToolDefinition;
   readonly tool_answer_contains: readonly string[];
@@ -1243,6 +1244,61 @@ export async function runEdges(
         throw fail("code_execution", `expected 600, got ${concatText(turn2.content)}`);
       }
       report(targetName, model, "code_execution", [turn1.usage, turn2.usage]);
+    }
+  }
+
+  // computer_use: the model asks for a screenshot by its provider's own tool, streamed; the call
+  // then goes back whole with a picture as the answer. Gemini wants the page's address beside it.
+  if (vendor.kind !== "openrouter") {
+    const { image, screen_question, tool_answer_contains } = SMOKE_MEDIA;
+    const question = userMessage(screen_question);
+    const screenRequest = (messages: readonly Message[]): LlmRequest =>
+      createRequest({
+        model,
+        messages,
+        max_tokens: 2048,
+        computer_use: { environment: "browser" },
+      });
+    let turn1: LlmResponse | undefined;
+    try {
+      turn1 = (await streamCollect(direct, screenRequest([question]))).resp;
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("computer_use", `turn 1 stream failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "computer_use", e);
+    }
+    if (turn1 !== undefined) {
+      const calls = responseToolUses(turn1);
+      const gemini = vendor.kind === "gemini";
+      if (calls.length === 0 || calls.some((call) => (call.toolset === undefined) !== gemini)) {
+        throw fail(
+          "computer_use",
+          `turn 1 made no marked call: ${JSON.stringify(turn1.content)}`,
+        );
+      }
+      const results = calls.map((call) =>
+        toolResultBlock(
+          call,
+          "",
+          false,
+          [imageBlock({ kind: "base64", media_type: image.media_type, data: image.data })],
+          gemini ? { url: "https://example.com/" } : undefined,
+        ),
+      );
+      let turn2: LlmResponse;
+      try {
+        turn2 = await direct.dispatch(
+          screenRequest([question, toAssistantMessage(turn1), toolResultsMessage(results)]),
+        );
+      } catch (e) {
+        throw fail("computer_use", `turn 2 dispatch failed: ${errorText(e)}`);
+      }
+      const text = concatText(turn2.content).toLowerCase();
+      if (!tool_answer_contains.every((word) => text.includes(word))) {
+        throw fail("computer_use", `unexpected answer ${text}`);
+      }
+      report(targetName, model, "computer_use", [turn1.usage, turn2.usage]);
     }
   }
 

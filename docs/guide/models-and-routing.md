@@ -1,7 +1,7 @@
 ---
 title: Models and routing
 description: Use one provider credential across many models, discover models live, route fail-closed and reconcile catalogs.
-order: 11
+order: 12
 section: Core
 ---
 

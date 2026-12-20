@@ -1420,6 +1420,112 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
+              "max_output_tokens": 2048,
+              "stream": true,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Take one screenshot, then name the color that fills the screen in one word."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "computer" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_edge_screen\", \"model\": \"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\": \"response.output_item.added\", \"output_index\": 0, \"item\": {\"id\": \"cu_smoke\", \"type\": \"computer_call\", \"status\": \"in_progress\", \"call_id\": \"call_smoke_screen\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\": \"response.output_item.done\", \"output_index\": 0, \"item\": {\"id\": \"cu_smoke\", \"type\": \"computer_call\", \"status\": \"completed\", \"call_id\": \"call_smoke_screen\", \"actions\": [{\"type\": \"screenshot\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"id\": \"resp_edge_screen\", \"model\": \"gpt-6-luna\", \"status\": \"completed\", \"usage\": {\"input_tokens\": 500, \"output_tokens\": 20}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 2048,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Take one screenshot, then name the color that fills the screen in one word."
+                    }
+                  ]
+                },
+                {
+                  "type": "computer_call",
+                  "call_id": "call_smoke_screen",
+                  "actions": [{ "type": "screenshot" }]
+                },
+                {
+                  "type": "computer_call_output",
+                  "call_id": "call_smoke_screen",
+                  "output": {
+                    "type": "computer_screenshot",
+                    "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                  }
+                }
+              ],
+              "tools": [{ "type": "computer" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_screen_2",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Red" }]
+                }
+              ],
+              "usage": { "input_tokens": 600, "output_tokens": 5 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
               "max_output_tokens": 4096,
               "tool_choice": "auto",
               "reasoning": { "effort": "high" },
@@ -3155,6 +3261,126 @@
               "modelVersion": "gemini-3.5-flash-lite",
               "candidates": [{ "content": { "role": "model", "parts": [{ "text": "600" }] }, "finishReason": "STOP" }],
               "usageMetadata": { "promptTokenCount": 260, "candidatesTokenCount": 20 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Take one screenshot, then name the color that fills the screen in one word."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "computerUse": { "environment": "ENVIRONMENT_BROWSER" }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\": \"gemini-3.5-flash-lite\", \"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"functionCall\": {\"id\": \"gem_screen\", \"name\": \"take_screenshot\", \"args\": {\"intent\": \"See the color\"}}, \"thoughtSignature\": \"smoke-gemini-sig-screen\"}]}, \"finishReason\": \"STOP\"}], \"usageMetadata\": {\"promptTokenCount\": 200, \"candidatesTokenCount\": 20}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Take one screenshot, then name the color that fills the screen in one word."
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "gem_screen",
+                        "name": "take_screenshot",
+                        "args": {
+                          "intent": "See the color"
+                        }
+                      },
+                      "thoughtSignature": "smoke-gemini-sig-screen"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "gem_screen",
+                        "name": "take_screenshot",
+                        "response": {
+                          "name": "take_screenshot",
+                          "content": "",
+                          "url": "https://example.com/"
+                        },
+                        "parts": [
+                          {
+                            "inlineData": {
+                              "mimeType": "image/png",
+                              "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "computerUse": { "environment": "ENVIRONMENT_BROWSER" }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{ "text": "Red" }] },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 260, "candidatesTokenCount": 2 }
             }
           }
         },
@@ -5109,6 +5335,133 @@
               "container": { "id": "container_smoke", "expires_at": "2026-12-20T05:08:39.993328Z" },
               "stop_reason": "end_turn",
               "usage": { "input_tokens": 2500, "output_tokens": 40 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 2048,
+              "stream": true,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Take one screenshot, then name the color that fills the screen in one word."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "browser_toolset_20260801" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_edge_screen\", \"model\": \"claude-sonnet-4-6\", \"usage\": {\"input_tokens\": 2300, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_smoke_screen\", \"name\": \"screenshot\", \"input\": {}, \"toolset_name\": \"browser\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 30}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n" }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 2048,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Take one screenshot, then name the color that fills the screen in one word."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_smoke_screen",
+                      "name": "screenshot",
+                      "input": {},
+                      "toolset_name": "browser"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_smoke_screen",
+                      "toolset_name": "browser",
+                      "is_error": false,
+                      "content": [
+                        {
+                          "type": "image",
+                          "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "browser_toolset_20260801" }]
+            },
+            "body_absent_keys": ["stream"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_edge_screen_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [{ "type": "text", "text": "Red." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 2500, "output_tokens": 4 }
             }
           }
         },

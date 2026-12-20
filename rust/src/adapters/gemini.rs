@@ -14,9 +14,9 @@ use crate::provider::{
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
-    ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory,
-    StreamingChunk, TokenUsage, ToolChoice,
+    Citation, ComputerEnvironment, ContentBlock, FinishReason, LlmRequest, LlmResponse,
+    MediaSource, ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat,
+    Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -60,6 +60,7 @@ impl GeminiProvider {
                 ProviderCapability::WebSearch,
                 ProviderCapability::WebFetch,
                 ProviderCapability::CodeExecution,
+                ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
             ])
         });
@@ -430,6 +431,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                     name,
                     input,
                     signature,
+                    ..
                 } => {
                     let mut fc = Map::new();
                     if let Some(real_id) = outbound_call_id(id) {
@@ -451,6 +453,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                     output,
                     is_error,
                     media,
+                    data,
                 } => {
                     let name = id_to_name
                         .get(tool_use_id.as_str())
@@ -465,12 +468,11 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                         fr.insert("id".into(), json!(real_id));
                     }
                     fr.insert("name".into(), json!(name));
-                    let resp_obj = if *is_error {
-                        json!({ "name": name, "error": output })
-                    } else {
-                        json!({ "name": name, "content": output })
-                    };
-                    fr.insert("response".into(), resp_obj);
+                    let mut response = data.clone().unwrap_or_default();
+                    response.insert("name".into(), json!(name));
+                    let key = if *is_error { "error" } else { "content" };
+                    response.insert(key.into(), json!(output));
+                    fr.insert("response".into(), Value::Object(response));
                     if !media.is_empty() {
                         let files: Vec<Value> = media.iter().filter_map(block_media).collect();
                         fr.insert("parts".into(), Value::Array(files));
@@ -567,6 +569,18 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
             }
         });
     }
+    if let Some(computer_use) = &request.computer_use {
+        let environment = match computer_use.environment {
+            ComputerEnvironment::Browser => "ENVIRONMENT_BROWSER",
+            ComputerEnvironment::Mobile => "ENVIRONMENT_MOBILE",
+            ComputerEnvironment::Desktop => "ENVIRONMENT_DESKTOP",
+        };
+        let mut wire = json!({ "environment": environment });
+        if !computer_use.excluded_actions.is_empty() {
+            wire["excludedPredefinedFunctions"] = json!(computer_use.excluded_actions);
+        }
+        tools.push(json!({ "computerUse": wire }));
+    }
     if !tools.is_empty() {
         body.insert("tools".into(), Value::Array(tools));
     }
@@ -580,8 +594,10 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
         };
         tool_config.insert("functionCallingConfig".into(), cfg);
     }
-    if !request.tools.is_empty() && !request.provider_tools.is_empty() {
-        // Without it Gemini answers 400 to its own tools beside the caller's.
+    if (!request.tools.is_empty() || request.computer_use.is_some())
+        && !request.provider_tools.is_empty()
+    {
+        // Without it Gemini answers 400 to its own tools beside those the caller runs.
         tool_config.insert("includeServerSideToolInvocations".into(), json!(true));
     }
     if !tool_config.is_empty() {
@@ -869,6 +885,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
                     id,
                     name,
                     input,
+                    toolset: None,
                     signature: sig,
                 });
             } else if let Some(text) = p.get("text").and_then(Value::as_str)
@@ -1006,7 +1023,11 @@ impl GeminiStreamTranslator {
                             })?,
                         };
                         self.grounding.close_text();
-                        chunks.push(StreamingChunk::ToolUseStart { id, name });
+                        chunks.push(StreamingChunk::ToolUseStart {
+                            id,
+                            name,
+                            toolset: None,
+                        });
                         chunks.push(StreamingChunk::ToolUseDelta {
                             partial_args: args_str,
                         });

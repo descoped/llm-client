@@ -98,7 +98,30 @@ public sealed interface ContentBlock
      * @return tool-result block with {@code isError = false}
      */
     static ToolResult toolResult(String toolUseId, String output, List<? extends Media> media) {
-        return new ToolResult(toolUseId, output, false, List.copyOf(media));
+        return new ToolResult(toolUseId, output, false, List.copyOf(media), null);
+    }
+
+    /**
+     * Creates a non-error {@link ToolResult} block with what the provider takes in a form of its
+     * own, such as the open tabs of a browser or a confirmed safety check.
+     *
+     * @param toolUseId identifier of the matching {@link ToolUse}
+     * @param output textual tool output, empty when there is none
+     * @param media images and documents the tool gave
+     * @param data the provider's own object
+     * @return tool-result block with {@code isError = false}
+     */
+    static ToolResult toolResult(
+            String toolUseId,
+            String output,
+            List<? extends Media> media,
+            JsonValue.JsonObject data) {
+        return new ToolResult(
+                toolUseId,
+                output,
+                false,
+                List.copyOf(media),
+                Objects.requireNonNull(data, "data"));
     }
 
     /**
@@ -156,19 +179,22 @@ public sealed interface ContentBlock
                 }
                 yield b.build();
             }
-            case ToolUse(var id, var name, var input, var signature) -> {
+            case ToolUse(var id, var name, var input, var signature, var toolset) -> {
                 var b =
                         JsonValue.objectBuilder()
                                 .put("kind", "tool_use")
                                 .put("id", id)
                                 .put("name", name)
                                 .put("input", input);
+                if (toolset != null) {
+                    b.put("toolset", toolset);
+                }
                 if (signature != null) {
                     b.put("signature", signature);
                 }
                 yield b.build();
             }
-            case ToolResult(var toolUseId, var output, var isError, var media) -> {
+            case ToolResult(var toolUseId, var output, var isError, var media, var data) -> {
                 var b =
                         JsonValue.objectBuilder()
                                 .put("kind", "tool_result")
@@ -180,6 +206,9 @@ public sealed interface ContentBlock
                             "media",
                             JsonValue.array(
                                     media.stream().<JsonValue>map(ContentBlock::toJson).toList()));
+                }
+                if (data != null) {
+                    b.put("data", data);
                 }
                 yield b.build();
             }
@@ -258,7 +287,7 @@ public sealed interface ContentBlock
             case "tool_use" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", "id", "name", "input", "signature"),
+                        Set.of("kind", "id", "name", "input", "toolset", "signature"),
                         "ContentBlock.tool_use");
                 String id =
                         obj.getString("id")
@@ -282,12 +311,13 @@ public sealed interface ContentBlock
                                                                 "ContentBlock.tool_use 'input' must be a JSON object")
                                                         .toException());
                 String sig = optString(obj.get("signature"), "signature");
-                yield new ToolUse(id, name, input, sig);
+                String toolset = optString(obj.get("toolset"), "toolset");
+                yield new ToolUse(id, name, input, sig, toolset);
             }
             case "tool_result" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", "tool_use_id", "output", "is_error", "media"),
+                        Set.of("kind", "tool_use_id", "output", "is_error", "media", "data"),
                         "ContentBlock.tool_result");
                 String toolUseId =
                         obj.getString("tool_use_id")
@@ -310,12 +340,13 @@ public sealed interface ContentBlock
                                                 new LlmProviderError.Configuration(
                                                                 "ContentBlock.tool_result missing boolean 'is_error'")
                                                         .toException());
+                JsonFields fields = new JsonFields(obj, "ContentBlock.tool_result");
                 yield new ToolResult(
                         toolUseId,
                         output,
                         isError,
-                        new JsonFields(obj, "ContentBlock.tool_result")
-                                .optionalList("media", ContentBlock::mediaFromJson));
+                        fields.optionalList("media", ContentBlock::mediaFromJson),
+                        fields.optionalObject("data"));
             }
             case "thinking" -> {
                 rejectUnknownFields(
@@ -456,15 +487,35 @@ public sealed interface ContentBlock
      * @param name tool name
      * @param input JSON object arguments
      * @param signature optional opaque vendor signature (round-tripped verbatim)
+     * @param toolset optional mark, in the provider's own word, of a call that belongs to its
+     *     computer use and not to the request's tools
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record ToolUse(String id, String name, JsonValue.JsonObject input, @Nullable String signature)
+    record ToolUse(
+            String id,
+            String name,
+            JsonValue.JsonObject input,
+            @Nullable String signature,
+            @Nullable String toolset)
             implements ContentBlock {
         /** Compact constructor checking required fields. */
         public ToolUse {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(input, "input");
+        }
+
+        /**
+         * Creates a call of one of the request's tools.
+         *
+         * @param id tool call identifier
+         * @param name tool name
+         * @param input JSON object arguments
+         * @param signature optional opaque vendor signature (round-tripped verbatim)
+         */
+        public ToolUse(
+                String id, String name, JsonValue.JsonObject input, @Nullable String signature) {
+            this(id, name, input, signature, null);
         }
     }
 
@@ -475,8 +526,16 @@ public sealed interface ContentBlock
      * @param output textual result or error payload
      * @param isError whether the tool invocation failed
      * @param media images and documents the tool gave besides its text, such as a screenshot
+     * @param data optional object with what the provider takes with a result in a form of its own,
+     *     such as the open tabs of a browser or a confirmed safety check
      */
-    record ToolResult(String toolUseId, String output, boolean isError, List<Media> media)
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record ToolResult(
+            String toolUseId,
+            String output,
+            boolean isError,
+            List<Media> media,
+            JsonValue.@Nullable JsonObject data)
             implements ContentBlock {
         /** Compact constructor checking required fields and copying the media defensively. */
         public ToolResult {
@@ -493,7 +552,7 @@ public sealed interface ContentBlock
          * @param isError whether the tool invocation failed
          */
         public ToolResult(String toolUseId, String output, boolean isError) {
-            this(toolUseId, output, isError, List.of());
+            this(toolUseId, output, isError, List.of(), null);
         }
     }
 

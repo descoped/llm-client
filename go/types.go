@@ -240,7 +240,7 @@ func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProviderCapability is the closed capability vocabulary (10 variants).
+// ProviderCapability is the closed capability vocabulary (11 variants).
 type ProviderCapability string
 
 const (
@@ -254,6 +254,7 @@ const (
 	CapabilityWebFetch           ProviderCapability = "web_fetch"
 	CapabilityCodeExecution      ProviderCapability = "code_execution"
 	CapabilityFileSearch         ProviderCapability = "file_search"
+	CapabilityComputerUse        ProviderCapability = "computer_use"
 )
 
 func AllProviderCapabilities() []ProviderCapability {
@@ -268,6 +269,7 @@ func AllProviderCapabilities() []ProviderCapability {
 		CapabilityWebFetch,
 		CapabilityCodeExecution,
 		CapabilityFileSearch,
+		CapabilityComputerUse,
 	}
 }
 
@@ -282,7 +284,8 @@ func (c ProviderCapability) IsValid() bool {
 		CapabilityWebSearch,
 		CapabilityWebFetch,
 		CapabilityCodeExecution,
-		CapabilityFileSearch:
+		CapabilityFileSearch,
+		CapabilityComputerUse:
 		return true
 	}
 	return false
@@ -510,6 +513,9 @@ type ToolUseBlock struct {
 	Name      string
 	Input     map[string]any
 	Signature *string
+	// Toolset is the provider's own mark of a call that belongs to its computer use, not to
+	// LlmRequest.Tools; nil for any other call.
+	Toolset *string
 }
 
 func (ToolUseBlock) isContentBlock()          {}
@@ -525,12 +531,14 @@ func (b ToolUseBlock) MarshalJSON() ([]byte, error) {
 		ID        string         `json:"id"`
 		Name      string         `json:"name"`
 		Input     map[string]any `json:"input"`
+		Toolset   *string        `json:"toolset,omitempty"`
 		Signature *string        `json:"signature,omitempty"`
 	}{
 		Kind:      "tool_use",
 		ID:        b.ID,
 		Name:      b.Name,
 		Input:     inp,
+		Toolset:   b.Toolset,
 		Signature: b.Signature,
 	})
 }
@@ -541,6 +549,9 @@ type ToolResultBlock struct {
 	IsError   bool
 	// Media holds the images and documents the tool gave besides its text, such as a screenshot.
 	Media []MediaBlock
+	// Data is what the provider takes with a result in a form of its own, such as the open tabs of a
+	// browser or a confirmed safety check; nil for none.
+	Data map[string]any
 }
 
 func (ToolResultBlock) isContentBlock()          {}
@@ -548,17 +559,19 @@ func (ToolResultBlock) ContentBlockKind() string { return "tool_result" }
 
 func (b ToolResultBlock) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind      string       `json:"kind"`
-		ToolUseID string       `json:"tool_use_id"`
-		Output    string       `json:"output"`
-		IsError   bool         `json:"is_error"`
-		Media     []MediaBlock `json:"media,omitempty"`
+		Kind      string         `json:"kind"`
+		ToolUseID string         `json:"tool_use_id"`
+		Output    string         `json:"output"`
+		IsError   bool           `json:"is_error"`
+		Media     []MediaBlock   `json:"media,omitempty"`
+		Data      map[string]any `json:"data,omitzero"`
 	}{
 		Kind:      "tool_result",
 		ToolUseID: b.ToolUseID,
 		Output:    b.Output,
 		IsError:   b.IsError,
 		Media:     b.Media,
+		Data:      b.Data,
 	})
 }
 
@@ -699,7 +712,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return DocumentBlock{Source: source, Filename: filename}, nil
 	case "tool_use":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "signature")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "toolset", "signature")); err != nil {
 			return nil, err
 		}
 		idRaw, ok := raw["id"]
@@ -734,9 +747,13 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 			}
 			sig = &s
 		}
-		return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig}, nil
+		toolset, err := decodeOptional[string](raw, "toolset")
+		if err != nil {
+			return nil, err
+		}
+		return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig, Toolset: toolset}, nil
 	case "tool_result":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error", "media")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error", "media", "data")); err != nil {
 			return nil, err
 		}
 		tidRaw, ok := raw["tool_use_id"]
@@ -767,7 +784,14 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ToolResultBlock{ToolUseID: tid, Output: out, IsError: isErr, Media: media}, nil
+		var own map[string]any
+		if dataRaw, ok := raw["data"]; ok && !isJSONNull(dataRaw) {
+			own, err = decodeJSONObjectMap(dataRaw)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return ToolResultBlock{ToolUseID: tid, Output: out, IsError: isErr, Media: media, Data: own}, nil
 	case "thinking":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "signature", "encrypted")); err != nil {
 			return nil, err
@@ -1200,6 +1224,8 @@ type LlmRequest struct {
 	// ProviderTools are tools the provider runs itself, each kind at most once; omitted from the
 	// JSON form when empty.
 	ProviderTools []ProviderTool
+	// ComputerUse gives the model actions on a screen that the caller carries out; nil for none.
+	ComputerUse *ComputerUse
 }
 
 func (r LlmRequest) MarshalJSON() ([]byte, error) {
@@ -1226,6 +1252,7 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 		Reasoning      *ReasoningEffort `json:"reasoning,omitempty"`
 		PromptCaching  bool             `json:"prompt_caching,omitempty"`
 		ProviderTools  []ProviderTool   `json:"provider_tools,omitempty"`
+		ComputerUse    *ComputerUse     `json:"computer_use,omitempty"`
 	}{
 		Model:          r.Model,
 		Messages:       msgs,
@@ -1237,6 +1264,7 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 		Reasoning:      r.Reasoning,
 		PromptCaching:  r.PromptCaching,
 		ProviderTools:  r.ProviderTools,
+		ComputerUse:    r.ComputerUse,
 	})
 }
 
@@ -1252,6 +1280,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		"reasoning",
 		"prompt_caching",
 		"provider_tools",
+		"computer_use",
 	))
 	if err != nil {
 		return err
@@ -1337,6 +1366,10 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 			providerTools = append(providerTools, tool)
 		}
 	}
+	computerUse, err := decodeOptional[ComputerUse](raw, "computer_use")
+	if err != nil {
+		return err
+	}
 	*r = LlmRequest{
 		Model:          model,
 		Messages:       msgs,
@@ -1348,6 +1381,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		Reasoning:      reasoning,
 		PromptCaching:  promptCaching,
 		ProviderTools:  providerTools,
+		ComputerUse:    computerUse,
 	}
 	return nil
 }
@@ -2045,6 +2079,8 @@ type RedactedThinkingChunk struct {
 type ToolUseStartChunk struct {
 	ID   string
 	Name string
+	// Toolset marks a call that belongs to the provider's computer use; nil for any other call.
+	Toolset *string
 }
 type ToolUseDeltaChunk struct {
 	PartialArgs string
@@ -2146,10 +2182,11 @@ func (c RedactedThinkingChunk) MarshalJSON() ([]byte, error) {
 
 func (c ToolUseStartChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind string `json:"kind"`
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}{Kind: "tool_use_start", ID: c.ID, Name: c.Name})
+		Kind    string  `json:"kind"`
+		ID      string  `json:"id"`
+		Name    string  `json:"name"`
+		Toolset *string `json:"toolset,omitempty"`
+	}{Kind: "tool_use_start", ID: c.ID, Name: c.Name, Toolset: c.Toolset})
 }
 
 func (c ToolUseDeltaChunk) MarshalJSON() ([]byte, error) {
@@ -2289,7 +2326,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return RedactedThinkingChunk{Data: s}, nil
 	case "tool_use_start":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "toolset")); err != nil {
 			return nil, err
 		}
 		idRaw, ok := raw["id"]
@@ -2308,7 +2345,11 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ToolUseStartChunk{ID: id, Name: name}, nil
+		toolset, err := decodeOptional[string](raw, "toolset")
+		if err != nil {
+			return nil, err
+		}
+		return ToolUseStartChunk{ID: id, Name: name, Toolset: toolset}, nil
 	case "tool_use_delta":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "partial_args")); err != nil {
 			return nil, err

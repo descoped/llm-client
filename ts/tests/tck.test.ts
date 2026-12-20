@@ -2404,6 +2404,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "web_fetch":
         case "code_execution":
         case "file_search":
+        case "computer_use":
           break;
         default:
           assertNever(cap);

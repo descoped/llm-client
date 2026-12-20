@@ -62,6 +62,7 @@ func NewOpenAIResponsesProvider(
 			CapabilityPromptCaching,
 			CapabilityWebSearch,
 			CapabilityCodeExecution,
+			CapabilityComputerUse,
 			CapabilityFileSearch,
 		)
 	}
@@ -371,12 +372,49 @@ func responsesMediaPart(block ContentBlock) (map[string]any, error) {
 	return nil, NewInternalError(fmt.Sprintf("unreachable media block %T", block))
 }
 
+// computerCallStart is the start of a computer call, which has no name on the wire.
+func computerCallStart(item map[string]any) ToolUseStartChunk {
+	id, _ := jsonString(item, "call_id")
+	toolset := openAIComputerCall
+	return ToolUseStartChunk{ID: id, Name: "computer", Toolset: &toolset}
+}
+
+// computerInput is what a computer_call item asks for; false when it was cut off.
+func computerInput(item map[string]any) (map[string]any, bool) {
+	if status, _ := jsonString(item, "status"); status == "incomplete" {
+		return nil, false
+	}
+	// OpenAI sends a finished call without actions at times, and refuses it back without the list.
+	input := map[string]any{"actions": []any{}}
+	for _, key := range []string{"actions", "pending_safety_checks"} {
+		if value := item[key]; value != nil {
+			input[key] = value
+		}
+	}
+	return input, true
+}
+
+// computerScreenshot is the answer to a computer call; pre-flight has checked that it is one image.
+func computerScreenshot(media []MediaBlock) (map[string]any, error) {
+	if len(media) == 1 {
+		if image, ok := media[0].(ImageBlock); ok {
+			url, err := mediaURL(image.Source)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"type": "computer_screenshot", "image_url": url}, nil
+		}
+	}
+	return nil, NewInternalError("the result of a computer call is not one image")
+}
+
 func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	instructions, err := extractSingleSystemText(req.Messages)
 	if err != nil {
 		return nil, err
 	}
 
+	toolsets := toolsetsByID(req.Messages)
 	inputItems := make([]any, 0, len(req.Messages))
 	for _, msg := range req.Messages {
 		if msg.Role == RoleSystem {
@@ -414,6 +452,13 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				pendingParts = append(pendingParts, part)
 			case ToolUseBlock:
 				flushParts()
+				if b.Toolset != nil && *b.Toolset == openAIComputerCall {
+					item := startingWith(b.Input)
+					item["type"] = openAIComputerCall
+					item["call_id"] = b.ID
+					inputItems = append(inputItems, item)
+					continue
+				}
 				inp := b.Input
 				if inp == nil {
 					inp = map[string]any{}
@@ -430,15 +475,19 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				})
 			case ToolResultBlock:
 				flushParts()
-				wireOut, err := toolResultOutput(b, "input_text", responsesMediaPart)
+				item := startingWith(b.Data)
+				item["call_id"] = b.ToolUseID
+				if toolsets[b.ToolUseID] == openAIComputerCall {
+					item["type"] = "computer_call_output"
+					item["output"], err = computerScreenshot(b.Media)
+				} else {
+					item["type"] = "function_call_output"
+					item["output"], err = toolResultOutput(b, "input_text", responsesMediaPart)
+				}
 				if err != nil {
 					return nil, err
 				}
-				inputItems = append(inputItems, map[string]any{
-					"type":    "function_call_output",
-					"call_id": b.ToolUseID,
-					"output":  wireOut,
-				})
+				inputItems = append(inputItems, item)
 			case ThinkingBlock:
 				flushParts()
 				if b.Text == "" && b.Encrypted == nil {
@@ -477,7 +526,7 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if instructions != nil {
 		body["instructions"] = *instructions
 	}
-	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 {
+	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 || req.ComputerUse != nil {
 		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
 		for _, t := range req.Tools {
 			tools = append(tools, map[string]any{
@@ -511,6 +560,9 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				tools = append(tools, responsesFileSearch(tool))
 				include = append(include, "file_search_call.results")
 			}
+		}
+		if req.ComputerUse != nil {
+			tools = append(tools, map[string]any{"type": "computer"})
 		}
 		body["tools"] = tools
 		if len(include) > 0 {
@@ -659,6 +711,23 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					ID:    id,
 					Name:  name,
 					Input: input,
+				})
+			case openAIComputerCall:
+				if sawCutCall {
+					return nil, NewParseError("OpenAI computer_call item after a cut-off call")
+				}
+				input, complete := computerInput(item)
+				if !complete {
+					sawCutCall = true
+					continue
+				}
+				sawToolCall = true
+				call := computerCallStart(item)
+				content = append(content, ToolUseBlock{
+					ID:      call.ID,
+					Name:    call.Name,
+					Input:   input,
+					Toolset: call.Toolset,
 				})
 			case "web_search_call", "code_interpreter_call", "file_search_call":
 				content = append(content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
@@ -872,6 +941,16 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 				if _, complete := toolArgsObject(args); itemStatus != "incomplete" && complete {
 					t.sawToolCall = true
 					chunks = append(chunks, ToolUseStopChunk{})
+				}
+			} else if item, ok := jsonMap(val, "item"); ok && ty == openAIComputerCall {
+				chunks = append(chunks, computerCallStart(item))
+				if input, complete := computerInput(item); complete {
+					args, err := jsonInString(input)
+					if err != nil {
+						return nil, NewInternalError(fmt.Sprintf("serialize computer call: %v", err))
+					}
+					t.sawToolCall = true
+					chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: string(args)}, ToolUseStopChunk{})
 				}
 			} else if ty == "reasoning" {
 				if item, ok := jsonMap(val, "item"); ok {

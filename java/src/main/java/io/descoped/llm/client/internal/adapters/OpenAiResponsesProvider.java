@@ -63,6 +63,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             ProviderCapability.PROMPT_CACHING,
                             ProviderCapability.WEB_SEARCH,
                             ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.COMPUTER_USE,
                             ProviderCapability.FILE_SEARCH));
 
     private final ProviderProfile profile;
@@ -339,8 +340,41 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         };
     }
 
+    /** The name of a computer call, which has none on the wire. */
+    private static final String COMPUTER = "computer";
+
+    /** What a {@code computer_call} item asks for, empty when it was cut off. */
+    private static Optional<JsonValue.JsonObject> computerInput(JsonValue.JsonObject item) {
+        if ("incomplete".equals(item.getString("status").orElse(null))) {
+            return Optional.empty();
+        }
+        JsonValue.JsonObject.Builder input = JsonValue.objectBuilder();
+        // OpenAI sends a finished call without actions at times, and refuses it back without the
+        // list.
+        input.put(
+                "actions",
+                item.optional("actions").filter(v -> !v.isNull()).orElse(JsonValue.array()));
+        item.optional("pending_safety_checks")
+                .filter(checks -> !checks.isNull())
+                .ifPresent(checks -> input.put("pending_safety_checks", checks));
+        return Optional.of(input.build());
+    }
+
+    /** The answer to a computer call; pre-flight has checked that it is one image. */
+    private static JsonValue computerScreenshot(List<ContentBlock.Media> media) {
+        if (media.size() == 1 && media.getFirst() instanceof ContentBlock.Image(var source)) {
+            return JsonValue.objectBuilder()
+                    .put("type", "computer_screenshot")
+                    .put("image_url", AdapterSupport.mediaUrl(source))
+                    .build();
+        }
+        throw new LlmProviderError.Internal("the result of a computer call is not one image")
+                .toException();
+    }
+
     private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
         Optional<String> instructions = AdapterSupport.extractSingleSystemText(request.messages());
+        Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
         List<JsonValue> inputItems = new ArrayList<>();
 
         for (Message msg : request.messages()) {
@@ -365,7 +399,16 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                             .put("text", text)
                                             .build());
                     case ContentBlock.Media media -> pendingParts.add(mediaPart(media));
-                    case ContentBlock.ToolUse(var id, var name, var input, _) -> {
+                    case ContentBlock.ToolUse(var id, _, var input, _, var toolset)
+                            when AdapterSupport.OPENAI_COMPUTER_CALL.equals(toolset) -> {
+                        flushParts(roleStr, pendingParts, inputItems);
+                        inputItems.add(
+                                AdapterSupport.startingWith(input)
+                                        .put("type", AdapterSupport.OPENAI_COMPUTER_CALL)
+                                        .put("call_id", id)
+                                        .build());
+                    }
+                    case ContentBlock.ToolUse(var id, var name, var input, _, _) -> {
                         flushParts(roleStr, pendingParts, inputItems);
                         String args = AdapterSupport.jsonInString(input);
                         inputItems.add(
@@ -376,7 +419,19 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         .put("arguments", args)
                                         .build());
                     }
-                    case ContentBlock.ToolResult(var toolUseId, var output, var isError, var media) -> {
+                    case ContentBlock.ToolResult(var toolUseId, _, _, var media, var data)
+                            when AdapterSupport.OPENAI_COMPUTER_CALL.equals(
+                                    toolsets.get(toolUseId)) -> {
+                        flushParts(roleStr, pendingParts, inputItems);
+                        inputItems.add(
+                                AdapterSupport.startingWith(data)
+                                        .put("type", "computer_call_output")
+                                        .put("call_id", toolUseId)
+                                        .put("output", computerScreenshot(media))
+                                        .build());
+                    }
+                    case ContentBlock.ToolResult(
+                                    var toolUseId, var output, var isError, var media, var data) -> {
                         flushParts(roleStr, pendingParts, inputItems);
                         JsonValue wireOut =
                                 AdapterSupport.toolResultOutput(
@@ -387,7 +442,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                                 .map(OpenAiResponsesProvider::mediaPart)
                                                 .toList());
                         inputItems.add(
-                                JsonValue.objectBuilder()
+                                AdapterSupport.startingWith(data)
                                         .put("type", "function_call_output")
                                         .put("call_id", toolUseId)
                                         .put("output", wireOut)
@@ -438,7 +493,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
         instructions.ifPresent(inst -> body.put("instructions", inst));
 
-        if (!request.tools().isEmpty() || !request.providerTools().isEmpty()) {
+        if (!request.tools().isEmpty()
+                || !request.providerTools().isEmpty()
+                || request.computerUse() != null) {
             List<JsonValue> tools = new ArrayList<>();
             for (ToolDefinition t : request.tools()) {
                 tools.add(
@@ -458,6 +515,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         && maxUses != null) {
                     body.put("max_tool_calls", maxUses.longValue());
                 }
+            }
+            if (request.computerUse() != null) {
+                tools.add(JsonValue.objectBuilder().put("type", "computer").build());
             }
             body.put("tools", JsonValue.array(tools));
             List<JsonValue> include =
@@ -680,6 +740,26 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         JsonValue.JsonObject input = parsed.get();
                         sawToolCall = true;
                         content.add(new ContentBlock.ToolUse(id, name, input, null));
+                    }
+                    case AdapterSupport.OPENAI_COMPUTER_CALL -> {
+                        if (sawCutCall) {
+                            throw new LlmProviderError.Parse(
+                                            "OpenAI computer_call item after a cut-off call")
+                                    .toException();
+                        }
+                        Optional<JsonValue.JsonObject> input = computerInput(item);
+                        if (input.isEmpty()) {
+                            sawCutCall = true;
+                            break;
+                        }
+                        sawToolCall = true;
+                        content.add(
+                                new ContentBlock.ToolUse(
+                                        item.getString("call_id").orElse(""),
+                                        COMPUTER,
+                                        input.get(),
+                                        null,
+                                        AdapterSupport.OPENAI_COMPUTER_CALL));
                     }
                     case "web_search_call", "code_interpreter_call", "file_search_call" ->
                             content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
@@ -912,6 +992,22 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         // under max_tokens or filtered and fails closed otherwise (spec §7).
                         if (!"incomplete".equals(itemStatus) && toolArgsObject(joined).isPresent()) {
                             sawToolCall = true;
+                            chunks.add(StreamingChunk.TOOL_USE_STOP);
+                        }
+                    } else if (AdapterSupport.OPENAI_COMPUTER_CALL.equals(ty)
+                            && itemOpt.isPresent()) {
+                        JsonValue.JsonObject item = itemOpt.get();
+                        chunks.add(
+                                new StreamingChunk.ToolUseStart(
+                                        item.getString("call_id").orElse(""),
+                                        COMPUTER,
+                                        AdapterSupport.OPENAI_COMPUTER_CALL));
+                        Optional<JsonValue.JsonObject> input = computerInput(item);
+                        if (input.isPresent()) {
+                            sawToolCall = true;
+                            chunks.add(
+                                    new StreamingChunk.ToolUseDelta(
+                                            AdapterSupport.jsonInString(input.get())));
                             chunks.add(StreamingChunk.TOOL_USE_STOP);
                         }
                     } else if ("reasoning".equals(ty)) {

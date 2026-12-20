@@ -61,7 +61,7 @@ public final class ToolCoercion {
 
         String firstSeen = null;
         for (ContentBlock block : response.content()) {
-            if (block instanceof ContentBlock.ToolUse(_, var name, var input, _)) {
+            if (block instanceof ContentBlock.ToolUse(_, var name, var input, _, _)) {
                 if (name.equals(expectedName)) {
                     return input;
                 }

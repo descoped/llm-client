@@ -1364,6 +1364,72 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Compute the 50th Fibonacci number and plot the sequence.\"}],\"role\":\"user\"},{\"content\":[{\"citations\":[{\"container_id\":\"cntr_1\",\"end\":66,\"file_id\":\"cfile_1\",\"start\":40,\"title\":\"plot.png\"},{\"page\":2,\"title\":\"cafe.pdf\"}],\"kind\":\"text\",\"text\":\"Done.\"}],\"role\":\"assistant\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Thanks\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"container\":\"cntr_1\",\"kind\":\"code_execution\"},{\"filter\":{\"key\":\"topic\",\"type\":\"eq\",\"value\":\"cafe\"},\"kind\":\"file_search\",\"max_results\":3,\"stores\":[\"vs_1\"]}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "e9973664e6eab496914da7addf331fcf459456734f247626b3a897cfbe9ad13f"
+    },
+    {
+      "id": "vectors/cassette/jcs-computer-use-request",
+      "description": "Computer use, a toolset and the data of a tool result are part of the digest",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "toolu_04",
+                "name": "list_tabs",
+                "input": {},
+                "toolset": "browser"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_04",
+                "output": "",
+                "is_error": false,
+                "data": {
+                  "type": "browser_state",
+                  "tabs": [
+                    {
+                      "tab_id": "t1",
+                      "title": "Blue Lantern",
+                      "url": "http://localhost/",
+                      "active": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "computer_use": {
+          "environment": "desktop",
+          "excluded_actions": [
+            "zoom"
+          ]
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"computer_use\":{\"environment\":\"desktop\",\"excluded_actions\":[\"zoom\"]},\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Click the green button.\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"toolu_04\",\"input\":{},\"kind\":\"tool_use\",\"name\":\"list_tabs\",\"toolset\":\"browser\"}],\"role\":\"assistant\"},{\"content\":[{\"data\":{\"tabs\":[{\"active\":true,\"tab_id\":\"t1\",\"title\":\"Blue Lantern\",\"url\":\"http://localhost/\"}],\"type\":\"browser_state\"},\"is_error\":false,\"kind\":\"tool_result\",\"output\":\"\",\"tool_use_id\":\"toolu_04\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "8675eec3c7aeddb0d9e4223919eb28878a55787f99d971ac901227d598db0d49"
     }
   ]
 }

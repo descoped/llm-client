@@ -29,7 +29,7 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 ## Capability
 
 A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
-`multi_turn_reasoning`, `prompt_caching`, `web_search`, `web_fetch`, `code_execution`, or `file_search`)
+`multi_turn_reasoning`, `prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, or `computer_use`)
 advertised by a provider. Preflight rejects requests that need an unadvertised capability with `capability_unsupported`
 before any network call. See [Providers](guide/providers.md).
 
@@ -49,6 +49,11 @@ capabilities. `resolve_model_route` matches requests against the catalog, and `r
 
 A source the provider gives for a `text` block of its answer: a page by its `url` or a file by its name or id, and where
 reported the cited text and the part of the text it belongs to. See [Provider tools](guide/provider-tools.md#sources).
+
+## Computer use
+
+The provider's own set of actions on a screen (`ComputerUse`), which the model asks for as tool calls and your code
+carries out. See [Computer use](guide/computer-use.md).
 
 ## Credential
 
@@ -111,7 +116,7 @@ The requirement that all five implementations (Rust, TypeScript, Python, Java, a
 The local validation pass (`preflight_check`) that runs before any HTTP request leaves the client. It checks
 cancellation, `model`, `max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules,
 finite `temperature` and `top_p`, `sampling.top_k`, `reasoning: none` on Gemini, images and PDFs, the options of
-provider tools, and `strict` tools on Gemini. See [Requests](guide/requests.md).
+provider tools, `strict` tools on Gemini, and computer use. See [Requests](guide/requests.md).
 
 ## Profile
 

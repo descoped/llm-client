@@ -100,6 +100,86 @@
       }
     },
     {
+      "id": "vectors/aggregator/tool-use-toolset",
+      "description": "The toolset of a call is kept, and the next call without one has none",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "claude-haiku-5-5"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "toolu_01",
+          "name": "left_click",
+          "toolset": "computer"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{\"coordinate\":[500,330]}"
+        },
+        {
+          "kind": "tool_use_stop"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "toolu_03",
+          "name": "screenshot"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{}"
+        },
+        {
+          "kind": "tool_use_stop"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "cached_tokens": 0
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "toolu_01",
+              "name": "left_click",
+              "input": {
+                "coordinate": [
+                  500,
+                  330
+                ]
+              },
+              "toolset": "computer"
+            },
+            {
+              "kind": "tool_use",
+              "id": "toolu_03",
+              "name": "screenshot",
+              "input": {}
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/tool-use-empty-args-object",
       "description": "Zero-arg tool_use (exact empty args string) parses to empty JSON object {}",
       "chunks": [

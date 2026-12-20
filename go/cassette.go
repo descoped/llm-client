@@ -551,6 +551,7 @@ func cloneBlock(block ContentBlock) ContentBlock {
 	case ToolUseBlock:
 		b.Input = cloneJSONObject(b.Input)
 		b.Signature = cloneString(b.Signature)
+		b.Toolset = cloneString(b.Toolset)
 		return b
 	case ThinkingBlock:
 		b.Signature = cloneString(b.Signature)
@@ -566,6 +567,7 @@ func cloneBlock(block ContentBlock) ContentBlock {
 		b.Data = cloneJSONObject(b.Data)
 		return b
 	case ToolResultBlock:
+		b.Data = cloneJSONObject(b.Data)
 		b.Media = slices.Clone(b.Media)
 		for i, item := range b.Media {
 			if media, ok := cloneBlock(item).(MediaBlock); ok {

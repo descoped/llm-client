@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   The main llm-client type, factory, method, option and error names across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 19
+order: 20
 section: Languages
 ---
 
@@ -95,6 +95,7 @@ closing methods and scoped resource syntax.
 | Image block | `ContentBlock::image` | `imageBlock` | `ImageBlock` | `ContentBlock.image` | `ImageBlock` |
 | Document block | `ContentBlock::document`, `ContentBlock::document_with_filename` | `documentBlock` | `DocumentBlock` | `ContentBlock.document` | `DocumentBlock` |
 | Tool result with media | `ContentBlock::tool_result_with_media` | `toolResultBlock(..., media)` | `ToolResultBlock(..., media=...)` | `ContentBlock.toolResult(..., media)` | `ToolResultBlock{..., Media: ...}` |
+| Tool result with a provider's data | `ContentBlock::tool_result_with_data` | `toolResultBlock(..., media, data)` | `ToolResultBlock(..., data=...)` | `ContentBlock.toolResult(..., media, data)` | `ToolResultBlock{..., Data: ...}` |
 | Media source union | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` |
 | Media as data | `MediaSource::base64` | `{ kind: "base64", ... }` | `Base64Source` | `MediaSource.base64` | `Base64Source` |
 | Media by address | `MediaSource::url` | `{ kind: "url", ... }` | `UrlSource` | `MediaSource.url` | `URLSource` |
@@ -105,6 +106,8 @@ closing methods and scoped resource syntax.
 | Provider code execution | `ProviderTool::code_execution`, `CodeExecution` | `{ kind: "code_execution", ... }` | `CodeExecution` | `ProviderTool.codeExecution`, `ProviderTool.CodeExecution` | `CodeExecutionTool` |
 | Provider file search | `ProviderTool::file_search`, `FileSearch`, `FileFilter` | `{ kind: "file_search", ... }` | `FileSearch` | `ProviderTool.fileSearch`, `ProviderTool.FileSearch` | `FileSearchTool`, `FileFilter` |
 | Place to search from | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
+| Computer use | `ComputerUse`, `with_computer_use` | `computer_use: { ... }` | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
+| Computer environment | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` |
 | Provider tool block | `ContentBlock::ProviderTool` | `{ kind: "provider_tool", ... }` | `ProviderToolBlock` | `ContentBlock.ProviderTool` | `ProviderToolBlock` |
 | Source of a text | `Citation` | `Citation` | `Citation` | `Citation` | `Citation` |
 | Tool choice union | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` |

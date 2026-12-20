@@ -83,7 +83,8 @@
       "properties": {
         "kind": { "const": "tool_use_start" },
         "id": { "type": "string", "minLength": 1 },
-        "name": { "type": "string", "minLength": 1 }
+        "name": { "type": "string", "minLength": 1 },
+        "toolset": { "type": "string", "minLength": 1 }
       }
     },
     {

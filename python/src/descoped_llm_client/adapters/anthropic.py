@@ -39,6 +39,7 @@ from descoped_llm_client.provider import (
     LlmProvider,
     coerce_request,
     preflight_check,
+    toolsets_by_id,
 )
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
@@ -46,6 +47,8 @@ from descoped_llm_client.types import (
     Citation,
     CitationChunk,
     CodeExecution,
+    ComputerEnvironment,
+    ComputerUse,
     ContentBlock,
     DocumentBlock,
     FileSearch,
@@ -119,6 +122,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.WEB_FETCH,
         ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.COMPUTER_USE,
     }
 )
 
@@ -443,6 +447,30 @@ def _wire_provider_tool(tool: ProviderTool) -> dict[str, Any]:
             assert_never(tool)
 
 
+def _toolset_name(toolset: str | None) -> dict[str, Any]:
+    """The toolset of a call as Anthropic's field; another provider's mark is left out."""
+    return {"toolset_name": toolset} if toolset in ("computer", "browser") else {}
+
+
+def _wire_computer_use(computer_use: ComputerUse) -> dict[str, Any]:
+    match computer_use.environment:
+        case ComputerEnvironment.BROWSER:
+            toolset = "browser_toolset_20260801"
+        case ComputerEnvironment.DESKTOP:
+            toolset = "computer_toolset_20260801"
+        case ComputerEnvironment.MOBILE:
+            # Refused pre-flight (spec §2.5 step 12).
+            raise LlmProviderError.configuration(
+                "Anthropic's computer use has a desktop and a browser, no mobile"
+            )
+        case _:
+            assert_never(computer_use.environment)
+    wire: dict[str, Any] = {"type": toolset}
+    if computer_use.excluded_actions:
+        wire["configs"] = {action: {"enabled": False} for action in computer_use.excluded_actions}
+    return wire
+
+
 def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
     system_text = extract_single_system_text(request.messages)
     non_system = [m for m in request.messages if m.role is not Role.SYSTEM]
@@ -453,6 +481,7 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             "Anthropic conversation must end on a user turn or a paused answer"
         )
 
+    toolsets = toolsets_by_id(request.messages)
     messages: list[dict[str, Any]] = []
     for msg in non_system:
         match msg.role:
@@ -478,26 +507,29 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                         blocks.append(tool_data)
                 case ImageBlock() | DocumentBlock():
                     blocks.append(_media_block(block))
-                case ToolUseBlock(id=id_, name=name, input=inp):
+                case ToolUseBlock(id=id_, name=name, input=inp, toolset=toolset):
                     blocks.append(
                         {
                             "type": "tool_use",
                             "id": id_,
                             "name": name,
                             "input": inp,
+                            **_toolset_name(toolset),
                         }
                     )
                 case ToolResultBlock(
-                    tool_use_id=tid, output=output, is_error=is_error, media=media
+                    tool_use_id=tid, output=output, is_error=is_error, media=media, data=own
                 ):
+                    media_blocks = [_media_block(item) for item in media]
+                    if own is not None:
+                        media_blocks.append(own)
                     blocks.append(
                         {
                             "type": "tool_result",
                             "tool_use_id": tid,
-                            "content": text_and_media(
-                                output, "text", [_media_block(item) for item in media]
-                            ),
+                            "content": text_and_media(output, "text", media_blocks),
                             "is_error": is_error,
+                            **_toolset_name(toolsets.get(tid)),
                         }
                     )
                 case ThinkingBlock(text=text, signature=sig):
@@ -529,7 +561,7 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
         body["stream"] = True
     if request.prompt_caching:
         body["cache_control"] = {"type": "ephemeral"}
-    if request.tools or request.provider_tools:
+    if request.tools or request.provider_tools or request.computer_use is not None:
         body["tools"] = [
             *(
                 {
@@ -541,6 +573,7 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                 for t in request.tools
             ),
             *(_wire_provider_tool(t) for t in request.provider_tools),
+            *([] if request.computer_use is None else [_wire_computer_use(request.computer_use)]),
         ]
     for provider_tool in request.provider_tools:
         if isinstance(provider_tool, CodeExecution) and provider_tool.container is not None:
@@ -724,7 +757,8 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                     inp = dict(raw_inp)
                 else:
                     raise LlmProviderError.parse("Anthropic tool_use.input must be a JSON object")
-                content.append(ToolUseBlock(id=tid, name=name, input=inp, signature=None))
+                toolset = non_empty_str(b.get("toolset_name"))
+                content.append(ToolUseBlock(id=tid, name=name, input=inp, toolset=toolset))
             elif btype in _PROVIDER_TOOL_BLOCKS:
                 content.append(ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=b))
 
@@ -830,7 +864,8 @@ class _AnthropicStreamTranslator:
                     tid = raw_id if isinstance(raw_id, str) else ""
                     raw_name = cb.get("name")
                     name = raw_name if isinstance(raw_name, str) else ""
-                    chunks.append(ToolUseStartChunk(id=tid, name=name))
+                    toolset = non_empty_str(cb.get("toolset_name"))
+                    chunks.append(ToolUseStartChunk(id=tid, name=name, toolset=toolset))
                 elif kind == "redacted_thinking":
                     d = cb.get("data")
                     if isinstance(d, str):

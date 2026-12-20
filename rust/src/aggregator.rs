@@ -8,6 +8,7 @@ use serde_json::Value;
 struct ToolUseInFlight {
     id: String,
     name: String,
+    toolset: Option<String>,
     args: String,
     signature: Option<String>,
 }
@@ -76,7 +77,7 @@ impl StreamAggregator {
                 self.content
                     .push(ContentBlock::ProviderTool { provider, data });
             }
-            StreamingChunk::ToolUseStart { id, name } => {
+            StreamingChunk::ToolUseStart { id, name, toolset } => {
                 self.flush_text();
                 self.flush_thinking();
                 if self.tool_use_buf.is_some() {
@@ -85,6 +86,7 @@ impl StreamAggregator {
                 self.tool_use_buf = Some(ToolUseInFlight {
                     id,
                     name,
+                    toolset,
                     args: String::new(),
                     signature: None,
                 });
@@ -128,6 +130,7 @@ impl StreamAggregator {
                     id: in_flight.id,
                     name: in_flight.name,
                     input,
+                    toolset: in_flight.toolset,
                     signature: in_flight.signature,
                 });
                 self.saw_tool_use = true;

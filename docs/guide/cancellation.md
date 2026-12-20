@@ -1,7 +1,7 @@
 ---
 title: Cancellation
 description: Cancel requests, streams and retry waits in each language so every abort surfaces as cancelled.
-order: 15
+order: 16
 section: Reliability and security
 ---
 

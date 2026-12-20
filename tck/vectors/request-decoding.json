@@ -397,6 +397,188 @@
       }
     },
     {
+      "id": "vectors/request/ok-computer-use",
+      "description": "Computer use, the toolset of a call and the data of its result decode",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "toolu_04",
+                "name": "list_tabs",
+                "input": {},
+                "toolset": "browser"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_04",
+                "output": "",
+                "is_error": false,
+                "data": {
+                  "type": "browser_state",
+                  "tabs": [
+                    {
+                      "tab_id": "t1",
+                      "title": "Blue Lantern",
+                      "url": "http://localhost/",
+                      "active": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "computer_use": {
+          "environment": "desktop",
+          "excluded_actions": [
+            "zoom"
+          ]
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-computer-use",
+      "description": "An unknown field of computer use is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "computer_use": {
+          "environment": "browser",
+          "display_width": 1024
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-computer-use-environment",
+      "description": "An environment outside the closed set is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "computer_use": {
+          "environment": "car"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-computer-use-without-environment",
+      "description": "Computer use without an environment is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "computer_use": {}
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-tool-result-data-not-an-object",
+      "description": "The data of a tool result is an object",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "toolu_04",
+                "name": "list_tabs",
+                "input": {},
+                "toolset": "browser"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_04",
+                "output": "",
+                "is_error": false,
+                "data": "x"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/ok-provider-tools-and-replayed-search",
       "description": "Provider tools, a provider_tool block and a cited text decode",
       "request": {

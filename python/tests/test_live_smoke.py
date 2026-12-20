@@ -25,6 +25,8 @@ from descoped_llm_client import (
     ChunkStream,
     ClientOptions,
     CodeExecution,
+    ComputerEnvironment,
+    ComputerUse,
     ConfigurationErrorDetail,
     DocumentBlock,
     ImageBlock,
@@ -1275,6 +1277,51 @@ async def run_edges(
             if "600" not in resp.text:
                 raise fail("code_execution", f"expected 600, got {resp.text!r}")
             _report_ok(target_name, model, "code_execution", ran.usage, resp.usage)
+
+    # computer_use: the model asks for a screenshot by its provider's own tool, streamed; the call
+    # then goes back whole with a picture as the answer. Gemini wants the page's address beside it.
+    if vendor.kind is not ProviderKind.OPENROUTER:
+        question = Message.user(media["screen_question"])
+        screen = LlmRequest(
+            model=model,
+            messages=(question,),
+            max_tokens=2048,
+            computer_use=ComputerUse(environment=ComputerEnvironment.BROWSER),
+        )
+        try:
+            asked, _ = await _stream_collect(direct, screen, cancel)
+        except LlmProviderError as exc:
+            if not _refused_by_model(exc):
+                raise fail("computer_use", f"turn 1 stream failed: {exc}") from exc
+            _report_refused(target_name, model, "computer_use", exc)
+        except AggregatorError as exc:
+            raise fail("computer_use", f"turn 1 stream failed: {exc}") from exc
+        else:
+            gemini = vendor.kind is ProviderKind.GEMINI
+            calls = asked.tool_uses
+            if not calls or any((call.toolset is None) is not gemini for call in calls):
+                raise fail("computer_use", f"turn 1 made no marked call: {asked.content!r}")
+            screens = [
+                ToolResultBlock(
+                    tool_use_id=call.id,
+                    output="",
+                    is_error=False,
+                    media=(picture,),
+                    data={"url": "https://example.com/"} if gemini else None,
+                )
+                for call in calls
+            ]
+            again = replace(
+                screen,
+                messages=(question, asked.to_assistant_message(), Message.tool_results(screens)),
+            )
+            try:
+                resp = await direct.dispatch(again, cancel)
+            except LlmProviderError as exc:
+                raise fail("computer_use", f"turn 2 dispatch failed: {exc}") from exc
+            if not all(word in resp.text.lower() for word in media["tool_answer_contains"]):
+                raise fail("computer_use", f"unexpected answer {resp.text!r}")
+            _report_ok(target_name, model, "computer_use", asked.usage, resp.usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

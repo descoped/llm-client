@@ -30,6 +30,8 @@ program behaves the same in every language.
 - **Images and PDFs.** A user message carries them beside its text, as data or by URL.
 - **The provider's own tools.** Web search and fetch, code execution and file search run on the provider's servers
   inside the call, and the answer comes with its sources.
+- **Computer use.** The model asks for clicks, typing and screenshots through its provider's own tool, and your code
+  carries them out.
 - **Typed results.** Text, thinking, tool uses, token usage and the finish reason, with vendor reasoning signatures
   kept verbatim so a conversation can be replayed.
 - **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a provider does not
@@ -143,7 +145,7 @@ that write code against the library. The index lists every page.
 | [`docs/README.md`](docs/README.md) | The index of all pages |
 | [`docs/how-it-works.md`](docs/how-it-works.md) | The topology: the parts a call passes through, and how the repository is built and tested |
 | [`docs/design.md`](docs/design.md) | Design principles and the wire boundary llm-client owns |
-| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, reasoning, structured output, streaming, models and routing, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
+| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, provider tools, computer use, reasoning, structured output, streaming, models and routing, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
 | [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, specification, conformance suite, wire adapters, changing behaviour, CI and releases |
 | [`docs/glossary.md`](docs/glossary.md) | Each term, defined once |
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
