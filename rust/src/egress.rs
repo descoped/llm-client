@@ -149,6 +149,10 @@ impl CallSpec {
         Self::new(Operation::Transcribe, Some(model))
     }
 
+    pub(crate) fn generate_image(model: &str) -> Self {
+        Self::new(Operation::GenerateImage, Some(model))
+    }
+
     /// The most bytes a `2xx` body of this call may have (spec §6.1).
     fn body_limit(&self) -> usize {
         match self.operation {
@@ -156,7 +160,7 @@ impl CallSpec {
             | Operation::DispatchStream
             | Operation::ListModels
             | Operation::Transcribe => MAX_RESPONSE_BODY_BYTES,
-            Operation::Embed => MAX_DATA_RESPONSE_BODY_BYTES,
+            Operation::Embed | Operation::GenerateImage => MAX_DATA_RESPONSE_BODY_BYTES,
         }
     }
 

@@ -1,7 +1,8 @@
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
-    is_openai_context_overflow, is_openai_quota_code, media_url, non_empty, parse_openai_error,
-    parse_openai_models_list, put, tool_result_output, transcription, url_citation, wire_location,
+    images, is_openai_context_overflow, is_openai_quota_code, media_url, non_empty,
+    parse_openai_error, parse_openai_models_list, put, tool_result_output, transcription,
+    url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -10,16 +11,16 @@ use crate::egress::{
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, LlmProvider, OPENAI_COMPUTER_CALL, Transcriber,
-    preflight_check, toolsets_by_id,
+    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, OPENAI_COMPUTER_CALL,
+    Transcriber, preflight_check, toolsets_by_id,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest,
-    LlmResponse, MediaSource, ModelInfo, ProviderCapability, ProviderTool, ResponseFormat, Role,
-    SafetyCategory, StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest,
-    TranscriptionResponse, TranscriptionUsage,
+    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest,
+    ImageResponse, ImageUsage, LlmRequest, LlmResponse, MediaSource, ModelInfo, ProviderCapability,
+    ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,6 +113,12 @@ impl Connection {
         format!("{base}/v1/audio/transcriptions")
     }
 
+    fn images_url(&self, edit: bool) -> String {
+        let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
+        let operation = if edit { "edits" } else { "generations" };
+        format!("{base}/v1/images/{operation}")
+    }
+
     fn models_url(&self) -> String {
         let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
         format!("{base}/v1/models")
@@ -159,6 +166,10 @@ impl LlmProvider for OpenAiResponsesProvider {
     }
 
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        Some(self.connection.clone())
+    }
+
+    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
         Some(self.connection.clone())
     }
 
@@ -260,6 +271,32 @@ impl LlmProvider for OpenAiResponsesProvider {
                 |resp| classify_openai_error(resp, ""),
                 |raw_body| parse_openai_models_list(raw_body, false),
                 |_| None,
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl ImageGenerator for Connection {
+    async fn generate_image(
+        &self,
+        request: ImageRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ImageResponse, LlmProviderError> {
+        images::preflight(ProviderKind::Openai, &request, cancel)?;
+        let body = images::openai_body(&request);
+        let url = self.images_url(!request.images.is_empty());
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::generate_image(&request.model),
+                |client| Ok(self.apply_auth_header(client.post(&url))?.json(&body)),
+                |resp| {
+                    images::refused_prompt(resp.body)
+                        .unwrap_or_else(|| classify_openai_error(resp, &request.model))
+                },
+                |raw_body| images::parse_openai(raw_body, &request, false),
+                |response| response.usage.and_then(ImageUsage::tokens),
             )
             .await
     }

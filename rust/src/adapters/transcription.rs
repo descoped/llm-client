@@ -1,14 +1,14 @@
 //! `transcribe` for every adapter that has it (`spec/v0.1.md` §7.3): the pre-flight, the request bodies and
 //! the answer.
 
-use crate::adapters::gemini::map_gemini_finish_reason;
+use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
-use crate::adapters::{non_empty, parse_proto_seconds, token_count, token_sum};
+use crate::adapters::{json_object, non_empty, parse_proto_seconds, token_count};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::types::{
-    FinishReason, MediaSource, TranscriptSegment, TranscriptWord, TranscriptionRequest,
-    TranscriptionResponse, TranscriptionUsage,
+    MediaSource, TranscriptSegment, TranscriptWord, TranscriptionRequest, TranscriptionResponse,
+    TranscriptionUsage,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -252,7 +252,7 @@ pub(crate) fn parse_openai(
     request: &TranscriptionRequest,
     is_openrouter: bool,
 ) -> Result<TranscriptionResponse, LlmProviderError> {
-    let answer = answer(raw)?;
+    let answer = json_object(raw, "transcription")?;
     if answer.get("error").is_some_and(Value::is_object) {
         return Err(classify_chat_error_body(
             &answer,
@@ -326,41 +326,16 @@ pub(crate) fn parse_gemini(
     raw: &[u8],
     request: &TranscriptionRequest,
 ) -> Result<TranscriptionResponse, LlmProviderError> {
-    let answer = answer(raw)?;
-    let candidate = answer.pointer("/candidates/0");
-    let reason = match candidate {
-        Some(candidate) => candidate.get("finishReason"),
-        None => Some(
-            answer
-                .pointer("/promptFeedback/blockReason")
-                .ok_or_else(|| {
-                    LlmProviderError::parse("the transcription answer has no candidate")
-                })?,
-        ),
-    };
-    match map_gemini_finish_reason(reason.and_then(Value::as_str)) {
-        FinishReason::Filtered { reason } => return Err(LlmProviderError::Filtered { reason }),
-        FinishReason::MaxTokens => {
-            return Err(LlmProviderError::parse(
-                "the transcript is cut off at the model's output limit",
-            ));
-        }
-        FinishReason::EndTurn
-        | FinishReason::ToolUse
-        | FinishReason::StopSequence
-        | FinishReason::Paused => {}
-    }
+    let answer = json_object(raw, "transcription")?;
+    let candidate = finished_candidate(&answer, "transcript")?;
     let parts = candidate
-        .and_then(|c| c.pointer("/content/parts"))
+        .pointer("/content/parts")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
+    let (input_tokens, output_tokens) = gemini_token_counts(&answer);
     let mut response = TranscriptionResponse {
         model: non_empty(&answer, "modelVersion"),
-        usage: usage(
-            None,
-            tokens(&answer, &["promptTokenCount", "toolUsePromptTokenCount"]),
-            tokens(&answer, &["candidatesTokenCount", "thoughtsTokenCount"]),
-        ),
+        usage: usage(None, input_tokens, output_tokens),
         ..TranscriptionResponse::default()
     };
     for part in parts {
@@ -430,18 +405,6 @@ fn complete(
     Ok(response)
 }
 
-fn answer(raw: &[u8]) -> Result<Value, LlmProviderError> {
-    let answer: Value = serde_json::from_slice(raw)
-        .map_err(|e| LlmProviderError::parse(format!("invalid transcription JSON: {e}")))?;
-    if answer.is_object() {
-        Ok(answer)
-    } else {
-        Err(LlmProviderError::parse(
-            "the transcription answer is not a JSON object",
-        ))
-    }
-}
-
 /// The list named `key`, empty when there is none.
 fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
@@ -492,16 +455,6 @@ fn speaker(value: &Value) -> Option<String> {
                 .and_then(token_count)
                 .map(|n| n.to_string())
         })
-}
-
-/// The sum of the named counts of Gemini's `usageMetadata`; `None` when it has none of them.
-fn tokens(answer: &Value, names: &[&str]) -> Option<u64> {
-    let metadata = answer.get("usageMetadata")?;
-    let counts: Vec<u64> = names
-        .iter()
-        .filter_map(|name| metadata.get(name).and_then(token_count))
-        .collect();
-    (!counts.is_empty()).then(|| token_sum(&counts))
 }
 
 fn usage(

@@ -27,5 +27,7 @@
     "language": "en",
     "term": "fox",
     "says": "brown fox"
-  }
+  },
+  "image_prompt": "A plain red circle on a white background.",
+  "image_edit_prompt": "Make the circle blue."
 }

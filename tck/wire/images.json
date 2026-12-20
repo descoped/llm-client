@@ -1085,6 +1085,9 @@
           "usage": {
             "input_tokens": 12,
             "output_tokens": 196
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.00594"
           }
         }
       }
@@ -1183,6 +1186,9 @@
           "usage": {
             "input_tokens": 1043,
             "output_tokens": 196
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.00594"
           }
         }
       }

@@ -1,6 +1,7 @@
 pub mod anthropic;
 mod embeddings;
 pub mod gemini;
+mod images;
 pub mod openai_chat;
 pub mod openai_responses;
 mod transcription;
@@ -685,6 +686,19 @@ pub(crate) fn is_openai_context_overflow(
         || (code.is_none()
             && matches!(ty, None | Some("BadRequestError"))
             && PHRASES.iter().any(|phrase| lower.contains(phrase)))
+}
+
+/// The JSON object an answer about `what` must be.
+pub(crate) fn json_object(raw: &[u8], what: &str) -> Result<Value, LlmProviderError> {
+    let answer: Value = serde_json::from_slice(raw)
+        .map_err(|e| LlmProviderError::parse(format!("invalid {what} JSON: {e}")))?;
+    if answer.is_object() {
+        Ok(answer)
+    } else {
+        Err(LlmProviderError::parse(format!(
+            "the {what} answer is not a JSON object"
+        )))
+    }
 }
 
 /// The seconds of a protobuf JSON duration, as written.

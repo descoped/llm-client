@@ -8,9 +8,9 @@ use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
     CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
-    FileFilter, FileSearch, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo,
-    ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, StreamingChunk,
-    ToolChoice, TranscriptionRequest, TranscriptionResponse, UserLocation,
+    FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest, LlmResponse, MediaSource,
+    Message, ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role,
+    StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -135,6 +135,11 @@ pub trait LlmProvider: Send + Sync {
         None
     }
 
+    /// The provider's image generation and editing (`spec/v0.1.md` §7.4); `None` when it has none.
+    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
+        None
+    }
+
     /// The provider's speech to text (`spec/v0.1.md` §7.3); `None` when it has none.
     fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         None
@@ -153,6 +158,17 @@ pub trait Embedder: Send + Sync {
     ) -> Result<EmbeddingResponse, LlmProviderError>;
 }
 
+/// Makes images from a text, or from a text and other images, with the provider's credential, limiter, retry
+/// policy and observer (`spec/v0.1.md` §7.4). [`LlmProvider::image_generator`] gives it out.
+#[async_trait::async_trait]
+pub trait ImageGenerator: Send + Sync {
+    async fn generate_image(
+        &self,
+        request: ImageRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ImageResponse, LlmProviderError>;
+}
+
 /// Turns a recording into text, with the provider's credential, limiter, retry policy and observer
 /// (`spec/v0.1.md` §7.3). [`LlmProvider::transcriber`] gives it out.
 #[async_trait::async_trait]
@@ -162,6 +178,16 @@ pub trait Transcriber: Send + Sync {
         request: TranscriptionRequest,
         cancel: &CancellationToken,
     ) -> Result<TranscriptionResponse, LlmProviderError>;
+}
+
+/// `image/` and a subtype name (RFC 6838 §4.2).
+pub(crate) fn is_image_type(media_type: &str) -> bool {
+    media_type.strip_prefix("image/").is_some_and(|subtype| {
+        !subtype.is_empty()
+            && subtype
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
+    })
 }
 
 /// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).
@@ -573,13 +599,7 @@ fn check_media(
             }
         }
         MediaSource::Base64 { media_type, .. } => {
-            let image = media_type.strip_prefix("image/").is_some_and(|subtype| {
-                !subtype.is_empty()
-                    && subtype
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
-            });
-            if !image {
+            if !is_image_type(media_type) {
                 return Err(LlmProviderError::configuration(
                     "an image must have an image media type, such as image/png",
                 ));

@@ -5,11 +5,12 @@ use crate::credential::ProviderAuthMode;
 use crate::egress::capture_safe_headers;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::{ChunkStream, Embedder, LlmProvider, Transcriber};
+use crate::provider::{ChunkStream, Embedder, ImageGenerator, LlmProvider, Transcriber};
 use crate::retry::RetrySource;
 use crate::types::{
-    EmbeddingRequest, EmbeddingResponse, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    StreamingChunk, TokenUsage, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    EmbeddingRequest, EmbeddingResponse, ImageRequest, ImageResponse, ImageUsage, LlmRequest,
+    LlmResponse, ModelInfo, ProviderCapability, StreamingChunk, TokenUsage, TranscriptionRequest,
+    TranscriptionResponse, TranscriptionUsage,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -40,6 +41,7 @@ pub enum Operation {
     ListModels,
     Embed,
     Transcribe,
+    GenerateImage,
 }
 
 /// The wait the retry policy decided on after an attempt (§6.2).
@@ -98,7 +100,8 @@ pub struct CallEndEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
     /// With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens.
-    /// Absent for `list_models`, and for `embed` and `transcribe` when the provider reports no tokens.
+    /// Absent for `list_models`, and and when the provider reports no tokens for any
+    /// other call than chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
     /// `transcribe` only: the length of the recording, when the provider reports it.
@@ -182,6 +185,11 @@ struct ObservedProvider {
 
 struct ObservedEmbedder {
     inner: Arc<dyn Embedder>,
+    calls: Arc<Calls>,
+}
+
+struct ObservedImageGenerator {
+    inner: Arc<dyn ImageGenerator>,
     calls: Arc<Calls>,
 }
 
@@ -372,12 +380,43 @@ impl LlmProvider for ObservedProvider {
         }))
     }
 
+    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
+        let inner = self.inner.image_generator()?;
+        Some(Arc::new(ObservedImageGenerator {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+
     fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         let inner = self.inner.transcriber()?;
         Some(Arc::new(ObservedTranscriber {
             inner,
             calls: Arc::clone(&self.calls),
         }))
+    }
+}
+
+#[async_trait::async_trait]
+impl ImageGenerator for ObservedImageGenerator {
+    async fn generate_image(
+        &self,
+        request: ImageRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ImageResponse, LlmProviderError> {
+        let mut call = self
+            .calls
+            .begin(Operation::GenerateImage, Some(request.model.clone()));
+        let result = CALL
+            .scope(
+                Arc::clone(&call.state),
+                self.inner.generate_image(request, cancel),
+            )
+            .await;
+        call.finish_result(&result, |response| {
+            response.usage.and_then(ImageUsage::tokens)
+        });
+        result
     }
 }
 

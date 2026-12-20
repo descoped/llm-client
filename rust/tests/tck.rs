@@ -22,9 +22,10 @@ use descoped_llm_client::schema::{
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest, LlmResponse,
-    Message, ModelInfo, ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat,
-    SafetyCategory, StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse,
+    ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest, ImageResponse,
+    LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec, ProviderCapability, ReasoningEffort,
+    ResponseFormat, SafetyCategory, StreamingChunk, ToolChoice, TranscriptionRequest,
+    TranscriptionResponse,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -834,6 +835,7 @@ fn operation_from(v: &Value) -> Operation {
         "list_models" => Operation::ListModels,
         "embed" => Operation::Embed,
         "transcribe" => Operation::Transcribe,
+        "generate_image" => Operation::GenerateImage,
         other => panic!("unknown operation {other}"),
     }
 }
@@ -1124,6 +1126,7 @@ fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &
             Some("embedding_request") => {
                 serde_json::from_value::<EmbeddingRequest>(request).map(|_| ())
             }
+            Some("image_request") => serde_json::from_value::<ImageRequest>(request).map(|_| ()),
             Some("transcription_request") => {
                 serde_json::from_value::<TranscriptionRequest>(request).map(|_| ())
             }
@@ -1743,6 +1746,62 @@ async fn execute_wire_scenario(
         return Ok(());
     }
 
+    if mode == "generate_image" {
+        let generator = match (provider.image_generator(), exp["outcome"] == "absent") {
+            (Some(generator), false) => generator,
+            (None, true) => return Ok(()),
+            (found, _) => {
+                return Err(format!(
+                    "generator there: {}, expected {exp}",
+                    found.is_some()
+                ));
+            }
+        };
+        let request: ImageRequest = serde_json::from_value(sc["request"].clone())
+            .map_err(|e| format!("parse ImageRequest: {e}"))?;
+        let outcome = generator.generate_image(request, &cancel).await;
+        match exp["outcome"].as_str().unwrap() {
+            "ok" => {
+                let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
+                let got = serde_json::to_value(&response).unwrap();
+                let want = serde_json::from_value::<ImageResponse>(exp["image_response"].clone())
+                    .map_err(|e| format!("parse expected ImageResponse: {e}"))?;
+                if response != want {
+                    return Err(format!(
+                        "image response mismatch\ngot: {got}\nexp: {}",
+                        exp["image_response"]
+                    ));
+                }
+            }
+            "error" => {
+                let err = outcome
+                    .err()
+                    .ok_or_else(|| "expected error, got ok images".to_string())?;
+                verify_expected_error(&err, &exp["error"])?;
+            }
+            other => return Err(format!("unknown expected outcome {other}")),
+        }
+        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+        check_retry_parts(
+            &sc["expected"],
+            scripted_policy.as_deref(),
+            limiter_events.as_deref(),
+        )?;
+
+        let verify: Value = http
+            .post(format!("{server_url}/__tck/session/{sid}/verify"))
+            .send()
+            .await
+            .map_err(|e| format!("verify HTTP error: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("verify JSON error: {e}"))?;
+        if verify["ok"].as_bool() != Some(true) {
+            return Err(format!("tck/server wire verification failed: {verify}"));
+        }
+        return Ok(());
+    }
+
     if mode == "list_models" {
         let list_outcome = provider.list_models(&cancel).await;
         match exp["outcome"].as_str().unwrap() {
@@ -2086,9 +2145,16 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
                 ));
             }
         }
+        LlmProviderError::Filtered { reason } => {
+            if json!(reason) != exp_err["reason"] {
+                return Err(format!(
+                    "reason mismatch: got {reason:?}, exp {}",
+                    exp_err["reason"]
+                ));
+            }
+        }
         LlmProviderError::Cancelled
         | LlmProviderError::Configuration { .. }
-        | LlmProviderError::Filtered { .. }
         | LlmProviderError::Parse { .. }
         | LlmProviderError::Http { .. }
         | LlmProviderError::Internal { .. } => {}
