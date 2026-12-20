@@ -80,6 +80,14 @@ record JsonFields(JsonValue.JsonObject object, String context) {
                 value -> value.asString().orElseThrow(() -> mustBe(key, "an array of strings")));
     }
 
+    List<String> strings(String key) {
+        List<String> values = optionalStrings(key);
+        if (values == null) {
+            throw mustBe(key, "an array of strings");
+        }
+        return values;
+    }
+
     private <T> @Nullable T optional(
             String key, Function<JsonValue, Optional<T>> read, String what) {
         JsonValue value = object.get(key);

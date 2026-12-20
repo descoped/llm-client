@@ -1203,7 +1203,12 @@ final class TckConformanceTest {
             String id = c.getString("id").orElseThrow();
             boolean decoded;
             try {
-                LlmRequest.fromJson(c.get("request"));
+                switch (c.getString("type").orElse("llm_request")) {
+                    case "llm_request" -> LlmRequest.fromJson(c.get("request"));
+                    case "embedding_request" -> EmbeddingRequest.fromJson(c.get("request"));
+                    case String other ->
+                            throw new IllegalStateException(id + ": unknown type " + other);
+                }
                 decoded = true;
             } catch (LlmProviderException ex) {
                 decoded = false;
@@ -1265,6 +1270,13 @@ final class TckConformanceTest {
             String op = step.getString("op").orElseThrow();
             if (op.equals("close")) {
                 replayer.close();
+                continue;
+            }
+            if (op.equals("embedder")) {
+                boolean absent = step.getBoolean("expected_absent").orElseThrow();
+                if (replayer.embedder().isEmpty() != absent) {
+                    throw new AssertionError("step " + i + ": expected " + step);
+                }
                 continue;
             }
             CancellationToken cancel = CancellationToken.create();
@@ -1773,6 +1785,60 @@ final class TckConformanceTest {
             return;
         }
 
+        if ("embed".equals(mode)) {
+            EmbeddingResponse embedded = null;
+            LlmProviderError embedErr = null;
+            try (ProviderCredential _ = credential;
+                    LlmProvider provider =
+                            LlmProviders.create(profile, credential, optsBuilder.build())) {
+                // Taken before the provider is closed: closing must end it too.
+                Optional<Embedder> embedder = provider.embedder();
+                if (embedder.isEmpty() != "absent".equals(outcome)) {
+                    throw new AssertionError("embedder: " + embedder);
+                }
+                if (embedder.isEmpty()) {
+                    return;
+                }
+                closeAfter(provider, closeAfterMs);
+                embedded =
+                        embedder.get()
+                                .embed(EmbeddingRequest.fromJson(sc.get("request")), cancel);
+            } catch (LlmProviderException ex) {
+                embedErr = ex.error();
+            } finally {
+                if (cancelThread != null) {
+                    cancelThread.interrupt();
+                }
+            }
+
+            switch (outcome) {
+                case "ok" -> {
+                    if (embedErr != null) {
+                        throw new AssertionError("expected ok, got error: " + embedErr);
+                    }
+                    JsonValue got = embeddingJson(embedded);
+                    if (!got.equals(exp.get("embedding_response"))) {
+                        throw new AssertionError(
+                                "embedding response\ngot: "
+                                        + got
+                                        + "\nexp: "
+                                        + exp.get("embedding_response"));
+                    }
+                }
+                case "error" -> {
+                    if (embedErr == null) {
+                        throw new AssertionError("expected error, got " + embeddingJson(embedded));
+                    }
+                    verifyExpectedError(embedErr, exp.getObject("error").orElseThrow());
+                }
+                default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
+            }
+            verifyObserver(recorder, expObserver, secret);
+            verifyRetryParts(exp, scripted, recording);
+            verifyServerSession(controlHttp, serverUrl, sid);
+            return;
+        }
+
         LlmRequest request = LlmRequest.fromJson(sc.get("request"));
         List<StreamingChunk> received = new ArrayList<>();
         LlmResponse actualResp = null;
@@ -2092,6 +2158,34 @@ final class TckConformanceTest {
                 throw new AssertionError("observer events carry the credential");
             }
         }
+    }
+
+    /** The answer as the cases write it; the numbers are read back as the doubles they stand for. */
+    private static JsonValue embeddingJson(EmbeddingResponse response) {
+        List<JsonValue> vectors = new ArrayList<>();
+        for (float[] vector : response.embeddings()) {
+            List<JsonValue> numbers = new ArrayList<>();
+            for (float number : vector) {
+                numbers.add(JsonValue.of((double) number));
+            }
+            vectors.add(JsonValue.array(numbers));
+        }
+        JsonValue.JsonObject.Builder json =
+                JsonValue.objectBuilder().put("embeddings", JsonValue.array(vectors));
+        if (response.model() != null) {
+            json.put("model", response.model());
+        }
+        if (response.usage() != null) {
+            json.put(
+                    "usage",
+                    JsonValue.objectBuilder()
+                            .put("input_tokens", response.usage().inputTokens())
+                            .build());
+        }
+        if (response.upstreamRoute() != null) {
+            json.put("upstream_route", response.upstreamRoute().toJson());
+        }
+        return json.build();
     }
 
     /** {@code close_after_ms}: closes the provider that long after the call starts; 0 closes it now. */

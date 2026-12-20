@@ -3,25 +3,32 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.EmbeddingUsage;
-import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.internal.json.JacksonBridge;
+import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
 import java.util.stream.StreamSupport;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
- * {@code embed} for every adapter that has it ({@code spec/v0.1.md} §7.2): the request bodies and
- * the vectors of the answer.
+ * What the embedders share ({@code spec/v0.1.md} §7.2): the request bodies, the refusal of a text
+ * that is too long, and the vectors of the answer.
  */
 final class Embeddings {
+    private static final Set<String> OPENAI_BAD_REQUEST_TYPES =
+            Set.of("invalid_request_error", "BadRequestError");
+
     private Embeddings() {}
 
     /**
@@ -84,6 +91,56 @@ final class Embeddings {
         return entry.build();
     }
 
+    /**
+     * A text too long for the model, refused in OpenAI's dialect. {@code type} is absent (OpenRouter)
+     * or names only a bad request, and {@code code} is absent or the number of the status
+     * (OpenRouter, vLLM), so the message decides.
+     */
+    static Optional<LlmProviderError> openAiTextTooLong(
+            HttpEgress.ErrorResponse resp, String model) {
+        return errorObject(resp)
+                .filter(error -> named(error, "code").isEmpty())
+                .filter(
+                        error ->
+                                named(error, "type")
+                                        .map(OPENAI_BAD_REQUEST_TYPES::contains)
+                                        .orElse(true))
+                .flatMap(error -> error.getString("message"))
+                .map(message -> message.toLowerCase(Locale.ROOT))
+                .filter(
+                        message ->
+                                message.contains("maximum input length")
+                                        || message.contains("maximum context length"))
+                .map(_ -> LlmProviderError.ContextExceeded.of(model));
+    }
+
+    /** A text too long for a Gemini model that was told not to cut it. */
+    static Optional<LlmProviderError> geminiTextTooLong(
+            HttpEgress.ErrorResponse resp, String model) {
+        return errorObject(resp)
+                .filter(error -> error.getString("status").equals(Optional.of("INVALID_ARGUMENT")))
+                .flatMap(error -> error.getString("message"))
+                .map(message -> message.toLowerCase(Locale.ROOT))
+                .filter(message -> message.contains("exceeds the maximum number of tokens"))
+                .map(_ -> LlmProviderError.ContextExceeded.of(model));
+    }
+
+    private static Optional<String> named(JsonValue.JsonObject error, String key) {
+        return error.getString(key).filter(name -> !name.isEmpty());
+    }
+
+    /** The error object of a {@code 400}, if its body has one. */
+    private static Optional<JsonValue.JsonObject> errorObject(HttpEgress.ErrorResponse resp) {
+        if (resp.status() != 400) {
+            return Optional.empty();
+        }
+        try {
+            return JsonCodec.parse(resp.body()).asObject().flatMap(o -> o.getObject("error"));
+        } catch (IllegalArgumentException _) {
+            return Optional.empty();
+        }
+    }
+
     /** The answer, with its list of vectors kept apart. */
     static JacksonBridge.Apart readAnswer(byte[] body, String listKey) {
         try {
@@ -109,12 +166,6 @@ final class Embeddings {
                 .flatMap(counts -> AdapterSupport.tokenCount(counts, countKey))
                 .map(EmbeddingUsage::new)
                 .orElse(null);
-    }
-
-    /** The tokens of a call as a limiter and an observer get them: it has no output. */
-    static @Nullable TokenUsage callUsage(EmbeddingResponse response) {
-        EmbeddingUsage usage = response.usage();
-        return usage == null ? null : new TokenUsage(usage.inputTokens(), 0L, 0L);
     }
 
     /**
@@ -160,12 +211,8 @@ final class Embeddings {
     /** The entry's index, or -1 when it is none. */
     private static int indexOf(JsonNode entry) {
         JsonNode index = entry.get("index");
-        return index != null
-                        && JacksonBridge.value(index) instanceof JsonValue.JsonNumber number
-                ? number.exactLong()
-                        .filter(n -> n >= 0 && n <= Integer.MAX_VALUE)
-                        .map(Long::intValue)
-                        .orElse(-1)
+        return index != null && index.isIntegralNumber() && index.canConvertToInt()
+                ? index.intValue()
                 : -1;
     }
 

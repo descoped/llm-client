@@ -7,7 +7,9 @@ public enum Operation {
     /** {@code dispatch_stream}. */
     DISPATCH_STREAM("dispatch_stream"),
     /** {@code list_models}. */
-    LIST_MODELS("list_models");
+    LIST_MODELS("list_models"),
+    /** {@code embed}. */
+    EMBED("embed");
 
     private final String wireValue;
 

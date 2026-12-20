@@ -5,6 +5,9 @@ import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ComputerUse;
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.Embedder;
+import io.descoped.llm.client.EmbeddingRequest;
+import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
@@ -370,6 +373,14 @@ public final class GeminiProvider implements LlmProvider {
                 .toException();
     }
 
+    /** {@inheritDoc} Empty when the credential is {@code gcp_adc}. */
+    @Override
+    public Optional<Embedder> embedder() {
+        return vertexTarget == null
+                ? Optional.of(new HttpEmbedder(new EmbeddingCalls()))
+                : Optional.empty();
+    }
+
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
@@ -378,6 +389,59 @@ public final class GeminiProvider implements LlmProvider {
             } finally {
                 authApplier.close();
             }
+        }
+    }
+
+    /** The provider as its embedder sees it. */
+    private final class EmbeddingCalls implements HttpEmbedder.Connection {
+        @Override
+        public ProviderKind kind() {
+            return profile.kind();
+        }
+
+        @Override
+        public HttpEgress egress() {
+            return egress;
+        }
+
+        @Override
+        public void checkNotClosed() {
+            GeminiProvider.this.checkNotClosed();
+        }
+
+        @Override
+        public URI uri(String model) {
+            return URI.create(
+                    profile.baseUrl().orElse(DEFAULT_BASE_URL)
+                            + "/v1beta/models/"
+                            + AdapterSupport.encodePathSegment(model)
+                            + ":batchEmbedContents");
+        }
+
+        @Override
+        public byte[] body(EmbeddingRequest request) {
+            return Embeddings.geminiBody(request);
+        }
+
+        @Override
+        public HttpRequest post(URI uri, byte[] body) {
+            return buildHttpRequest(uri, body, false);
+        }
+
+        @Override
+        public Optional<LlmProviderError> textTooLong(
+                HttpEgress.ErrorResponse resp, String model) {
+            return Embeddings.geminiTextTooLong(resp, model);
+        }
+
+        @Override
+        public LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+            return GeminiProvider.classifyError(resp, model);
+        }
+
+        @Override
+        public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
+            return Embeddings.parseGemini(body, request);
         }
     }
 

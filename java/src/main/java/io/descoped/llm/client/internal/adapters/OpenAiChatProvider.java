@@ -4,6 +4,9 @@ import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.Embedder;
+import io.descoped.llm.client.EmbeddingRequest;
+import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
@@ -27,6 +30,7 @@ import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.internal.json.JacksonBridge;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -120,7 +124,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 : DEFAULT_CAPABILITIES;
     }
 
-    private URI endpointUri() {
+    private URI endpointUri(String operation) {
         String url =
                 switch (dialect) {
                     case AZURE -> {
@@ -148,7 +152,9 @@ public final class OpenAiChatProvider implements LlmProvider {
                         yield base
                                 + "/openai/deployments/"
                                 + AdapterSupport.encodePathSegment(deployment)
-                                + "/chat/completions?api-version="
+                                + "/"
+                                + operation
+                                + "?api-version="
                                 + AdapterSupport.encodeQueryParam(apiVersion);
                     }
                     case GENERIC_COMPAT -> {
@@ -159,11 +165,11 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                         new LlmProviderError.Configuration(
                                                                         "missing openai_compatible base_url")
                                                                 .toException());
-                        yield base + "/v1/chat/completions";
+                        yield base + "/v1/" + operation;
                     }
                     case OPENROUTER -> {
                         String base = profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL);
-                        yield base + "/chat/completions";
+                        yield base + "/" + operation;
                     }
                 };
         return URI.create(url);
@@ -296,7 +302,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         byte[] payload =
                 AdapterSupport.jsonBody(
                         buildBody(request, false, dialect, profile, egress.options()));
-        URI uri = endpointUri();
+        URI uri = endpointUri("chat/completions");
 
         String model = request.model();
         boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
@@ -348,7 +354,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         byte[] payload =
                 AdapterSupport.jsonBody(
                         buildBody(request, true, dialect, profile, egress.options()));
-        URI uri = endpointUri();
+        URI uri = endpointUri("chat/completions");
 
         HttpEgress.StreamHead head =
                 egress.stream(
@@ -382,6 +388,11 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     @Override
+    public Optional<Embedder> embedder() {
+        return Optional.of(new HttpEmbedder(new EmbeddingCalls()));
+    }
+
+    @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
             try {
@@ -389,6 +400,62 @@ public final class OpenAiChatProvider implements LlmProvider {
             } finally {
                 authApplier.close();
             }
+        }
+    }
+
+    /** The provider as its embedder sees it. */
+    private final class EmbeddingCalls implements HttpEmbedder.Connection {
+        @Override
+        public ProviderKind kind() {
+            return profile.kind();
+        }
+
+        @Override
+        public HttpEgress egress() {
+            return egress;
+        }
+
+        @Override
+        public void checkNotClosed() {
+            OpenAiChatProvider.this.checkNotClosed();
+        }
+
+        @Override
+        public URI uri(String model) {
+            return endpointUri("embeddings");
+        }
+
+        @Override
+        public byte[] body(EmbeddingRequest request) {
+            return switch (dialect) {
+                case OPENROUTER ->
+                        Embeddings.openAiBody(
+                                request,
+                                "base64",
+                                egress.options().openrouterProviderPreferences());
+                case AZURE, GENERIC_COMPAT -> Embeddings.openAiBody(request, "float", null);
+            };
+        }
+
+        @Override
+        public HttpRequest post(URI uri, byte[] body) {
+            return buildHttpRequest(uri, body, false);
+        }
+
+        @Override
+        public Optional<LlmProviderError> textTooLong(
+                HttpEgress.ErrorResponse resp, String model) {
+            return Embeddings.openAiTextTooLong(resp, model);
+        }
+
+        @Override
+        public LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+            return OpenAiChatProvider.this.classifyError(resp, model);
+        }
+
+        @Override
+        public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
+            return parseEmbeddings(body, request, dialect == ChatDialect.OPENROUTER);
         }
     }
 
@@ -844,6 +911,23 @@ public final class OpenAiChatProvider implements LlmProvider {
                         .flatMap(d -> AdapterSupport.tokenCount(d, "web_search_requests"))
                         .orElse(null);
         return new TokenUsage(inputTokens, outputTokens, cachedTokens, webSearches);
+    }
+
+    /** Reads an {@code embed} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.2). */
+    static EmbeddingResponse parseEmbeddings(
+            byte[] body, EmbeddingRequest request, boolean isOpenRouter) {
+        JacksonBridge.Apart answer = Embeddings.readAnswer(body, "data");
+        JsonValue.JsonObject rest = answer.rest();
+        Optional<JsonValue.JsonObject> error = rest.getObject("error");
+        if (error.isPresent()) {
+            throw classifyErrorObject(error.get(), body, request.model(), isOpenRouter)
+                    .toException();
+        }
+        return new EmbeddingResponse(
+                Embeddings.vectorsInOrder(answer.taken(), "embedding", request),
+                rest.getString("model").filter(name -> !name.isEmpty()).orElse(null),
+                Embeddings.usage(rest, "usage", "prompt_tokens"),
+                isOpenRouter ? parseOpenRouterRoute(rest) : null);
     }
 
     private static UpstreamRoute parseOpenRouterRoute(JsonValue.JsonObject val) {

@@ -26,11 +26,18 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /** Shared internal utilities for wire protocol adapters. */
 public final class AdapterSupport {
+    /**
+     * Empty or whitespace-only, whitespace being the Unicode White_Space property (§2.5).
+     * {@link String#trim()} and {@link String#isBlank()} use other sets.
+     */
+    private static final Pattern BLANK = Pattern.compile("\\p{IsWhite_Space}*");
+
     /** The OpenAI-family {@code error.code} values that mean the account's quota is spent. */
     private static final Set<String> OPENAI_QUOTA_CODES =
             Set.of(
@@ -112,6 +119,16 @@ public final class AdapterSupport {
      */
     public static Optional<Long> tokenCount(JsonValue.JsonObject usage, String key) {
         return usage.getLong(key).filter(n -> n >= 0L && n <= MAX_TOKEN_COUNT);
+    }
+
+    /**
+     * Whether a name counts as missing.
+     *
+     * @param text the name
+     * @return whether it is empty or only whitespace
+     */
+    public static boolean isBlank(String text) {
+        return BLANK.matcher(text).matches();
     }
 
     /**

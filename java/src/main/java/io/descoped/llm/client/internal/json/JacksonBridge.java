@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -57,6 +58,35 @@ public final class JacksonBridge {
                 throw new IllegalArgumentException("Empty JSON input");
             }
             return fromNode(node);
+        } catch (JacksonException ex) {
+            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * A JSON object with the value of one key left as Jackson read it.
+     *
+     * @param rest the object without the key
+     * @param taken the key's value, or {@code null} when the object has none
+     */
+    public record Apart(JsonValue.JsonObject rest, @Nullable JsonNode taken) {}
+
+    /**
+     * Parses a JSON object and leaves the value of {@code key} as Jackson read it: a list of millions
+     * of numbers is not copied into {@link JsonValue}s.
+     *
+     * @param bytes JSON UTF-8 bytes
+     * @param key the key to take out
+     * @return the object and the value
+     * @throws IllegalArgumentException on malformed JSON or anything but an object
+     */
+    public static Apart parseApart(byte[] bytes, String key) {
+        try {
+            if (!(MAPPER.readTree(bytes) instanceof ObjectNode object)) {
+                throw new IllegalArgumentException("not a JSON object");
+            }
+            JsonNode taken = object.remove(key);
+            return new Apart(toObject(object), taken);
         } catch (JacksonException ex) {
             throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
         }
@@ -116,13 +146,17 @@ public final class JacksonBridge {
             return new JsonValue.JsonArray(items);
         }
         if (node.isObject()) {
-            LinkedHashMap<String, JsonValue> fields = new LinkedHashMap<>(node.size());
-            for (Map.Entry<String, JsonNode> entry : node.properties()) {
-                fields.put(entry.getKey(), fromNode(entry.getValue()));
-            }
-            return new JsonValue.JsonObject(fields);
+            return toObject(node);
         }
         throw new IllegalArgumentException("Unsupported JSON node type: " + node.getNodeType());
+    }
+
+    private static JsonValue.JsonObject toObject(JsonNode node) {
+        LinkedHashMap<String, JsonValue> fields = new LinkedHashMap<>(node.size());
+        for (Map.Entry<String, JsonNode> entry : node.properties()) {
+            fields.put(entry.getKey(), fromNode(entry.getValue()));
+        }
+        return new JsonValue.JsonObject(fields);
     }
 
     private static JsonNode toNode(JsonValue value) {

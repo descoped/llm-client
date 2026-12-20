@@ -8,7 +8,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Texts to turn into vectors with {@link LlmProvider#embed(EmbeddingRequest, CancellationToken)}
+ * Texts to turn into vectors with {@link Embedder#embed(EmbeddingRequest, CancellationToken)}
  * ({@code spec/v0.1.md} §7.2).
  *
  * @param model model ID

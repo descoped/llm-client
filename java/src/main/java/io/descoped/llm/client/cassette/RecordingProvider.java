@@ -1,6 +1,7 @@
 package io.descoped.llm.client.cassette;
 
 import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
@@ -12,6 +13,7 @@ import io.descoped.llm.client.streaming.ChunkStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -84,6 +86,12 @@ public final class RecordingProvider implements LlmProvider {
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
         return inner.listModels(cancel);
+    }
+
+    /** {@inheritDoc} It is the inner provider's: its calls are not recorded. */
+    @Override
+    public Optional<Embedder> embedder() {
+        return inner.embedder();
     }
 
     @Override
