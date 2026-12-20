@@ -2,17 +2,17 @@
 //! attempt and how each call ended. Events carry closed, secret-free data and nothing else.
 
 use crate::credential::ProviderAuthMode;
-use crate::egress::capture_safe_headers;
+use crate::egress::{StreamItem, capture_safe_headers};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{
-    ChunkStream, Embedder, ImageGenerator, LlmProvider, SpeechGenerator, Transcriber,
+    ChunkStream, Embedder, ImageGenerator, LlmProvider, SpeechGenerator, SpeechStream, Transcriber,
 };
 use crate::retry::RetrySource;
 use crate::types::{
     EmbeddingRequest, EmbeddingResponse, ImageRequest, ImageResponse, ImageUsage, LlmRequest,
     LlmResponse, ModelInfo, ProviderCapability, SpeechRequest, SpeechResponse, SpeechUsage,
-    StreamingChunk, TokenUsage, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    TokenUsage, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -45,6 +45,7 @@ pub enum Operation {
     Transcribe,
     GenerateImage,
     GenerateSpeech,
+    GenerateSpeechStream,
 }
 
 /// The wait the retry policy decided on after an attempt (§6.2).
@@ -355,12 +356,7 @@ impl LlmProvider for ObservedProvider {
             )
             .await;
         match result {
-            Ok(inner) => Ok(Box::pin(ObservedStream {
-                inner,
-                call,
-                first_output: None,
-                usage: TokenUsage::default(),
-            })),
+            Ok(inner) => Ok(Box::pin(ObservedStream::new(inner, call))),
             Err(e) => {
                 call.finish(CallOutcome::Error, Some(&e), None, None);
                 Err(e)
@@ -434,6 +430,29 @@ impl SpeechGenerator for ObservedSpeechGenerator {
         });
         result
     }
+
+    async fn generate_speech_stream(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechStream, LlmProviderError> {
+        let mut call = self
+            .calls
+            .begin(Operation::GenerateSpeechStream, Some(request.model.clone()));
+        let result = CALL
+            .scope(
+                Arc::clone(&call.state),
+                self.inner.generate_speech_stream(request, cancel),
+            )
+            .await;
+        match result {
+            Ok(inner) => Ok(Box::pin(ObservedStream::new(inner, call))),
+            Err(e) => {
+                call.finish(CallOutcome::Error, Some(&e), None, None);
+                Err(e)
+            }
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -502,49 +521,40 @@ impl Embedder for ObservedEmbedder {
 
 /// Passes chunks through, notes the first output chunk, and reports the call exactly once: when the
 /// stream ends, fails, or is dropped early.
-struct ObservedStream {
-    inner: ChunkStream,
+struct ObservedStream<C> {
+    inner: Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>,
     call: Call,
     first_output: Option<Duration>,
-    /// The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
-    usage: TokenUsage,
+    /// The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
+    usage: Option<TokenUsage>,
 }
 
-fn is_output(chunk: &StreamingChunk) -> bool {
-    match chunk {
-        StreamingChunk::TextDelta { .. }
-        | StreamingChunk::ThinkingDelta { .. }
-        | StreamingChunk::ToolUseStart { .. }
-        | StreamingChunk::RedactedThinking { .. }
-        | StreamingChunk::ProviderTool { .. } => true,
-        StreamingChunk::TextStop
-        | StreamingChunk::Citation { .. }
-        | StreamingChunk::ThinkingSignature { .. }
-        | StreamingChunk::ThinkingEncrypted { .. }
-        | StreamingChunk::ToolUseDelta { .. }
-        | StreamingChunk::ToolUseSignature { .. }
-        | StreamingChunk::ToolUseStop
-        | StreamingChunk::MessageDelta { .. }
-        | StreamingChunk::ModelId { .. }
-        | StreamingChunk::UpstreamRoute { .. } => false,
+impl<C: StreamItem> ObservedStream<C> {
+    fn new(
+        inner: Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>,
+        call: Call,
+    ) -> Self {
+        Self {
+            inner,
+            call,
+            first_output: None,
+            usage: C::NO_USAGE,
+        }
     }
 }
 
-impl Stream for ObservedStream {
-    type Item = Result<StreamingChunk, LlmProviderError>;
+impl<C: StreamItem> Stream for ObservedStream<C> {
+    type Item = Result<C, LlmProviderError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let polled = self.inner.as_mut().poll_next(cx);
         match &polled {
             Poll::Ready(Some(Ok(chunk))) => {
-                if self.first_output.is_none() && is_output(chunk) {
+                if self.first_output.is_none() && chunk.is_output() {
                     self.first_output = Some(self.call.started.elapsed());
                 }
-                if let StreamingChunk::MessageDelta {
-                    usage: Some(usage), ..
-                } = chunk
-                {
-                    self.usage = *usage;
+                if let Some(usage) = chunk.usage() {
+                    self.usage = Some(usage);
                 }
             }
             Poll::Ready(Some(Err(e))) => {
@@ -553,7 +563,7 @@ impl Stream for ObservedStream {
             }
             Poll::Ready(None) => {
                 let (ttft, usage) = (self.first_output, self.usage);
-                self.call.finish(CallOutcome::Ok, None, ttft, Some(usage));
+                self.call.finish(CallOutcome::Ok, None, ttft, usage);
             }
             _ => {}
         }
@@ -561,7 +571,7 @@ impl Stream for ObservedStream {
     }
 }
 
-impl Drop for ObservedStream {
+impl<C> Drop for ObservedStream<C> {
     fn drop(&mut self) {
         let ttft = self.first_output;
         self.call.finish(CallOutcome::Abandoned, None, ttft, None);

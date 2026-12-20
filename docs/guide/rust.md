@@ -294,6 +294,34 @@ async fn speech_example(api_key: String) -> Result<(), Box<dyn std::error::Error
 audio/wav
 ```
 
+`generate_speech_stream` gives the same audio as it is made, as a `SpeechStream` of `SpeechChunk`. Dropping the
+stream ends the call.
+
+```rust
+use descoped_llm_client::{CancellationToken, SpeechChunk, SpeechFormat, SpeechRequest, gemini};
+use tokio_stream::StreamExt;
+
+async fn speech_stream_example(api_key: String) -> Result<(), Box<dyn std::error::Error>> {
+    let provider = gemini(api_key)?;
+    let generator = provider.speech_generator().ok_or("this provider has no text to speech")?;
+    let request = SpeechRequest::new("gemini-3.8-flash-lite-tts", "Your order has shipped.", SpeechFormat::Pcm);
+    let mut stream = generator.generate_speech_stream(request, &CancellationToken::new()).await?;
+    let mut audio = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        match chunk? {
+            SpeechChunk::Audio { data, .. } => audio.extend_from_slice(&data),
+            SpeechChunk::End { usage, .. } => println!("{} bytes, {usage:?}", audio.len()),
+        }
+    }
+    std::fs::write("shipped.pcm", &audio)?;
+    Ok(())
+}
+```
+
+```text
+67680 bytes, Some(SpeechUsage { input_tokens: Some(6), output_tokens: Some(36) })
+```
+
 ## Streaming
 
 See [Streaming](streaming.md) for chunk ordering and unary parity.

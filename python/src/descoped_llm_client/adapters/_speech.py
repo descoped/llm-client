@@ -1,11 +1,11 @@
 """The speech generator of every adapter that has one (`spec/v0.1.md` §7.5): the pre-flight, the
-request bodies and the answer."""
+request bodies and the answer, whole or as a stream."""
 
 from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
@@ -17,18 +17,48 @@ from descoped_llm_client.adapters._common import (
     gemini_token_counts,
     non_empty_str,
 )
-from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
+from descoped_llm_client.egress import (
+    CallSpec,
+    Decoder,
+    ErrorResponse,
+    HttpEgress,
+    HttpSpeechStream,
+    SseDecoder,
+)
 from descoped_llm_client.error import LlmProviderError
-from descoped_llm_client.observed import counted_tokens
-from descoped_llm_client.provider import CancellationToken, SpeechGenerator, _is_blank
+from descoped_llm_client.observed import SPEECH_CHUNKS, counted_tokens
+from descoped_llm_client.provider import (
+    CancellationToken,
+    SpeechGenerator,
+    SpeechStream,
+    _is_blank,
+)
+from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     FinishReason,
     ProviderKind,
+    SpeechAudioChunk,
+    SpeechChunk,
+    SpeechEndChunk,
     SpeechFormat,
     SpeechRequest,
     SpeechResponse,
     SpeechUsage,
+    _loads_strict_json,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechStreaming:
+    """How a provider streams speech (spec §7.5, "Streaming")."""
+
+    url: Callable[[SpeechRequest], str]
+    #: The headers without `content-type`, which the body decides.
+    headers: Callable[[], dict[str, str]]
+    #: The reader of the body of a `2xx` head with this `Content-Type` (None when it has none), or
+    #: None when the head says the answer is not audio: that body is then read whole and fails as
+    #: `generate_speech` fails on it.
+    decoder: Callable[[str | None, SpeechRequest], Decoder[SpeechChunk] | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +75,7 @@ class SpeechConnection:
     body: Callable[[SpeechRequest], CallBody]
     classify_error: Callable[[ErrorResponse, str], LlmProviderError]
     read: Callable[[str | None, bytes, SpeechRequest], SpeechResponse]
+    streaming: SpeechStreaming
 
 
 class HttpSpeechGenerator(SpeechGenerator):
@@ -72,6 +103,52 @@ class HttpSpeechGenerator(SpeechGenerator):
             lambda resp: connection.classify_error(resp, req.model),
             lambda answer_type, raw_body: connection.read(answer_type, raw_body, req),
             counted_tokens,
+        )
+
+    async def generate_speech_stream(
+        self,
+        request: SpeechRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> SpeechStream:
+        connection = self._connection
+        req = _preflight(connection, request, cancel)
+        if connection.kind is ProviderKind.GEMINI and req.format is SpeechFormat.WAV:
+            raise LlmProviderError.configuration(
+                "this provider cannot stream wav: the first piece of its stream is a whole WAV "
+                "file and every later piece raw samples; ask for pcm or mp3"
+            )
+        streaming = connection.streaming
+        content_type, content = connection.body(req)
+        url = streaming.url(req)
+        call = CallSpec.generate_speech_stream(req.model)
+        egress = connection.egress
+        head = await egress.stream(
+            cancel,
+            call,
+            lambda client: client.build_request(
+                "POST",
+                url,
+                headers={**streaming.headers(), "content-type": content_type},
+                content=content,
+            ),
+            lambda resp: connection.classify_error(resp, req.model),
+        )
+        answer_type = head.response.headers.get("content-type")
+        decoder = streaming.decoder(answer_type, req)
+        if decoder is None:
+
+            def refuse(raw_body: bytes) -> LlmProviderError:
+                try:
+                    connection.read(answer_type, raw_body, req)
+                except LlmProviderError as error:
+                    return error
+                return LlmProviderError.parse("the answer is not audio")
+
+            await egress.refuse_stream(cancel, call, head, refuse)
+        return HttpSpeechStream(
+            head.response,
+            egress.decode_stream(head, (), cancel, decoder, SPEECH_CHUNKS),
+            head.permit,
         )
 
 
@@ -170,6 +247,23 @@ def gemini_speech_body(request: SpeechRequest) -> CallBody:
     return json_call_body(body, request.provider_options)
 
 
+def _essence(content_type: str | None) -> str:
+    """The type and subtype of a media type, in lower case (RFC 9110 §8.3.1)."""
+    return (content_type or "").strip().split(";", 1)[0].strip().lower()
+
+
+def audio_type(content_type: str | None, format: SpeechFormat) -> str | None:
+    """The media type the head of an answer of OpenAI's dialect gives the audio, or None when the
+    head says the answer is not audio."""
+    essence = _essence(content_type)
+    # RFC 9110 §8.3: what a recipient assumes without a type.
+    if essence in ("", "application/octet-stream"):
+        return _format_type(format)
+    if essence.startswith("audio/"):
+        return (content_type or "").strip()
+    return None
+
+
 def read_audio(
     content_type: str | None,
     raw: bytes,
@@ -180,22 +274,44 @@ def read_audio(
     what it is. A body not stated as audio that is a JSON object with a top-level ``error``
     object is the upstream failure of spec §7, which ``upstream_error`` classifies as on every
     other call of the dialect."""
-    stated = (content_type or "").strip()
-    essence = stated.split(";", 1)[0].strip().lower()
+    essence = _essence(content_type)
     if not essence.startswith("audio/"):
         error = _json_object(raw).get("error")
         if isinstance(error, dict):
             raise upstream_error(error)
-    # RFC 9110 §8.3: what a recipient assumes without a type.
-    if essence in ("", "application/octet-stream"):
-        media_type = _format_type(format)
-    elif essence.startswith("audio/"):
-        media_type = stated
-    else:
+    media_type = audio_type(content_type, format)
+    if media_type is None:
         raise LlmProviderError.parse(f"the answer is {essence}, not audio")
     if not raw:
         raise LlmProviderError.parse("the answer has no audio")
     return SpeechResponse(raw, media_type)
+
+
+def audio_decoder(content_type: str | None, format: SpeechFormat) -> AudioDecoder | None:
+    """The reader of a stream of OpenAI's dialect whose head has this ``Content-Type``; None when
+    the head says the answer is not audio."""
+    media_type = audio_type(content_type, format)
+    return None if media_type is None else AudioDecoder(media_type)
+
+
+class AudioDecoder:
+    """Reads the body of an answer of OpenAI's dialect as audio of one media type: each piece of
+    bytes is one audio chunk as it is read."""
+
+    def __init__(self, media_type: str) -> None:
+        self._media_type = media_type
+        self._heard = False
+
+    def push(self, data: bytes) -> list[SpeechChunk]:
+        if not data:
+            return []
+        self._heard = True
+        return [SpeechAudioChunk(data, self._media_type)]
+
+    def finish(self) -> list[SpeechChunk]:
+        if not self._heard:
+            raise LlmProviderError.parse("the answer has no audio")
+        return [SpeechEndChunk()]
 
 
 def _json_object(raw: bytes) -> dict[str, Any]:
@@ -211,25 +327,91 @@ def read_gemini_speech(
     val: dict[str, Any], finish_reason: Callable[[Any], FinishReason]
 ) -> SpeechResponse:
     """Reads an answer of Gemini; ``finish_reason`` maps its reasons (spec §7)."""
-    content = finished_gemini_candidate(val, "speech", finish_reason).get("content")
-    files = [
+    files = _inline_data(finished_gemini_candidate(val, "speech", finish_reason))
+    if len(files) != 1:
+        raise LlmProviderError.parse(f"the answer has {len(files)} parts with audio, not one")
+    audio, media_type = _read_audio_part(files[0])
+    return SpeechResponse(
+        audio, media_type, non_empty_str(val.get("modelVersion")), _speech_usage(val)
+    )
+
+
+def _inline_data(candidate: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ``inlineData`` of each part of a Gemini candidate."""
+    content = candidate.get("content")
+    return [
         file
         for part in entries(content.get("parts") if isinstance(content, dict) else None)
         if isinstance(file := part.get("inlineData"), dict)
     ]
-    if len(files) != 1:
-        raise LlmProviderError.parse(f"the answer has {len(files)} parts with audio, not one")
-    media_type = non_empty_str(files[0].get("mimeType"))
+
+
+def _read_audio_part(file: dict[str, Any]) -> tuple[bytes, str]:
+    """The bytes and the media type of one Gemini ``inlineData`` part."""
+    media_type = non_empty_str(file.get("mimeType"))
     if media_type is None:
         raise LlmProviderError.parse("the answer does not say what type the audio is")
-    data = files[0].get("data")
+    data = file.get("data")
     audio = decode_base64(data) if isinstance(data, str) else None
     if audio is None:
         raise LlmProviderError.parse("the audio of the answer is missing, empty or not base64")
+    return audio, media_type
+
+
+def _speech_usage(val: dict[str, Any]) -> SpeechUsage | None:
+    """The tokens of a Gemini answer; None when it counts none."""
     usage = SpeechUsage(*gemini_token_counts(val))
-    return SpeechResponse(
-        audio,
-        media_type,
-        non_empty_str(val.get("modelVersion")),
-        None if usage == SpeechUsage() else usage,
-    )
+    return None if usage == SpeechUsage() else usage
+
+
+class GeminiSpeechEvents:
+    """Reads Gemini's ``streamGenerateContent`` events: each ``inlineData`` part is a piece of the
+    audio, and the last ``modelVersion`` and ``usageMetadata`` are the end chunk's.
+
+    ``finish_reason`` maps Gemini's reasons (spec §7); ``stream_error`` is the error of an
+    ``error`` event, given the object and the event's data."""
+
+    def __init__(
+        self,
+        finish_reason: Callable[[Any], FinishReason],
+        stream_error: Callable[[dict[str, Any], str], LlmProviderError],
+    ) -> None:
+        self._finish_reason = finish_reason
+        self._stream_error = stream_error
+        self._model: str | None = None
+        self._usage: SpeechUsage | None = None
+        self._heard = False
+
+    def decoder(self) -> SseDecoder[SpeechChunk]:
+        return SseDecoder(self._event, self._end)
+
+    def _event(self, event: SseEvent) -> Iterator[SpeechChunk]:
+        data = event.data.strip()
+        if not data:
+            return
+        try:
+            val = _loads_strict_json(data)
+        except (ValueError, RecursionError) as exc:
+            raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
+        if not isinstance(val, dict):
+            return
+        error = val.get("error")
+        if isinstance(error, dict):
+            raise self._stream_error(error, data)
+        model = non_empty_str(val.get("modelVersion"))
+        if model is not None:
+            self._model = model
+        if "usageMetadata" in val:
+            self._usage = _speech_usage(val)
+        if "candidates" not in val and "promptFeedback" not in val:
+            return
+        candidate = finished_gemini_candidate(val, "speech", self._finish_reason)
+        for file in _inline_data(candidate):
+            audio, media_type = _read_audio_part(file)
+            self._heard = True
+            yield SpeechAudioChunk(audio, media_type)
+
+    def _end(self) -> list[SpeechChunk]:
+        if not self._heard:
+            raise LlmProviderError.parse("the answer has no audio")
+        return [SpeechEndChunk(self._model, self._usage)]

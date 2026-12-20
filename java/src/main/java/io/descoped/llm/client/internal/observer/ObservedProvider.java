@@ -8,6 +8,7 @@ import io.descoped.llm.client.ImageGenerator;
 import io.descoped.llm.client.SpeechGenerator;
 import io.descoped.llm.client.SpeechRequest;
 import io.descoped.llm.client.SpeechResponse;
+import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
@@ -37,7 +38,7 @@ import java.util.function.Supplier;
 
 /**
  * Decorates a provider built with {@code ClientOptions.observer} so that every call, those of
- * its embedder, transcriber and image generator included, reports to the observer
+ * its embedder, transcriber, image generator and speech generator included, reports to the observer
  * ({@code spec/v0.1.md} §6.5). Everything else delegates. A provider built without an observer is
  * never wrapped.
  */
@@ -149,16 +150,31 @@ public final class ObservedProvider implements LlmProvider {
 
     @Override
     public Optional<SpeechGenerator> speechGenerator() {
-        return inner.speechGenerator()
-                .map(generator -> (request, cancel) -> generateSpeech(generator, request, cancel));
+        return inner.speechGenerator().map(ObservedSpeechGenerator::new);
     }
 
-    private SpeechResponse generateSpeech(
-            SpeechGenerator generator, SpeechRequest request, CancellationToken cancel) {
-        CallObservation call = begin(Operation.GENERATE_SPEECH, request.model());
-        SpeechResponse response = run(call, () -> generator.generateSpeech(request, cancel));
-        call.endOk(HttpSpeechGenerator.callUsage(response));
-        return response;
+    /** Reports each call of the inner speech generator, streams included. */
+    private final class ObservedSpeechGenerator implements SpeechGenerator {
+        private final SpeechGenerator generator;
+
+        ObservedSpeechGenerator(SpeechGenerator generator) {
+            this.generator = generator;
+        }
+
+        @Override
+        public SpeechResponse generateSpeech(SpeechRequest request, CancellationToken cancel) {
+            CallObservation call = begin(Operation.GENERATE_SPEECH, request.model());
+            SpeechResponse response = run(call, () -> generator.generateSpeech(request, cancel));
+            call.endOk(HttpSpeechGenerator.callUsage(response));
+            return response;
+        }
+
+        @Override
+        public SpeechStream generateSpeechStream(SpeechRequest request, CancellationToken cancel) {
+            CallObservation call = begin(Operation.GENERATE_SPEECH_STREAM, request.model());
+            SpeechStream stream = run(call, () -> generator.generateSpeechStream(request, cancel));
+            return new ObservedSpeechStream(stream, call);
+        }
     }
 
     private ImageResponse generateImage(

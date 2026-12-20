@@ -417,12 +417,16 @@ func generateSpeechCall(model string) *callSpec {
 	return &callSpec{operation: OperationGenerateSpeech, model: model, started: time.Now()}
 }
 
+func generateSpeechStreamCall(model string) *callSpec {
+	return &callSpec{operation: OperationGenerateSpeechStream, model: model, started: time.Now()}
+}
+
 // bodyLimit is the most bytes a 2xx body of this call may have (spec §6.1).
 func (c *callSpec) bodyLimit() int64 {
 	switch c.operation {
 	case OperationDispatch, OperationDispatchStream, OperationListModels, OperationTranscribe:
 		return MaxResponseBodyBytes
-	case OperationEmbed, OperationGenerateImage, OperationGenerateSpeech:
+	case OperationEmbed, OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream:
 		return MaxDataResponseBodyBytes
 	}
 	return MaxResponseBodyBytes
@@ -663,6 +667,59 @@ func (e *httpEgress) readBody(
 		return nil, NewHTTPError(transportErrorText(err))
 	}
 	return body, nil
+}
+
+// readStreamBody reads the whole body of a stream's head, up to limit bytes, with idle bounding each wait for the
+// next bytes, as stream_idle bounds the time between bytes of a stream (spec §6.1).
+func readStreamBody(
+	ctx context.Context,
+	resp *http.Response,
+	cancelReq context.CancelFunc,
+	idle time.Duration,
+	limit int64,
+) ([]byte, *LlmProviderError) {
+	defer func() {
+		_ = resp.Body.Close()
+		cancelReq()
+	}()
+	if ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(idle, func() {
+		timedOut.Store(true)
+		cancelReq()
+	})
+	defer timer.Stop()
+	body, err := io.ReadAll(io.LimitReader(idleReader{resp.Body, timer, idle}, limit+1))
+	if ctx.Err() != nil && !timedOut.Load() {
+		return nil, NewCancelledError()
+	}
+	if err != nil {
+		if timedOut.Load() || isTimeoutError(err) {
+			return nil, NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
+		}
+		return nil, NewHTTPError(transportErrorText(err))
+	}
+	if int64(len(body)) > limit {
+		return nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", limit))
+	}
+	return body, nil
+}
+
+// idleReader restarts timer after every read that gave bytes.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (i idleReader) Read(p []byte) (int, error) {
+	n, err := i.r.Read(p)
+	if n > 0 {
+		i.timer.Reset(i.idle)
+	}
+	return n, err
 }
 
 // streamHead is a streaming response whose 2xx head arrived, with the permit its stream releases.
@@ -1001,6 +1058,73 @@ type rawReadResult struct {
 	err  error
 }
 
+// refuseStream reads the whole body of a stream's 2xx head that the call refuses, within the call's body limit
+// and stream_idle, and ends the call with the error refuse makes of it; the permit is released with that error.
+func (e *httpEgress) refuseStream(
+	ctx context.Context,
+	call *callSpec,
+	head *streamHead,
+	refuse func(body []byte) error,
+) error {
+	body, err := readStreamBody(ctx, head.resp, head.cancelReq, e.options.StreamIdle, call.bodyLimit())
+	if err == nil {
+		err = NewInternalError("the refused stream has no error")
+		if refused := refuse(body); refused != nil {
+			err = asProviderError(refused)
+		}
+	}
+	head.permit.release(err, nil, nil)
+	return err
+}
+
+// chunkDecoder turns the bytes of a response body into chunks. Each method returns the chunks it read before
+// an error together with that error, so that they reach the caller before it. push owns data.
+type chunkDecoder[C any] interface {
+	// push returns the chunks the next bytes of the body complete.
+	push(data []byte) ([]C, error)
+	// finish returns the last chunks, once the body ended.
+	finish() ([]C, error)
+}
+
+// sseDecoder reads text/event-stream, each event through translate.
+type sseDecoder[C any] struct {
+	parser    *SSEParser
+	translate func(SSEEvent) ([]C, error)
+}
+
+func newSSEDecoder[C any](translate func(SSEEvent) ([]C, error)) *sseDecoder[C] {
+	return &sseDecoder[C]{parser: NewSSEParser(), translate: translate}
+}
+
+func (d *sseDecoder[C]) push(data []byte) ([]C, error) {
+	events, err := d.parser.PushBytes(data)
+	if err != nil {
+		return nil, sseErrorToProviderError(err)
+	}
+	return d.translateAll(events)
+}
+
+func (d *sseDecoder[C]) finish() ([]C, error) {
+	events, err := d.parser.Finish()
+	if err != nil {
+		return nil, sseErrorToProviderError(err)
+	}
+	return d.translateAll(events)
+}
+
+// translateAll translates events in order; an event that fails adds no chunk.
+func (d *sseDecoder[C]) translateAll(events []SSEEvent) ([]C, error) {
+	var out []C
+	for _, ev := range events {
+		chunks, err := d.translate(ev)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, chunks...)
+	}
+	return out, nil
+}
+
 // spawnSSEStream drives an HTTP SSE response stream with raw-byte stream_idle liveness,
 // biased cancellation, and prompt teardown when the consumer calls Close().
 func (e *httpEgress) spawnSSEStream(
@@ -1009,9 +1133,23 @@ func (e *httpEgress) spawnSSEStream(
 	initialChunks []StreamingChunk,
 	translate func(SSEEvent) ([]StreamingChunk, error),
 ) *ChunkStream {
+	return &ChunkStream{r: spawnStream(e, ctx, head, initialChunks, newSSEDecoder(translate), chatChunks)}
+}
+
+// spawnStream drives a response stream whose body decoder reads, with raw-byte stream_idle liveness, biased
+// cancellation, and prompt teardown when the consumer calls Close(). The permit is released when the stream
+// ends, fails, or is closed: at a clean end with the latest usage a chunk stated.
+func spawnStream[C any](
+	e *httpEgress,
+	ctx context.Context,
+	head *streamHead,
+	initialChunks []C,
+	decoder chunkDecoder[C],
+	kind chunkKind[C],
+) *chunkReader[C] {
 	idle := e.options.StreamIdle
 	resp, cancelReq, permit := head.resp, head.cancelReq, head.permit
-	outCh := make(chan streamItem, 32)
+	outCh := make(chan chunkItem[C], 32)
 	consumerDone := make(chan struct{})
 	producerDone := make(chan struct{})
 
@@ -1032,10 +1170,10 @@ func (e *httpEgress) spawnSSEStream(
 		// Every path that has not released the permit (a close, a cancellation) releases it as
 		// cancelled, before the consumer can see the end of the stream.
 		defer permit.releaseCancelled()
-		// usage is the latest message_delta usage: what StreamAggregator keeps.
-		usage := TokenUsage{}
+		// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps.
+		usage := kind.noUsage()
 
-		sendItem := func(item streamItem) bool {
+		sendItem := func(item chunkItem[C]) bool {
 			// Biased check for consumer close or caller cancellation.
 			select {
 			case <-consumerDone:
@@ -1044,13 +1182,15 @@ func (e *httpEgress) spawnSSEStream(
 			}
 			if item.err == nil && ctx.Err() != nil {
 				select {
-				case outCh <- streamItem{err: NewCancelledError()}:
+				case outCh <- chunkItem[C]{err: NewCancelledError()}:
 				case <-consumerDone:
 				}
 				return false
 			}
-			if delta, ok := item.chunk.(MessageDeltaChunk); ok && delta.Usage != nil {
-				usage = *delta.Usage
+			if item.err == nil {
+				if stated := kind.usage(item.chunk); stated != nil {
+					usage = stated
+				}
 			}
 			select {
 			case <-consumerDone:
@@ -1066,7 +1206,7 @@ func (e *httpEgress) spawnSSEStream(
 					}
 				}
 				select {
-				case outCh <- streamItem{err: NewCancelledError()}:
+				case outCh <- chunkItem[C]{err: NewCancelledError()}:
 				case <-consumerDone:
 				}
 				return false
@@ -1078,13 +1218,25 @@ func (e *httpEgress) spawnSSEStream(
 		// sees the error also sees the permit released.
 		fail := func(err error) {
 			permit.release(asProviderError(err), nil, nil)
-			_ = sendItem(streamItem{err: err})
+			_ = sendItem(chunkItem[C]{err: err})
 		}
 
-		for _, chunk := range initialChunks {
-			if !sendItem(streamItem{chunk: chunk}) {
-				return
+		// sendAll hands chunks over in order, then fails with err when there is one; false once the stream ended.
+		sendAll := func(chunks []C, err error) bool {
+			for _, chunk := range chunks {
+				if !sendItem(chunkItem[C]{chunk: chunk}) {
+					return false
+				}
 			}
+			if err != nil {
+				fail(err)
+				return false
+			}
+			return true
+		}
+
+		if !sendAll(initialChunks, nil) {
+			return
 		}
 
 		rawCh := make(chan rawReadResult, 1)
@@ -1121,14 +1273,13 @@ func (e *httpEgress) spawnSSEStream(
 			<-readerDone
 		}()
 
-		parser := NewSSEParser()
 		idleTimer := time.NewTimer(idle)
 		defer idleTimer.Stop()
 
 		for {
 			if ctx.Err() != nil {
 				select {
-				case outCh <- streamItem{err: NewCancelledError()}:
+				case outCh <- chunkItem[C]{err: NewCancelledError()}:
 				case <-consumerDone:
 				}
 				return
@@ -1142,7 +1293,7 @@ func (e *httpEgress) spawnSSEStream(
 			select {
 			case <-ctx.Done():
 				select {
-				case outCh <- streamItem{err: NewCancelledError()}:
+				case outCh <- chunkItem[C]{err: NewCancelledError()}:
 				case <-consumerDone:
 				}
 				return
@@ -1151,7 +1302,7 @@ func (e *httpEgress) spawnSSEStream(
 			case <-idleTimer.C:
 				if ctx.Err() != nil {
 					select {
-					case outCh <- streamItem{err: NewCancelledError()}:
+					case outCh <- chunkItem[C]{err: NewCancelledError()}:
 					case <-consumerDone:
 					}
 					return
@@ -1159,35 +1310,21 @@ func (e *httpEgress) spawnSSEStream(
 				idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 				permit.release(idleErr, nil, nil)
 				select {
-				case outCh <- streamItem{err: idleErr}:
+				case outCh <- chunkItem[C]{err: idleErr}:
 				case <-consumerDone:
 				}
 				return
 			case res := <-rawCh:
 				if ctx.Err() != nil {
 					select {
-					case outCh <- streamItem{err: NewCancelledError()}:
+					case outCh <- chunkItem[C]{err: NewCancelledError()}:
 					case <-consumerDone:
 					}
 					return
 				}
 				if len(res.data) > 0 {
-					events, parseErr := parser.PushBytes(res.data)
-					if parseErr != nil {
-						fail(sseErrorToProviderError(parseErr))
+					if !sendAll(decoder.push(res.data)) {
 						return
-					}
-					for _, ev := range events {
-						chunks, trErr := translate(ev)
-						if trErr != nil {
-							fail(trErr)
-							return
-						}
-						for _, c := range chunks {
-							if !sendItem(streamItem{chunk: c}) {
-								return
-							}
-						}
 					}
 					// Reset the raw-byte idle timer on any bytes read (including : keepalive comments), after
 					// their chunks were handed over: time the consumer takes is not silence on the wire (§6.1).
@@ -1202,29 +1339,14 @@ func (e *httpEgress) spawnSSEStream(
 
 				if res.err != nil {
 					if errors.Is(res.err, io.EOF) {
-						events, parseErr := parser.Finish()
-						if parseErr != nil {
-							fail(sseErrorToProviderError(parseErr))
-							return
+						if sendAll(decoder.finish()) {
+							permit.release(nil, nil, usage)
 						}
-						for _, ev := range events {
-							chunks, trErr := translate(ev)
-							if trErr != nil {
-								fail(trErr)
-								return
-							}
-							for _, c := range chunks {
-								if !sendItem(streamItem{chunk: c}) {
-									return
-								}
-							}
-						}
-						permit.release(nil, nil, &usage)
 						return
 					}
 					if ctx.Err() != nil {
 						select {
-						case outCh <- streamItem{err: NewCancelledError()}:
+						case outCh <- chunkItem[C]{err: NewCancelledError()}:
 						case <-consumerDone:
 						}
 						return
@@ -1237,7 +1359,7 @@ func (e *httpEgress) spawnSSEStream(
 					}
 					permit.release(errOut, nil, nil)
 					select {
-					case outCh <- streamItem{err: errOut}:
+					case outCh <- chunkItem[C]{err: errOut}:
 					case <-consumerDone:
 					}
 					return
@@ -1246,7 +1368,7 @@ func (e *httpEgress) spawnSSEStream(
 		}
 	}()
 
-	return newChunkStream(ctx, outCh, closeFn)
+	return newChunkReader(ctx, outCh, closeFn, kind)
 }
 
 func isTimeoutError(err error) bool {

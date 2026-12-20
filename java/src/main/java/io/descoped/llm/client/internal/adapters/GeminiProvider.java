@@ -13,6 +13,7 @@ import io.descoped.llm.client.ImageGenerator;
 import io.descoped.llm.client.SpeechGenerator;
 import io.descoped.llm.client.SpeechRequest;
 import io.descoped.llm.client.SpeechResponse;
+import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
@@ -549,6 +550,30 @@ public final class GeminiProvider implements LlmProvider {
                 @Nullable String contentType, byte[] body, SpeechRequest request) {
             return HttpSpeechGenerator.readGemini(body, GeminiProvider::mapFinishReason);
         }
+
+        @Override
+        public URI speechStreamUri(SpeechRequest request) {
+            return endpointUri(request.model(), true);
+        }
+
+        @Override
+        public HttpRequest postStream(URI uri, CallBody body) {
+            return buildHttpRequest(uri, body.contentType(), body.content(), true);
+        }
+
+        @Override
+        public SpeechStream readSpeechStream(
+                HttpEgress.StreamHead head,
+                HttpEgress.CallSpec call,
+                SpeechRequest request,
+                CancellationToken cancel) {
+            return egress.openSpeechStream(
+                    head,
+                    cancel,
+                    HttpSpeechGenerator.geminiEvents(
+                            GeminiProvider::mapFinishReason,
+                            (error, data) -> streamError(error, data, request.model())));
+        }
     }
 
     /**
@@ -1036,6 +1061,28 @@ public final class GeminiProvider implements LlmProvider {
         return new LlmResponse(content, finishReason, usage, modelId, null);
     }
 
+    /**
+     * An {@code error} event after the {@code 2xx} head: it ends the stream as that body would end
+     * a non-{@code 2xx} response whose status is its code (spec §7), without a delay hint; nothing
+     * is retried.
+     */
+    private static LlmProviderError streamError(
+            JsonValue.JsonObject error, String data, String model) {
+        int status =
+                error.getLong("code")
+                        .filter(code -> code >= 400 && code <= 599)
+                        .map(Long::intValue)
+                        .orElse(500);
+        return classifyError(
+                new HttpEgress.ErrorResponse(
+                        status,
+                        NO_HEADERS,
+                        data.getBytes(StandardCharsets.UTF_8),
+                        null,
+                        ProviderKind.GEMINI),
+                model);
+    }
+
     private static final class GeminiStreamTranslator {
         private final String model;
         private final GeminiGrounding grounding = new GeminiGrounding();
@@ -1064,26 +1111,9 @@ public final class GeminiProvider implements LlmProvider {
                         .toException();
             }
 
-            // An error after the 2xx head ends the stream as that body would end a non-2xx response
-            // whose status is its code (spec §7), without a delay hint; nothing is retried.
-            Optional<JsonValue.JsonObject> streamError = val.getObject("error");
-            if (streamError.isPresent()) {
-                int status =
-                        streamError
-                                .get()
-                                .getLong("code")
-                                .filter(code -> code >= 400 && code <= 599)
-                                .map(Long::intValue)
-                                .orElse(500);
-                throw classifyError(
-                                new HttpEgress.ErrorResponse(
-                                        status,
-                                        NO_HEADERS,
-                                        data.getBytes(StandardCharsets.UTF_8),
-                                        null,
-                                        ProviderKind.GEMINI),
-                                model)
-                        .toException();
+            Optional<JsonValue.JsonObject> error = val.getObject("error");
+            if (error.isPresent()) {
+                throw streamError(error.get(), data, model).toException();
             }
 
             List<StreamingChunk> chunks = new ArrayList<>();

@@ -179,6 +179,7 @@ EDGE_CHECKS = (
     "transcription",
     "image",
     "speech",
+    "speech_stream",
     "error_unknown_model",
     "error_bad_key",
 )
@@ -204,15 +205,15 @@ NO_SPEECH = ("anthropic", "openai")
 
 # What a server of one's own can do beside chat: checked when its model is named.
 COMPAT_CHECKS = {
-    "SMOKE_COMPAT_EMBEDDING_MODEL": "embeddings",
-    "SMOKE_COMPAT_TRANSCRIPTION_MODEL": "transcription",
-    "SMOKE_COMPAT_SPEECH_MODEL": "speech",
+    "SMOKE_COMPAT_EMBEDDING_MODEL": ("embeddings",),
+    "SMOKE_COMPAT_TRANSCRIPTION_MODEL": ("transcription",),
+    "SMOKE_COMPAT_SPEECH_MODEL": ("speech", "speech_stream"),
 }
 
 
 def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
     if vendor not in EDGE_VENDORS:
-        return (*CHECKS, *(check for var, check in COMPAT_CHECKS.items() if var in values))
+        return (*CHECKS, *(check for var, checks in COMPAT_CHECKS.items() if var in values for check in checks))
     left_out = {
         "prompt_cache": vendor in NO_PROMPT_CACHE,
         "web_fetch": vendor in NO_WEB_FETCH,
@@ -222,6 +223,7 @@ def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
         "transcription": vendor in NO_TRANSCRIPTION,
         "image": vendor in NO_IMAGE,
         "speech": vendor in NO_SPEECH,
+        "speech_stream": vendor in NO_SPEECH,
     }
     return tuple(c for c in EDGE_CHECKS if not left_out.get(c))
 
@@ -236,13 +238,13 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
     stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
     web_fetch (not openai), code_execution (two, not openrouter), computer_use (two, not
     openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
-    anthropic), transcription (not anthropic), image (two, not anthropic), speech (not anthropic
-    or openai). A vendor bills each web search on top, and may bill a container.
+    anthropic), transcription (not anthropic), image (two, not anthropic), speech and speech_stream
+    (not anthropic or openai). A vendor bills each web search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
         return len(checks_for(vendor, values))
     return (
-        47
+        48
         - 2 * (vendor in NO_PROMPT_CACHE)
         - (vendor in NO_WEB_FETCH)
         - 2 * (vendor in NO_CODE_EXECUTION)
@@ -250,7 +252,7 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
         - (vendor in NO_EMBEDDINGS)
         - (vendor in NO_TRANSCRIPTION)
         - 2 * (vendor in NO_IMAGE)
-        - (vendor in NO_SPEECH)
+        - 2 * (vendor in NO_SPEECH)
     )
 
 

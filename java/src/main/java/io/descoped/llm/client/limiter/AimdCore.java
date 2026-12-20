@@ -225,7 +225,13 @@ public final class AimdCore {
                 switch (params.key()) {
                     case PROVIDER_MODEL ->
                             switch (info.operation()) {
-                                case DISPATCH, DISPATCH_STREAM, EMBED, TRANSCRIBE, GENERATE_IMAGE, GENERATE_SPEECH ->
+                                case DISPATCH,
+                                                DISPATCH_STREAM,
+                                                EMBED,
+                                                TRANSCRIBE,
+                                                GENERATE_IMAGE,
+                                                GENERATE_SPEECH,
+                                                GENERATE_SPEECH_STREAM ->
                                         info.model();
                                 case LIST_MODELS -> null;
                             };

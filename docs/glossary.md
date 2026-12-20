@@ -179,7 +179,8 @@ combines pure JSON vectors (`tck/vectors/`), loopback HTTP and SSE scenarios (`t
 
 ## Text to speech
 
-Reading a text aloud as audio. A provider's `SpeechGenerator` does it. See [Text to speech](guide/speech.md).
+Reading a text aloud as audio. A provider's `SpeechGenerator` does it, whole or as a stream while the audio is made.
+See [Text to speech](guide/speech.md).
 
 ## Tool coercion
 

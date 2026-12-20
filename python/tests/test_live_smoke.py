@@ -53,8 +53,11 @@ from descoped_llm_client import (
     RetrySource,
     Role,
     Sampling,
+    SpeechAudioChunk,
+    SpeechEndChunk,
     SpeechFormat,
     SpeechRequest,
+    SpeechUsage,
     StatusErrorDetail,
     StreamAggregator,
     TextBlock,
@@ -904,6 +907,11 @@ async def run_compat_extras(recorded: LlmProvider, target_name: str, model: str)
         except (LlmProviderError, ValueError) as exc:
             raise fail("speech", str(exc)) from exc
         _report_ok(target_name, model, "speech", spoken)
+        try:
+            streamed = await _speak_stream(recorded, speech_model, None)
+        except (LlmProviderError, ValueError) as exc:
+            raise fail("speech_stream", str(exc)) from exc
+        _report_ok(target_name, model, "speech_stream", streamed)
 
 
 async def _speak(provider: LlmProvider, speech_model: str, voice: str | None) -> TokenUsage:
@@ -921,7 +929,42 @@ async def _speak(provider: LlmProvider, speech_model: str, voice: str | None) ->
         or audio[8:12] != b"WAVE"
     ):
         raise ValueError(f"not WAV: {resp.media_type} of {len(audio)} bytes")
-    usage = resp.usage
+    return _spoken_tokens(resp.usage)
+
+
+async def _speak_stream(provider: LlmProvider, speech_model: str, voice: str | None) -> TokenUsage:
+    """The `speech_stream` check: the same sentence streamed as PCM, which must come as audio
+    chunks and then one end chunk."""
+    generator = provider.speech_generator()
+    if generator is None:
+        raise ValueError("the provider gives out no speech generator")
+    request = SpeechRequest(
+        speech_model, _smoke_media()["speech_input"], SpeechFormat.PCM, voice=voice
+    )
+    audio_bytes = 0
+    end: SpeechEndChunk | None = None
+    async with await generator.generate_speech_stream(request) as stream:
+        async for chunk in stream:
+            match chunk:
+                case SpeechAudioChunk() if end is not None:
+                    raise ValueError("audio after the end chunk")
+                case SpeechAudioChunk(data=data, media_type=media_type):
+                    if not media_type.lower().startswith("audio/"):
+                        raise ValueError(f"not audio: {media_type}")
+                    audio_bytes += len(data)
+                case SpeechEndChunk():
+                    end = chunk
+                case _:
+                    assert_never(chunk)
+    if end is None:
+        raise ValueError("the stream has no end chunk")
+    if audio_bytes == 0:
+        raise ValueError("the stream has no audio")
+    return _spoken_tokens(end.usage)
+
+
+def _spoken_tokens(usage: SpeechUsage | None) -> TokenUsage:
+    """The tokens of a speech check, 0 for a count the provider does not report."""
     return TokenUsage(
         0 if usage is None else usage.input_tokens or 0,
         0 if usage is None else usage.output_tokens or 0,
@@ -1661,7 +1704,7 @@ async def run_edges(
             )
         _report_ok(target_name, model, "image", *image_usages)
 
-    # speech: a sentence read aloud as WAV.
+    # speech: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
     if vendor.speech is not None:
         speech_model, voice = vendor.speech
         try:
@@ -1669,6 +1712,11 @@ async def run_edges(
         except (LlmProviderError, ValueError) as exc:
             raise fail("speech", str(exc)) from exc
         _report_ok(target_name, model, "speech", spoken)
+        try:
+            streamed = await _speak_stream(recorded, speech_model, voice)
+        except (LlmProviderError, ValueError) as exc:
+            raise fail("speech_stream", str(exc)) from exc
+        _report_ok(target_name, model, "speech_stream", streamed)
 
     # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     req = LlmRequest(

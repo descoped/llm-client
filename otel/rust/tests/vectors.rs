@@ -120,6 +120,7 @@ fn operation(e: &Value) -> Operation {
         "transcribe" => Operation::Transcribe,
         "generate_image" => Operation::GenerateImage,
         "generate_speech" => Operation::GenerateSpeech,
+        "generate_speech_stream" => Operation::GenerateSpeechStream,
         "list_models" => Operation::ListModels,
         "embed" => Operation::Embed,
         other => panic!("operation {other}"),

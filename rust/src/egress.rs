@@ -6,7 +6,7 @@ use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::ClientOptions;
 use crate::retry::{RetryContext, RetryDecision};
 use crate::sse::{SseEvent, SseParser};
-use crate::types::{StreamingChunk, TokenUsage};
+use crate::types::{SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage};
 use futures_core::{Future, Stream};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
@@ -157,6 +157,10 @@ impl CallSpec {
         Self::new(Operation::GenerateSpeech, Some(model))
     }
 
+    pub(crate) fn generate_speech_stream(model: &str) -> Self {
+        Self::new(Operation::GenerateSpeechStream, Some(model))
+    }
+
     /// The most bytes a `2xx` body of this call may have (spec §6.1).
     fn body_limit(&self) -> usize {
         match self.operation {
@@ -164,9 +168,10 @@ impl CallSpec {
             | Operation::DispatchStream
             | Operation::ListModels
             | Operation::Transcribe => MAX_RESPONSE_BODY_BYTES,
-            Operation::Embed | Operation::GenerateImage | Operation::GenerateSpeech => {
-                MAX_DATA_RESPONSE_BODY_BYTES
-            }
+            Operation::Embed
+            | Operation::GenerateImage
+            | Operation::GenerateSpeech
+            | Operation::GenerateSpeechStream => MAX_DATA_RESPONSE_BODY_BYTES,
         }
     }
 
@@ -342,6 +347,17 @@ pub(crate) struct StreamHead {
     permit: PermitGuard,
 }
 
+impl StreamHead {
+    /// The `Content-Type` of the answer; `None` when there is none or it is not text.
+    pub(crate) fn content_type(&self) -> Option<String> {
+        self.response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned)
+    }
+}
+
 /// The `http` error of a transport failure, without the request URL. `reqwest`'s own message is only
 /// "error sending request"; what went wrong (an unknown host, a refused connection, an untrusted
 /// certificate) is in its sources, so each of them is added.
@@ -403,26 +419,72 @@ async fn read_body(
     .await
 }
 
+/// Reads the whole body of a stream's head, up to `limit` bytes, with `idle` bounding each wait for
+/// the next bytes, as `stream_idle` bounds the time between bytes of a stream (spec §6.1).
+async fn read_stream_body(
+    mut resp: Response,
+    cancel: &CancellationToken,
+    limit: usize,
+    idle: Duration,
+) -> Result<Vec<u8>, LlmProviderError> {
+    cancel_or(cancel, async {
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            match tokio::time::timeout(idle, resp.chunk()).await {
+                Err(_) => {
+                    return Err(LlmProviderError::UpstreamTimeout {
+                        phase: UpstreamTimeoutPhase::StreamIdle,
+                    });
+                }
+                Ok(Err(e)) => return Err(transport_error(e)),
+                Ok(Ok(None)) => return Ok(buf),
+                Ok(Ok(Some(chunk))) => {
+                    if buf.len() + chunk.len() > limit {
+                        return Err(LlmProviderError::parse(format!(
+                            "response body exceeds {limit} bytes"
+                        )));
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+            }
+        }
+    })
+    .await
+}
+
 /// The consumer's side of a stream. It owns the attempt's permit, so the release follows what
 /// the consumer saw: the end it read (with the stream's usage), the error it read, or, when it
 /// closes or drops the stream first, `cancelled`, however far the reading task had got.
-struct CancelBiasedStream {
-    rx: mpsc::Receiver<Result<StreamingChunk, LlmProviderError>>,
+struct CancelBiasedStream<C> {
+    rx: mpsc::Receiver<Result<C, LlmProviderError>>,
     cancel: CancellationToken,
     cancelled_fut: Pin<Box<WaitForCancellationFutureOwned>>,
     done: bool,
     permit: PermitGuard,
-    /// The stream's usage, set by the reading task when the response ended cleanly, before it
-    /// closes the channel.
-    ended: Arc<Mutex<Option<TokenUsage>>>,
+    /// Set by the reading task when the response ended cleanly, before it closes the channel:
+    /// the stream's usage, if it has one.
+    ended: Ended,
 }
 
-impl CancelBiasedStream {
+/// The slot in which the reading task leaves a clean end and the stream's usage.
+type Ended = Arc<Mutex<Option<Option<TokenUsage>>>>;
+
+/// What the egress and the observer read of a chunk, whatever the stream carries.
+pub(crate) trait StreamItem: Send + 'static {
+    /// The usage of a stream before any chunk has stated one.
+    const NO_USAGE: Option<TokenUsage>;
+    /// Whether the chunk is output, for the time to the first one.
+    fn is_output(&self) -> bool;
+    /// The usage the chunk states; the last one stated is the stream's.
+    fn usage(&self) -> Option<TokenUsage>;
+}
+
+impl<C> CancelBiasedStream<C> {
     fn new(
-        rx: mpsc::Receiver<Result<StreamingChunk, LlmProviderError>>,
+        rx: mpsc::Receiver<Result<C, LlmProviderError>>,
         cancel: CancellationToken,
         permit: PermitGuard,
-        ended: Arc<Mutex<Option<TokenUsage>>>,
+        ended: Ended,
     ) -> Self {
         let cancelled_fut = Box::pin(cancel.clone().cancelled_owned());
         Self {
@@ -441,7 +503,7 @@ impl CancelBiasedStream {
         match error {
             Some(error) => self.permit.release(Some(error.clone()), None, None),
             None => match self.ended.lock().ok().and_then(|mut slot| slot.take()) {
-                Some(usage) => self.permit.release(None, None, Some(usage)),
+                Some(usage) => self.permit.release(None, None, usage),
                 None => self
                     .permit
                     .release(Some(LlmProviderError::Cancelled), None, None),
@@ -450,8 +512,8 @@ impl CancelBiasedStream {
     }
 }
 
-impl Stream for CancelBiasedStream {
-    type Item = Result<StreamingChunk, LlmProviderError>;
+impl<C> Stream for CancelBiasedStream<C> {
+    type Item = Result<C, LlmProviderError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if self.done {
@@ -477,10 +539,10 @@ impl Stream for CancelBiasedStream {
     }
 }
 
-async fn send_chunk(
-    tx: &mpsc::Sender<Result<StreamingChunk, LlmProviderError>>,
+async fn send_chunk<C>(
+    tx: &mpsc::Sender<Result<C, LlmProviderError>>,
     cancel: &CancellationToken,
-    item: Result<StreamingChunk, LlmProviderError>,
+    item: Result<C, LlmProviderError>,
 ) -> bool {
     tokio::select! {
         biased;
@@ -934,18 +996,65 @@ impl HttpEgress {
         .await
     }
 
+    /// Reads the whole body of a stream's `2xx` head that the call refuses, within the call's body
+    /// limit and `stream_idle`, and ends the call with the error `refuse` makes of it.
+    pub(crate) async fn refuse_stream<R>(
+        &self,
+        cancel: &CancellationToken,
+        call: &CallSpec,
+        head: StreamHead,
+        refuse: R,
+    ) -> LlmProviderError
+    where
+        R: FnOnce(&[u8]) -> LlmProviderError,
+    {
+        let StreamHead {
+            response,
+            mut permit,
+        } = head;
+        let error = match read_stream_body(
+            response,
+            cancel,
+            call.body_limit(),
+            self.options.stream_idle,
+        )
+        .await
+        {
+            Ok(body) => refuse(&body),
+            Err(e) => e,
+        };
+        permit.release(Some(error.clone()), None, None);
+        error
+    }
+
     /// Drives an HTTP SSE response stream with raw-byte `stream_idle` liveness, biased cancel,
     /// and prompt teardown when the consumer drops the stream. The permit is released when the
     /// stream ends, fails, or is dropped.
-    pub(crate) fn spawn_sse_stream<T>(
+    pub(crate) fn spawn_sse_stream<C, T>(
         &self,
         head: StreamHead,
-        initial_chunks: Vec<StreamingChunk>,
+        initial_chunks: Vec<C>,
         cancel: CancellationToken,
         translate: T,
-    ) -> crate::provider::ChunkStream
+    ) -> Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>
     where
-        T: FnMut(SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> + Send + 'static,
+        C: StreamItem,
+        T: FnMut(SseEvent) -> Result<Vec<C>, LlmProviderError> + Send + 'static,
+    {
+        self.spawn_stream(head, initial_chunks, cancel, SseDecoder::new(translate))
+    }
+
+    /// Drives a response stream whose body `decoder` reads, as [`Self::spawn_sse_stream`] does.
+    pub(crate) fn spawn_stream<C, D>(
+        &self,
+        head: StreamHead,
+        initial_chunks: Vec<C>,
+        cancel: CancellationToken,
+        decoder: D,
+    ) -> Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>
+    where
+        C: StreamItem,
+        D: Decoder<C>,
     {
         let byte_stream = head.response.bytes_stream().map(|item| {
             item.map_err(|e| {
@@ -958,27 +1067,134 @@ impl HttpEgress {
                 }
             })
         });
-        spawn_sse_byte_stream(
+        spawn_byte_stream(
             self.options.stream_idle,
             byte_stream,
             head.permit,
             initial_chunks,
             cancel,
-            translate,
+            decoder,
         )
     }
 }
 
-/// Sends chunks in order, noting the latest `message_delta` usage; `false` once the consumer is gone.
-async fn send_chunks(
-    tx: &mpsc::Sender<Result<StreamingChunk, LlmProviderError>>,
+impl StreamItem for StreamingChunk {
+    const NO_USAGE: Option<TokenUsage> = Some(TokenUsage {
+        input_tokens: 0,
+        output_tokens: 0,
+        cached_tokens: 0,
+        web_search_requests: None,
+    });
+
+    fn is_output(&self) -> bool {
+        match self {
+            Self::TextDelta { .. }
+            | Self::ThinkingDelta { .. }
+            | Self::ToolUseStart { .. }
+            | Self::RedactedThinking { .. }
+            | Self::ProviderTool { .. } => true,
+            Self::TextStop
+            | Self::Citation { .. }
+            | Self::ThinkingSignature { .. }
+            | Self::ThinkingEncrypted { .. }
+            | Self::ToolUseDelta { .. }
+            | Self::ToolUseSignature { .. }
+            | Self::ToolUseStop
+            | Self::MessageDelta { .. }
+            | Self::ModelId { .. }
+            | Self::UpstreamRoute { .. } => false,
+        }
+    }
+
+    fn usage(&self) -> Option<TokenUsage> {
+        match self {
+            Self::MessageDelta { usage, .. } => *usage,
+            _ => None,
+        }
+    }
+}
+
+impl StreamItem for SpeechChunk {
+    const NO_USAGE: Option<TokenUsage> = None;
+
+    fn is_output(&self) -> bool {
+        match self {
+            Self::Audio { .. } => true,
+            Self::End { .. } => false,
+        }
+    }
+
+    fn usage(&self) -> Option<TokenUsage> {
+        match self {
+            Self::Audio { .. } => None,
+            Self::End { usage, .. } => usage.and_then(SpeechUsage::tokens),
+        }
+    }
+}
+
+/// Turns the bytes of a response body into chunks. Each method adds the chunks it reads to `out`
+/// as it reads them, so that the chunks before an error reach the caller before the error.
+pub(crate) trait Decoder<C>: Send + 'static {
+    /// The chunks the next bytes of the body complete.
+    fn push(&mut self, bytes: &[u8], out: &mut Vec<C>) -> Result<(), LlmProviderError>;
+    /// The last chunks, once the body ended.
+    fn finish(self, out: &mut Vec<C>) -> Result<(), LlmProviderError>;
+}
+
+/// Reads `text/event-stream`, each event through `translate`.
+pub(crate) struct SseDecoder<T> {
+    parser: SseParser,
+    translate: T,
+}
+
+impl<T> SseDecoder<T> {
+    pub(crate) fn new(translate: T) -> Self {
+        Self {
+            parser: SseParser::new(),
+            translate,
+        }
+    }
+
+    fn translate_all<C>(
+        &mut self,
+        events: Vec<SseEvent>,
+        out: &mut Vec<C>,
+    ) -> Result<(), LlmProviderError>
+    where
+        T: FnMut(SseEvent) -> Result<Vec<C>, LlmProviderError>,
+    {
+        for event in events {
+            out.extend((self.translate)(event)?);
+        }
+        Ok(())
+    }
+}
+
+impl<C, T> Decoder<C> for SseDecoder<T>
+where
+    T: FnMut(SseEvent) -> Result<Vec<C>, LlmProviderError> + Send + 'static,
+{
+    fn push(&mut self, bytes: &[u8], out: &mut Vec<C>) -> Result<(), LlmProviderError> {
+        let events = self.parser.push_bytes(bytes)?;
+        self.translate_all(events, out)
+    }
+
+    fn finish(mut self, out: &mut Vec<C>) -> Result<(), LlmProviderError> {
+        let events = self.parser.finish()?;
+        self.translate_all(events, out)
+    }
+}
+
+/// Sends chunks in order, noting the latest usage; `false` once the consumer is gone.
+async fn send_chunks<C: StreamItem>(
+    tx: &mpsc::Sender<Result<C, LlmProviderError>>,
     cancel: &CancellationToken,
-    chunks: Vec<StreamingChunk>,
-    usage: &mut TokenUsage,
+    chunks: Vec<C>,
+    usage: &mut Option<TokenUsage>,
 ) -> bool {
     for chunk in chunks {
-        if let StreamingChunk::MessageDelta { usage: Some(u), .. } = &chunk {
-            *usage = *u;
+        if let Some(u) = chunk.usage() {
+            *usage = Some(u);
         }
         if !send_chunk(tx, cancel, Ok(chunk)).await {
             return false;
@@ -988,42 +1204,43 @@ async fn send_chunks(
 }
 
 /// Delivers the stream's error; the consumer releases the permit with it when it reads it.
-async fn fail(
-    tx: &mpsc::Sender<Result<StreamingChunk, LlmProviderError>>,
+async fn fail<C>(
+    tx: &mpsc::Sender<Result<C, LlmProviderError>>,
     cancel: &CancellationToken,
     error: LlmProviderError,
 ) {
     let _ = send_chunk(tx, cancel, Err(error)).await;
 }
 
-pub(crate) fn spawn_sse_byte_stream<S, B, T>(
+pub(crate) fn spawn_byte_stream<S, B, C, D>(
     idle: Duration,
     byte_stream: S,
     permit: PermitGuard,
-    initial_chunks: Vec<StreamingChunk>,
+    initial_chunks: Vec<C>,
     cancel: CancellationToken,
-    mut translate: T,
-) -> crate::provider::ChunkStream
+    decoder: D,
+) -> Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>
 where
     S: Stream<Item = Result<B, LlmProviderError>> + Send + 'static,
     B: AsRef<[u8]> + Send + 'static,
-    T: FnMut(SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> + Send + 'static,
+    C: StreamItem,
+    D: Decoder<C>,
 {
-    let (tx, rx) = mpsc::channel::<Result<StreamingChunk, LlmProviderError>>(32);
+    let (tx, rx) = mpsc::channel::<Result<C, LlmProviderError>>(32);
     let stream_cancel = cancel.clone();
-    let ended = Arc::new(Mutex::new(None));
+    let ended: Ended = Arc::new(Mutex::new(None));
     let reader_ended = Arc::clone(&ended);
     tokio::spawn(async move {
         if cancel.is_cancelled() {
             let _ = tx.try_send(Err(LlmProviderError::Cancelled));
             return;
         }
-        let mut usage = TokenUsage::default();
+        let mut usage = C::NO_USAGE;
         if !send_chunks(&tx, &cancel, initial_chunks, &mut usage).await {
             return;
         }
         tokio::pin!(byte_stream);
-        let mut parser = SseParser::new();
+        let mut decoder = Some(decoder);
         let mut idle_deadline = instant_after(idle);
 
         loop {
@@ -1039,70 +1256,48 @@ where
                 item = tokio::time::timeout_at(idle_deadline, byte_stream.next()) => item,
             };
 
-            let events = match next_item {
-                Err(_) => {
-                    let error = LlmProviderError::UpstreamTimeout {
+            let mut chunks = Vec::new();
+            let (decoded, ended) = match next_item {
+                Err(_) => (
+                    Err(LlmProviderError::UpstreamTimeout {
                         phase: UpstreamTimeoutPhase::StreamIdle,
-                    };
-                    fail(&tx, &cancel, error).await;
-                    return;
-                }
-                Ok(None) => match parser.finish() {
-                    Ok(events) => {
-                        for ev in events {
-                            match translate(ev) {
-                                Ok(chunks) => {
-                                    if !send_chunks(&tx, &cancel, chunks, &mut usage).await {
-                                        return;
-                                    }
-                                }
-                                Err(e) => {
-                                    fail(&tx, &cancel, e).await;
-                                    return;
-                                }
-                            }
-                        }
-                        if let Ok(mut slot) = reader_ended.lock() {
-                            *slot = Some(usage);
-                        }
-                        return;
-                    }
-                    Err(e) => {
-                        fail(&tx, &cancel, e.into()).await;
-                        return;
-                    }
-                },
-                Ok(Some(Err(err))) => {
-                    fail(&tx, &cancel, err).await;
-                    return;
-                }
+                    }),
+                    false,
+                ),
+                Ok(None) => (
+                    decoder
+                        .take()
+                        .map_or(Ok(()), |decoder| decoder.finish(&mut chunks)),
+                    true,
+                ),
+                Ok(Some(Err(err))) => (Err(err), false),
                 Ok(Some(Ok(chunk_bytes))) => {
                     let slice = chunk_bytes.as_ref();
                     if slice.is_empty() {
                         continue;
                     }
                     idle_deadline = instant_after(idle);
-                    match parser.push_bytes(slice) {
-                        Ok(evs) => evs,
-                        Err(e) => {
-                            fail(&tx, &cancel, e.into()).await;
-                            return;
-                        }
-                    }
+                    let pushed = decoder
+                        .as_mut()
+                        .map_or(Ok(()), |decoder| decoder.push(slice, &mut chunks));
+                    (pushed, false)
                 }
             };
-            for ev in events {
-                match translate(ev) {
-                    Ok(chunks) => {
-                        if !send_chunks(&tx, &cancel, chunks, &mut usage).await {
-                            return;
-                        }
-                    }
-                    Err(e) => {
-                        fail(&tx, &cancel, e).await;
-                        return;
-                    }
+            if !send_chunks(&tx, &cancel, chunks, &mut usage).await {
+                return;
+            }
+            match decoded {
+                Err(e) => {
+                    fail(&tx, &cancel, e).await;
+                    return;
                 }
+                Ok(()) if ended => {
+                    if let Ok(mut slot) = reader_ended.lock() {
+                        *slot = Some(usage);
+                    }
+                    return;
+                }
+                Ok(()) => {}
             }
         }
     });
@@ -1111,7 +1306,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{CancelBiasedStream, PermitGuard, spawn_sse_byte_stream};
+    use super::{CancelBiasedStream, PermitGuard, SseDecoder, spawn_byte_stream};
     use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
     use crate::types::StreamingChunk;
     use futures_core::Stream;
@@ -1146,13 +1341,13 @@ mod tests {
         });
 
         let cancel = CancellationToken::new();
-        let mut stream = spawn_sse_byte_stream(
+        let mut stream = spawn_byte_stream(
             Duration::from_millis(60),
             ReceiverByteStream(rx),
             PermitGuard::new(None),
-            Vec::new(),
+            Vec::<StreamingChunk>::new(),
             cancel,
-            |_ev| Ok(Vec::new()),
+            SseDecoder::new(|_ev| Ok(Vec::new())),
         );
 
         let err = stream
@@ -1179,7 +1374,7 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
 
-        let mut stream = CancelBiasedStream::new(
+        let mut stream = CancelBiasedStream::<StreamingChunk>::new(
             rx,
             cancel,
             PermitGuard::new(None),

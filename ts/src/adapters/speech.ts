@@ -1,19 +1,29 @@
 // The speech generator of every adapter that has one (`spec/v0.1.md` §7.5): the pre-flight, the request bodies
-// and the answer.
+// and the answer, whole and as a stream.
 
-import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
+import {
+  CallSpec,
+  type ErrorResponse,
+  type HttpEgress,
+  type OutboundRequest,
+  type StreamDecoder,
+} from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { countedTokens } from "../observer.js";
+import { countedTokens, SPEECH_CHUNKS } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
-import { isBlank, type SpeechGenerator } from "../provider.js";
+import { isBlank, type SpeechGenerator, type SpeechStream } from "../provider.js";
+import { SseParser, type SseEvent } from "../sse.js";
 import {
   parseSpeechRequest,
+  parseWireJson,
   type FinishReason,
   type JsonValue,
+  type SpeechChunk,
   type SpeechFormat,
   type SpeechRequest,
   type SpeechResponse,
+  type SpeechUsage,
 } from "../types.js";
 import { jsonCallBody, type CallBody } from "./call_body.js";
 import {
@@ -32,12 +42,17 @@ export interface SpeechConnection {
   readonly kind: ProviderKind;
   readonly egress: HttpEgress;
   isClosed(): boolean;
-  url(request: SpeechRequest): string;
+  url(request: SpeechRequest, stream: boolean): string;
   /** The headers without `content-type`, which the body decides. */
-  headers(): Record<string, string>;
+  headers(stream: boolean): Record<string, string>;
   body(request: SpeechRequest): CallBody;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, contentType: string | null, request: SpeechRequest): SpeechResponse;
+  /**
+   * The reader of a stream's body, given the `Content-Type` of its `2xx` head; `undefined` when the head says
+   * the answer is not audio, which `read` then refuses whole.
+   */
+  decoder(contentType: string | null, request: SpeechRequest): StreamDecoder<SpeechChunk> | undefined;
 }
 
 export class HttpSpeechGenerator implements SpeechGenerator {
@@ -50,22 +65,76 @@ export class HttpSpeechGenerator implements SpeechGenerator {
   async generateSpeech(unchecked: SpeechRequest, signal?: AbortSignal): Promise<SpeechResponse> {
     const connection = this.#connection;
     const request = preflight(connection, unchecked, signal);
-    const { contentType, body } = connection.body(request);
-    const url = connection.url(request);
     return connection.egress.unary(
       signal,
       CallSpec.generateSpeech(request.model),
-      () => ({
-        url,
-        method: "POST",
-        headers: { ...connection.headers(), "content-type": contentType },
-        body,
-      }),
+      requestBuilder(connection, request, false),
       (resp) => connection.classifyError(resp, request.model),
       (raw, type) => connection.read(raw, type, request),
       (response) => countedTokens(response.usage),
     );
   }
+
+  async generateSpeechStream(unchecked: SpeechRequest, signal?: AbortSignal): Promise<SpeechStream> {
+    const connection = this.#connection;
+    const request = preflightStream(connection, unchecked, signal);
+    const egress = connection.egress;
+    const call = CallSpec.generateSpeechStream(request.model);
+    const head = await egress.stream(
+      signal,
+      call,
+      requestBuilder(connection, request, true),
+      (resp) => connection.classifyError(resp, request.model),
+    );
+    const contentType = head.response.headers.get("content-type");
+    const decoder = connection.decoder(contentType, request);
+    if (decoder === undefined) {
+      throw await egress.refuseStream(signal, call, head, (raw) => {
+        try {
+          connection.read(raw, contentType, request);
+        } catch (err) {
+          return err instanceof LlmClientError ? err : LlmClientError.internal("reading the answer failed");
+        }
+        return LlmClientError.parse("the answer is not audio");
+      });
+    }
+    return egress.createStream(head, [], signal, decoder, SPEECH_CHUNKS);
+  }
+}
+
+/** Builds the request of a call, once per attempt; the body is made before the first. */
+function requestBuilder(
+  connection: SpeechConnection,
+  request: SpeechRequest,
+  stream: boolean,
+): () => OutboundRequest {
+  const { contentType, body } = connection.body(request);
+  const url = connection.url(request, stream);
+  return () => ({
+    url,
+    method: "POST",
+    headers: { ...connection.headers(stream), "content-type": contentType },
+    body,
+  });
+}
+
+/**
+ * The checks of `generateSpeechStream` before any HTTP call: those of `generateSpeech`, and wav on Gemini, whose
+ * pieces do not join into one file.
+ */
+function preflightStream(
+  connection: SpeechConnection,
+  unchecked: SpeechRequest,
+  signal: AbortSignal | undefined,
+): SpeechRequest {
+  const request = preflight(connection, unchecked, signal);
+  if (connection.kind === "gemini" && request.format === "wav") {
+    throw LlmClientError.configuration(
+      "this provider cannot stream wav: the first piece of its stream is a whole WAV file and every later " +
+        "piece raw samples; ask for pcm or mp3",
+    );
+  }
+  return request;
 }
 
 /** The checks before any HTTP call, in the spec's order. */
@@ -169,6 +238,30 @@ function formatType(format: SpeechFormat): string {
   }
 }
 
+/** The type and subtype of a stated media type, in lower case (RFC 9110 §8.3.1). */
+function essence(stated: string | undefined): string | undefined {
+  return stated?.split(";")[0]?.trim().toLowerCase();
+}
+
+/** The `Content-Type` of an answer, or `undefined` when it states none. */
+function statedType(contentType: string | null): string | undefined {
+  return contentType?.trim() || undefined;
+}
+
+/**
+ * The media type the head of an answer of OpenAI's dialect gives the audio, or `undefined` when the head says
+ * the answer is not audio.
+ */
+export function audioType(contentType: string | null, format: SpeechFormat): string | undefined {
+  const stated = statedType(contentType);
+  const type = essence(stated);
+  // RFC 9110 §8.3: what a recipient assumes without a type.
+  if (type === undefined || type === "application/octet-stream") {
+    return formatType(format);
+  }
+  return type.startsWith("audio/") ? stated : undefined;
+}
+
 /**
  * Reads an answer of OpenAI's dialect: the body is the audio, and its `Content-Type` says what it is. A
  * body not stated as audio that is a JSON object with a top-level `error` object is the upstream failure
@@ -180,22 +273,16 @@ export function readAudio(
   format: SpeechFormat,
   upstreamError: (error: Record<string, unknown>) => LlmClientError,
 ): SpeechResponse {
-  const stated = contentType?.trim() || undefined;
-  const essence = stated?.split(";")[0]?.trim().toLowerCase();
-  if (essence?.startsWith("audio/") !== true) {
+  const type = essence(statedType(contentType));
+  if (type?.startsWith("audio/") !== true) {
     const error = asRecord(jsonObjectOrUndefined(raw)?.["error"]);
     if (error !== undefined) {
       throw upstreamError(error);
     }
   }
-  let mediaType: string;
-  // RFC 9110 §8.3: what a recipient assumes without a type.
-  if (essence === undefined || essence === "application/octet-stream") {
-    mediaType = formatType(format);
-  } else if (essence.startsWith("audio/") && stated !== undefined) {
-    mediaType = stated;
-  } else {
-    throw LlmClientError.parse(`the answer is ${essence}, not audio`);
+  const mediaType = audioType(contentType, format);
+  if (mediaType === undefined) {
+    throw LlmClientError.parse(`the answer is ${type ?? ""}, not audio`);
   }
   if (raw.length === 0) {
     throw LlmClientError.parse("the answer has no audio");
@@ -220,13 +307,29 @@ export function readGeminiSpeech(
 ): SpeechResponse {
   const root = jsonAnswer(raw, "speech");
   const candidate = finishedGeminiCandidate(root, "speech", finishReason);
-  const files = entries(asRecord(candidate["content"])?.["parts"])
-    .map((part) => asRecord(part["inlineData"]))
-    .filter((file) => file !== undefined);
+  const files = inlineData(candidate);
   const [file] = files;
   if (file === undefined || files.length > 1) {
     throw LlmClientError.parse(`the answer has ${files.length} parts with audio, not one`);
   }
+  const { mediaType, audio } = readAudioPart(file);
+  return {
+    audio,
+    media_type: mediaType,
+    ...defined("model", asNonEmptyString(root["modelVersion"])),
+    ...defined("usage", speechUsage(root)),
+  };
+}
+
+/** The `inlineData` of each part of a Gemini candidate. */
+function inlineData(candidate: Record<string, unknown>): Array<Record<string, unknown>> {
+  return entries(asRecord(candidate["content"])?.["parts"])
+    .map((part) => asRecord(part["inlineData"]))
+    .filter((file) => file !== undefined);
+}
+
+/** The media type and the bytes of one Gemini `inlineData` part. */
+function readAudioPart(file: Record<string, unknown>): { mediaType: string; audio: Uint8Array } {
   const mediaType = asNonEmptyString(file["mimeType"]);
   if (mediaType === undefined) {
     throw LlmClientError.parse("the answer does not say what type the audio is");
@@ -236,15 +339,116 @@ export function readGeminiSpeech(
   if (audio === undefined) {
     throw LlmClientError.parse("the audio of the answer is missing, empty or not base64");
   }
+  return { mediaType, audio: new Uint8Array(audio) };
+}
+
+/** The tokens of a Gemini answer, `undefined` when it counts none. */
+function speechUsage(root: Record<string, unknown>): SpeechUsage | undefined {
   const [inputTokens, outputTokens] = geminiTokenCounts(root);
   const usage = {
     ...defined("input_tokens", inputTokens),
     ...defined("output_tokens", outputTokens),
   };
-  return {
-    audio: new Uint8Array(audio),
-    media_type: mediaType,
-    ...defined("model", asNonEmptyString(root["modelVersion"])),
-    ...(Object.keys(usage).length > 0 ? { usage } : {}),
-  };
+  return Object.keys(usage).length > 0 ? usage : undefined;
+}
+
+/** Reads the body of an answer of OpenAI's dialect as audio of one media type. */
+export class AudioDecoder implements StreamDecoder<SpeechChunk> {
+  readonly #mediaType: string;
+  #heard = false;
+
+  constructor(mediaType: string) {
+    this.#mediaType = mediaType;
+  }
+
+  push(bytes: Uint8Array, out: SpeechChunk[]): void {
+    if (bytes.length === 0) {
+      return;
+    }
+    this.#heard = true;
+    // A copy: the egress may hand out a view of memory that others share.
+    out.push({ type: "audio", data: new Uint8Array(bytes), media_type: this.#mediaType });
+  }
+
+  finish(out: SpeechChunk[]): void {
+    if (!this.#heard) {
+      throw LlmClientError.parse("the answer has no audio");
+    }
+    out.push({ type: "end" });
+  }
+}
+
+/**
+ * Reads Gemini's `streamGenerateContent` events: each `inlineData` part is a piece of the audio. An `error`
+ * event is the error `upstreamError` makes of it and its data; `finishReason` maps Gemini's reasons (spec §7).
+ */
+export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
+  readonly #parser = new SseParser();
+  readonly #finishReason: (reason: string | undefined) => FinishReason;
+  readonly #upstreamError: (error: Record<string, unknown>, data: string) => LlmClientError;
+  #model: string | undefined;
+  #usage: SpeechUsage | undefined;
+  #heard = false;
+
+  constructor(
+    finishReason: (reason: string | undefined) => FinishReason,
+    upstreamError: (error: Record<string, unknown>, data: string) => LlmClientError,
+  ) {
+    this.#finishReason = finishReason;
+    this.#upstreamError = upstreamError;
+  }
+
+  push(bytes: Uint8Array, out: SpeechChunk[]): void {
+    this.#events(this.#parser.pushBytes(bytes), out);
+  }
+
+  finish(out: SpeechChunk[]): void {
+    this.#events(this.#parser.finish(), out);
+    if (!this.#heard) {
+      throw LlmClientError.parse("the answer has no audio");
+    }
+    out.push({
+      type: "end",
+      ...defined("model", this.#model),
+      ...defined("usage", this.#usage),
+    });
+  }
+
+  #events(events: readonly SseEvent[], out: SpeechChunk[]): void {
+    for (const event of events) {
+      const data = event.data.trim();
+      if (data.length === 0) {
+        continue;
+      }
+      let val: unknown;
+      try {
+        val = parseWireJson(data);
+      } catch (err) {
+        throw LlmClientError.parse(
+          `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const root = asRecord(val);
+      if (root === undefined) {
+        continue;
+      }
+      const error = asRecord(root["error"]);
+      if (error !== undefined) {
+        throw this.#upstreamError(error, data);
+      }
+      this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
+      if (root["usageMetadata"] !== undefined) {
+        this.#usage = speechUsage(root);
+      }
+      if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
+        continue;
+      }
+      const candidate = finishedGeminiCandidate(root, "speech", this.#finishReason);
+      for (const file of inlineData(candidate)) {
+        const { mediaType, audio } = readAudioPart(file);
+        this.#heard = true;
+        out.push({ type: "audio", data: audio, media_type: mediaType });
+      }
+    }
+  }
 }

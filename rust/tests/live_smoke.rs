@@ -6,8 +6,8 @@ use descoped_llm_client::{
     ImageRequest, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource,
     Message, Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
     ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource,
-    Role, Sampling, SpeechFormat, SpeechRequest, StreamAggregator, StreamingChunk, TokenUsage,
-    ToolChoice, ToolDefinition, TranscriptionRequest, create_provider,
+    Role, Sampling, SpeechChunk, SpeechFormat, SpeechRequest, StreamAggregator, StreamingChunk,
+    TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -720,6 +720,7 @@ impl LlmObserver for RetryReporter {
             Operation::Transcribe => "transcribe",
             Operation::GenerateImage => "generate_image",
             Operation::GenerateSpeech => "generate_speech",
+            Operation::GenerateSpeechStream => "generate_speech_stream",
         };
         let outcome = match event.outcome {
             CallOutcome::Ok => "ok",
@@ -992,6 +993,10 @@ async fn run_compat_extras(
             .await
             .map_err(|e| fail("speech", e))?;
         report(target_name, model, "speech", &[&tokens]);
+        let tokens = speak_stream(recorded, &speech_model, None, &cancel)
+            .await
+            .map_err(|e| fail("speech_stream", e))?;
+        report(target_name, model, "speech_stream", &[&tokens]);
     }
     Ok(())
 }
@@ -1036,6 +1041,56 @@ async fn speak(
             output_tokens: usage.output_tokens.unwrap_or(0),
             ..TokenUsage::default()
         }))
+}
+
+/// The `speech_stream` check: the same sentence streamed as PCM, which must come as audio chunks
+/// and then one end chunk.
+async fn speak_stream(
+    provider: &dyn LlmProvider,
+    speech_model: &str,
+    voice: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<TokenUsage, String> {
+    let generator = provider
+        .speech_generator()
+        .ok_or_else(|| "the provider gives out no speech generator".to_string())?;
+    let input = smoke_media()["speech_input"]
+        .as_str()
+        .expect("a string")
+        .to_string();
+    let mut req = SpeechRequest::new(speech_model, input, SpeechFormat::Pcm);
+    if let Some(voice) = voice {
+        req = req.with_voice(voice);
+    }
+    let mut stream = generator
+        .generate_speech_stream(req, cancel)
+        .await
+        .map_err(|e| format!("generate_speech_stream failed: {e}"))?;
+    let mut audio_bytes = 0;
+    let mut end = None;
+    while let Some(chunk) = stream.next().await {
+        match chunk.map_err(|e| format!("the speech stream failed: {e}"))? {
+            SpeechChunk::Audio { .. } if end.is_some() => {
+                return Err("audio after the end chunk".to_string());
+            }
+            SpeechChunk::Audio { data, media_type } => {
+                if !media_type.to_ascii_lowercase().starts_with("audio/") {
+                    return Err(format!("not audio: {media_type}"));
+                }
+                audio_bytes += data.len();
+            }
+            SpeechChunk::End { usage, .. } => end = Some(usage),
+        }
+    }
+    let usage = end.ok_or_else(|| "the stream has no end chunk".to_string())?;
+    if audio_bytes == 0 {
+        return Err("the stream has no audio".to_string());
+    }
+    Ok(usage.map_or_else(TokenUsage::default, |usage| TokenUsage {
+        input_tokens: usage.input_tokens.unwrap_or(0),
+        output_tokens: usage.output_tokens.unwrap_or(0),
+        ..TokenUsage::default()
+    }))
 }
 
 async fn run_edges(
@@ -2031,12 +2086,16 @@ async fn run_edges(
         report(target_name, model, "image", &[&usages[0], &usages[1]]);
     }
 
-    // speech: a sentence read aloud as WAV.
+    // speech: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
     if let Some((speech_model, voice)) = vendor.speech {
         let tokens = speak(recorded, speech_model, Some(voice), &cancel)
             .await
             .map_err(|e| fail("speech", e))?;
         report(target_name, model, "speech", &[&tokens]);
+        let tokens = speak_stream(recorded, speech_model, Some(voice), &cancel)
+            .await
+            .map_err(|e| fail("speech_stream", e))?;
+        report(target_name, model, "speech_stream", &[&tokens]);
     }
 
     // error_unknown_model and error_bad_key: vendor refusals surface as status errors.

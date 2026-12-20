@@ -41,9 +41,10 @@ timeout selects the default, and only a negative one is refused.
 
 ## The attempt loop
 
-Every `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, `generate_speech` and `list_models` page
-request runs through one attempt loop. The retry policy and the limiter each do one job in it, and neither sees a
-vendor's wire format: the adapter has already turned the answer into a typed error and a delay hint.
+Every `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, `generate_speech`,
+`generate_speech_stream` and `list_models` page request runs through one attempt loop. The retry policy and the limiter
+each do one job in it, and neither sees a vendor's wire format: the adapter has already turned the answer into a typed
+error and a delay hint.
 
 ```mermaid
 flowchart TD

@@ -12,6 +12,7 @@ import type {
   ImageGenerator,
   LlmProvider,
   SpeechGenerator,
+  SpeechStream,
   Transcriber,
 } from "./provider.js";
 import type { RetrySource } from "./retry.js";
@@ -20,6 +21,7 @@ import type {
   EmbeddingResponse,
   ImageRequest,
   ImageResponse,
+  SpeechChunk,
   SpeechRequest,
   SpeechResponse,
   TranscriptionRequest,
@@ -39,7 +41,8 @@ export type Operation =
   | "embed"
   | "transcribe"
   | "generate_image"
-  | "generate_speech";
+  | "generate_speech"
+  | "generate_speech_stream";
 
 /** The wait the retry policy decided on after an attempt (§6.2). */
 export interface RetryWait {
@@ -160,7 +163,49 @@ export function reportAttemptEnd(
   });
 }
 
-function isOutput(chunk: StreamingChunk): boolean {
+/** What the egress and the observer read of a stream's chunks, whatever the stream carries. */
+export interface ChunkReading<C> {
+  /** The usage of a stream before any chunk has stated one. */
+  readonly noUsage: TokenUsage | undefined;
+  /** Whether the chunk is output, for the time to the first one. */
+  isOutput(chunk: C): boolean;
+  /** The usage the chunk states; the last one stated is the stream's. */
+  usage(chunk: C): TokenUsage | undefined;
+}
+
+/** The chunks of `dispatch_stream`: the latest non-null `usage` of a `message_delta` is what `StreamAggregator` keeps. */
+export const CHAT_CHUNKS: ChunkReading<StreamingChunk> = {
+  noUsage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0 },
+  isOutput: isChatOutput,
+  usage: (chunk) => (chunk.kind === "message_delta" ? chunk.usage : undefined),
+};
+
+/** The chunks of `generate_speech_stream`: audio is output, and the `end` chunk has the usage. */
+export const SPEECH_CHUNKS: ChunkReading<SpeechChunk> = {
+  noUsage: undefined,
+  isOutput: (chunk) => {
+    switch (chunk.type) {
+      case "audio":
+        return true;
+      case "end":
+        return false;
+      default:
+        return assertNever(chunk, "unhandled SpeechChunk type");
+    }
+  },
+  usage: (chunk) => {
+    switch (chunk.type) {
+      case "audio":
+        return undefined;
+      case "end":
+        return countedTokens(chunk.usage);
+      default:
+        return assertNever(chunk, "unhandled SpeechChunk type");
+    }
+  },
+};
+
+function isChatOutput(chunk: StreamingChunk): boolean {
   switch (chunk.kind) {
     case "text_delta":
     case "thinking_delta":
@@ -273,6 +318,8 @@ class ObservedProvider implements LlmProvider {
     if (speech !== undefined) {
       this.speechGenerator = {
         generateSpeech: (request, signal) => this.#generateSpeech(speech, request, signal),
+        generateSpeechStream: (request, signal) =>
+          this.#generateSpeechStream(speech, request, signal),
       };
     }
   }
@@ -322,7 +369,7 @@ class ObservedProvider implements LlmProvider {
       call.finish("error", err, undefined, undefined);
       throw err;
     }
-    return observedStream(inner, call);
+    return observedStream(inner, call, CHAT_CHUNKS);
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -402,6 +449,22 @@ class ObservedProvider implements LlmProvider {
     }
   }
 
+  async #generateSpeechStream(
+    generator: SpeechGenerator,
+    request: SpeechRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<SpeechStream> {
+    const call = this.#begin("generate_speech_stream", request.model);
+    let inner: SpeechStream;
+    try {
+      inner = await CALL.run(call.state, () => generator.generateSpeechStream(request, signal));
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+    return observedStream(inner, call, SPEECH_CHUNKS);
+  }
+
   close(): void {
     this.#inner.close();
   }
@@ -435,14 +498,18 @@ export function countedTokens(
  * Passes chunks through, notes the first output chunk, and reports the call exactly once: when the
  * stream ends, fails, or is closed early (`return()`, which `for await` calls on `break`).
  */
-function observedStream(inner: ChunkStream, call: Call): ChunkStream {
+function observedStream<C>(
+  inner: AsyncIterable<C>,
+  call: Call,
+  reading: ChunkReading<C>,
+): AsyncIterable<C> {
   return {
-    [Symbol.asyncIterator](): AsyncIterator<StreamingChunk> {
+    [Symbol.asyncIterator](): AsyncIterator<C> {
       const it = inner[Symbol.asyncIterator]();
       let finished = false;
       let firstOutputMs: number | undefined;
-      // The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
-      let usage: TokenUsage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+      // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
+      let usage = reading.noUsage;
       const settle = (outcome: CallOutcome, error: unknown): void => {
         if (!finished) {
           finished = true;
@@ -450,19 +517,17 @@ function observedStream(inner: ChunkStream, call: Call): ChunkStream {
         }
       };
       return {
-        async next(): Promise<IteratorResult<StreamingChunk>> {
+        async next(): Promise<IteratorResult<C>> {
           try {
             const result = await it.next();
             if (result.done === true) {
               settle("ok", undefined);
             } else {
               const chunk = result.value;
-              if (firstOutputMs === undefined && isOutput(chunk)) {
+              if (firstOutputMs === undefined && reading.isOutput(chunk)) {
                 firstOutputMs = call.elapsedMs();
               }
-              if (chunk.kind === "message_delta" && chunk.usage !== undefined) {
-                usage = chunk.usage;
-              }
+              usage = reading.usage(chunk) ?? usage;
             }
             return result;
           } catch (err) {
@@ -470,7 +535,7 @@ function observedStream(inner: ChunkStream, call: Call): ChunkStream {
             throw err;
           }
         },
-        async return(value?: unknown): Promise<IteratorResult<StreamingChunk>> {
+        async return(value?: unknown): Promise<IteratorResult<C>> {
           try {
             if (it.return !== undefined) {
               return await it.return(value);

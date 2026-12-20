@@ -3768,6 +3768,28 @@
         },
         {
           "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json",
+              "accept-encoding": "identity"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": { "contents": [{ "role": "user", "parts": [{ "text": "Hello from llm-client." }] }], "generationConfig": { "responseModalities": ["AUDIO"], "speechConfig": { "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": "Kore" } } }, "responseFormat": { "audio": { "mimeType": "AUDIO_L16" } } } }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"AAAAAAAAAAA=\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":6,\"totalTokenCount\":6},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n" },
+              { "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":6,\"candidatesTokenCount\":25,\"totalTokenCount\":31},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n" }
+            ]
+          }
+        },
+        {
+          "expect_request": {
                             "method": "POST",
                             "path": "/v1beta/models/gemini-no-such-model:generateContent",
                             "required_headers": {

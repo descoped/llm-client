@@ -530,7 +530,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 		}
 		// Next stops at the error (the stream is done), so read the producer's channel itself until it is
 		// closed: that proves the producer goroutine finished instead of blocking on a full rawCh.
-		for range stream.ch {
+		for range stream.r.ch {
 		}
 		done <- nil
 	}()

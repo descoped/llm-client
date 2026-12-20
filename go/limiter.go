@@ -281,7 +281,7 @@ func (c *AimdCore) keyOf(info CallInfo) aimdKeyID {
 	case AimdKeyProviderModel:
 		switch info.Operation {
 		case OperationDispatch, OperationDispatchStream, OperationEmbed, OperationTranscribe,
-			OperationGenerateImage, OperationGenerateSpeech:
+			OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream:
 			model = info.Model
 		case OperationListModels:
 		}

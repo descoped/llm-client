@@ -66,7 +66,12 @@ import {
 import { withOptions } from "./provider_options.js";
 import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
 import { geminiImageBody, HttpImageGenerator, readGeminiImages } from "./images.js";
-import { geminiSpeechBody, HttpSpeechGenerator, readGeminiSpeech } from "./speech.js";
+import {
+  GeminiSpeechDecoder,
+  geminiSpeechBody,
+  HttpSpeechGenerator,
+  readGeminiSpeech,
+} from "./speech.js";
 import { geminiTranscriptionBody, HttpTranscriber, parseGeminiTranscript } from "./transcription.js";
 
 const utf8Encoder = new TextEncoder();
@@ -177,11 +182,15 @@ export class GeminiProvider implements LlmProvider {
         kind: profile.kind,
         egress: this.#egress,
         isClosed: () => this.#closed,
-        url: ({ model }) => this.#endpointUrl(model, false),
-        headers: () => this.#buildAuthHeaders(),
+        url: ({ model }, stream) => this.#endpointUrl(model, stream),
+        headers: (stream) => this.#buildSpeechHeaders(stream),
         body: geminiSpeechBody,
         classifyError: classifyGeminiError,
         read: (raw) => readGeminiSpeech(raw, mapGeminiFinishReason),
+        decoder: (_contentType, { model }) =>
+          new GeminiSpeechDecoder(mapGeminiFinishReason, (error, data) =>
+            geminiStreamError(error, data, model),
+          ),
       });
     }
   }
@@ -424,6 +433,15 @@ export class GeminiProvider implements LlmProvider {
         break;
       default:
         assertNever(exposed, "unhandled ExposedCredential");
+    }
+    return headers;
+  }
+
+  /** The headers of a speech call, without `content-type`, which its body decides. */
+  #buildSpeechHeaders(stream: boolean): Record<string, string> {
+    const headers = this.#buildAuthHeaders();
+    if (stream) {
+      headers["accept"] = "text/event-stream";
     }
     return headers;
   }
@@ -1039,16 +1057,9 @@ class GeminiStreamTranslator {
       return [];
     }
 
-    // An error after the 2xx head ends the stream as that body would end a non-2xx response whose
-    // status is its code (spec §7), without a delay hint; nothing is retried.
     const err = asRecord(root["error"]);
     if (err !== undefined) {
-      const code = nonNegIntField(err, "code");
-      const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
-      throw classifyGeminiError(
-        { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
-        this.#model,
-      );
+      throw geminiStreamError(err, data, this.#model);
     }
 
     const chunks: StreamingChunk[] = [];
@@ -1141,6 +1152,19 @@ class GeminiStreamTranslator {
 
     return chunks;
   }
+}
+
+/**
+ * An `error` event after the `2xx` head: it ends the stream as that body would end a non-`2xx` response whose
+ * status is its code (spec §7), without a delay hint; nothing is retried.
+ */
+function geminiStreamError(err: Record<string, unknown>, data: string, model: string): LlmClientError {
+  const code = nonNegIntField(err, "code");
+  const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
+  return classifyGeminiError(
+    { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
+    model,
+  );
 }
 
 function classifyGeminiError(resp: ErrorResponse, model: string): LlmClientError {

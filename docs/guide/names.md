@@ -228,6 +228,11 @@ in a provider of your own that has none of them; in the other languages the defa
 | Response | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` |
 | Its bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
 | Counts | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `*SpeechUsage` |
+| Streaming call | `generate_speech_stream` | `generateSpeechStream` | `generate_speech_stream` | `generateSpeechStream` | `GenerateSpeechStream` |
+| Stream | `SpeechStream` | `SpeechStream` | `SpeechStream` | `SpeechStream` | `*SpeechStream` |
+| Chunk | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` |
+| Audio chunk | `SpeechChunk::Audio` | `{ type: "audio" }` | `SpeechAudioChunk` | `SpeechChunk.Audio` | `SpeechAudioChunk` |
+| End chunk | `SpeechChunk::End` | `{ type: "end" }` | `SpeechEndChunk` | `SpeechChunk.End` | `SpeechEndChunk` |
 
 ## Structured output helpers
 

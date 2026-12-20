@@ -1645,12 +1645,19 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "image", usages...)
 		}},
-		// speech: a sentence read aloud as WAV.
+		// speech: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
 		{"speech", func(t *testing.T) {
 			if vendor.speechModel == "" {
 				return
 			}
 			logSmokeOK(t, targetName, model, "speech", smokeSpeak(t, ctx, recorded, targetName, vendor.speechModel, vendor.speechVoice))
+		}},
+		{"speech_stream", func(t *testing.T) {
+			if vendor.speechModel == "" {
+				return
+			}
+			logSmokeOK(t, targetName, model, "speech_stream",
+				smokeSpeakStream(t, ctx, recorded, targetName, vendor.speechModel, vendor.speechVoice))
 		}},
 		// error_unknown_model and error_bad_key: vendor refusals surface as status errors.
 		{"error_unknown_model", func(t *testing.T) {
@@ -2034,6 +2041,7 @@ func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded LlmProvide
 	}
 	if speechModel := envTrimmed("SMOKE_COMPAT_SPEECH_MODEL"); speechModel != "" {
 		logSmokeOK(t, targetName, model, "speech", smokeSpeak(t, ctx, recorded, targetName, speechModel, ""))
+		logSmokeOK(t, targetName, model, "speech_stream", smokeSpeakStream(t, ctx, recorded, targetName, speechModel, ""))
 	}
 }
 
@@ -2059,6 +2067,56 @@ func smokeSpeak(t *testing.T, ctx context.Context, provider LlmProvider, targetN
 		t.Fatalf("%s/speech: not WAV: %v", targetName, resp)
 	}
 	if usage := speechCallUsage(resp); usage != nil {
+		return *usage
+	}
+	return TokenUsage{}
+}
+
+// smokeSpeakStream is the speech_stream check: the same sentence streamed as PCM, which must come as audio chunks and
+// then one end chunk. An empty voice leaves it to the server.
+func smokeSpeakStream(t *testing.T, ctx context.Context, provider LlmProvider, targetName, speechModel, voice string) TokenUsage {
+	t.Helper()
+	generator, ok := provider.SpeechGenerator()
+	if !ok {
+		t.Fatalf("%s/speech_stream: the provider gives out no speech generator", targetName)
+	}
+	req := SpeechRequest{Model: speechModel, Input: readSmokeMedia(t).SpeechInput, Format: SpeechFormatPCM}
+	if voice != "" {
+		req.Voice = &voice
+	}
+	stream, err := generator.GenerateSpeechStream(ctx, req)
+	if err != nil {
+		t.Fatalf("%s/speech_stream: generate_speech_stream failed: %v", targetName, err)
+	}
+	defer func() { _ = stream.Close() }()
+	audioBytes := 0
+	var end *SpeechEndChunk
+	for chunk, err := range stream.All() {
+		if err != nil {
+			t.Fatalf("%s/speech_stream: the speech stream failed: %v", targetName, err)
+		}
+		switch c := chunk.(type) {
+		case SpeechAudioChunk:
+			if end != nil {
+				t.Fatalf("%s/speech_stream: audio after the end chunk", targetName)
+			}
+			if !strings.HasPrefix(strings.ToLower(c.MediaType), "audio/") {
+				t.Fatalf("%s/speech_stream: not audio: %s", targetName, c.MediaType)
+			}
+			audioBytes += len(c.Data)
+		case SpeechEndChunk:
+			end = &c
+		default:
+			t.Fatalf("%s/speech_stream: unhandled SpeechChunk: %T", targetName, chunk)
+		}
+	}
+	if end == nil {
+		t.Fatalf("%s/speech_stream: the stream has no end chunk", targetName)
+	}
+	if audioBytes == 0 {
+		t.Fatalf("%s/speech_stream: the stream has no audio", targetName)
+	}
+	if usage := speechChunks.usage(*end); usage != nil {
 		return *usage
 	}
 	return TokenUsage{}

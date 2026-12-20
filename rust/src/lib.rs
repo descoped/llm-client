@@ -40,7 +40,7 @@ pub use observer::{AttemptEndEvent, CallEndEvent, CallOutcome, LlmObserver, Oper
 pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningField};
 pub use provider::{
     ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, MAX_MODEL_LIST_PAGES,
-    SpeechGenerator, Transcriber, collect_stream, preflight_check,
+    SpeechGenerator, SpeechStream, Transcriber, collect_stream, preflight_check,
 };
 pub use retry::{
     NoRetry, RandomSource, RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext,
@@ -61,8 +61,8 @@ pub use types::{
     EmbeddingResponse, EmbeddingUsage, FileFilter, FileSearch, FinishReason, GeneratedImage,
     ImageBackground, ImageFormat, ImageRequest, ImageResponse, ImageSize, ImageUsage, LlmRequest,
     LlmResponse, MediaSource, Message, ModelInfo, ModelSpec, ProviderCapability, ProviderTool,
-    ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling, SpeechFormat, SpeechRequest,
-    SpeechResponse, SpeechUsage, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
-    ToolUseRef, TranscriptSegment, TranscriptWord, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionUsage, UpstreamRoute, UserLocation, WebFetch, WebSearch,
+    ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling, SpeechChunk, SpeechFormat,
+    SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk, TokenUsage, ToolChoice,
+    ToolDefinition, ToolUseRef, TranscriptSegment, TranscriptWord, TranscriptionRequest,
+    TranscriptionResponse, TranscriptionUsage, UpstreamRoute, UserLocation, WebFetch, WebSearch,
 };

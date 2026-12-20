@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  assertNever,
   createProvider,
   createRequest,
   LlmClientError,
@@ -35,6 +36,7 @@ import {
   type ProviderKind,
   type ReasoningEffort,
   type Sampling,
+  type SpeechUsage,
   type StreamingChunk,
   type MediaSource,
   type TokenUsage,
@@ -798,6 +800,10 @@ async function runCompatExtras(recorded: LlmProvider, targetName: string, model:
       throw fail("speech", errorText(e));
     });
     report(targetName, model, "speech", [usage]);
+    const streamed = await speakStream(recorded, speechModel, undefined).catch((e: unknown) => {
+      throw fail("speech_stream", errorText(e));
+    });
+    report(targetName, model, "speech_stream", [streamed]);
   }
 }
 
@@ -822,6 +828,63 @@ async function speak(provider: LlmProvider, speechModel: string, voice: string |
     throw new Error(`not WAV: ${resp.media_type} of ${audio.length} bytes`);
   }
   const { input_tokens = 0, output_tokens = 0 } = resp.usage ?? {};
+  return { input_tokens, output_tokens, cached_tokens: 0 };
+}
+
+/**
+ * The `speech_stream` check: the same sentence streamed as PCM, which must come as audio chunks and then one
+ * end chunk.
+ */
+async function speakStream(
+  provider: LlmProvider,
+  speechModel: string,
+  voice: string | undefined,
+): Promise<TokenUsage> {
+  const generator = provider.speechGenerator;
+  if (generator === undefined) {
+    throw new Error("the provider gives out no speech generator");
+  }
+  const stream = await generator
+    .generateSpeechStream({
+      model: speechModel,
+      input: SMOKE_MEDIA.speech_input,
+      format: "pcm",
+      ...(voice === undefined ? {} : { voice }),
+    })
+    .catch((e: unknown) => {
+      throw new Error(`generateSpeechStream failed: ${errorText(e)}`);
+    });
+  let audioBytes = 0;
+  let end: { readonly usage: SpeechUsage | undefined } | undefined;
+  try {
+    for await (const chunk of stream) {
+      switch (chunk.type) {
+        case "audio":
+          if (end !== undefined) {
+            throw new Error("audio after the end chunk");
+          }
+          if (!chunk.media_type.toLowerCase().startsWith("audio/")) {
+            throw new Error(`not audio: ${chunk.media_type}`);
+          }
+          audioBytes += chunk.data.length;
+          break;
+        case "end":
+          end = { usage: chunk.usage };
+          break;
+        default:
+          assertNever(chunk);
+      }
+    }
+  } catch (e) {
+    throw e instanceof LlmClientError ? new Error(`the speech stream failed: ${errorText(e)}`) : e;
+  }
+  if (end === undefined) {
+    throw new Error("the stream has no end chunk");
+  }
+  if (audioBytes === 0) {
+    throw new Error("the stream has no audio");
+  }
+  const { input_tokens = 0, output_tokens = 0 } = end.usage ?? {};
   return { input_tokens, output_tokens, cached_tokens: 0 };
 }
 
@@ -1644,12 +1707,17 @@ export async function runEdges(
     report(targetName, model, "image", usages);
   }
 
-  // speech: a sentence read aloud as WAV.
+  // speech: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
   if (vendor.speech !== undefined) {
-    const usage = await speak(recorded, vendor.speech.model, vendor.speech.voice).catch((e: unknown) => {
+    const { model: speechModel, voice } = vendor.speech;
+    const usage = await speak(recorded, speechModel, voice).catch((e: unknown) => {
       throw fail("speech", errorText(e));
     });
     report(targetName, model, "speech", [usage]);
+    const streamed = await speakStream(recorded, speechModel, voice).catch((e: unknown) => {
+      throw fail("speech_stream", errorText(e));
+    });
+    report(targetName, model, "speech_stream", [streamed]);
   }
 
   // error_unknown_model and error_bad_key: vendor refusals surface as status errors.

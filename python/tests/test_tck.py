@@ -116,6 +116,9 @@ from descoped_llm_client import (
     SafetyCategorySafety,
     SafetyCategorySensitivePii,
     Sampling,
+    SpeechAudioChunk,
+    SpeechChunk,
+    SpeechEndChunk,
     SpeechRequest,
     SseEvent,
     SseParseError,
@@ -1202,6 +1205,45 @@ def _without_none(value: Any) -> Any:
     return [_without_none(v) for v in value] if isinstance(value, list) else value
 
 
+def _speech_chunks_wire(chunks: list[SpeechChunk]) -> list[dict[str, Any]]:
+    """The chunks of a speech stream in the TCK's form, adjacent audio chunks of one media type
+    joined: the pieces a reader gets from a body depend on the transport (spec §8.2)."""
+    out: list[dict[str, Any]] = []
+    audio = bytearray()
+    audio_type: str | None = None
+
+    def flush() -> None:
+        nonlocal audio_type
+        if audio_type is not None:
+            out.append(
+                {
+                    "type": "audio",
+                    "data": base64.b64encode(audio).decode(),
+                    "media_type": audio_type,
+                }
+            )
+            audio.clear()
+            audio_type = None
+
+    for chunk in chunks:
+        match chunk:
+            case SpeechAudioChunk(data=data, media_type=media_type):
+                if media_type != audio_type:
+                    flush()
+                    audio_type = media_type
+                audio.extend(data)
+            case SpeechEndChunk(model=model, usage=usage):
+                flush()
+                end: dict[str, Any] = {"type": "end", "model": model}
+                if usage is not None:
+                    end["usage"] = dataclasses.asdict(usage)
+                out.append(_without_none(end))
+            case _:
+                assert_never(chunk)
+    flush()
+    return out
+
+
 def _is_subset(expected: Any, actual: Any) -> bool:
     if isinstance(expected, dict) and isinstance(actual, dict):
         return all(k in actual and _is_subset(v, actual[k]) for k, v in expected.items())
@@ -1417,6 +1459,58 @@ async def _execute_wire_scenario(
         elif exp["outcome"] == "error":
             assert list_err is not None, f"expected error, got ok model list: {list_res!r}"
             _verify_expected_error(list_err, exp["error"])
+        else:
+            raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
+        _check_observer(recorder, exp, secret)
+        _check_retry_parts(exp, scripted_policy, recording_limiter)
+
+        verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
+        verify = verify_resp.json()
+        assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
+        return
+
+    if mode == "generate_speech_stream":
+        assert speaker is not None, "generate_speech_stream: the provider gives out no speaker"
+        speech_chunks: list[SpeechChunk] = []
+        speech_err: LlmProviderError | None = None
+        speech_abandoned = False
+        try:
+            async with provider:
+                try:
+                    speech_stream = await speaker.generate_speech_stream(
+                        sc["request"], cancel=cancel
+                    )
+                    speech_abandon_after: int | None = sc.get("abandon_after_chunks")
+                    if speech_abandon_after is not None:
+                        for _ in range(speech_abandon_after):
+                            speech_chunks.append(await anext(speech_stream))
+                        await speech_stream.aclose()
+                        speech_abandoned = True
+                    else:
+                        async with speech_stream:
+                            async for speech_chunk in speech_stream:
+                                speech_chunks.append(speech_chunk)
+                except LlmProviderError as err:
+                    speech_err = err
+        finally:
+            if cancel_task is not None and not cancel_task.done():
+                cancel_task.cancel()
+            if close_task is not None:
+                close_task.cancel()
+
+        got_chunks = _speech_chunks_wire(speech_chunks)
+        want_chunks = exp.get("speech_chunks", [])
+        assert got_chunks == want_chunks, f"speech_chunks\ngot: {got_chunks}\nexp: {want_chunks}"
+        assert speech_abandoned == (exp["outcome"] == "abandoned"), (
+            f"abandoned: {speech_abandoned}, expected {exp}"
+        )
+        if speech_abandoned:
+            pass
+        elif exp["outcome"] == "ok":
+            assert speech_err is None, f"expected ok, got error: {speech_err!r}"
+        elif exp["outcome"] == "error":
+            assert speech_err is not None, f"expected error, got {got_chunks!r}"
+            _verify_expected_error(speech_err, exp["error"])
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)

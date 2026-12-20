@@ -3,17 +3,22 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.SpeechChunk;
 import io.descoped.llm.client.SpeechFormat;
 import io.descoped.llm.client.SpeechGenerator;
 import io.descoped.llm.client.SpeechRequest;
 import io.descoped.llm.client.SpeechResponse;
+import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.SpeechUsage;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.streaming.SseEvent;
+import io.descoped.llm.client.streaming.SseParser;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
@@ -21,10 +26,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
-/** The speech generator of every adapter that has one ({@code spec/v0.1.md} §7.5). */
+/**
+ * The speech generator of every adapter that has one ({@code spec/v0.1.md} §7.5), unary and
+ * streaming.
+ */
 public final class HttpSpeechGenerator implements SpeechGenerator {
 
     /**
@@ -49,6 +59,20 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
 
         /** Reads the answer; {@code contentType} is its header, {@code null} when it has none. */
         SpeechResponse readSpeech(@Nullable String contentType, byte[] body, SpeechRequest request);
+
+        URI speechStreamUri(SpeechRequest request);
+
+        HttpRequest postStream(URI uri, CallBody body);
+
+        /**
+         * Reads a streamed answer whose {@code 2xx} head arrived: its body is the audio, or the
+         * provider's events.
+         */
+        SpeechStream readSpeechStream(
+                HttpEgress.StreamHead head,
+                HttpEgress.CallSpec call,
+                SpeechRequest request,
+                CancellationToken cancel);
     }
 
     private final Connection connection;
@@ -78,6 +102,33 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                         HttpSpeechGenerator::callUsage);
     }
 
+    @Override
+    public SpeechStream generateSpeechStream(SpeechRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        connection.checkNotClosed();
+        checkRequest(request);
+        if (connection.kind() == ProviderKind.GEMINI && request.format() == SpeechFormat.WAV) {
+            throw refused(
+                    "this provider cannot stream wav: the first piece of its stream is a whole WAV"
+                            + " file and every later piece raw samples; ask for pcm or mp3");
+        }
+        String model = request.model();
+        CallBody payload = connection.speechBody(request);
+        URI uri = connection.speechStreamUri(request);
+        HttpEgress.CallSpec call = HttpEgress.CallSpec.generateSpeechStream(model);
+        HttpEgress.StreamHead head =
+                connection
+                        .egress()
+                        .stream(
+                                cancel,
+                                call,
+                                () -> connection.postStream(uri, payload),
+                                resp -> connection.classifySpeechError(resp, model));
+        return connection.readSpeechStream(head, call, request, cancel);
+    }
+
     /**
      * The tokens of a call as a limiter and an observer get them.
      *
@@ -85,7 +136,16 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
      * @return its tokens, or {@code null} when the provider reports none
      */
     public static @Nullable TokenUsage callUsage(SpeechResponse response) {
-        SpeechUsage usage = response.usage();
+        return callUsage(response.usage());
+    }
+
+    /**
+     * The tokens of a count as a limiter and an observer get them.
+     *
+     * @param usage the count, or {@code null}
+     * @return its tokens, or {@code null} when there are none
+     */
+    public static @Nullable TokenUsage callUsage(@Nullable SpeechUsage usage) {
         return usage == null
                 ? null
                 : AdapterSupport.countedTokens(usage.inputTokens(), usage.outputTokens());
@@ -202,31 +262,209 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             byte[] body,
             SpeechFormat format,
             Function<JsonValue.JsonObject, LlmProviderError> upstreamError) {
-        String stated = contentType == null ? "" : contentType.strip();
-        int semicolon = stated.indexOf(';');
-        String essence =
-                (semicolon < 0 ? stated : stated.substring(0, semicolon))
-                        .strip()
-                        .toLowerCase(Locale.ROOT);
+        String essence = essence(contentType);
         if (!essence.startsWith("audio/")) {
             var error = jsonObject(body).flatMap(o -> o.getObject("error"));
             if (error.isPresent()) {
                 throw upstreamError.apply(error.get()).toException();
             }
         }
-        String mediaType;
-        // RFC 9110 §8.3: what a recipient assumes without a type.
-        if (essence.isEmpty() || essence.equals("application/octet-stream")) {
-            mediaType = formatType(format);
-        } else if (essence.startsWith("audio/")) {
-            mediaType = stated;
-        } else {
+        String mediaType = audioType(contentType, format);
+        if (mediaType == null) {
             throw malformed("the answer is " + essence + ", not audio");
         }
         if (body.length == 0) {
             throw malformed("the answer has no audio");
         }
         return new SpeechResponse(body, mediaType, null, null);
+    }
+
+    /**
+     * The media type the head of an answer of OpenAI's dialect gives the audio, or {@code null} when
+     * the head says the answer is not audio.
+     */
+    private static @Nullable String audioType(@Nullable String contentType, SpeechFormat format) {
+        String essence = essence(contentType);
+        // RFC 9110 §8.3: what a recipient assumes without a type.
+        if (essence.isEmpty() || essence.equals("application/octet-stream")) {
+            return formatType(format);
+        }
+        return essence.startsWith("audio/") ? Objects.requireNonNull(contentType).strip() : null;
+    }
+
+    /** The type and subtype of a media type, in lower case (RFC 9110 §8.3.1); empty without one. */
+    private static String essence(@Nullable String contentType) {
+        String stated = contentType == null ? "" : contentType.strip();
+        int semicolon = stated.indexOf(';');
+        return (semicolon < 0 ? stated : stated.substring(0, semicolon))
+                .strip()
+                .toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Reads a streamed answer of OpenAI's dialect: each piece of the body is a piece of the audio,
+     * typed by the head as {@link #readAudio} types it. A head that says the answer is not audio is
+     * read whole and fails as {@code readWhole} fails on it.
+     *
+     * @param readWhole reads the whole answer as {@code generateSpeech} does
+     */
+    static SpeechStream audioStream(
+            HttpEgress egress,
+            HttpEgress.StreamHead head,
+            HttpEgress.CallSpec call,
+            SpeechRequest request,
+            CancellationToken cancel,
+            BiFunction<@Nullable String, byte[], SpeechResponse> readWhole) {
+        String mediaType = audioType(head.contentType(), request.format());
+        if (mediaType != null) {
+            return egress.openSpeechStream(head, cancel, new AudioDecoder(mediaType));
+        }
+        throw egress.refuseStream(
+                cancel,
+                call,
+                head,
+                body -> {
+                    try {
+                        readWhole.apply(head.contentType(), body);
+                    } catch (LlmProviderException ex) {
+                        return ex.error();
+                    }
+                    return new LlmProviderError.Parse("the answer is not audio");
+                });
+    }
+
+    /** Reads the body of an answer of OpenAI's dialect as audio of one media type. */
+    private static final class AudioDecoder implements HttpEgress.StreamDecoder<SpeechChunk> {
+        private final String mediaType;
+        private boolean heard;
+
+        AudioDecoder(String mediaType) {
+            this.mediaType = mediaType;
+        }
+
+        @Override
+        public void push(byte[] bytes, List<SpeechChunk> out) {
+            heard = true;
+            out.add(new SpeechChunk.Audio(bytes, mediaType));
+        }
+
+        @Override
+        public void finish(List<SpeechChunk> out) {
+            if (!heard) {
+                throw malformed("the answer has no audio");
+            }
+            out.add(new SpeechChunk.End(null, null));
+        }
+
+        @Override
+        public @Nullable TokenUsage usage() {
+            return null;
+        }
+    }
+
+    /**
+     * Reads Gemini's {@code streamGenerateContent} events: each {@code inlineData} part is a piece
+     * of the audio, read as {@link #readGemini} reads the part, and the last {@code modelVersion}
+     * and {@code usageMetadata} are those of the end chunk.
+     *
+     * @param finishReason maps Gemini's reasons, {@code null} included
+     * @param streamError the error of an {@code error} event: its object and the event's data
+     */
+    static HttpEgress.StreamDecoder<SpeechChunk> geminiEvents(
+            Function<@Nullable String, FinishReason> finishReason,
+            BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+        return new GeminiSpeechDecoder(finishReason, streamError);
+    }
+
+    private static final class GeminiSpeechDecoder
+            implements HttpEgress.StreamDecoder<SpeechChunk> {
+        private final SseParser parser = new SseParser();
+        private final Function<@Nullable String, FinishReason> finishReason;
+        private final BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError;
+        private @Nullable String model;
+        private @Nullable SpeechUsage usage;
+        private boolean heard;
+
+        GeminiSpeechDecoder(
+                Function<@Nullable String, FinishReason> finishReason,
+                BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+            this.finishReason = finishReason;
+            this.streamError = streamError;
+        }
+
+        @Override
+        public void push(byte[] bytes, List<SpeechChunk> out) {
+            List<SseEvent> events;
+            try {
+                events = parser.pushBytes(bytes);
+            } catch (SseParseException ex) {
+                throw ex.toProviderException();
+            }
+            read(events, out);
+        }
+
+        @Override
+        public void finish(List<SpeechChunk> out) {
+            List<SseEvent> events;
+            try {
+                events = parser.finish();
+            } catch (SseParseException ex) {
+                throw ex.toProviderException();
+            }
+            read(events, out);
+            if (!heard) {
+                throw malformed("the answer has no audio");
+            }
+            out.add(new SpeechChunk.End(model, usage));
+        }
+
+        @Override
+        public @Nullable TokenUsage usage() {
+            return callUsage(usage);
+        }
+
+        private void read(List<SseEvent> events, List<SpeechChunk> out) {
+            for (SseEvent event : events) {
+                String data = event.data().strip();
+                if (data.isEmpty()) {
+                    continue;
+                }
+                JsonValue.JsonObject answer;
+                try {
+                    answer =
+                            JsonCodec.parse(data)
+                                    .asObject()
+                                    .orElseThrow(
+                                            () ->
+                                                    malformed(
+                                                            "Gemini SSE frame must be a JSON"
+                                                                    + " object"));
+                } catch (IllegalArgumentException ex) {
+                    throw malformed("invalid Gemini SSE JSON: " + ex.getMessage());
+                }
+                Optional<JsonValue.JsonObject> error = answer.getObject("error");
+                if (error.isPresent()) {
+                    throw streamError.apply(error.get(), data).toException();
+                }
+                AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
+                if (answer.containsKey("usageMetadata")) {
+                    usage = speechUsage(answer);
+                }
+                if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
+                    continue;
+                }
+                JsonValue.JsonObject candidate =
+                        AdapterSupport.finishedGeminiCandidate(answer, "speech", finishReason);
+                inlineData(candidate)
+                        .forEach(
+                                file -> {
+                                    String mediaType = mediaTypeOf(file);
+                                    byte[] audio = audioOf(file);
+                                    heard = true;
+                                    out.add(new SpeechChunk.Audio(audio, mediaType));
+                                });
+            }
+        }
     }
 
     /** The body as a JSON object, or empty when it is not one. */
@@ -247,38 +485,52 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             byte[] body, Function<@Nullable String, FinishReason> finishReason) {
         JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "speech");
         List<JsonValue.JsonObject> files =
-                AdapterSupport.finishedGeminiCandidate(answer, "speech", finishReason)
-                        .getObject("content")
-                        .map(content -> AdapterSupport.entries(content, "parts"))
-                        .orElse(List.of())
-                        .stream()
-                        .flatMap(part -> part.getObject("inlineData").stream())
+                inlineData(AdapterSupport.finishedGeminiCandidate(answer, "speech", finishReason))
                         .toList();
         if (files.size() != 1) {
             throw malformed("the answer has " + files.size() + " parts with audio, not one");
         }
         JsonValue.JsonObject file = files.getFirst();
-        String mediaType =
-                AdapterSupport.nonEmpty(file, "mimeType")
-                        .orElseThrow(
-                                () -> malformed("the answer does not say what type the audio is"));
-        byte[] audio =
-                file.getString("data")
-                        .flatMap(AdapterSupport::decodeBase64)
-                        .orElseThrow(
-                                () ->
-                                        malformed(
-                                                "the audio of the answer is missing, empty or not"
-                                                        + " base64"));
-        Long inputTokens = AdapterSupport.geminiInputTokens(answer);
-        Long outputTokens = AdapterSupport.geminiOutputTokens(answer);
+        String mediaType = mediaTypeOf(file);
+        byte[] audio = audioOf(file);
         return new SpeechResponse(
                 audio,
                 mediaType,
                 AdapterSupport.nonEmpty(answer, "modelVersion").orElse(null),
-                inputTokens == null && outputTokens == null
-                        ? null
-                        : new SpeechUsage(inputTokens, outputTokens));
+                speechUsage(answer));
+    }
+
+    /** The {@code inlineData} of each part of a Gemini candidate. */
+    private static Stream<JsonValue.JsonObject> inlineData(JsonValue.JsonObject candidate) {
+        return candidate
+                .getObject("content")
+                .map(content -> AdapterSupport.entries(content, "parts"))
+                .orElse(List.of())
+                .stream()
+                .flatMap(part -> part.getObject("inlineData").stream());
+    }
+
+    /** The media type of one Gemini {@code inlineData} part. */
+    private static String mediaTypeOf(JsonValue.JsonObject file) {
+        return AdapterSupport.nonEmpty(file, "mimeType")
+                .orElseThrow(() -> malformed("the answer does not say what type the audio is"));
+    }
+
+    /** The bytes of one Gemini {@code inlineData} part. */
+    private static byte[] audioOf(JsonValue.JsonObject file) {
+        return file.getString("data")
+                .flatMap(AdapterSupport::decodeBase64)
+                .orElseThrow(
+                        () -> malformed("the audio of the answer is missing, empty or not base64"));
+    }
+
+    /** The tokens of a Gemini answer, {@code null} when it counts none. */
+    private static @Nullable SpeechUsage speechUsage(JsonValue.JsonObject answer) {
+        Long inputTokens = AdapterSupport.geminiInputTokens(answer);
+        Long outputTokens = AdapterSupport.geminiOutputTokens(answer);
+        return inputTokens == null && outputTokens == null
+                ? null
+                : new SpeechUsage(inputTokens, outputTokens);
     }
 
     private static JsonValue.JsonObject object(String key, String value) {

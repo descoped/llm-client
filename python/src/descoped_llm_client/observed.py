@@ -5,7 +5,8 @@ from __future__ import annotations
 import inspect
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from typing import Any, Self, assert_never
+from dataclasses import dataclass
+from typing import Any, Generic, Self, TypeVar, assert_never
 
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
 from descoped_llm_client.provider import (
@@ -14,6 +15,7 @@ from descoped_llm_client.provider import (
     ImageGenerator,
     LlmProvider,
     SpeechGenerator,
+    SpeechStream,
     Transcriber,
 )
 from descoped_llm_client.types import (
@@ -32,6 +34,9 @@ from descoped_llm_client.types import (
     ProviderKind,
     ProviderToolChunk,
     RedactedThinkingChunk,
+    SpeechAudioChunk,
+    SpeechChunk,
+    SpeechEndChunk,
     SpeechRequest,
     SpeechResponse,
     StreamingChunk,
@@ -57,7 +62,7 @@ def embed_call_usage(response: EmbeddingResponse) -> TokenUsage | None:
 
 
 def counted_tokens(
-    response: TranscriptionResponse | ImageResponse | SpeechResponse,
+    response: TranscriptionResponse | ImageResponse | SpeechResponse | SpeechEndChunk,
 ) -> TokenUsage | None:
     """The counted tokens as an event and a limiter get them; None when the provider reports
     none."""
@@ -65,6 +70,21 @@ def counted_tokens(
     if usage is None or (usage.input_tokens is None and usage.output_tokens is None):
         return None
     return TokenUsage(usage.input_tokens or 0, usage.output_tokens or 0)
+
+
+C = TypeVar("C")
+
+
+@dataclass(frozen=True, slots=True)
+class StreamItem(Generic[C]):
+    """What the egress and the observer read of the chunks of a stream, whatever it carries."""
+
+    #: The usage of a stream before any chunk has stated one.
+    no_usage: TokenUsage | None
+    #: Whether a chunk is output, for the time to the first one (spec §6.5 `ttft_ms`).
+    is_output: Callable[[C], bool]
+    #: The usage a chunk states; the last one stated is the stream's.
+    usage: Callable[[C], TokenUsage | None]
 
 
 def _is_output(chunk: StreamingChunk) -> bool:
@@ -95,6 +115,38 @@ def _is_output(chunk: StreamingChunk) -> bool:
             assert_never(chunk)
 
 
+def _delta_usage(chunk: StreamingChunk) -> TokenUsage | None:
+    """The usage of a `message_delta` chunk: the latest non-null one is what `StreamAggregator`
+    keeps."""
+    return chunk.usage if isinstance(chunk, MessageDeltaChunk) else None
+
+
+def _is_audio(chunk: SpeechChunk) -> bool:
+    match chunk:
+        case SpeechAudioChunk():
+            return True
+        case SpeechEndChunk():
+            return False
+        case _:
+            assert_never(chunk)
+
+
+def _end_usage(chunk: SpeechChunk) -> TokenUsage | None:
+    match chunk:
+        case SpeechAudioChunk():
+            return None
+        case SpeechEndChunk():
+            return counted_tokens(chunk)
+        case _:
+            assert_never(chunk)
+
+
+#: The chunks of `dispatch_stream`.
+CHAT_CHUNKS: StreamItem[StreamingChunk] = StreamItem(TokenUsage(), _is_output, _delta_usage)
+#: The chunks of `generate_speech_stream`: output is audio, and the usage is the end chunk's.
+SPEECH_CHUNKS: StreamItem[SpeechChunk] = StreamItem(None, _is_audio, _end_usage)
+
+
 def _model_of(
     request: LlmRequest
     | EmbeddingRequest
@@ -112,20 +164,21 @@ def _model_of(
     return model if isinstance(model, str) else None
 
 
-class ObservedStream(AsyncIterator[StreamingChunk]):
+class ObservedStream(AsyncIterator[C], Generic[C]):
     """Reports the call when the stream ends, fails, or is closed early (`abandoned`)."""
 
-    def __init__(self, inner: AsyncIterator[StreamingChunk], call: Call) -> None:
+    def __init__(self, inner: AsyncIterator[C], call: Call, items: StreamItem[C]) -> None:
         self._inner = inner
         self._call = call
+        self._items = items
         self._ttft: float | None = None
-        #: The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
-        self._usage = TokenUsage()
+        #: The latest usage a chunk stated.
+        self._usage = items.no_usage
 
     def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self) -> StreamingChunk:
+    async def __anext__(self) -> C:
         try:
             chunk = await self._inner.__anext__()
         except StopAsyncIteration:
@@ -134,10 +187,11 @@ class ObservedStream(AsyncIterator[StreamingChunk]):
         except BaseException as exc:
             self._call.finish(CallOutcome.ERROR, exc, self._ttft)
             raise
-        if self._ttft is None and _is_output(chunk):
+        if self._ttft is None and self._items.is_output(chunk):
             self._ttft = time.monotonic() - self._call.started
-        if isinstance(chunk, MessageDeltaChunk) and chunk.usage is not None:
-            self._usage = chunk.usage
+        stated = self._items.usage(chunk)
+        if stated is not None:
+            self._usage = stated
         return chunk
 
     async def aclose(self) -> None:
@@ -155,6 +209,10 @@ class ObservedStream(AsyncIterator[StreamingChunk]):
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
         await self.aclose()
+
+
+class _ObservedSpeechStream(ObservedStream[SpeechChunk], SpeechStream):
+    """An observed `SpeechStream`."""
 
 
 class ObservedProvider(LlmProvider):
@@ -217,7 +275,7 @@ class ObservedProvider(LlmProvider):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        return ObservedStream(stream, call)
+        return ObservedStream(stream, call, CHAT_CHUNKS)
 
     async def list_models(self, cancel: CancellationToken | None = None) -> list[ModelInfo]:
         call = self._begin(Operation.LIST_MODELS, None)
@@ -358,3 +416,19 @@ class _ObservedSpeechGenerator(SpeechGenerator):
         call.leave(token)
         call.finish(CallOutcome.OK, usage=counted_tokens(response))
         return response
+
+    async def generate_speech_stream(
+        self,
+        request: SpeechRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> SpeechStream:
+        call = self._begin(Operation.GENERATE_SPEECH_STREAM, _model_of(request))
+        token = call.enter()
+        try:
+            stream = await self._inner.generate_speech_stream(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        return _ObservedSpeechStream(stream, call, SPEECH_CHUNKS)

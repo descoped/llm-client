@@ -1,13 +1,15 @@
-//! `generate_speech` for every adapter that has it (`spec/v0.1.md` §7.5): the pre-flight, the request bodies
+//! `generate_speech` and `generate_speech_stream` for every adapter that has them (`spec/v0.1.md` §7.5): the pre-flight, the request bodies
 //! and the answer.
 
-use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
+use crate::adapters::gemini::{finished_candidate, gemini_token_counts, stream_error};
 use crate::adapters::non_empty;
 use crate::adapters::openai_chat::classify_chat_error_body;
 use crate::adapters::provider_options::with_options;
+use crate::egress::Decoder;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::types::{SpeechFormat, SpeechRequest, SpeechResponse, SpeechUsage};
+use crate::sse::{SseEvent, SseParser};
+use crate::types::{SpeechChunk, SpeechFormat, SpeechRequest, SpeechResponse, SpeechUsage};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
@@ -104,6 +106,29 @@ pub(crate) fn gemini_body(request: &SpeechRequest) -> Result<Value, LlmProviderE
     with_options(body, &request.provider_options)
 }
 
+/// The media type the head of an answer of `OpenAI`'s dialect gives the audio, or `None` when the
+/// head says the answer is not audio.
+pub(crate) fn audio_type(content_type: Option<&str>, format: SpeechFormat) -> Option<String> {
+    let stated = content_type.map(str::trim).filter(|t| !t.is_empty());
+    match essence(stated).as_deref() {
+        // RFC 9110 §8.3: what a recipient assumes without a type.
+        None | Some("application/octet-stream") => Some(format.media_type().to_owned()),
+        Some(essence) if essence.starts_with("audio/") => stated.map(ToOwned::to_owned),
+        Some(_) => None,
+    }
+}
+
+/// The type and subtype of a media type, in lower case (RFC 9110 §8.3.1).
+fn essence(stated: Option<&str>) -> Option<String> {
+    stated.map(|t| {
+        t.split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+    })
+}
+
 /// Reads an answer of `OpenAI`'s dialect: the body is the audio, and its `Content-Type` says what it is.
 /// A body not stated as audio that is a JSON object with a top-level `error` object is the
 /// upstream failure of spec §7, classified as on every other call of the dialect.
@@ -113,16 +138,9 @@ pub(crate) fn parse_audio(
     request: &SpeechRequest,
     is_openrouter: bool,
 ) -> Result<SpeechResponse, LlmProviderError> {
-    let format = request.format;
-    let content_type = content_type.map(str::trim).filter(|t| !t.is_empty());
-    let essence = content_type.map(|t| {
-        t.split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-    });
-    if !essence.as_deref().is_some_and(|e| e.starts_with("audio/"))
+    let stated = content_type.map(str::trim).filter(|t| !t.is_empty());
+    let stated_audio = essence(stated).is_some_and(|e| e.starts_with("audio/"));
+    if !stated_audio
         && let Ok(answer) = serde_json::from_slice::<Value>(body)
         && answer.get("error").is_some_and(Value::is_object)
     {
@@ -133,18 +151,11 @@ pub(crate) fn parse_audio(
             is_openrouter,
         ));
     }
-    let media_type = match essence.as_deref() {
-        // RFC 9110 §8.3: what a recipient assumes without a type.
-        None | Some("application/octet-stream") => format.media_type().to_owned(),
-        Some(essence) if essence.starts_with("audio/") => {
-            content_type.unwrap_or_default().to_owned()
-        }
-        Some(_) => {
-            return Err(LlmProviderError::parse(format!(
-                "the answer is {}, not audio",
-                essence.unwrap_or_default()
-            )));
-        }
+    let Some(media_type) = audio_type(content_type, request.format) else {
+        return Err(LlmProviderError::parse(format!(
+            "the answer is {}, not audio",
+            essence(stated).unwrap_or_default()
+        )));
     };
     if body.is_empty() {
         return Err(LlmProviderError::parse("the answer has no audio"));
@@ -160,20 +171,34 @@ pub(crate) fn parse_audio(
 pub(crate) fn parse_gemini(raw: &[u8]) -> Result<SpeechResponse, LlmProviderError> {
     let answer = crate::adapters::json_object(raw, "speech")?;
     let candidate = finished_candidate(&answer, "speech")?;
-    let parts = candidate
-        .pointer("/content/parts")
-        .and_then(Value::as_array);
-    let files: Vec<&Value> = parts
-        .into_iter()
-        .flatten()
-        .filter_map(|part| part.get("inlineData"))
-        .collect();
+    let files: Vec<&Value> = inline_data(candidate).collect();
     let [file] = files.as_slice() else {
         return Err(LlmProviderError::parse(format!(
             "the answer has {} parts with audio, not one",
             files.len()
         )));
     };
+    let (media_type, audio) = read_audio_part(file)?;
+    Ok(SpeechResponse {
+        audio,
+        media_type,
+        model: non_empty(&answer, "modelVersion"),
+        usage: speech_usage(&answer),
+    })
+}
+
+/// The `inlineData` of each part of a Gemini candidate.
+fn inline_data(candidate: &Value) -> impl Iterator<Item = &Value> {
+    candidate
+        .pointer("/content/parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part.get("inlineData"))
+}
+
+/// The media type and the bytes of one Gemini `inlineData` part.
+fn read_audio_part(file: &Value) -> Result<(String, Vec<u8>), LlmProviderError> {
     let media_type = non_empty(file, "mimeType")
         .ok_or_else(|| LlmProviderError::parse("the answer does not say what type the audio is"))?;
     let data = file.get("data").and_then(Value::as_str).unwrap_or_default();
@@ -183,15 +208,144 @@ pub(crate) fn parse_gemini(raw: &[u8]) -> Result<SpeechResponse, LlmProviderErro
     if audio.is_empty() {
         return Err(LlmProviderError::parse("the audio of the answer is empty"));
     }
-    let (input_tokens, output_tokens) = gemini_token_counts(&answer);
+    Ok((media_type, audio))
+}
+
+/// The tokens of a Gemini answer, `None` when it counts none.
+fn speech_usage(answer: &Value) -> Option<SpeechUsage> {
+    let (input_tokens, output_tokens) = gemini_token_counts(answer);
     let usage = SpeechUsage {
         input_tokens,
         output_tokens,
     };
-    Ok(SpeechResponse {
-        audio,
-        media_type,
-        model: non_empty(&answer, "modelVersion"),
-        usage: (usage != SpeechUsage::default()).then_some(usage),
-    })
+    (usage != SpeechUsage::default()).then_some(usage)
+}
+
+/// The check of `generate_speech_stream` before any HTTP call: that of `generate_speech`, and wav on
+/// Gemini, whose pieces do not join into one file.
+pub(crate) fn preflight_stream(
+    kind: ProviderKind,
+    request: &SpeechRequest,
+    cancel: &CancellationToken,
+) -> Result<(), LlmProviderError> {
+    preflight(kind, request, cancel)?;
+    if kind == ProviderKind::Gemini && request.format == SpeechFormat::Wav {
+        return Err(LlmProviderError::configuration(
+            "this provider cannot stream wav: the first piece of its stream is a whole WAV file and \
+             every later piece raw samples; ask for pcm or mp3",
+        ));
+    }
+    Ok(())
+}
+
+/// Reads the body of an answer of `OpenAI`'s dialect as audio of one media type.
+pub(crate) struct AudioDecoder {
+    media_type: String,
+    heard: bool,
+}
+
+impl AudioDecoder {
+    pub(crate) fn new(media_type: String) -> Self {
+        Self {
+            media_type,
+            heard: false,
+        }
+    }
+}
+
+impl Decoder<SpeechChunk> for AudioDecoder {
+    fn push(&mut self, bytes: &[u8], out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+        self.heard = true;
+        out.push(SpeechChunk::Audio {
+            data: bytes.to_vec(),
+            media_type: self.media_type.clone(),
+        });
+        Ok(())
+    }
+
+    fn finish(self, out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+        if !self.heard {
+            return Err(LlmProviderError::parse("the answer has no audio"));
+        }
+        out.push(SpeechChunk::End {
+            model: None,
+            usage: None,
+        });
+        Ok(())
+    }
+}
+
+/// Reads Gemini's `streamGenerateContent` events: each `inlineData` part is a piece of the audio.
+pub(crate) struct GeminiSpeechDecoder {
+    parser: SseParser,
+    model: String,
+    answer_model: Option<String>,
+    usage: Option<SpeechUsage>,
+    heard: bool,
+}
+
+impl GeminiSpeechDecoder {
+    pub(crate) fn new(model: String) -> Self {
+        Self {
+            parser: SseParser::new(),
+            model,
+            answer_model: None,
+            usage: None,
+            heard: false,
+        }
+    }
+
+    fn events(
+        &mut self,
+        events: Vec<SseEvent>,
+        out: &mut Vec<SpeechChunk>,
+    ) -> Result<(), LlmProviderError> {
+        for event in events {
+            let data = event.data.trim();
+            if data.is_empty() {
+                continue;
+            }
+            let val: Value = serde_json::from_str(data)
+                .map_err(|e| LlmProviderError::parse(format!("invalid Gemini SSE JSON: {e}")))?;
+            if let Some(err) = val.get("error").and_then(Value::as_object) {
+                return Err(stream_error(err, data, &self.model));
+            }
+            if let Some(model) = non_empty(&val, "modelVersion") {
+                self.answer_model = Some(model);
+            }
+            if val.get("usageMetadata").is_some() {
+                self.usage = speech_usage(&val);
+            }
+            if val.get("candidates").is_none() && val.get("promptFeedback").is_none() {
+                continue;
+            }
+            let candidate = finished_candidate(&val, "speech")?;
+            for file in inline_data(candidate) {
+                let (media_type, data) = read_audio_part(file)?;
+                self.heard = true;
+                out.push(SpeechChunk::Audio { data, media_type });
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Decoder<SpeechChunk> for GeminiSpeechDecoder {
+    fn push(&mut self, bytes: &[u8], out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+        let events = self.parser.push_bytes(bytes)?;
+        self.events(events, out)
+    }
+
+    fn finish(mut self, out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+        let events = self.parser.finish()?;
+        self.events(events, out)?;
+        if !self.heard {
+            return Err(LlmProviderError::parse("the answer has no audio"));
+        }
+        out.push(SpeechChunk::End {
+            model: self.answer_model,
+            usage: self.usage,
+        });
+        Ok(())
+    }
 }

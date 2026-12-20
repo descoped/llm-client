@@ -12,6 +12,7 @@ import io.descoped.llm.client.ImageGenerator;
 import io.descoped.llm.client.SpeechGenerator;
 import io.descoped.llm.client.SpeechRequest;
 import io.descoped.llm.client.SpeechResponse;
+import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
@@ -582,6 +583,32 @@ public final class OpenAiChatProvider implements LlmProvider {
                                     body,
                                     request.model(),
                                     dialect == ChatDialect.OPENROUTER));
+        }
+
+        @Override
+        public URI speechStreamUri(SpeechRequest request) {
+            return speechUri(request);
+        }
+
+        /** The request of {@code generate_speech}: the body of the answer is the audio. */
+        @Override
+        public HttpRequest postStream(URI uri, CallBody body) {
+            return post(uri, body);
+        }
+
+        @Override
+        public SpeechStream readSpeechStream(
+                HttpEgress.StreamHead head,
+                HttpEgress.CallSpec call,
+                SpeechRequest request,
+                CancellationToken cancel) {
+            return HttpSpeechGenerator.audioStream(
+                    egress,
+                    head,
+                    call,
+                    request,
+                    cancel,
+                    (contentType, body) -> readSpeech(contentType, body, request));
         }
     }
 

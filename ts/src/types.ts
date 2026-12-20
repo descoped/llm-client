@@ -1645,6 +1645,24 @@ export interface SpeechResponse {
   readonly usage?: SpeechUsage;
 }
 
+/** A chunk of `SpeechGenerator.generateSpeechStream` (`spec/v0.1.md` §7.5). */
+export type SpeechChunk =
+  /** A piece of the audio, never empty; the pieces joined in order are the audio. */
+  | {
+      readonly type: "audio";
+      readonly data: Uint8Array;
+      /** As the provider states it for this piece, with its parameters. */
+      readonly media_type: string;
+    }
+  /** The last chunk of a stream that ended well, after at least one `audio` chunk. */
+  | {
+      readonly type: "end";
+      /** The model the provider names in its answer; absent when it names none. */
+      readonly model?: string;
+      /** Absent when the provider reports no count. */
+      readonly usage?: SpeechUsage;
+    };
+
 const SPEECH_REQUEST_KEYS = new Set([
   "model",
   "input",

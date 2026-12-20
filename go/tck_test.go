@@ -1364,6 +1364,87 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		return verifySession(httpClient, serverURL, sid)
 	}
 
+	if mode == "generate_speech_stream" {
+		if !hasSpeaker {
+			return fmt.Errorf("no speech generator")
+		}
+		var req SpeechRequest
+		reqBytes, _ := marshalJSONNoEscape(sc["request"])
+		if err := json.Unmarshal(reqBytes, &req); err != nil {
+			return fmt.Errorf("unmarshal SpeechRequest: %w", err)
+		}
+		abandonAfter, abandon := jsonUint64(sc, "abandon_after_chunks")
+		var received []SpeechChunk
+		abandoned := false
+		stream, streamErr := speaker.GenerateSpeechStream(ctx, req)
+		if streamErr == nil {
+			for {
+				if abandon && uint64(len(received)) >= abandonAfter {
+					_ = stream.Close()
+					abandoned = true
+					break
+				}
+				chunk, more, err := stream.Next()
+				if err != nil {
+					streamErr = err
+					break
+				}
+				if !more {
+					break
+				}
+				received = append(received, chunk)
+			}
+		}
+		// The pieces a reader gets from a body depend on the transport (spec §8.2): adjacent audio chunks of one
+		// media type are joined.
+		joined := []SpeechChunk{}
+		for _, chunk := range received {
+			audio, isAudio := chunk.(SpeechAudioChunk)
+			if isAudio && len(joined) > 0 {
+				if last, ok := joined[len(joined)-1].(SpeechAudioChunk); ok && last.MediaType == audio.MediaType {
+					last.Data = append(slices.Clone(last.Data), audio.Data...)
+					joined[len(joined)-1] = last
+					continue
+				}
+			}
+			joined = append(joined, chunk)
+		}
+		want := exp["speech_chunks"]
+		if want == nil {
+			want = []any{}
+		}
+		if err := sameJSON(joined, want); err != nil {
+			return fmt.Errorf("speech chunks: %w", err)
+		}
+		if abandoned != (outcome == "abandoned") {
+			return fmt.Errorf("expected outcome %q, abandoned: %v", outcome, abandoned)
+		}
+		switch outcome {
+		case "abandoned":
+		case "ok":
+			if streamErr != nil {
+				return fmt.Errorf("expected ok, got error: %v", streamErr)
+			}
+		case "error":
+			if streamErr == nil {
+				return fmt.Errorf("expected error, got a stream that ended well")
+			}
+			expErr, _ := jsonMap(exp, "error")
+			if err := verifyExpectedProviderError(streamErr, expErr); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unknown expected outcome %q", outcome)
+		}
+		if err := checkObserver(recorder, exp, secret); err != nil {
+			return err
+		}
+		if err := parts.check(exp); err != nil {
+			return err
+		}
+		return verifySession(httpClient, serverURL, sid)
+	}
+
 	if mode == "generate_speech" {
 		if hasSpeaker == (outcome == "absent") {
 			return fmt.Errorf("speech generator there: %v, expected outcome %q", hasSpeaker, outcome)
@@ -2158,6 +2239,25 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		default:
 			t.Fatalf("unhandled StreamingChunk: %T", ch)
+		}
+	}
+
+	for _, ch := range []SpeechChunk{SpeechAudioChunk{Data: []byte{1}, MediaType: "audio/pcm"}, SpeechEndChunk{}} {
+		switch ch.(type) {
+		case SpeechAudioChunk, SpeechEndChunk:
+		default:
+			t.Fatalf("unhandled SpeechChunk: %T", ch)
+		}
+	}
+
+	operations := []Operation{OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed,
+		OperationTranscribe, OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream}
+	for _, op := range operations {
+		switch op {
+		case OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed, OperationTranscribe,
+			OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream:
+		default:
+			t.Fatalf("unhandled Operation: %v", op)
 		}
 	}
 }

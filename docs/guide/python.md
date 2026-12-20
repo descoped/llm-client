@@ -244,6 +244,9 @@ See [Text to speech](speech.md) for the request, what each provider takes, and a
 
 `provider.speech_generator()` returns a `SpeechGenerator`, or `None` when the provider has no text to speech.
 
+`generate_speech_stream` returns a `SpeechStream`, an async iterator of `SpeechAudioChunk` and `SpeechEndChunk`. Use it
+with `async with` so it is closed when you leave early.
+
 ## Streaming
 
 See [Streaming](streaming.md) for chunk variants, `StreamAggregator`, and aggregation semantics.

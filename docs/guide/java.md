@@ -278,6 +278,36 @@ try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))
 audio/wav
 ```
 
+`generateSpeechStream` gives the same audio as it is made, as a `SpeechStream` of `SpeechChunk.Audio` and
+`SpeechChunk.End`. Closing it ends the call early.
+
+```java
+import io.descoped.llm.client.*;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.*;
+
+try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
+    SpeechGenerator generator = provider.speechGenerator().orElseThrow();
+    SpeechRequest request =
+            SpeechRequest.builder("gemini-3.8-flash-lite-tts", "Your order has shipped.", SpeechFormat.PCM)
+                    .build();
+    var audio = new ByteArrayOutputStream();
+    try (SpeechStream stream = generator.generateSpeechStream(request)) {
+        for (var chunk = stream.next(); chunk.isPresent(); chunk = stream.next()) {
+            switch (chunk.get()) {
+                case SpeechChunk.Audio(var data, var _) -> audio.write(data);
+                case SpeechChunk.End end -> System.out.println(audio.size() + " bytes, " + end.usage());
+            }
+        }
+    }
+    Files.write(Path.of("shipped.pcm"), audio.toByteArray());
+}
+```
+
+```text
+63840 bytes, SpeechUsage[inputTokens=6, outputTokens=34]
+```
+
 ## Streaming
 
 See [Streaming](streaming.md) for chunk kinds and unary parity rules.
