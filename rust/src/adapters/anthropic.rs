@@ -64,6 +64,7 @@ impl AnthropicProvider {
                 ProviderCapability::WebFetch,
                 ProviderCapability::CodeExecution,
                 ProviderCapability::Mcp,
+                ProviderCapability::ToolSearch,
                 ProviderCapability::ComputerUse,
             ])
         });
@@ -479,6 +480,11 @@ fn provider_tool(
             });
         }
         ProviderTool::Mcp(mcp) => return mcp_toolsets(mcp, body),
+        // The BM25 variant takes a query in words, as OpenAI's search does (spec §7).
+        ProviderTool::ToolSearch(_) => {
+            wire.insert("type".into(), json!("tool_search_tool_bm25_20251119"));
+            wire.insert("name".into(), json!("tool_search_tool_bm25"));
+        }
     }
     Ok(vec![Value::Object(wire)])
 }
@@ -502,8 +508,18 @@ fn mcp_toolsets(mcp: &Mcp, body: &mut Map<String, Value>) -> Result<Vec<Value>, 
         let mut toolset = Map::new();
         toolset.insert("type".into(), json!("mcp_toolset"));
         toolset.insert("mcp_server_name".into(), json!(server.name));
+        let mut default_config = Map::new();
+        if server.allowed_tools.is_some() {
+            default_config.insert("enabled".into(), json!(false));
+        }
+        // The tools of `configs` take the default's `defer_loading` (spec §7).
+        if server.defer_loading == Some(true) {
+            default_config.insert("defer_loading".into(), json!(true));
+        }
+        if !default_config.is_empty() {
+            toolset.insert("default_config".into(), Value::Object(default_config));
+        }
         if let Some(allowed) = &server.allowed_tools {
-            toolset.insert("default_config".into(), json!({ "enabled": false }));
             let configs: Map<String, Value> = allowed
                 .iter()
                 .map(|name| (name.clone(), json!({ "enabled": true })))
@@ -679,6 +695,9 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                 wire.insert("description".into(), json!(t.description));
                 wire.insert("input_schema".into(), t.input_schema.clone());
                 put(&mut wire, "strict", t.strict.as_ref());
+                if t.defer_loading == Some(true) {
+                    wire.insert("defer_loading".into(), json!(true));
+                }
                 Value::Object(wire)
             })
             .collect();
@@ -797,6 +816,7 @@ fn is_provider_tool_block(kind: &str) -> bool {
             | "mcp_tool_listing"
             | "mcp_tool_use"
             | "mcp_tool_result"
+            | "tool_search_tool_result"
     )
 }
 
@@ -913,6 +933,7 @@ fn parse_anthropic_body(
                         input,
                         toolset: non_empty(b, "toolset_name"),
                         signature: None,
+                        namespace: None,
                     });
                 }
                 Some(kind) if is_provider_tool_block(kind) => {
@@ -1045,6 +1066,7 @@ impl AnthropicStreamTranslator {
                                 id,
                                 name,
                                 toolset: non_empty(cb, "toolset_name"),
+                                namespace: None,
                             });
                         }
                         "redacted_thinking" => {

@@ -10904,6 +10904,10 @@
             "model": "gpt-6-luna"
           },
           {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
             "kind": "provider_tool",
             "provider": "openai",
             "data": {

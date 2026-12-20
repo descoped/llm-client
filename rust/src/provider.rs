@@ -347,6 +347,7 @@ pub fn preflight_check(
     for tool in &request.provider_tools {
         check_provider_tool(provider, request, tool)?;
     }
+    check_deferred(request)?;
     if provider.kind() == ProviderKind::Gemini
         && request.tools.iter().any(|tool| tool.strict == Some(true))
     {
@@ -453,6 +454,37 @@ pub(crate) fn toolsets_by_id(messages: &[Message]) -> HashMap<&str, &str> {
     toolsets
 }
 
+/// Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 10).
+fn check_deferred(request: &LlmRequest) -> Result<(), LlmProviderError> {
+    let deferred_tool = request
+        .tools
+        .iter()
+        .any(|tool| tool.defer_loading == Some(true));
+    let mut deferred_server = false;
+    let mut searched = false;
+    for tool in &request.provider_tools {
+        match tool {
+            ProviderTool::Mcp(mcp) => {
+                deferred_server |= mcp
+                    .servers
+                    .iter()
+                    .any(|server| server.defer_loading == Some(true));
+            }
+            ProviderTool::ToolSearch(_) => searched = true,
+            ProviderTool::WebSearch(_)
+            | ProviderTool::WebFetch(_)
+            | ProviderTool::CodeExecution(_)
+            | ProviderTool::FileSearch(_) => {}
+        }
+    }
+    if (deferred_tool || deferred_server) && !searched {
+        return Err(LlmProviderError::configuration(
+            "a tool or MCP server with defer_loading needs a tool_search provider tool to load it",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say.
 fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
     match tool {
@@ -480,6 +512,12 @@ fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
         ProviderTool::Mcp(_) => match kind {
             ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
             ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => false,
+        },
+        ProviderTool::ToolSearch(_) => match kind {
+            ProviderKind::Openai | ProviderKind::Anthropic => true,
+            ProviderKind::Gemini | ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => {
+                false
+            }
         },
     }
 }
@@ -514,6 +552,7 @@ fn check_provider_tool(
         ProviderTool::CodeExecution(code) => return check_code_execution(kind, code),
         ProviderTool::FileSearch(search) => return check_file_search(kind, search),
         ProviderTool::Mcp(mcp) => return check_mcp(provider, mcp),
+        ProviderTool::ToolSearch(_) => return Ok(()),
     };
     if allowed.is_some() && blocked.is_some() {
         return Err(LlmProviderError::configuration(
