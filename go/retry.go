@@ -124,7 +124,7 @@ type RetryParams struct {
 	Random func() float64
 }
 
-// DefaultRetryParams returns the normative defaults: 6 retries, 500 ms to 8 s backoff, hints capped at 60 s.
+// DefaultRetryParams returns the normative defaults: 6 retries, 500 ms to 8 s backoff, hints up to 60 s.
 func DefaultRetryParams() RetryParams {
 	return RetryParams{
 		MaxRetries:     DefaultMaxRetries,

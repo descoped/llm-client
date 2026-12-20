@@ -33,7 +33,7 @@ public record RetryParams(
     public static final Duration DEFAULT_BACKOFF_BASE = Duration.ofMillis(500);
     /** Default largest backoff cap (8 s). */
     public static final Duration DEFAULT_BACKOFF_CEILING = Duration.ofSeconds(8);
-    /** Default cap of a delay hint (60 s). */
+    /** Default longest delay hint to wait for (60 s). */
     public static final Duration DEFAULT_MAX_RETRY_AFTER = Duration.ofSeconds(60);
 
     /** The largest duration the egress can arm: it counts time in {@code long} nanoseconds. */

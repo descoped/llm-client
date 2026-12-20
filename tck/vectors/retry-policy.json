@@ -658,6 +658,29 @@
       }
     },
     {
+      "id": "vectors/retry/resilient-transient-hint-over-max-stops",
+      "description": "A 503 with a hint longer than max_retry_after stops at once",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "transient",
+          "status": 503
+        },
+        "retry_after_ms": 60001
+      },
+      "expected": "stop"
+    },
+    {
       "id": "vectors/retry/resilient-http",
       "description": "ResilientRetry retries a transport error: attempt 2, cap 1000 ms, r = 0 gives 500 ms",
       "operation": "decide",

@@ -292,6 +292,7 @@
         "vectors/retry/rate-limit-http-stops",
         "vectors/retry/resilient-transient",
         "vectors/retry/resilient-transient-hint",
+        "vectors/retry/resilient-transient-hint-over-max-stops",
         "vectors/retry/resilient-http",
         "vectors/retry/resilient-rate",
         "vectors/retry/resilient-timeout-stops",

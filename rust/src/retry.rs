@@ -105,7 +105,7 @@ pub struct RetryParams {
     pub max_retries: u32,
     pub backoff_base: Duration,
     pub backoff_ceiling: Duration,
-    /// Caps a delay hint.
+    /// The longest delay hint the policy waits for; a longer one stops the call at once.
     pub max_retry_after: Duration,
     pub random: RandomSource,
 }

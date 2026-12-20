@@ -35,6 +35,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** a rate limit whose delay hint is longer than `max_retry_after` (60 s) ends the call at once, as
   `rate_limited` with the hint in `retry_after_seconds`. Until now the retry was sent after 60 s, earlier than the vendor
   allows, so it spent a minute and an attempt on the same refusal. Raise `max_retry_after` to wait longer.
+  `ResilientRetry` does the same for a `5xx` with such a hint, which ends the call as `transient`.
 - **All five languages:** the backoff without a delay hint uses equal jitter: each wait falls in the upper half of its
   cap (`250`..`500` ms for the first retry with the defaults), so callers that hit a limit together stop retrying in
   step. The random draw is a parameter, so tests and the TCK fix it.
