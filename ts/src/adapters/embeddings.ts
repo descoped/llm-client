@@ -87,7 +87,8 @@ function preflight(
     throw LlmClientError.configuration("request.inputs must not hold an empty text");
   }
   const { dimensions, input_type: inputType } = request;
-  if (dimensions !== undefined && !(Number.isInteger(dimensions) && dimensions >= 1)) {
+  // The decoder has made it a non-negative integer; an embedding has at least one dimension.
+  if (dimensions !== undefined && dimensions < 1) {
     throw LlmClientError.configuration("request.dimensions must be an integer of at least 1");
   }
   if (inputType !== undefined && !hasInputType(connection.kind)) {

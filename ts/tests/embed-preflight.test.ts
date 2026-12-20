@@ -40,14 +40,9 @@ describe("embed decodes the caller's request", () => {
         { model: "m", input: ["a"] },
       ] as unknown as EmbeddingRequest[];
       for (const request of malformed) {
-        let caught: unknown;
-        try {
-          await provider.embedder!.embed(request);
-        } catch (err) {
-          caught = err;
-        }
-        expect(caught).toBeInstanceOf(LlmClientError);
-        expect((caught as LlmClientError).kind).toBe("configuration");
+        const refused = provider.embedder!.embed(request);
+        await expect(refused).rejects.toBeInstanceOf(LlmClientError);
+        await expect(refused).rejects.toMatchObject({ kind: "configuration" });
       }
       expect(bodies).toEqual([]);
     });
