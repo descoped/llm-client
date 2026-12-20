@@ -40,6 +40,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** an attempt event names its provider and model: `provider` (the profile `id`), `provider_kind`
+  and `model`, as the call event already does. An observer shared by several providers could not tell whose rate limit it
+  saw, because the call number starts again in each provider. Java's `AttemptEndEvent` constructor takes the three new
+  values.
 - **All five languages:** a tool can say whether the provider must hold its arguments to the schema:
   `ToolDefinition.strict`. `openai`, `openai_compatible`, `openrouter` and `anthropic` send the value as it is, and
   `gemini`, which has no such field, refuses `true` before the network. Unset, nothing changes: the OpenAI-family

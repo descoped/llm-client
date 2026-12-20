@@ -512,6 +512,9 @@
           "attempts": [
             {
               "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol",
               "attempt": 1,
               "http_status": 429,
               "safe_headers": {
@@ -524,6 +527,9 @@
             },
             {
               "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol",
               "attempt": 2,
               "http_status": 200
             }
@@ -3410,6 +3416,9 @@
           "attempts": [
             {
               "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol",
               "attempt": 1,
               "http_status": 200
             }

@@ -15,7 +15,7 @@ import (
 // an observer shared by concurrent calls must be safe for concurrent use.
 //
 // ctx is the context the caller passed to the call, for its values: a trace span or a request id. It may
-// already be cancelled.
+// already be cancelled, and is never nil.
 type LlmObserver interface {
 	// OnAttemptEnd is called after every HTTP attempt.
 	OnAttemptEnd(ctx context.Context, event AttemptEndEvent)
@@ -43,7 +43,12 @@ type RetryWait struct {
 type AttemptEndEvent struct {
 	CallID    uint64    `json:"call_id"`
 	Operation Operation `json:"operation"`
-	Attempt   int       `json:"attempt"`
+	// Provider is the profile ID.
+	Provider     string       `json:"provider"`
+	ProviderKind ProviderKind `json:"provider_kind"`
+	// Model is empty for list_models.
+	Model   string `json:"model,omitempty"`
+	Attempt int    `json:"attempt"`
 	// HTTPStatus is nil when no response head arrived (transport error, timeout, cancellation).
 	HTTPStatus  *int              `json:"http_status,omitempty"`
 	DurationMs  uint64            `json:"duration_ms"`
@@ -127,12 +132,15 @@ func reportAttempt(ctx context.Context, status int, headers http.Header, duratio
 		return
 	}
 	event := AttemptEndEvent{
-		CallID:      call.callID,
-		Operation:   call.operation,
-		Attempt:     int(call.attempts.Add(1)),
-		DurationMs:  millis(duration),
-		SafeHeaders: map[string]string{},
-		Retry:       retry,
+		CallID:       call.callID,
+		Operation:    call.operation,
+		Provider:     call.provider,
+		ProviderKind: call.providerKind,
+		Model:        call.model,
+		Attempt:      int(call.attempts.Add(1)),
+		DurationMs:   millis(duration),
+		SafeHeaders:  map[string]string{},
+		Retry:        retry,
 	}
 	if queued != nil {
 		ms := millis(*queued)

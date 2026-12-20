@@ -45,6 +45,11 @@ class RetryWait:
 class AttemptEndEvent:
     call_id: int
     operation: Operation
+    #: The profile `id`.
+    provider: str
+    provider_kind: ProviderKind
+    #: The request's model; None for `list_models`.
+    model: str | None
     attempt: int
     #: None when no response head arrived (transport error, timeout, cancellation).
     http_status: int | None
@@ -58,10 +63,14 @@ class AttemptEndEvent:
         out: dict[str, Any] = {
             "call_id": self.call_id,
             "operation": self.operation.value,
+            "provider": self.provider,
+            "provider_kind": self.provider_kind.value,
             "attempt": self.attempt,
             "duration_ms": self.duration_ms,
             "safe_headers": dict(self.safe_headers),
         }
+        if self.model is not None:
+            out["model"] = self.model
         if self.http_status is not None:
             out["http_status"] = self.http_status
         if self.retry is not None:
@@ -123,12 +132,31 @@ class LlmObserver(Protocol):
 
 
 class _CallState:
-    __slots__ = ("attempts", "call_id", "observer", "operation")
+    __slots__ = (
+        "attempts",
+        "call_id",
+        "model",
+        "observer",
+        "operation",
+        "provider",
+        "provider_kind",
+    )
 
-    def __init__(self, observer: LlmObserver, call_id: int, operation: Operation) -> None:
+    def __init__(
+        self,
+        observer: LlmObserver,
+        call_id: int,
+        operation: Operation,
+        provider: str,
+        provider_kind: ProviderKind,
+        model: str | None,
+    ) -> None:
         self.observer = observer
         self.call_id = call_id
         self.operation = operation
+        self.provider = provider
+        self.provider_kind = provider_kind
+        self.model = model
         self.attempts = 0
 
 
@@ -159,6 +187,9 @@ def attempt_end(
     event = AttemptEndEvent(
         call_id=call.call_id,
         operation=call.operation,
+        provider=call.provider,
+        provider_kind=call.provider_kind,
+        model=call.model,
         attempt=call.attempts,
         http_status=status,
         duration_ms=_ms(duration),
@@ -183,10 +214,7 @@ class Call:
         provider_kind: ProviderKind,
         model: str | None,
     ) -> None:
-        self._state = _CallState(observer, call_id, operation)
-        self._provider = provider
-        self._provider_kind = provider_kind
-        self._model = model
+        self._state = _CallState(observer, call_id, operation, provider, provider_kind, model)
         self._started = time.monotonic()
         self._finished = False
 
@@ -227,9 +255,9 @@ class Call:
         event = CallEndEvent(
             call_id=self._state.call_id,
             operation=self._state.operation,
-            provider=self._provider,
-            provider_kind=self._provider_kind,
-            model=self._model,
+            provider=self._state.provider,
+            provider_kind=self._state.provider_kind,
+            model=self._state.model,
             outcome=outcome,
             duration_ms=_ms(time.monotonic() - self._started),
             attempts=self._state.attempts,

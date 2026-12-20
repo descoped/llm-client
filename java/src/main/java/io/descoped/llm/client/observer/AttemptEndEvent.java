@@ -1,5 +1,6 @@
 package io.descoped.llm.client.observer;
 
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Map;
 import java.util.Objects;
@@ -11,6 +12,9 @@ import org.jspecify.annotations.Nullable;
  *
  * @param callId the call's number within its provider instance, from 1
  * @param operation the operation the attempt belongs to
+ * @param provider the profile {@code id}
+ * @param providerKind the provider's wire kind
+ * @param model the requested model, or {@code null} for {@code list_models}
  * @param attempt the attempt's number within its call, from 1
  * @param httpStatus the response status, or {@code null} when no response head arrived
  * @param durationMs milliseconds from sending the request to the response head or the failure
@@ -24,6 +28,9 @@ import org.jspecify.annotations.Nullable;
 public record AttemptEndEvent(
         long callId,
         Operation operation,
+        String provider,
+        ProviderKind providerKind,
+        @Nullable String model,
         int attempt,
         @Nullable Integer httpStatus,
         long durationMs,
@@ -34,6 +41,8 @@ public record AttemptEndEvent(
     /** Compact constructor validating and defensively copying. */
     public AttemptEndEvent {
         Objects.requireNonNull(operation, "operation");
+        Objects.requireNonNull(provider, "provider");
+        Objects.requireNonNull(providerKind, "providerKind");
         safeHeaders = Map.copyOf(Objects.requireNonNull(safeHeaders, "safeHeaders"));
     }
 
@@ -51,7 +60,12 @@ public record AttemptEndEvent(
                 JsonValue.objectBuilder()
                         .put("call_id", callId)
                         .put("operation", operation.wireValue())
-                        .put("attempt", (long) attempt);
+                        .put("provider", provider)
+                        .put("provider_kind", providerKind.wireValue());
+        if (model != null) {
+            b.put("model", model);
+        }
+        b.put("attempt", (long) attempt);
         if (httpStatus != null) {
             b.put("http_status", (long) httpStatus);
         }
