@@ -87,10 +87,12 @@ def _preflight(
         raise LlmProviderError.configuration("request.inputs must be a list of texts, not one")
     if not req.inputs:
         raise LlmProviderError.configuration("request.inputs must not be empty")
+    if not all(isinstance(text, str) for text in req.inputs):
+        raise LlmProviderError.configuration("request.inputs must hold only texts")
     if not all(req.inputs):
         raise LlmProviderError.configuration("request.inputs must not hold an empty text")
-    if req.dimensions is not None and req.dimensions < 1:
-        raise LlmProviderError.configuration("request.dimensions must be at least 1")
+    if req.dimensions is not None and not (type(req.dimensions) is int and req.dimensions >= 1):
+        raise LlmProviderError.configuration("request.dimensions must be an integer of at least 1")
     if req.input_type is not None and not _has_input_type(connection.kind):
         raise LlmProviderError.configuration("this provider has no field for request.input_type")
     if req.input_type == "":

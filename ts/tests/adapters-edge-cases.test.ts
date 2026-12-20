@@ -1508,6 +1508,24 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     );
   });
 
+  it("embed refuses inputs that are not texts and dimensions that are not whole", async () => {
+    const profile = ProviderProfile.create({
+      id: "embed-types",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:1",
+    });
+    using provider = createProvider(profile);
+    const numbers = [1, 2] as unknown as string[];
+    for (const request of [
+      { model: "m", inputs: numbers },
+      { model: "m", inputs: ["a"], dimensions: 2.5 },
+    ]) {
+      await expect(provider.embedder?.embed(request)).rejects.toMatchObject({
+        kind: "configuration",
+      });
+    }
+  });
+
   it("RecordingProvider.close() closes its inner provider and ReplayProvider.close() fails closed", async () => {
     let requestCount = 0;
     await withMockServer(

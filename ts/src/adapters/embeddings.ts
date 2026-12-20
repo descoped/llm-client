@@ -79,6 +79,9 @@ function preflight(
   if (request.inputs.length === 0) {
     throw LlmClientError.configuration("request.inputs must not be empty");
   }
+  if (request.inputs.some((text) => typeof text !== "string")) {
+    throw LlmClientError.configuration("request.inputs must hold only texts");
+  }
   if (request.inputs.some((text) => text === "")) {
     throw LlmClientError.configuration("request.inputs must not hold an empty text");
   }
