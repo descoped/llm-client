@@ -18,6 +18,7 @@ from descoped_llm_client.adapters._common import (
     rate_limit_reason,
     set_options,
     sum_token_counts,
+    text_and_media,
     wire_domains,
     wire_location,
 )
@@ -361,6 +362,14 @@ class AnthropicProvider(LlmProvider):
             await self._egress.aclose()
 
 
+def _media_block(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
+    """An image or a document as one block."""
+    wire: dict[str, Any] = {"type": block.kind, "source": _media_source(block.source)}
+    if isinstance(block, DocumentBlock) and block.filename is not None:
+        wire["title"] = block.filename
+    return wire
+
+
 def _media_source(source: MediaSource) -> dict[str, Any]:
     match source:
         case Base64Source(media_type=media_type, data=data):
@@ -451,16 +460,8 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                 case ProviderToolBlock(provider=provider, data=tool_data):
                     if provider is ProviderKind.ANTHROPIC:
                         blocks.append(tool_data)
-                case ImageBlock(source=source):
-                    blocks.append({"type": "image", "source": _media_source(source)})
-                case DocumentBlock(source=source, filename=filename):
-                    document: dict[str, Any] = {
-                        "type": "document",
-                        "source": _media_source(source),
-                    }
-                    if filename is not None:
-                        document["title"] = filename
-                    blocks.append(document)
+                case ImageBlock() | DocumentBlock():
+                    blocks.append(_media_block(block))
                 case ToolUseBlock(id=id_, name=name, input=inp):
                     blocks.append(
                         {
@@ -470,12 +471,16 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                             "input": inp,
                         }
                     )
-                case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
+                case ToolResultBlock(
+                    tool_use_id=tid, output=output, is_error=is_error, media=media
+                ):
                     blocks.append(
                         {
                             "type": "tool_result",
                             "tool_use_id": tid,
-                            "content": output,
+                            "content": text_and_media(
+                                output, "text", [_media_block(item) for item in media]
+                            ),
                             "is_error": is_error,
                         }
                     )

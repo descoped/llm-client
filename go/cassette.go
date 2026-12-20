@@ -565,7 +565,10 @@ func cloneBlock(block ContentBlock) ContentBlock {
 	case ProviderToolBlock:
 		b.Data = cloneJSONObject(b.Data)
 		return b
-	case ImageBlock, ToolResultBlock, RedactedThinkingBlock:
+	case ToolResultBlock:
+		b.Media = slices.Clone(b.Media)
+		return b
+	case ImageBlock, RedactedThinkingBlock:
 		return b
 	}
 	return block // a pointer to a variant (no adapter or decoded cassette makes one): passed through unchanged

@@ -34,6 +34,7 @@ import {
   type TokenUsage,
   parseJson,
   parseWireJson,
+  type MediaBlock,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -49,6 +50,7 @@ import {
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
   mediaUrl,
+  toolResultOutput,
   citationsIn,
   providerToolBlock,
   setOptions,
@@ -280,6 +282,21 @@ function parseAnnotation(annotation: Record<string, unknown>): Citation | undefi
   return annotation["type"] === "url_citation" ? urlCitation(annotation) : undefined;
 }
 
+/** An image or a document as one content part. */
+function mediaPart(block: MediaBlock): Record<string, unknown> {
+  if (block.kind === "image") {
+    return { type: "input_image", image_url: mediaUrl(block.source) };
+  }
+  // The API refuses a filename next to `file_url`, and file data without one.
+  return block.source.kind === "url"
+    ? { type: "input_file", file_url: block.source.url }
+    : {
+        type: "input_file",
+        filename: block.filename ?? DEFAULT_DOCUMENT_NAME,
+        file_data: mediaUrl(block.source),
+      };
+}
+
 function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
   const instructions = extractSingleSystemText(request.messages);
   const inputItems: unknown[] = [];
@@ -314,19 +331,8 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
           pendingParts.push({ type: textPartType, text: block.text });
           break;
         case "image":
-          pendingParts.push({ type: "input_image", image_url: mediaUrl(block.source) });
-          break;
         case "document":
-          // The API refuses a filename next to `file_url`, and file data without one.
-          pendingParts.push(
-            block.source.kind === "url"
-              ? { type: "input_file", file_url: block.source.url }
-              : {
-                  type: "input_file",
-                  filename: block.filename ?? DEFAULT_DOCUMENT_NAME,
-                  file_data: mediaUrl(block.source),
-                },
-          );
+          pendingParts.push(mediaPart(block));
           break;
         case "tool_use":
           flushParts();
@@ -337,16 +343,14 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
             arguments: jsonInString(block.input),
           });
           break;
-        case "tool_result": {
+        case "tool_result":
           flushParts();
-          const wireOut = block.is_error ? jsonInString({ error: block.output }) : block.output;
           inputItems.push({
             type: "function_call_output",
             call_id: block.tool_use_id,
-            output: wireOut,
+            output: toolResultOutput(block, "input_text", mediaPart),
           });
           break;
-        }
         case "thinking": {
           flushParts();
           if (block.text.length === 0 && block.encrypted === undefined) {

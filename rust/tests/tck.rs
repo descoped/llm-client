@@ -2457,6 +2457,7 @@ fn closed_vocabulary_exhaustive_canaries() {
             tool_use_id: "1".into(),
             output: "ok".into(),
             is_error: false,
+            media: Vec::new(),
         },
         ContentBlock::Thinking {
             text: "t".into(),

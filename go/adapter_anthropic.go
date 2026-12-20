@@ -383,6 +383,30 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	return nil, NewParseError(fmt.Sprintf("Anthropic models list exceeded maximum of %d pages", MaxModelListPages))
 }
 
+// anthropicMediaBlock is an image or a document as one block.
+func anthropicMediaBlock(block ContentBlock) (map[string]any, error) {
+	switch b := block.(type) {
+	case ImageBlock:
+		source, err := anthropicMediaSource(b.Source)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": "image", "source": source}, nil
+	case DocumentBlock:
+		source, err := anthropicMediaSource(b.Source)
+		if err != nil {
+			return nil, err
+		}
+		document := map[string]any{"type": "document", "source": source}
+		if b.Filename != nil {
+			document["title"] = *b.Filename
+		}
+		return document, nil
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable media block %T", block))
+}
+
 func anthropicMediaSource(source MediaSource) (map[string]any, error) {
 	switch s := source.(type) {
 	case Base64Source:
@@ -471,22 +495,12 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 				if b.Provider == ProviderKindAnthropic {
 					blocks = append(blocks, b.Data)
 				}
-			case ImageBlock:
-				source, err := anthropicMediaSource(b.Source)
+			case ImageBlock, DocumentBlock:
+				wire, err := anthropicMediaBlock(block)
 				if err != nil {
 					return nil, err
 				}
-				blocks = append(blocks, map[string]any{"type": "image", "source": source})
-			case DocumentBlock:
-				source, err := anthropicMediaSource(b.Source)
-				if err != nil {
-					return nil, err
-				}
-				document := map[string]any{"type": "document", "source": source}
-				if b.Filename != nil {
-					document["title"] = *b.Filename
-				}
-				blocks = append(blocks, document)
+				blocks = append(blocks, wire)
 			case ToolUseBlock:
 				inp := b.Input
 				if inp == nil {
@@ -499,10 +513,14 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 					"input": inp,
 				})
 			case ToolResultBlock:
+				content, err := textAndMedia(b.Output, "text", b.Media, anthropicMediaBlock)
+				if err != nil {
+					return nil, err
+				}
 				blocks = append(blocks, map[string]any{
 					"type":        "tool_result",
 					"tool_use_id": b.ToolUseID,
-					"content":     b.Output,
+					"content":     content,
 					"is_error":    b.IsError,
 				})
 			case ThinkingBlock:

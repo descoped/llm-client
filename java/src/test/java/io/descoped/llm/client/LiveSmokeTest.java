@@ -815,6 +815,65 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "media_input", resp.usage());
     }
 
+    private static void toolMedia(
+            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+        JsonValue.JsonObject media = smokeMedia();
+        JsonValue.JsonObject tool = media.getObject("tool").orElseThrow();
+        ToolDefinition look =
+                new ToolDefinition(
+                        tool.getString("name").orElseThrow(),
+                        tool.getString("description").orElseThrow(),
+                        tool.getObject("input_schema").orElseThrow());
+        List<Message> messages = new ArrayList<>();
+        messages.add(Message.user(media.getString("tool_question").orElseThrow()));
+        LlmResponse turn1;
+        try {
+            turn1 =
+                    direct.dispatch(
+                            LlmRequest.builder(model, List.copyOf(messages), 1024)
+                                    .tools(List.of(look))
+                                    .build(),
+                            cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "tool_media", "turn 1 dispatch failed: " + e.getMessage(), e);
+        }
+        ContentBlock.Image picture =
+                ContentBlock.image(base64Source(media.getObject("image").orElseThrow()));
+        List<ContentBlock.ToolResult> results =
+                turn1.toolUses().stream()
+                        .map(call -> ContentBlock.toolResult(call.id(), "", List.of(picture)))
+                        .toList();
+        if (results.isEmpty()) {
+            throw edgeFailure(targetName, "tool_media", "turn 1 called no tool");
+        }
+        messages.add(turn1.toAssistantMessage());
+        messages.add(Message.toolResults(results));
+        LlmResponse turn2;
+        try {
+            turn2 =
+                    direct.dispatch(
+                            LlmRequest.builder(model, List.copyOf(messages), 1024)
+                                    .tools(List.of(look))
+                                    .build(),
+                            cancel);
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "tool_media", "turn 2 dispatch failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "tool_media", e);
+            return;
+        }
+        String text = turn2.text().toLowerCase(Locale.ROOT);
+        for (JsonValue word : media.getArray("tool_answer_contains").orElseThrow().elements()) {
+            if (!text.contains(word.asString().orElseThrow())) {
+                throw edgeFailure(targetName, "tool_media", "unexpected answer " + text);
+            }
+        }
+        reportOk(targetName, model, "tool_media", turn1.usage(), turn2.usage());
+    }
+
     private static boolean hasProviderTool(LlmResponse resp) {
         return resp.content().stream().anyMatch(ContentBlock.ProviderTool.class::isInstance);
     }
@@ -1567,6 +1626,9 @@ final class LiveSmokeTest {
         // media_input: an image and a PDF as data, in one message with a question about both. A
         // model that takes no images refuses it.
         mediaInput(direct, targetName, model, cancel);
+
+        // tool_media: a tool gives an image and no text. A model that takes no images refuses it.
+        toolMedia(direct, targetName, model, cancel);
 
         webSearch(vendor, direct, targetName, model, cancel);
         if (vendor.webFetch()) {

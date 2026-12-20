@@ -150,6 +150,7 @@ map (`openrouter` has no `prompt_cache`):
 | `stream_tool` | A tool call whose arguments arrive as streamed deltas. |
 | `tool_loop` | Streamed rounds over the tools in `tck/smoke-tools.json` until the model answers: schemas with `$ref`, a nullable object, an enum and an array, a hyphenated name, a tool without arguments, a failed result. |
 | `media_input` | One message with a PNG and a PDF as data (`tck/smoke-media.json`): the answer names the color of the one and the code word in the other. |
+| `tool_media` | A tool gives the PNG and no text: the answer names its color. |
 | `web_search` | The provider's web search beside a tool of the caller, streamed: every source has an address and lies inside its text. The answer then goes back whole for a second turn. |
 | `web_fetch` | The provider reads `https://example.com` and quotes its heading (`openai` has no such tool). |
 | `thinking_replay` | Streamed reasoning (signed, encrypted on `openai` and `openrouter`, a signed tool call on `gemini`) replayed verbatim with a tool result. |

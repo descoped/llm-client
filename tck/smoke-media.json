@@ -12,5 +12,12 @@
   "answer_contains": [
     "red",
     "pelican"
-  ]
+  ],
+  "tool_question": "Call the look tool once. Then name the single color that fills the picture it returns, in one word.",
+  "tool": {
+    "name": "look",
+    "description": "Returns a picture of what the camera sees.",
+    "input_schema": { "type": "object", "properties": {}, "additionalProperties": false }
+  },
+  "tool_answer_contains": ["red"]
 }

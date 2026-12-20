@@ -38,6 +38,13 @@ export interface Citation {
   readonly encrypted?: string;
 }
 
+/** A file for the model to read, in a `user` message or in the `media` of a `tool_result`. */
+export type MediaBlock =
+  /** An image. */
+  | { readonly kind: "image"; readonly source: MediaSource }
+  /** A PDF. */
+  | { readonly kind: "document"; readonly source: MediaSource; readonly filename?: string };
+
 export type ContentBlock =
   | {
       readonly kind: "text";
@@ -45,10 +52,7 @@ export type ContentBlock =
       /** The sources a provider gives for this text. */
       readonly citations?: readonly Citation[];
     }
-  /** An image for the model to read, in a `user` message. */
-  | { readonly kind: "image"; readonly source: MediaSource }
-  /** A PDF for the model to read, in a `user` message. */
-  | { readonly kind: "document"; readonly source: MediaSource; readonly filename?: string }
+  | MediaBlock
   | {
       readonly kind: "tool_use";
       readonly id: string;
@@ -61,6 +65,8 @@ export type ContentBlock =
       readonly tool_use_id: string;
       readonly output: string;
       readonly is_error: boolean;
+      /** The images and documents the tool gave besides its text, such as a screenshot. */
+      readonly media?: readonly MediaBlock[];
     }
   | {
       readonly kind: "thinking";
@@ -96,11 +102,11 @@ export function citedText(
   return { kind: "text", text, ...(citations.length > 0 ? { citations } : {}) };
 }
 
-export function imageBlock(source: MediaSource): ContentBlock {
+export function imageBlock(source: MediaSource): MediaBlock {
   return { kind: "image", source };
 }
 
-export function documentBlock(source: MediaSource, filename?: string): ContentBlock {
+export function documentBlock(source: MediaSource, filename?: string): MediaBlock {
   return { kind: "document", source, ...(filename !== undefined ? { filename } : {}) };
 }
 
@@ -120,9 +126,16 @@ export function toolResultBlock(
   idOrCall: string | Extract<ContentBlock, { kind: "tool_use" }>,
   output: string,
   isError = false,
+  media: readonly MediaBlock[] = [],
 ): Extract<ContentBlock, { kind: "tool_result" }> {
   const toolUseId = typeof idOrCall === "string" ? idOrCall : idOrCall.id;
-  return { kind: "tool_result", tool_use_id: toolUseId, output, is_error: isError };
+  return {
+    kind: "tool_result",
+    tool_use_id: toolUseId,
+    output,
+    is_error: isError,
+    ...(media.length > 0 ? { media } : {}),
+  };
 }
 
 export function toolResultMessage(
@@ -773,7 +786,7 @@ const CONTENT_DOCUMENT_KEYS = new Set(["kind", "source", "filename"]);
 const SOURCE_BASE64_KEYS = new Set(["kind", "media_type", "data"]);
 const SOURCE_URL_KEYS = new Set(["kind", "url"]);
 const CONTENT_TOOL_USE_KEYS = new Set(["kind", "id", "name", "input", "signature"]);
-const CONTENT_TOOL_RESULT_KEYS = new Set(["kind", "tool_use_id", "output", "is_error"]);
+const CONTENT_TOOL_RESULT_KEYS = new Set(["kind", "tool_use_id", "output", "is_error", "media"]);
 const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted"]);
 const CONTENT_REDACTED_KEYS = new Set(["kind", "data"]);
 
@@ -821,6 +834,16 @@ export function parseCitation(value: unknown): Citation {
   };
 }
 
+function parseMediaBlock(value: unknown): MediaBlock {
+  const block = parseContentBlock(value);
+  if (block.kind !== "image" && block.kind !== "document") {
+    throw LlmClientError.configuration(
+      "the media of a tool result holds only image and document blocks",
+    );
+  }
+  return block;
+}
+
 export function parseContentBlock(value: unknown): ContentBlock {
   const obj = assertObject(value, "ContentBlock");
   const kind = requireString(obj, "kind", "ContentBlock");
@@ -853,12 +876,12 @@ export function parseContentBlock(value: unknown): ContentBlock {
     }
     case "tool_result":
       rejectUnknownKeys(obj, CONTENT_TOOL_RESULT_KEYS, "ContentBlock.tool_result");
-      return {
-        kind: "tool_result",
-        tool_use_id: requireString(obj, "tool_use_id", "ContentBlock.tool_result"),
-        output: requireString(obj, "output", "ContentBlock.tool_result"),
-        is_error: requireBoolean(obj, "is_error", "ContentBlock.tool_result"),
-      };
+      return toolResultBlock(
+        requireString(obj, "tool_use_id", "ContentBlock.tool_result"),
+        requireString(obj, "output", "ContentBlock.tool_result"),
+        requireBoolean(obj, "is_error", "ContentBlock.tool_result"),
+        (optionalArray(obj, "media", "ContentBlock.tool_result") ?? []).map(parseMediaBlock),
+      );
     case "thinking": {
       rejectUnknownKeys(obj, CONTENT_THINKING_KEYS, "ContentBlock.thinking");
       const sig = optionalString(obj, "signature", "ContentBlock.thinking");

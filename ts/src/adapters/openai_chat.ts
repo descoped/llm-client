@@ -38,6 +38,7 @@ import {
   type UpstreamRoute,
   parseJson,
   parseWireJson,
+  type MediaBlock,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -54,6 +55,7 @@ import {
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
   mediaUrl,
+  toolResultOutput,
   citationsIn,
   setOptions,
   urlCitation,
@@ -523,6 +525,22 @@ function annotationCitations(obj: Record<string, unknown>): Citation[] {
   });
 }
 
+/** An image or a document as one content part. */
+function mediaPart(block: MediaBlock, dialect: ChatDialect): Record<string, unknown> {
+  if (block.kind === "image") {
+    return { type: "image_url", image_url: { url: mediaUrl(block.source) } };
+  }
+  const filename =
+    block.filename ?? (dialect === "openrouter" ? undefined : DEFAULT_DOCUMENT_NAME);
+  return {
+    type: "file",
+    file: {
+      ...(filename !== undefined ? { filename } : {}),
+      file_data: mediaUrl(block.source),
+    },
+  };
+}
+
 function buildChatBody(
   request: LlmRequest,
   stream: boolean,
@@ -562,38 +580,22 @@ function buildChatBody(
         let hasMedia = false;
         for (const block of msg.content) {
           switch (block.kind) {
-            case "tool_result": {
-              const content = block.is_error
-                ? jsonInString({ error: block.output })
-                : block.output;
+            case "tool_result":
               wireMessages.push({
                 role: "tool",
                 tool_call_id: block.tool_use_id,
-                content,
+                content: toolResultOutput(block, "text", (item) => mediaPart(item, dialect)),
               });
               break;
-            }
             case "text":
               textParts += block.text;
               parts.push({ type: "text", text: block.text });
               break;
             case "image":
+            case "document":
               hasMedia = true;
-              parts.push({ type: "image_url", image_url: { url: mediaUrl(block.source) } });
+              parts.push(mediaPart(block, dialect));
               break;
-            case "document": {
-              hasMedia = true;
-              const filename =
-                block.filename ?? (dialect === "openrouter" ? undefined : DEFAULT_DOCUMENT_NAME);
-              parts.push({
-                type: "file",
-                file: {
-                  ...(filename !== undefined ? { filename } : {}),
-                  file_data: mediaUrl(block.source),
-                },
-              });
-              break;
-            }
             case "tool_use":
             case "thinking":
             case "redacted_thinking":

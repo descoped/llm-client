@@ -386,15 +386,45 @@ def _check_provider_tool(
 _IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
 
 
+def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bool) -> None:
+    """Refuse media a tool result cannot carry to a provider of this kind (§2.5, step 9)."""
+    if not isinstance(block, (ImageBlock, DocumentBlock)):
+        raise LlmProviderError.configuration(
+            "the media of a tool result holds only image and document blocks"
+        )
+    match kind:
+        case ProviderKind.OPENAI_COMPATIBLE:
+            raise LlmProviderError.configuration(
+                "Chat Completions takes only text in a tool result; send the file in a user message"
+            )
+        case ProviderKind.OPENROUTER:
+            if isinstance(block, DocumentBlock):
+                raise LlmProviderError.configuration(
+                    "not every provider behind OpenRouter reads a document in a tool result; "
+                    "send it in a user message"
+                )
+        case ProviderKind.ANTHROPIC:
+            if is_error:
+                raise LlmProviderError.configuration("Anthropic takes only text in an error result")
+        case ProviderKind.OPENAI | ProviderKind.GEMINI:
+            pass
+        case _:
+            assert_never(kind)
+
+
 def _check_media(provider: LlmProvider, role: Role, block: ContentBlock) -> None:
     """Refuse an image or a document no provider of this kind can be sent (§2.5, step 9)."""
     match block:
         case ImageBlock() | DocumentBlock():
             pass
+        case ToolResultBlock(is_error=is_error, media=media):
+            for item in media:
+                _check_result_media(provider.kind(), item, is_error=is_error)
+                _check_media(provider, role, item)
+            return
         case (
             TextBlock()
             | ToolUseBlock()
-            | ToolResultBlock()
             | ThinkingBlock()
             | RedactedThinkingBlock()
             | ProviderToolBlock()

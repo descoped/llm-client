@@ -37,10 +37,10 @@ values.
 | Block kind | Fields | Typical use |
 |---|---|---|
 | `text` | `text`, optional `citations` | Plain text in `system`, `user`, or `assistant` turns |
-| `image` | `source` | An image for the model to read, in `user` turns; see [Images and PDFs](#images-and-pdfs) |
-| `document` | `source`, optional `filename` | A PDF for the model to read, in `user` turns; see [Images and PDFs](#images-and-pdfs) |
+| `image` | `source` | An image for the model to read, in `user` turns or a tool result; see [Images and PDFs](#images-and-pdfs) |
+| `document` | `source`, optional `filename` | A PDF for the model to read, in `user` turns or a tool result; see [Images and PDFs](#images-and-pdfs) |
 | `tool_use` | `id`, `name`, `input`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
-| `tool_result` | `tool_use_id`, `output`, `is_error` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
+| `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
 | `thinking` | `text`, optional `signature`, optional `encrypted` | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
 | `provider_tool` | `provider`, `data` | What a provider did with its own tool, in `assistant` turns; see [Web search and fetch](web-search.md) |
@@ -116,6 +116,8 @@ Every provider kind takes both blocks from both sources, with two exceptions tha
 - `openai_compatible` takes a PDF only as `base64`, because Chat Completions has no field for its address.
 - `gemini` with `gcp_adc` credentials takes an image only as `base64`, because Google requires the type of a file sent
   by URL there.
+
+A tool can also give an image or a PDF; see [Images and PDFs from a tool](tool-use.md#images-and-pdfs-from-a-tool).
 
 Preflight also refuses a media block outside a `user` message and a `media_type` that does not fit the block. Which
 image types, file sizes and page counts are accepted is the provider's decision, and its refusal arrives as an ordinary

@@ -410,15 +410,52 @@ function checkProviderTool(
   }
 }
 
+/** Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 9). */
+function checkResultMedia(kind: ProviderKind, block: ContentBlock, isError: boolean): void {
+  if (block.kind !== "image" && block.kind !== "document") {
+    throw LlmClientError.configuration(
+      "the media of a tool result holds only image and document blocks",
+    );
+  }
+  switch (kind) {
+    case "openai_compatible":
+      throw LlmClientError.configuration(
+        "Chat Completions takes only text in a tool result; send the file in a user message",
+      );
+    case "openrouter":
+      if (block.kind === "document") {
+        throw LlmClientError.configuration(
+          "not every provider behind OpenRouter reads a document in a tool result; send it in a user message",
+        );
+      }
+      return;
+    case "anthropic":
+      if (isError) {
+        throw LlmClientError.configuration("Anthropic takes only text in an error result");
+      }
+      return;
+    case "openai":
+    case "gemini":
+      return;
+    default:
+      assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
 /** Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9). */
 function checkMedia(provider: LlmProvider, role: Role, block: ContentBlock): void {
   switch (block.kind) {
     case "image":
     case "document":
       break;
+    case "tool_result":
+      for (const item of block.media ?? []) {
+        checkResultMedia(provider.kind(), item, block.is_error);
+        checkMedia(provider, role, item);
+      }
+      return;
     case "text":
     case "tool_use":
-    case "tool_result":
     case "thinking":
     case "redacted_thinking":
     case "provider_tool":

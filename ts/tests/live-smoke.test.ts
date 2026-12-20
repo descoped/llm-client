@@ -102,6 +102,9 @@ const SMOKE_MEDIA = JSON.parse(
     readonly filename: string;
   };
   readonly answer_contains: readonly string[];
+  readonly tool_question: string;
+  readonly tool: ToolDefinition;
+  readonly tool_answer_contains: readonly string[];
 };
 
 /** The first scripted result for the tool, with the id the call asks for if it names one. */
@@ -1066,6 +1069,45 @@ export async function runEdges(
         throw fail("media_input", `unexpected answer ${text}`);
       }
       report(targetName, model, "media_input", [resp.usage]);
+    }
+  }
+
+  // tool_media: a tool gives an image and no text. A model that takes no images refuses it.
+  {
+    const { image, tool, tool_question, tool_answer_contains } = SMOKE_MEDIA;
+    const messages: Message[] = [userMessage(tool_question)];
+    const lookRequest = (): LlmRequest =>
+      createRequest({ model, messages: [...messages], tools: [tool], max_tokens: 1024 });
+    let turn1: LlmResponse;
+    try {
+      turn1 = await direct.dispatch(lookRequest());
+    } catch (e) {
+      throw fail("tool_media", `turn 1 dispatch failed: ${errorText(e)}`);
+    }
+    const results = responseToolUses(turn1).map((call) =>
+      toolResultBlock(call, "", false, [
+        imageBlock({ kind: "base64", media_type: image.media_type, data: image.data }),
+      ]),
+    );
+    if (results.length === 0) {
+      throw fail("tool_media", "turn 1 called no tool");
+    }
+    messages.push(toAssistantMessage(turn1), toolResultsMessage(results));
+    let turn2: LlmResponse | undefined;
+    try {
+      turn2 = await direct.dispatch(lookRequest());
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("tool_media", `turn 2 dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "tool_media", e);
+    }
+    if (turn2 !== undefined) {
+      const text = concatText(turn2.content).toLowerCase();
+      if (!tool_answer_contains.every((word) => text.includes(word))) {
+        throw fail("tool_media", `unexpected answer ${text}`);
+      }
+      report(targetName, model, "tool_media", [turn1.usage, turn2.usage]);
     }
   }
 

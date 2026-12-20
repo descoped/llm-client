@@ -1123,6 +1123,38 @@ async def run_edges(
             raise fail("media_input", f"unexpected answer {resp.text!r}")
         _report_ok(target_name, model, "media_input", resp.usage)
 
+    # tool_media: a tool gives an image and no text. A model that takes no images refuses it.
+    look = ToolDefinition(**media["tool"])
+    look_messages = [Message.user(media["tool_question"])]
+
+    def look_request() -> LlmRequest:
+        return LlmRequest(
+            model=model, messages=tuple(look_messages), tools=(look,), max_tokens=1024
+        )
+
+    try:
+        turn1 = await direct.dispatch(look_request(), cancel)
+    except LlmProviderError as exc:
+        raise fail("tool_media", f"turn 1 dispatch failed: {exc}") from exc
+    picture = ImageBlock(source=Base64Source(media_type=image["media_type"], data=image["data"]))
+    looks = [
+        ToolResultBlock(tool_use_id=call.id, output="", is_error=False, media=(picture,))
+        for call in turn1.tool_uses
+    ]
+    if not looks:
+        raise fail("tool_media", "turn 1 called no tool")
+    look_messages += [turn1.to_assistant_message(), Message.tool_results(looks)]
+    try:
+        turn2 = await direct.dispatch(look_request(), cancel)
+    except LlmProviderError as exc:
+        if not _refused_by_model(exc):
+            raise fail("tool_media", f"turn 2 dispatch failed: {exc}") from exc
+        _report_refused(target_name, model, "tool_media", exc)
+    else:
+        if not all(word in turn2.text.lower() for word in media["tool_answer_contains"]):
+            raise fail("tool_media", f"unexpected answer {turn2.text!r}")
+        _report_ok(target_name, model, "tool_media", turn1.usage, turn2.usage)
+
     # web_search: the provider searches by itself, with a tool of the caller in the same request;
     # the streamed answer then goes back whole, so the vendor checks its own blocks.
     question = Message.user(

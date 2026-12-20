@@ -1102,6 +1102,295 @@
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
     },
     {
+      "id": "wire/preflight/err-tool-result-media-not-a-pdf",
+      "description": "A document in a tool result whose media type is not application/pdf fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-media",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What do you see?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "look",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_a",
+                "output": "ok",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "document",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "text/csv",
+                      "data": "YSxiCg=="
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-compat-tool-result-image",
+      "description": "Chat Completions takes only text in a tool message, so an image in a tool result fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-media",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What do you see?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "look",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_a",
+                "output": "ok",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-tool-result-document",
+      "description": "Not every provider behind OpenRouter reads a file in a tool message, so a document in a tool result fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-media",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What do you see?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "look",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_a",
+                "output": "ok",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "document",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "application/pdf",
+                      "data": "JVBERi0xLjQK"
+                    },
+                    "filename": "invoice.pdf"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-anthropic-error-result-image",
+      "description": "Anthropic takes only text in an error result, so an image with is_error true fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-media",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What do you see?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "look",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_a",
+                "output": "failed",
+                "is_error": true,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-duplicate-provider-tools",
       "description": "Two provider tools of one kind are refused like two tools of one name",
       "mode": "unary",

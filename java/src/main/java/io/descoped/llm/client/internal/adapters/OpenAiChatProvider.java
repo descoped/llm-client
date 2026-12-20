@@ -465,6 +465,23 @@ public final class OpenAiChatProvider implements LlmProvider {
         return meta.flatMap(m -> m.optional(key)).filter(v -> !v.isNull()).isPresent();
     }
 
+    /** An image or a document as one content part. */
+    private static JsonValue mediaPart(ContentBlock.Media media, ChatDialect dialect) {
+        return switch (media) {
+            case ContentBlock.Image(var source) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "image_url")
+                            .put(
+                                    "image_url",
+                                    JsonValue.objectBuilder()
+                                            .put("url", AdapterSupport.mediaUrl(source))
+                                            .build())
+                            .build();
+            case ContentBlock.Document(var source, var filename) ->
+                    filePart(source, filename, dialect);
+        };
+    }
+
     private static JsonValue.JsonObject filePart(
             MediaSource source, @Nullable String filename, ChatDialect dialect) {
         JsonValue.JsonObject.Builder file =
@@ -553,14 +570,18 @@ public final class OpenAiChatProvider implements LlmProvider {
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
                             case ContentBlock.ToolResult(
-                                            var toolUseId, var output, var isError) -> {
-                                String content =
-                                        isError
-                                                ? AdapterSupport.jsonInString(
-                                                        JsonValue.objectBuilder()
-                                                                .put("error", output)
-                                                                .build())
-                                                : output;
+                                            var toolUseId,
+                                            var output,
+                                            var isError,
+                                            var media) -> {
+                                JsonValue content =
+                                        AdapterSupport.toolResultOutput(
+                                                output,
+                                                isError,
+                                                "text",
+                                                media.stream()
+                                                        .map(item -> mediaPart(item, dialect))
+                                                        .toList());
                                 wireMessages.add(
                                         JsonValue.objectBuilder()
                                                 .put("role", "tool")
@@ -576,24 +597,9 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                 .put("text", text)
                                                 .build());
                             }
-                            case ContentBlock.Image(var source) -> {
+                            case ContentBlock.Media media -> {
                                 hasMedia = true;
-                                parts.add(
-                                        JsonValue.objectBuilder()
-                                                .put("type", "image_url")
-                                                .put(
-                                                        "image_url",
-                                                        JsonValue.objectBuilder()
-                                                                .put(
-                                                                        "url",
-                                                                        AdapterSupport.mediaUrl(
-                                                                                source))
-                                                                .build())
-                                                .build());
-                            }
-                            case ContentBlock.Document(var source, var filename) -> {
-                                hasMedia = true;
-                                parts.add(filePart(source, filename, dialect));
+                                parts.add(mediaPart(media, dialect));
                             }
                             case ContentBlock.ToolUse _,
                                     ContentBlock.Thinking _,

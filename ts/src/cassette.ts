@@ -119,6 +119,9 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         tool_use_id: block.tool_use_id,
         output: block.output,
         is_error: block.is_error,
+        ...(block.media !== undefined && block.media.length > 0
+          ? { media: block.media.map(serializeContentBlock) }
+          : {}),
       };
     case "thinking":
       return {

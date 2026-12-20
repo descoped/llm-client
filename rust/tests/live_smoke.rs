@@ -458,6 +458,7 @@ async fn run_smoke_target(
                     tool_use_id: id.clone(),
                     output: WEATHER_TOOL_OUTPUT.into(),
                     is_error: false,
+                    media: Vec::new(),
                 });
             }
             ContentBlock::Text { .. }
@@ -1342,6 +1343,57 @@ async fn run_edges(
                 return Err(fail("media_input", format!("unexpected answer {text:?}")));
             }
             report(target_name, model, "media_input", &[&resp.usage]);
+        }
+    }
+
+    // tool_media: a tool gives an image and no text. A model that takes no images refuses it.
+    let tool = ToolDefinition::new(
+        field("tool", "name"),
+        field("tool", "description"),
+        media["tool"]["input_schema"].clone(),
+    );
+    let question = media["tool_question"].as_str().expect("tool_question");
+    let mut messages = vec![Message::user(question)];
+    let look_request = |messages: &[Message]| {
+        LlmRequest::new(model, messages.to_vec(), 1024).with_tools(vec![tool.clone()])
+    };
+    let turn1 = direct
+        .dispatch(look_request(&messages), &cancel)
+        .await
+        .map_err(|e| fail("tool_media", format!("turn 1 dispatch failed: {e}")))?;
+    let results: Vec<ContentBlock> = turn1
+        .tool_uses()
+        .iter()
+        .map(|call| {
+            let image = MediaSource::base64(field("image", "media_type"), field("image", "data"));
+            ContentBlock::tool_result_with_media(call, "", vec![ContentBlock::image(image)])
+        })
+        .collect();
+    if results.is_empty() {
+        return Err(fail("tool_media", "turn 1 called no tool".into()));
+    }
+    messages.push(turn1.to_assistant_message());
+    messages.push(Message::tool_results(results).map_err(|e| fail("tool_media", e.to_string()))?);
+    match direct.dispatch(look_request(&messages), &cancel).await {
+        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "tool_media", &e),
+        Err(e) => return Err(fail("tool_media", format!("turn 2 dispatch failed: {e}"))),
+        Ok(turn2) => {
+            let text = collect_text(&turn2.content).to_lowercase();
+            let expected = media["tool_answer_contains"]
+                .as_array()
+                .expect("tool_answer_contains");
+            if !expected
+                .iter()
+                .all(|word| text.contains(word.as_str().expect("a word")))
+            {
+                return Err(fail("tool_media", format!("unexpected answer {text:?}")));
+            }
+            report(
+                target_name,
+                model,
+                "tool_media",
+                &[&turn1.usage, &turn2.usage],
+            );
         }
     }
 

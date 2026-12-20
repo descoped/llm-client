@@ -140,6 +140,69 @@
       "expected": { "ok": false }
     },
     {
+      "id": "vectors/request/ok-tool-result-media",
+      "description": "A tool result with an image decodes",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Front",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "url",
+                      "url": "https://example.com/photo.jpg"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/request/err-text-in-tool-result-media",
+      "description": "The media of a tool result holds only image and document blocks, so a text block is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Front",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "text",
+                    "text": "more"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/ok-provider-tools-and-replayed-search",
       "description": "Provider tools, a provider_tool block and a cited text decode",
       "request": {

@@ -1,6 +1,7 @@
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, TextBlocks, extract_single_system_text, is_openai_quota_code, media_url,
-    parse_openai_error, parse_openai_models_list, put, url_citation, wire_location,
+    parse_openai_error, parse_openai_models_list, put, tool_result_output, url_citation,
+    wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -257,6 +258,30 @@ fn provider_tool(
     }
 }
 
+/// An image or a document as one content part; `None` for any other block.
+fn media_part(block: &ContentBlock) -> Option<Value> {
+    Some(match block {
+        ContentBlock::Image { source } => {
+            json!({ "type": "input_image", "image_url": media_url(source) })
+        }
+        ContentBlock::Document { source, filename } => match source {
+            MediaSource::Base64 { .. } => json!({
+                "type": "input_file",
+                "filename": filename.as_deref().unwrap_or(DEFAULT_DOCUMENT_NAME),
+                "file_data": media_url(source),
+            }),
+            // The API refuses a filename next to `file_url`.
+            MediaSource::Url { url } => json!({ "type": "input_file", "file_url": url }),
+        },
+        ContentBlock::Text { .. }
+        | ContentBlock::ToolUse { .. }
+        | ContentBlock::ToolResult { .. }
+        | ContentBlock::Thinking { .. }
+        | ContentBlock::RedactedThinking { .. }
+        | ContentBlock::ProviderTool { .. } => return None,
+    })
+}
+
 fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
     let instructions = extract_single_system_text(&request.messages)?;
     let mut input_items: Vec<Value> = Vec::new();
@@ -290,22 +315,8 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                 ContentBlock::Text { text, .. } => {
                     pending_parts.push(json!({ "type": text_part_type, "text": text }));
                 }
-                ContentBlock::Image { source } => {
-                    pending_parts
-                        .push(json!({ "type": "input_image", "image_url": media_url(source) }));
-                }
-                ContentBlock::Document { source, filename } => {
-                    pending_parts.push(match source {
-                        MediaSource::Base64 { .. } => json!({
-                            "type": "input_file",
-                            "filename": filename.as_deref().unwrap_or(DEFAULT_DOCUMENT_NAME),
-                            "file_data": media_url(source),
-                        }),
-                        // The API refuses a filename next to `file_url`.
-                        MediaSource::Url { url } => {
-                            json!({ "type": "input_file", "file_url": url })
-                        }
-                    });
+                ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
+                    pending_parts.extend(media_part(block));
                 }
                 ContentBlock::ToolUse {
                     id, name, input, ..
@@ -325,13 +336,15 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     tool_use_id,
                     output,
                     is_error,
+                    media,
                 } => {
                     flush_parts(&mut pending_parts, &mut input_items);
-                    let wire_out = if *is_error {
-                        json!({ "error": output }).to_string()
-                    } else {
-                        output.clone()
-                    };
+                    let wire_out = tool_result_output(
+                        output,
+                        *is_error,
+                        "input_text",
+                        media.iter().filter_map(media_part),
+                    );
                     input_items.push(json!({
                         "type": "function_call_output",
                         "call_id": tool_use_id,

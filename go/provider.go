@@ -462,7 +462,35 @@ func checkMedia(provider LlmProvider, role Role, block ContentBlock) error {
 				return NewConfigurationError("Chat Completions takes a PDF only as base64 data, not by URL")
 			}
 		}
-	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+	case ToolResultBlock:
+		for _, item := range b.Media {
+			if err := checkResultMedia(provider.Kind(), item, b.IsError); err != nil {
+				return err
+			}
+			if err := checkMedia(provider, role, item); err != nil {
+				return err
+			}
+		}
+	case TextBlock, ToolUseBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+	}
+	return nil
+}
+
+// checkResultMedia refuses media that a tool result cannot carry to a provider of this kind (spec
+// §2.5, step 9).
+func checkResultMedia(kind ProviderKind, media MediaBlock, isError bool) error {
+	switch kind {
+	case ProviderKindOpenAICompatible:
+		return NewConfigurationError("Chat Completions takes only text in a tool result; send the file in a user message")
+	case ProviderKindOpenRouter:
+		if _, document := media.(DocumentBlock); document {
+			return NewConfigurationError("not every provider behind OpenRouter reads a document in a tool result; send it in a user message")
+		}
+	case ProviderKindAnthropic:
+		if isError {
+			return NewConfigurationError("Anthropic takes only text in an error result")
+		}
+	case ProviderKindOpenAI, ProviderKindGemini:
 	}
 	return nil
 }
@@ -562,10 +590,27 @@ func refuseNonValueVariants(req LlmRequest) error {
 			if block == nil || isPointerVariant(block) {
 				return NewConfigurationError("message content must be ContentBlock values, not nil or pointers")
 			}
-			if source, isMedia := mediaSourceOf(block); isMedia && (source == nil || isPointerVariant(source)) {
-				return NewConfigurationError("an image or document source must be a MediaSource value, not nil or a pointer")
+			if err := checkMediaValue(block); err != nil {
+				return err
+			}
+			if result, ok := block.(ToolResultBlock); ok {
+				for _, item := range result.Media {
+					if item == nil || isPointerVariant(item) {
+						return NewConfigurationError("the media of a tool result must be MediaBlock values, not nil or pointers")
+					}
+					if err := checkMediaValue(item); err != nil {
+						return err
+					}
+				}
 			}
 		}
+	}
+	return nil
+}
+
+func checkMediaValue(block ContentBlock) error {
+	if source, isMedia := mediaSourceOf(block); isMedia && (source == nil || isPointerVariant(source)) {
+		return NewConfigurationError("an image or document source must be a MediaSource value, not nil or a pointer")
 	}
 	return nil
 }

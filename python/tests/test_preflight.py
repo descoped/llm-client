@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 
@@ -11,6 +12,8 @@ from descoped_llm_client import (
     LlmRequest,
     Message,
     Sampling,
+    TextBlock,
+    ToolResultBlock,
     anthropic,
     openai_compatible,
     preflight_check,
@@ -47,3 +50,12 @@ def test_finite_sampling_passes() -> None:
         sampling=Sampling(temperature=0.7, top_p=1.0),
     )
     preflight_check(provider, request, False)
+
+
+def test_text_in_the_media_of_a_tool_result_is_refused() -> None:
+    media: Any = (TextBlock(text="more"),)
+    result = ToolResultBlock(tool_use_id="c1", output="ok", is_error=False, media=media)
+    request = LlmRequest(model="m", messages=[Message.tool_results([result])], max_tokens=16)
+    with pytest.raises(LlmProviderError) as exc:
+        preflight_check(anthropic("sk-ant-preflight-test"), request, False)
+    assert exc.value.kind == "configuration"

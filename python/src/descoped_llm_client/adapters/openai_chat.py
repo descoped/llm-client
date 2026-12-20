@@ -27,6 +27,7 @@ from descoped_llm_client.adapters._common import (
     parse_openai_models_list,
     require_well_formed,
     set_options,
+    tool_result_output,
     url_citation,
     wire_domains,
     wire_location,
@@ -544,6 +545,22 @@ def _annotation_citations(obj: Mapping[str, Any]) -> tuple[Citation, ...]:
     return citations_in(obj.get("annotations"), read)
 
 
+def _media_part(block: ImageBlock | DocumentBlock, dialect: _ChatDialect) -> dict[str, Any]:
+    """An image or a document as one content part."""
+    match block:
+        case ImageBlock(source=source):
+            return {"type": "image_url", "image_url": {"url": media_url(source)}}
+        case DocumentBlock(source=source, filename=filename):
+            file = {"file_data": media_url(source)}
+            if filename is None and dialect is not _ChatDialect.OPENROUTER:
+                filename = DEFAULT_DOCUMENT_NAME
+            if filename is not None:
+                file["filename"] = filename
+            return {"type": "file", "file": file}
+        case _:
+            assert_never(block)
+
+
 def _build_chat_body(
     request: LlmRequest,
     *,
@@ -582,8 +599,15 @@ def _build_chat_body(
                 has_media = False
                 for block in msg.content:
                     match block:
-                        case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
-                            content = json_in_string({"error": output}) if is_error else output
+                        case ToolResultBlock(
+                            tool_use_id=tid, output=output, is_error=is_error, media=media
+                        ):
+                            content = tool_result_output(
+                                output,
+                                is_error=is_error,
+                                text_type="text",
+                                media=[_media_part(item, dialect) for item in media],
+                            )
                             wire_messages.append(
                                 {
                                     "role": "tool",
@@ -594,19 +618,9 @@ def _build_chat_body(
                         case TextBlock(text=text):
                             user_parts.append(text)
                             media_parts.append({"type": "text", "text": text})
-                        case ImageBlock(source=source):
+                        case ImageBlock() | DocumentBlock():
                             has_media = True
-                            media_parts.append(
-                                {"type": "image_url", "image_url": {"url": media_url(source)}}
-                            )
-                        case DocumentBlock(source=source, filename=filename):
-                            has_media = True
-                            file = {"file_data": media_url(source)}
-                            if filename is None and dialect is not _ChatDialect.OPENROUTER:
-                                filename = DEFAULT_DOCUMENT_NAME
-                            if filename is not None:
-                                file["filename"] = filename
-                            media_parts.append({"type": "file", "file": file})
+                            media_parts.append(_media_part(block, dialect))
                         case (
                             ToolUseBlock()
                             | ThinkingBlock()

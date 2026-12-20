@@ -535,6 +535,22 @@ func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProvi
 	}
 }
 
+// chatMediaPart is an image or a document as one content part.
+func chatMediaPart(block ContentBlock, dialect chatDialect) (map[string]any, error) {
+	switch b := block.(type) {
+	case ImageBlock:
+		url, err := mediaURL(b.Source)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}}, nil
+	case DocumentBlock:
+		return chatFilePart(b, dialect)
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable media block %T", block))
+}
+
 // chatFilePart is a document as a Chat content part. OpenAI refuses file data without a filename;
 // OpenRouter does not need one.
 func chatFilePart(b DocumentBlock, dialect chatDialect) (map[string]any, error) {
@@ -618,13 +634,11 @@ func buildChatBody(
 			for _, block := range msg.Content {
 				switch b := block.(type) {
 				case ToolResultBlock:
-					content := b.Output
-					if b.IsError {
-						wrapped, err := jsonInString(map[string]any{"error": b.Output})
-						if err != nil {
-							return nil, NewInternalError(fmt.Sprintf("serialize tool error: %v", err))
-						}
-						content = string(wrapped)
+					content, err := toolResultOutput(b, "text", func(item ContentBlock) (map[string]any, error) {
+						return chatMediaPart(item, dialect)
+					})
+					if err != nil {
+						return nil, err
 					}
 					wireMessages = append(wireMessages, map[string]any{
 						"role":         "tool",
@@ -635,19 +649,8 @@ func buildChatBody(
 					textParts.WriteString(b.Text)
 					parts = append(parts, map[string]any{"type": "text", "text": b.Text})
 					continue
-				case ImageBlock:
-					url, err := mediaURL(b.Source)
-					if err != nil {
-						return nil, err
-					}
-					hasMedia = true
-					parts = append(parts, map[string]any{
-						"type":      "image_url",
-						"image_url": map[string]any{"url": url},
-					})
-					continue
-				case DocumentBlock:
-					part, err := chatFilePart(b, dialect)
+				case ImageBlock, DocumentBlock:
+					part, err := chatMediaPart(block, dialect)
 					if err != nil {
 						return nil, err
 					}

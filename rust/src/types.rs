@@ -1,6 +1,7 @@
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
@@ -125,11 +126,11 @@ pub enum ContentBlock {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         citations: Vec<Citation>,
     },
-    /// An image for the model to read, in a `user` message.
+    /// An image for the model to read, in a `user` message or a tool result.
     Image {
         source: MediaSource,
     },
-    /// A PDF for the model to read, in a `user` message.
+    /// A PDF for the model to read, in a `user` message or a tool result.
     Document {
         source: MediaSource,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,6 +147,14 @@ pub enum ContentBlock {
         tool_use_id: String,
         output: String,
         is_error: bool,
+        /// The [`ContentBlock::Image`] and [`ContentBlock::Document`] blocks the tool gave besides
+        /// its text.
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "deserialize_media"
+        )]
+        media: Vec<ContentBlock>,
     },
     Thinking {
         text: String,
@@ -163,6 +172,26 @@ pub enum ContentBlock {
         provider: ProviderKind,
         data: Map<String, Value>,
     },
+}
+
+fn deserialize_media<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ContentBlock>, D::Error> {
+    let media = Vec::<ContentBlock>::deserialize(d)?;
+    for block in &media {
+        match block {
+            ContentBlock::Image { .. } | ContentBlock::Document { .. } => {}
+            ContentBlock::Text { .. }
+            | ContentBlock::ToolUse { .. }
+            | ContentBlock::ToolResult { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {
+                return Err(D::Error::custom(
+                    "the media of a tool result holds only image and document blocks",
+                ));
+            }
+        }
+    }
+    Ok(media)
 }
 
 /// One source of a [`ContentBlock::Text`] in a response (`spec/v0.1.md` §2.4).
@@ -217,6 +246,21 @@ impl ContentBlock {
             tool_use_id: tool_use_id.into(),
             output: output.into(),
             is_error: false,
+            media: Vec::new(),
+        }
+    }
+
+    /// A tool result with images or documents, such as a screenshot, after its text.
+    pub fn tool_result_with_media(
+        tool_use_id: impl Into<String>,
+        output: impl Into<String>,
+        media: Vec<ContentBlock>,
+    ) -> Self {
+        Self::ToolResult {
+            tool_use_id: tool_use_id.into(),
+            output: output.into(),
+            is_error: false,
+            media,
         }
     }
 
@@ -225,6 +269,7 @@ impl ContentBlock {
             tool_use_id: tool_use_id.into(),
             output: error.into(),
             is_error: true,
+            media: Vec::new(),
         }
     }
 }

@@ -414,6 +414,18 @@ func outboundCallID(id string) (string, bool) {
 	return id, true
 }
 
+// geminiBlockMedia is an image or a document as one part.
+func geminiBlockMedia(block ContentBlock) (map[string]any, error) {
+	switch b := block.(type) {
+	case ImageBlock:
+		return geminiMediaPart(b.Source, "")
+	case DocumentBlock:
+		return geminiMediaPart(b.Source, "application/pdf")
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable media block %T", block))
+}
+
 // geminiMediaPart is a source as one part. urlType is the media type sent with a URL, "" when the
 // block does not tell it.
 func geminiMediaPart(source MediaSource, urlType string) (map[string]any, error) {
@@ -459,14 +471,8 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 			switch b := block.(type) {
 			case TextBlock:
 				parts = append(parts, map[string]any{"text": b.Text})
-			case ImageBlock:
-				part, err := geminiMediaPart(b.Source, "")
-				if err != nil {
-					return nil, err
-				}
-				parts = append(parts, part)
-			case DocumentBlock:
-				part, err := geminiMediaPart(b.Source, "application/pdf")
+			case ImageBlock, DocumentBlock:
+				part, err := geminiBlockMedia(block)
 				if err != nil {
 					return nil, err
 				}
@@ -509,6 +515,13 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 					fr["response"] = map[string]any{"name": name, "error": b.Output}
 				} else {
 					fr["response"] = map[string]any{"name": name, "content": b.Output}
+				}
+				if len(b.Media) > 0 {
+					files, err := mediaParts(b.Media, geminiBlockMedia)
+					if err != nil {
+						return nil, err
+					}
+					fr["parts"] = files
 				}
 				parts = append(parts, map[string]any{"functionResponse": fr})
 			case ProviderToolBlock:

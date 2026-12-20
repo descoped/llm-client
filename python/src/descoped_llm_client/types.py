@@ -521,7 +521,7 @@ class TextBlock:
 
 @dataclass(frozen=True, slots=True)
 class ImageBlock:
-    """An image for the model to read, in a ``user`` message."""
+    """An image for the model to read, in a ``user`` message or a tool result."""
 
     source: MediaSource
     kind: Literal["image"] = "image"
@@ -529,7 +529,7 @@ class ImageBlock:
 
 @dataclass(frozen=True, slots=True)
 class DocumentBlock:
-    """A PDF for the model to read, in a ``user`` message."""
+    """A PDF for the model to read, in a ``user`` message or a tool result."""
 
     source: MediaSource
     filename: str | None = None
@@ -547,9 +547,12 @@ class ToolUseBlock:
 
 @dataclass(frozen=True, slots=True)
 class ToolResultBlock:
+    """What a tool gave: its text, and the images and documents besides it, such as a screenshot."""
+
     tool_use_id: str
     output: str
     is_error: bool
+    media: tuple[ImageBlock | DocumentBlock, ...] = ()
     kind: Literal["tool_result"] = "tool_result"
 
 
@@ -618,13 +621,16 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             if sig is not None:
                 out["signature"] = sig
             return out
-        case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
-            return {
+        case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error, media=media):
+            result: dict[str, Any] = {
                 "kind": "tool_result",
                 "tool_use_id": tid,
                 "output": output,
                 "is_error": is_error,
             }
+            if media:
+                result["media"] = [content_block_to_dict(item) for item in media]
+            return result
         case ThinkingBlock(text=text, signature=sig, encrypted=enc):
             out = {"kind": "thinking", "text": text}
             if sig is not None:
@@ -653,6 +659,13 @@ def _provider_tool_fields(
     if not isinstance(tool_data, dict):
         raise _config_error(f"{context}.data must be a JSON object")
     return provider, dict(tool_data)
+
+
+def _media_block_from_dict(value: Any) -> ImageBlock | DocumentBlock:
+    block = content_block_from_dict(value)
+    if not isinstance(block, (ImageBlock, DocumentBlock)):
+        raise _config_error("the media of a tool result holds only image and document blocks")
+    return block
 
 
 def content_block_from_dict(value: Any) -> ContentBlock:
@@ -693,13 +706,17 @@ def content_block_from_dict(value: Any) -> ContentBlock:
         case "tool_result":
             _check_unknown_keys(
                 data,
-                frozenset({"kind", "tool_use_id", "output", "is_error"}),
+                frozenset({"kind", "tool_use_id", "output", "is_error", "media"}),
                 "ContentBlock",
             )
             return ToolResultBlock(
                 tool_use_id=_require_str(data, "tool_use_id", "ContentBlock"),
                 output=_require_str(data, "output", "ContentBlock"),
                 is_error=_require_bool(data, "is_error", "ContentBlock"),
+                media=tuple(
+                    _media_block_from_dict(item)
+                    for item in _optional_list(data, "media", "ContentBlock") or ()
+                ),
             )
         case "thinking":
             _check_unknown_keys(

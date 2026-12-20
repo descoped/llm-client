@@ -1,6 +1,7 @@
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, encode_path_segment, encode_query_value, is_openai_quota_code,
-    media_url, parse_openai_error, parse_openai_models_list, put, url_citation, wire_location,
+    media_url, parse_openai_error, parse_openai_models_list, put, tool_result_output, url_citation,
+    wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -514,6 +515,34 @@ fn annotations(obj: &Value) -> impl Iterator<Item = Citation> {
         .filter_map(|a| a.get("url_citation").and_then(url_citation))
 }
 
+/// An image or a document as one content part; `None` for any other block.
+fn media_part(block: &ContentBlock, dialect: ChatDialect) -> Option<Value> {
+    Some(match block {
+        ContentBlock::Image { source } => {
+            json!({ "type": "image_url", "image_url": { "url": media_url(source) } })
+        }
+        ContentBlock::Document { source, filename } => {
+            let mut file = json!({ "file_data": media_url(source) });
+            let name = match dialect {
+                ChatDialect::OpenRouter => filename.as_deref(),
+                ChatDialect::GenericCompat | ChatDialect::Azure => {
+                    Some(filename.as_deref().unwrap_or(DEFAULT_DOCUMENT_NAME))
+                }
+            };
+            if let Some(name) = name {
+                file["filename"] = json!(name);
+            }
+            json!({ "type": "file", "file": file })
+        }
+        ContentBlock::Text { .. }
+        | ContentBlock::ToolUse { .. }
+        | ContentBlock::ToolResult { .. }
+        | ContentBlock::Thinking { .. }
+        | ContentBlock::RedactedThinking { .. }
+        | ContentBlock::ProviderTool { .. } => return None,
+    })
+}
+
 fn build_chat_body(
     request: &LlmRequest,
     stream: bool,
@@ -554,12 +583,14 @@ fn build_chat_body(
                             tool_use_id,
                             output,
                             is_error,
+                            media,
                         } => {
-                            let content = if *is_error {
-                                json!({ "error": output }).to_string()
-                            } else {
-                                output.clone()
-                            };
+                            let content = tool_result_output(
+                                output,
+                                *is_error,
+                                "text",
+                                media.iter().filter_map(|item| media_part(item, dialect)),
+                            );
                             wire_messages.push(json!({
                                 "role": "tool",
                                 "tool_call_id": tool_use_id,
@@ -570,26 +601,9 @@ fn build_chat_body(
                             text_parts.push_str(text);
                             parts.push(json!({ "type": "text", "text": text }));
                         }
-                        ContentBlock::Image { source } => {
+                        ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
                             has_media = true;
-                            parts.push(json!({
-                                "type": "image_url",
-                                "image_url": { "url": media_url(source) },
-                            }));
-                        }
-                        ContentBlock::Document { source, filename } => {
-                            has_media = true;
-                            let mut file = json!({ "file_data": media_url(source) });
-                            let name = match dialect {
-                                ChatDialect::OpenRouter => filename.as_deref(),
-                                ChatDialect::GenericCompat | ChatDialect::Azure => {
-                                    Some(filename.as_deref().unwrap_or(DEFAULT_DOCUMENT_NAME))
-                                }
-                            };
-                            if let Some(name) = name {
-                                file["filename"] = json!(name);
-                            }
-                            parts.push(json!({ "type": "file", "file": file }));
+                            parts.extend(media_part(block, dialect));
                         }
                         ContentBlock::ToolUse { .. }
                         | ContentBlock::Thinking { .. }

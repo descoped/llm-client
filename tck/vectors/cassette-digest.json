@@ -1252,6 +1252,43 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"What is the newest stable Rust?\"}],\"role\":\"user\"},{\"content\":[{\"data\":{\"caller\":{\"type\":\"direct\"},\"id\":\"srvtoolu_01\",\"input\":{\"query\":\"latest stable Rust release\"},\"name\":\"web_search\",\"type\":\"server_tool_use\"},\"kind\":\"provider_tool\",\"provider\":\"anthropic\"},{\"citations\":[{\"cited_text\":\"The Rust team has published a new point release\",\"encrypted\":\"Eo8BCioIFxgC==\",\"title\":\"Announcing Rust 1.100.1\",\"url\":\"https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/\"}],\"kind\":\"text\",\"text\":\"1.100.1\"}],\"role\":\"assistant\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Thanks\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"web_search\",\"max_uses\":2}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "20ef784d03ee13e070ae3ddddfc16191a467f476fd714191424e1926d628a071"
+    },
+    {
+      "id": "vectors/cassette/jcs-tool-result-media-request",
+      "description": "The media of a tool result is part of the digest",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Front",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "url",
+                      "url": "https://example.com/photo.jpg"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"is_error\":false,\"kind\":\"tool_result\",\"media\":[{\"kind\":\"image\",\"source\":{\"kind\":\"url\",\"url\":\"https://example.com/photo.jpg\"}}],\"output\":\"Front\",\"tool_use_id\":\"call_1\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "bc896cb1195ba1944de6b34cb2aa3773ef9e86d4d54697eb736eec7e9d1214e0"
     }
   ]
 }

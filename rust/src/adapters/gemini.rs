@@ -348,6 +348,20 @@ fn outbound_call_id(id: &str) -> Option<&str> {
     }
 }
 
+/// An image or a document as one part; `None` for any other block.
+fn block_media(block: &ContentBlock) -> Option<Value> {
+    match block {
+        ContentBlock::Image { source } => Some(media_part(source, None)),
+        ContentBlock::Document { source, .. } => Some(media_part(source, Some("application/pdf"))),
+        ContentBlock::Text { .. }
+        | ContentBlock::ToolUse { .. }
+        | ContentBlock::ToolResult { .. }
+        | ContentBlock::Thinking { .. }
+        | ContentBlock::RedactedThinking { .. }
+        | ContentBlock::ProviderTool { .. } => None,
+    }
+}
+
 /// A source as one part. `url_type` is the media type sent with a URL, when the block tells it.
 fn media_part(source: &MediaSource, url_type: Option<&str>) -> Value {
     match source {
@@ -392,9 +406,8 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                 ContentBlock::Text { text, .. } => {
                     parts.push(json!({ "text": text }));
                 }
-                ContentBlock::Image { source } => parts.push(media_part(source, None)),
-                ContentBlock::Document { source, .. } => {
-                    parts.push(media_part(source, Some("application/pdf")));
+                ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
+                    parts.extend(block_media(block));
                 }
                 ContentBlock::Thinking {
                     text, signature, ..
@@ -434,6 +447,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                     tool_use_id,
                     output,
                     is_error,
+                    media,
                 } => {
                     let name = id_to_name
                         .get(tool_use_id.as_str())
@@ -454,6 +468,10 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                         json!({ "name": name, "content": output })
                     };
                     fr.insert("response".into(), resp_obj);
+                    if !media.is_empty() {
+                        let files: Vec<Value> = media.iter().filter_map(block_media).collect();
+                        fr.insert("parts".into(), Value::Array(files));
+                    }
                     parts.push(json!({ "functionResponse": Value::Object(fr) }));
                 }
                 ContentBlock::RedactedThinking { .. } => {}

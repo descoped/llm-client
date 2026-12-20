@@ -214,6 +214,7 @@ export {
   type LlmRequest,
   type LlmRequestInput,
   type LlmResponse,
+  type MediaBlock,
   type MediaSource,
   type Message,
   type ModelInfo,

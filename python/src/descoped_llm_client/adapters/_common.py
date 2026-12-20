@@ -123,6 +123,23 @@ def media_url(source: MediaSource) -> str:
             assert_never(source)
 
 
+def tool_result_output(
+    output: str, *, is_error: bool, text_type: str, media: list[dict[str, Any]]
+) -> str | list[dict[str, Any]]:
+    """A tool result in an OpenAI dialect: the text, wrapped when it is an error, then the media."""
+    text = json_in_string({"error": output}) if is_error else output
+    return text_and_media(text, text_type, media)
+
+
+def text_and_media(
+    text: str, text_type: str, media: list[dict[str, Any]]
+) -> str | list[dict[str, Any]]:
+    """``text`` alone without media, otherwise a list: the text, if any, then the media."""
+    if not media:
+        return text
+    return [*([{"type": text_type, "text": text}] if text else []), *media]
+
+
 def is_well_formed(text: str) -> bool:
     """True when ``text`` holds no lone surrogate (spec §7, "Well-formed text")."""
     try:
