@@ -935,6 +935,12 @@ class UserLocation:
         )
 
 
+def _refuse_bare_string(value: Sequence[str] | None, name: str) -> None:
+    """A ``str`` is a sequence of its letters, so a type checker lets one pass for a list."""
+    if isinstance(value, str):
+        raise _config_error(f"{name} must be a list of strings, not a string")
+
+
 @dataclass(frozen=True, slots=True)
 class WebSearch:
     """The provider searches the web (spec/v0.1.md §2.4).
@@ -948,6 +954,10 @@ class WebSearch:
     blocked_domains: Sequence[str] | None = None
     user_location: UserLocation | None = None
     kind: Literal["web_search"] = "web_search"
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.allowed_domains, "allowed_domains")
+        _refuse_bare_string(self.blocked_domains, "blocked_domains")
 
 
 @dataclass(frozen=True, slots=True)
@@ -964,6 +974,10 @@ class WebFetch:
     blocked_domains: Sequence[str] | None = None
     max_content_tokens: int | None = None
     kind: Literal["web_fetch"] = "web_fetch"
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.allowed_domains, "allowed_domains")
+        _refuse_bare_string(self.blocked_domains, "blocked_domains")
 
 
 @dataclass(frozen=True, slots=True)
@@ -992,6 +1006,9 @@ class FileSearch:
     filter: str | dict[str, Any] | None = None
     kind: Literal["file_search"] = "file_search"
 
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.stores, "stores")
+
 
 class ComputerEnvironment(StrEnum):
     """The screen the caller has for the model."""
@@ -1011,6 +1028,9 @@ class ComputerUse:
 
     environment: ComputerEnvironment
     excluded_actions: Sequence[str] = ()
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.excluded_actions, "excluded_actions")
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"environment": self.environment.value}

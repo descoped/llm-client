@@ -8,12 +8,17 @@ from typing import Any
 import pytest
 
 from descoped_llm_client import (
+    ComputerEnvironment,
+    ComputerUse,
+    FileSearch,
     LlmProviderError,
     LlmRequest,
     Message,
     Sampling,
     TextBlock,
     ToolResultBlock,
+    WebFetch,
+    WebSearch,
     anthropic,
     openai_compatible,
     preflight_check,
@@ -58,4 +63,19 @@ def test_text_in_the_media_of_a_tool_result_is_refused() -> None:
     request = LlmRequest(model="m", messages=[Message.tool_results([result])], max_tokens=16)
     with pytest.raises(LlmProviderError) as exc:
         preflight_check(anthropic("sk-ant-preflight-test"), request, False)
+    assert exc.value.kind == "configuration"
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: ComputerUse(ComputerEnvironment.BROWSER, excluded_actions="click"),
+        lambda: WebSearch(allowed_domains="example.com"),
+        lambda: WebFetch(blocked_domains="example.com"),
+        lambda: FileSearch(stores="vs_1"),
+    ],
+)
+def test_a_string_in_place_of_a_list_of_strings_is_refused(build) -> None:
+    with pytest.raises(LlmProviderError) as exc:
+        build()
     assert exc.value.kind == "configuration"

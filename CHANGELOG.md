@@ -104,8 +104,8 @@ All notable changes to `descoped/llm-client` are documented here.
     person has accepted on `openai` and `gemini`, or the open tabs on `anthropic`. The library never accepts a safety
     check itself.
   - What a provider cannot be sent is refused before the network: a `mobile` environment on `anthropic`,
-    `excluded_actions` on `openai`, `tool_choice: none` on `gemini`, `data` on `openai_compatible` and `openrouter`,
-    and any answer but one screenshot to a computer call on `openai`.
+    `excluded_actions` on `openai`, `tool_choice: none` on `gemini`, `data` on `openai_compatible` and `openrouter`
+    and in an error result on `anthropic`, and any answer but one screenshot to a computer call on `openai`.
   - **Breaking for exhaustive matches:** `ProviderCapability` has the new value `computer_use`.
   - **Breaking in Rust and Java:** code that builds or matches a request, a tool use, a tool result or a
     `tool_use_start` chunk field by field gets the new fields. `LlmRequest::new`, Java's request builder and the shorter
