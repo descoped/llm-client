@@ -153,7 +153,8 @@ def main() -> int:
             lines.append(row)
             shown += 1
         if shown < total:
-            lines += ["", f"The table shows the {shown} most severe; SonarCloud has them all."]
+            # Past 10,000 issues the search stops, so the rows are the most severe of those it returned.
+            lines += ["", f"The table shows {shown} of the {total}; SonarCloud has them all."]
 
     text = "\n".join(lines) + "\n"
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
