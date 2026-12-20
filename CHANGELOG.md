@@ -313,6 +313,9 @@ All notable changes to `descoped/llm-client` are documented here.
     attempt is not sent.
   - A transport failure or timeout no longer chains the `httpx` error as its cause or context. That error kept the
     request, with its `Authorization` header and its body.
+- **TypeScript:** `embed` decodes the request before any HTTP call, as `transcribe`, `generateImage` and
+  `generateSpeech` do. A request with an unknown key, such as `dimension` for `dimensions`, was sent without it, and one
+  with no `inputs` threw a plain `TypeError`; both now fail with `configuration` and nothing is sent.
 - **All five languages:** a prompt that is too long for a model served by vLLM fails as `context_exceeded`. It was
   reported as `status`, because vLLM gives every refused request the same error type.
 - **Rust and Python:** a request read from JSON may hold `null` for any optional field, which counts as absent, as in the
