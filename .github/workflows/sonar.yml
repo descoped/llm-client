@@ -1,0 +1,313 @@
+name: SonarCloud
+
+# On demand only, never on a push or a pull request: `gh workflow run sonar.yml --ref <branch>`. One SonarCloud project,
+# descoped_llm-client (sonar-project.properties), covers the whole repository. Each language's job runs its tests, and
+# those of its OpenTelemetry package, with coverage at the version ci.yml holds as the floor; the scan job sends it all
+# to SonarCloud and writes the open issues to the run's summary for triage. A run on main is the baseline. A run on
+# another branch with an open pull request is analysed as that pull request, which every SonarCloud plan analyses; one
+# without is analysed as a branch, which needs a plan with branch analysis. The run reports; it never fails on the
+# quality gate.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sonar-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: |
+            rust -> target
+            otel/rust -> target
+            tck/server -> target
+
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112  # v2.91.5
+        with:
+          tool: cargo-llvm-cov
+
+      # The TCK's loopback server is covered by its own tests. otel/rust is not --locked, as in ci.yml.
+      - name: Test with coverage
+        run: |
+          set -euo pipefail
+          (cd rust && rustup component add llvm-tools-preview && cargo llvm-cov --locked --lcov --output-path target/lcov.info)
+          (cd otel/rust && cargo llvm-cov --lcov --output-path target/lcov.info)
+          (cd tck/server && cargo llvm-cov --locked --lcov --output-path target/lcov.info)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-rust
+          path: |
+            rust/target/lcov.info
+            otel/rust/target/lcov.info
+            tck/server/target/lcov.info
+          if-no-files-found: error
+          retention-days: 1
+
+  ts:
+    name: TypeScript coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          version: "12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: |
+            ts/pnpm-lock.yaml
+            otel/ts/pnpm-lock.yaml
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: tck/server -> target
+
+      # The OpenTelemetry package is tested against the client built beside it.
+      - name: Test with coverage
+        run: |
+          set -euo pipefail
+          pnpm --dir ts install --frozen-lockfile
+          pnpm --dir ts exec vitest run --coverage
+          pnpm --dir ts run build
+          pnpm --dir otel/ts install --frozen-lockfile
+          pnpm --dir otel/ts exec vitest run --coverage
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-ts
+          path: |
+            ts/coverage/lcov.info
+            otel/ts/coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 1
+
+  python:
+    name: Python coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+          cache-dependency-glob: |
+            python/uv.lock
+            otel/python/uv.lock
+          cache-suffix: sonar-3.11
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: tck/server -> target
+
+      - name: Test with coverage
+        run: |
+          set -euo pipefail
+          uv --directory python sync --frozen
+          uv --directory python run pytest --cov=descoped_llm_client --cov-report=xml:coverage.xml
+          uv --directory otel/python sync --frozen
+          uv --directory otel/python run pytest --cov=descoped_llm_client_otel --cov-report=xml:coverage.xml
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-python
+          path: |
+            python/coverage.xml
+            otel/python/coverage.xml
+          if-no-files-found: error
+          retention-days: 1
+
+  java:
+    name: Java coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: tck/server -> target
+
+      # The profile `coverage` (in both POMs) adds JaCoCo's report and the libraries the analysis resolves types from.
+      - name: Test with coverage
+        run: |
+          set -euo pipefail
+          ./java/mvnw -B -f java/pom.xml -Pcoverage test
+          ./otel/java/build.sh -Pcoverage test
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-java
+          path: |
+            java/target/site/jacoco/jacoco.xml
+            java/target/classes
+            java/target/test-classes
+            java/target/dependency
+            otel/java/target/site/jacoco/jacoco.xml
+            otel/java/target/classes
+            otel/java/target/test-classes
+            otel/java/target/dependency
+          if-no-files-found: error
+          retention-days: 1
+
+  go:
+    name: Go coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: |
+            go/go.mod
+            otel/go/go.sum
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: tck/server -> target
+
+      - name: Test with coverage
+        run: |
+          set -euo pipefail
+          go -C go test -count=1 -coverprofile=coverage.out ./...
+          go -C otel/go test -count=1 -coverprofile=coverage.out ./...
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-go
+          path: |
+            go/coverage.out
+            otel/go/coverage.out
+          if-no-files-found: error
+          retention-days: 1
+
+  scan:
+    name: SonarCloud analysis
+    needs: [rust, ts, python, java, go]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read  # gh pr list: the open pull request of the branch, if any
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # SonarCloud needs the history to attribute new code.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Every report lands where sonar-project.properties names it: each job uploaded its paths from the repository root.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+          path: .
+
+      # The analysis runs clippy on the three crates.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: |
+            rust -> target
+            otel/rust -> target
+            tck/server -> target
+
+      # A new project is created with its main branch named main, and an existing one is put right, before the
+      # analysis could make a second branch of that name.
+      - name: Register the project
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+        run: .github/scripts/sonar-project.sh descoped descoped_llm-client llm-client main
+
+      - name: Choose what to analyse
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          pr=""
+          if [ "$BRANCH" != "$DEFAULT_BRANCH" ]; then
+            pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,baseRefName \
+                   --jq '.[0] | select(.) | "\(.number) \(.baseRefName)"')
+          fi
+          if [ -n "$pr" ]; then
+            read -r number base <<< "$pr"
+            echo "Analysing pull request #$number ($BRANCH into $base)."
+            {
+              echo "args=-Dsonar.pullrequest.key=$number -Dsonar.pullrequest.branch=$BRANCH -Dsonar.pullrequest.base=$base"
+              echo "issues=--pull-request $number"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "Analysing branch $BRANCH."
+            {
+              echo "args=-Dsonar.branch.name=$BRANCH"
+              echo "issues=--branch $BRANCH"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: SonarCloud
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+        with:
+          args: ${{ steps.scope.outputs.args }}
+
+      # Waits for SonarCloud to process the analysis, then lists its open issues, most severe first.
+      - name: Open issues
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+          ISSUES: ${{ steps.scope.outputs.issues }}
+        run: |
+          # shellcheck disable=SC2086  # ISSUES is two words: the option and its value
+          python3 -I .github/scripts/sonar-issues.py descoped_llm-client $ISSUES --report-task .scannerwork/report-task.txt

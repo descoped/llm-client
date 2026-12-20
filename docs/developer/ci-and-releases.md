@@ -62,6 +62,20 @@ for Markdown files, `docs/**`, `site/**`, or TCK JSON vectors) and analyze only 
 schedule and manual dispatch scan all six targets (`actions`, `go`, `java-kotlin`, `javascript-typescript`, `python`,
 `rust`), including scripts under `site/**` and `.claude/**`.
 
+## Code analysis (SonarCloud)
+
+`.github/workflows/sonar.yml` is started by hand only, never by a push or a pull request:
+`gh workflow run sonar.yml --ref <branch>`. It analyses the whole repository as one SonarCloud project,
+`descoped_llm-client`, configured in `sonar-project.properties`. One job per language runs the tests of the library and
+its OpenTelemetry package with coverage, at the floor version `ci.yml` uses: `cargo llvm-cov` for Rust (and
+`tck/server`), vitest's v8 coverage for TypeScript, `pytest-cov` for Python, JaCoCo through the Maven profile `coverage`
+for Java, and `go test -coverprofile` for Go. The `scan` job first runs `.github/scripts/sonar-project.sh`, which
+creates the project if it does not exist and names its main branch `main` (SonarCloud names it `master`, and cannot
+rename it once a branch named `main` has been analysed), then sends the analysis. A run on `main` is the baseline; a run
+on another branch with an open pull request is analysed as that pull request, and one without as a branch. The run never
+fails on the quality gate: `.github/scripts/sonar-issues.py` waits for SonarCloud to process the analysis and writes its
+quality gate status and open issues, most severe first, to the run's summary, with a link to them in SonarCloud.
+
 ## Dependency updates
 
 `.github/renovate.json` schedules weekly updates before 06:00 Monday (`Europe/Oslo`) and holds each version update
