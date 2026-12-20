@@ -100,7 +100,7 @@ pub struct CallEndEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
     /// With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens.
-    /// Absent for `list_models`, and and when the provider reports no tokens for any
+    /// Absent for `list_models`, and when the provider reports no tokens for any
     /// other call than chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
