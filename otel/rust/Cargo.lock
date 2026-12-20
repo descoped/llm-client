@@ -172,6 +172,7 @@ name = "descoped-llm-client"
 version = "0.1.1"
 dependencies = [
  "async-trait",
+ "base64",
  "futures-core",
  "hex",
  "httpdate",

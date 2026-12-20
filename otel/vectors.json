@@ -559,6 +559,268 @@
       }
     },
     {
+      "id": "embed-with-usage",
+      "description": "Embeddings have metrics of their own: a duration and the input tokens of the call.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "embed",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "text-embedding-3-small",
+            "attempt": 1,
+            "duration_ms": 200,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "embed",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "text-embedding-3-small",
+            "outcome": "ok",
+            "duration_ms": 250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 1500,
+              "output_tokens": 0,
+              "cached_tokens": 0
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "embeddings text-embedding-3-small",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 0.25,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "text-embedding-3-small",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.usage.input_tokens": 1500,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.2,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "text-embedding-3-small",
+              "io.descoped.llm_client.profile": "openai",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.embeddings.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.25,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "text-embedding-3-small",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          },
+          {
+            "name": "gen_ai.client.embeddings.operation.input_tokens",
+            "instrument": "histogram",
+            "unit": "{token}",
+            "value": 1500,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "text-embedding-3-small",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "embed-without-a-count",
+      "description": "The provider reported no count, then refused a call: both are measured with 0 tokens, as the conventions ask.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "embed",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-embedding-001",
+            "attempt": 1,
+            "duration_ms": 200,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "embed",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-embedding-001",
+            "outcome": "ok",
+            "duration_ms": 250,
+            "attempts": 1
+          }
+        },
+        {
+          "attempt_end": {
+            "call_id": 2,
+            "operation": "embed",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-embedding-001",
+            "attempt": 1,
+            "duration_ms": 100,
+            "safe_headers": {},
+            "http_status": 400
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 2,
+            "operation": "embed",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-embedding-001",
+            "outcome": "error",
+            "duration_ms": 125,
+            "attempts": 1,
+            "error_kind": "context_exceeded"
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "embeddings gemini-embedding-001",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 0.25,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          },
+          {
+            "name": "embeddings gemini-embedding-001",
+            "kind": "client",
+            "status": "error",
+            "duration_seconds": 0.125,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini",
+              "error.type": "context_exceeded",
+              "io.descoped.llm_client.outcome": "error",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.2,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.embeddings.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.25,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini"
+            }
+          },
+          {
+            "name": "gen_ai.client.embeddings.operation.input_tokens",
+            "instrument": "histogram",
+            "unit": "{token}",
+            "value": 0,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini"
+            }
+          },
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.1,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini",
+              "http.response.status_code": 400
+            }
+          },
+          {
+            "name": "gen_ai.client.embeddings.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.125,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini",
+              "error.type": "context_exceeded"
+            }
+          },
+          {
+            "name": "gen_ai.client.embeddings.operation.input_tokens",
+            "instrument": "histogram",
+            "unit": "{token}",
+            "value": 0,
+            "attributes": {
+              "gen_ai.operation.name": "embeddings",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-embedding-001",
+              "io.descoped.llm_client.profile": "gemini",
+              "error.type": "context_exceeded"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "list-models",
       "description": "Listing models is no inference: a span and the attempt metrics, and no gen_ai metric.",
       "events": [

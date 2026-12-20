@@ -13,6 +13,7 @@ import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
+import io.opentelemetry.api.metrics.LongHistogram;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanKind;
@@ -46,6 +47,16 @@ public final class OpenTelemetryObserver implements LlmObserver {
             List.of(
                     0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0,
                     300.0, 600.0);
+
+    // The buckets the conventions give the two metrics of embeddings.
+    private static final List<Double> EMBEDDINGS_BUCKETS =
+            List.of(
+                    0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48,
+                    40.96, 81.92);
+    private static final List<Long> TOKEN_BUCKETS =
+            List.of(
+                    1L, 4L, 16L, 64L, 256L, 1024L, 4096L, 16_384L, 65_536L, 262_144L, 1_048_576L,
+                    4_194_304L, 16_777_216L, 67_108_864L);
 
     private static final AttributeKey<String> OPERATION_NAME =
             AttributeKey.stringKey("gen_ai.operation.name");
@@ -87,6 +98,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
     private final LongCounter outputTokens;
     private final LongCounter cachedTokens;
     private final LongCounter webSearches;
+    private final DoubleHistogram embeddingsDuration;
+    private final LongHistogram embeddingsTokens;
     private final DoubleHistogram attemptDuration;
     private final DoubleHistogram retryDelay;
     private final DoubleHistogram limiterWait;
@@ -159,6 +172,19 @@ public final class OpenTelemetryObserver implements LlmObserver {
                         "io.descoped.llm_client.web_searches",
                         "{search}",
                         "Web searches the provider ran.");
+        this.embeddingsDuration =
+                secondsHistogram(
+                        meter,
+                        "gen_ai.client.embeddings.duration",
+                        EMBEDDINGS_BUCKETS,
+                        "Duration of an embeddings call, retries included.");
+        this.embeddingsTokens =
+                meter.histogramBuilder("gen_ai.client.embeddings.operation.input_tokens")
+                        .ofLongs()
+                        .setUnit("{token}")
+                        .setDescription("Input tokens of an embeddings call.")
+                        .setExplicitBucketBoundariesAdvice(TOKEN_BUCKETS)
+                        .build();
         this.attemptDuration =
                 secondsHistogram(
                         meter,
@@ -207,8 +233,10 @@ public final class OpenTelemetryObserver implements LlmObserver {
         Attributes attributes =
                 common(event.operation(), event.provider(), event.providerKind(), event.model());
         span(event, attributes, end);
-        if (event.operation() != Operation.LIST_MODELS) {
-            measure(event, attributes);
+        switch (event.operation()) {
+            case DISPATCH, DISPATCH_STREAM -> measure(event, attributes);
+            case EMBED -> measureEmbeddings(event, attributes);
+            case LIST_MODELS -> {}
         }
     }
 
@@ -263,6 +291,16 @@ public final class OpenTelemetryObserver implements LlmObserver {
         span.end(end);
     }
 
+    private void measureEmbeddings(CallEndEvent event, Attributes common) {
+        Attributes attributes =
+                event.errorKind() == null
+                        ? common
+                        : common.toBuilder().put(ERROR_TYPE, event.errorKind()).build();
+        embeddingsDuration.record(seconds(event.durationMs()), attributes);
+        TokenUsage usage = event.usage();
+        embeddingsTokens.record(usage == null ? 0L : usage.inputTokens(), attributes);
+    }
+
     private void measure(CallEndEvent event, Attributes attributes) {
         duration.record(
                 seconds(event.durationMs()),
@@ -302,6 +340,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
         return switch (operation) {
             case DISPATCH, DISPATCH_STREAM ->
                     kind == ProviderKind.GEMINI ? "generate_content" : "chat";
+            case EMBED -> "embeddings";
             case LIST_MODELS -> "list_models";
         };
     }
