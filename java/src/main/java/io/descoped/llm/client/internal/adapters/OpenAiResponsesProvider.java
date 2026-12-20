@@ -14,6 +14,7 @@ import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
@@ -71,6 +72,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             ProviderCapability.PROMPT_CACHING,
                             ProviderCapability.WEB_SEARCH,
                             ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.MCP,
                             ProviderCapability.COMPUTER_USE,
                             ProviderCapability.FILE_SEARCH));
 
@@ -368,7 +370,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
     }
 
-    private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {
+    /** The entries of {@code tools} for a provider tool: one per MCP server, one for any other. */
+    private static List<JsonValue> wireProviderTool(ProviderTool tool) {
         return switch (tool) {
             case ProviderTool.WebSearch(_, var allowed, var blocked, var location) -> {
                 JsonValue.JsonObject.Builder wire =
@@ -381,21 +384,24 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     wire.put("filters", filters);
                 }
                 AdapterSupport.putLocation(wire, location);
-                yield wire.build();
+                yield List.of(wire.build());
             }
             // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
             case ProviderTool.WebFetch _ ->
                     throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.WEB_FETCH)
                             .toException();
             case ProviderTool.CodeExecution(var container) ->
-                    JsonValue.objectBuilder()
-                            .put("type", "code_interpreter")
-                            .put(
-                                    "container",
-                                    container != null
-                                            ? JsonValue.of(container)
-                                            : JsonValue.objectBuilder().put("type", "auto").build())
-                            .build();
+                    List.of(
+                            JsonValue.objectBuilder()
+                                    .put("type", "code_interpreter")
+                                    .put(
+                                            "container",
+                                            container != null
+                                                    ? JsonValue.of(container)
+                                                    : JsonValue.objectBuilder()
+                                                            .put("type", "auto")
+                                                            .build())
+                                    .build());
             case ProviderTool.FileSearch(var stores, var maxResults, var filter) -> {
                 JsonValue.JsonObject.Builder wire =
                         JsonValue.objectBuilder()
@@ -407,7 +413,28 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 if (filter != null) {
                     wire.put("filters", filter);
                 }
-                yield wire.build();
+                yield List.of(wire.build());
+            }
+            case ProviderTool.Mcp(var servers) -> {
+                List<JsonValue> entries = new ArrayList<>(servers.size());
+                for (McpServer server : servers) {
+                    JsonValue.JsonObject.Builder entry =
+                            JsonValue.objectBuilder()
+                                    .put("type", "mcp")
+                                    .put("server_label", server.name())
+                                    .put("server_url", server.url());
+                    String token = McpTokens.token(server);
+                    if (token != null) {
+                        entry.put("authorization", token);
+                    }
+                    List<String> allowed = server.allowedTools();
+                    if (allowed != null) {
+                        entry.put("allowed_tools", JsonValue.fromJava(allowed));
+                    }
+                    // Naming the server is the caller's consent (spec §7).
+                    entries.add(entry.put("require_approval", "never").build());
+                }
+                yield entries;
             }
         };
     }
@@ -419,7 +446,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     Optional.of(JsonValue.of("code_interpreter_call.outputs"));
             case ProviderTool.FileSearch _ ->
                     Optional.of(JsonValue.of("file_search_call.results"));
-            case ProviderTool.WebTool _ -> Optional.empty();
+            case ProviderTool.WebTool _, ProviderTool.Mcp _ -> Optional.empty();
         };
     }
 
@@ -459,7 +486,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     /** Whether an output item is a call of a tool OpenAI runs itself, which is kept whole. */
     private static boolean isProviderToolItem(String type) {
         return switch (type) {
-            case "web_search_call", "code_interpreter_call", "file_search_call" -> true;
+            case "web_search_call",
+                    "code_interpreter_call",
+                    "file_search_call",
+                    "mcp_list_tools",
+                    "mcp_call" ->
+                    true;
             default -> false;
         };
     }
@@ -632,7 +664,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                 .build());
             }
             for (ProviderTool tool : request.providerTools()) {
-                tools.add(wireProviderTool(tool));
+                tools.addAll(wireProviderTool(tool));
                 // OpenAI limits the calls of all its tools together; pre-flight keeps search the
                 // only one.
                 if (tool instanceof ProviderTool.WebSearch(var maxUses, _, _, _)
@@ -885,7 +917,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         null,
                                         AdapterSupport.OPENAI_COMPUTER_CALL));
                     }
-                    case "web_search_call", "code_interpreter_call", "file_search_call" ->
+                    case "web_search_call",
+                            "code_interpreter_call",
+                            "file_search_call",
+                            "mcp_list_tools",
+                            "mcp_call" ->
                             content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
                     case "refusal" -> {
                         sawRefusal = true;

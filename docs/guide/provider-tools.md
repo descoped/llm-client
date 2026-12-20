@@ -1,6 +1,6 @@
 ---
 title: Provider tools
-description: Let the provider search the web, read pages, run code and search your files itself, and read its sources.
+description: Let the provider search the web, read pages, run code, search your files and call MCP servers itself, and read its sources.
 order: 7
 section: Core
 ---
@@ -18,6 +18,7 @@ it writes the answer, inside the same call. Your code runs nothing and sends no 
 | `web_fetch` | Reads a page whose address is in the conversation | `anthropic`, `gemini`, `openrouter` |
 | `code_execution` | Runs code the model writes, in a container | `anthropic`, `openai`, `gemini` |
 | `file_search` | Searches files you have given the provider | `openai`, `gemini` |
+| `mcp` | Lists the tools of remote MCP servers and calls them | `anthropic`, `openai`, `gemini` |
 
 A kind a provider does not have is refused with `capability_unsupported` before the network, and each kind may be given
 once. Not every model of a provider can use its tools. Such a model refuses with a `400`, which surfaces as `status`.
@@ -163,9 +164,64 @@ on_gemini = FileSearch(
 `filter` limits the files by the attributes you stored with them, in the provider's own form: a JSON object on `openai`
 and a string on `gemini`. The other form is refused before the network.
 
+## MCP servers
+
+The provider connects to each named [MCP](https://modelcontextprotocol.io) server over HTTPS, lists its tools and calls
+the ones the model picks. The server must be reachable from the provider's network, so a server on your own machine
+needs a public address.
+
+```python
+import asyncio
+import os
+
+from descoped_llm_client import LlmRequest, Mcp, McpServer, Message, ProviderToolBlock, anthropic
+
+
+async def main() -> None:
+    docs = McpServer(
+        name="openai_docs",
+        url="https://developers.openai.com/mcp",
+        allowed_tools=["search_openai_docs", "fetch_openai_doc"],
+    )
+    request = LlmRequest(
+        model="claude-haiku-5-5",
+        messages=[Message.user("Use the docs server: what is the Responses API? One sentence.")],
+        max_tokens=2048,
+        provider_tools=[Mcp(servers=[docs])],
+    )
+    async with anthropic(os.environ["ANTHROPIC_API_KEY"]) as provider:
+        reply = await provider.dispatch(request)
+
+    for block in reply.content:
+        if isinstance(block, ProviderToolBlock):
+            print(f"tool: {block.data['type']} {block.data.get('name', '')}".rstrip())
+    print(reply.text)
+
+
+asyncio.run(main())
+```
+
+One run printed:
+
+```text
+tool: mcp_tool_listing
+tool: mcp_tool_use search_openai_docs
+tool: mcp_tool_result
+tool: mcp_tool_use search_openai_docs
+tool: mcp_tool_result
+The Responses API is OpenAI's most advanced interface for generating model responses, supporting text and image inputs with text outputs, stateful multi-turn interactions, and built-in tools and function calling.
+```
+
+A server that needs a token gets it as `authorization`, a `ProviderCredential` of kind `oauth_bearer` that you obtained
+from the server's OAuth flow. llm-client sends it to the provider and nowhere else: it is never part of the request's
+JSON form, so a [cassette](cassettes.md) and the request digest do not hold it. The credential stays yours to close.
+
+On `openai` the calls run without asking for approval, because naming the server is the consent; `allowed_tools`
+narrows it. `gemini` takes no `allowed_tools`, and through Vertex AI it has no MCP servers.
+
 ## Options
 
-Every option but `stores` is optional, and one you leave out is not sent.
+Every option but `stores`, `servers`, `name` and `url` is optional, and one you leave out is not sent.
 
 | Option | Tool | Meaning |
 |---|---|---|
@@ -178,11 +234,17 @@ Every option but `stores` is optional, and one you leave out is not sent.
 | `stores` | `file_search` | The provider's ids or names of the places that hold the files |
 | `max_results` | `file_search` | The most results of one search |
 | `filter` | `file_search` | Which files to search |
+| `servers` | `mcp` | The servers, each with a `name` (once per request), an `https://` `url` and the two options below |
+| `authorization` | `mcp` | The server's OAuth access token, as an `oauth_bearer` credential |
+| `allowed_tools` | `mcp` | The only tools of the server the model may call |
 
 Preflight refuses these with `configuration`:
 
 - both domain lists on one tool, an empty domain list, or a `user_location` without any field
 - an empty `container`, no `stores`, or an empty store name
+- no `servers`, a blank or repeated server `name`, a `url` that is not `https://` with a host, an empty or repeated
+  name in `allowed_tools`, or an `authorization` that is not `oauth_bearer` or is closed
+- on `gemini`, `allowed_tools`, or `mcp` with a `gcp_adc` credential (Vertex AI)
 - on `openai`, `max_uses` beside another provider tool, because OpenAI counts the calls of all its tools together
 - on `gemini`, any option of `web_search` and `web_fetch`, because its tools take none
 - on `gemini`, a provider tool with `tool_choice: none`, because Gemini uses the tool anyway; leave the tool out instead
@@ -209,12 +271,13 @@ convert before slicing there; Python slices by code points.
 
 A `provider_tool` block holds what the provider reports about its tool: `provider`, the kind it came from, and `data`,
 the provider's own JSON object, unchanged. Its shape is the provider's: a call and its result on `anthropic`, one item
-such as `web_search_call` or `code_interpreter_call` on `openai`, and tool parts and grounding metadata on `gemini`.
-`openrouter` reports none. Anthropic's container comes as a last block of its own, `{"container": {…}}`.
+such as `web_search_call`, `code_interpreter_call` or `mcp_call` on `openai`, and tool parts and grounding metadata on
+`gemini`. `openrouter` reports none. Anthropic's container comes as a last block of its own, `{"container": {…}}`.
 
 To continue the conversation, append `response.to_assistant_message()`. The blocks and Anthropic's citations go back to
 the provider they came from, except Gemini's grounding metadata and Anthropic's container, which have no place among
-the messages. Another provider gets the text alone, so a conversation can change provider.
+the messages, and Gemini's MCP calls, which Gemini refuses back. Another provider gets the text alone, so a
+conversation can change provider.
 
 `usage.web_search_requests` is the number of searches when the provider reports one (`anthropic` and `openrouter`),
 otherwise absent. The text the provider reads from the web counts as `input_tokens`.

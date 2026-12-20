@@ -914,6 +914,63 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "tool_media", turn1.usage(), turn2.usage());
     }
 
+    /** A public MCP server that takes no token, which every provider with MCP servers can reach. */
+    private static final String MCP_SERVER_URL = "https://developers.openai.com/mcp";
+
+    /** The server's name: Gemini takes no {@code -} in it. */
+    private static final String MCP_SERVER_NAME = "openai_docs";
+
+    /**
+     * The provider lists a public MCP server's tools and calls them itself; the answer then goes
+     * back whole for a second turn, which the vendor must take.
+     */
+    private static void mcp(
+            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+        List<Message> messages = new ArrayList<>();
+        messages.add(
+                Message.user(
+                        "Use the docs server to find what the Responses API is. Answer in one"
+                                + " sentence."));
+        LlmResponse turn1;
+        try {
+            turn1 = direct.dispatch(mcpRequest(model, messages), cancel);
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "mcp", "turn 1 dispatch failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "mcp", e);
+            return;
+        }
+        if (!hasProviderTool(turn1)) {
+            throw edgeFailure(targetName, "mcp", "turn 1 has no provider_tool block");
+        }
+        if (turn1.text().isBlank()) {
+            throw edgeFailure(targetName, "mcp", "turn 1 has no text");
+        }
+        messages.add(turn1.toAssistantMessage());
+        messages.add(Message.user("Now name one built-in tool of that API, in a few words."));
+        LlmResponse turn2;
+        try {
+            turn2 = direct.dispatch(mcpRequest(model, messages), cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "mcp", "turn 2 dispatch failed: " + e.getMessage(), e);
+        }
+        if (turn2.text().isBlank()) {
+            throw edgeFailure(targetName, "mcp", "turn 2 has no text");
+        }
+        reportOk(targetName, model, "mcp", turn1.usage(), turn2.usage());
+    }
+
+    private static LlmRequest mcpRequest(String model, List<Message> messages) {
+        return LlmRequest.builder(model, messages, 4096)
+                .providerTools(
+                        List.of(
+                                ProviderTool.mcp(
+                                        List.of(new McpServer(MCP_SERVER_NAME, MCP_SERVER_URL)))))
+                .build();
+    }
+
     private static boolean hasProviderTool(LlmResponse resp) {
         return resp.content().stream().anyMatch(ContentBlock.ProviderTool.class::isInstance);
     }
@@ -1824,6 +1881,7 @@ final class LiveSmokeTest {
         if (vendor.kind() != ProviderKind.OPENROUTER) {
             codeExecution(vendor, direct, targetName, model, cancel);
             computerUse(vendor, direct, targetName, model, cancel);
+            mcp(direct, targetName, model, cancel);
         }
 
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content

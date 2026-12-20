@@ -375,7 +375,6 @@ pub(crate) fn media_url(source: &MediaSource) -> String {
     }
 }
 
-/// A location as Anthropic, OpenAI and OpenRouter take it.
 /// The token of an MCP server's `authorization`, which pre-flight has checked is `oauth_bearer`.
 pub(crate) fn mcp_token(credential: &ProviderCredential) -> Result<&str, LlmProviderError> {
     credential.expose_oauth_bearer().ok_or_else(|| {
@@ -385,6 +384,7 @@ pub(crate) fn mcp_token(credential: &ProviderCredential) -> Result<&str, LlmProv
     })
 }
 
+/// A location as Anthropic, OpenAI and OpenRouter take it.
 pub(crate) fn wire_location(location: &UserLocation) -> Value {
     let mut wire = Map::new();
     wire.insert("type".into(), "approximate".into());

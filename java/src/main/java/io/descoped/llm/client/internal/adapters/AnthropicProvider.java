@@ -9,6 +9,7 @@ import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
@@ -59,6 +60,8 @@ public final class AnthropicProvider implements LlmProvider {
     public static final String ANTHROPIC_VERSION = "2023-06-01";
     /** Normative {@code anthropic-beta} header value for {@code oauth_bearer}. */
     public static final String ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
+    /** The {@code anthropic-beta} of the MCP connector, sent when a request has MCP servers. */
+    public static final String ANTHROPIC_MCP_BETA = "mcp-client-2026-11-21";
 
     private static final Set<ProviderCapability> DEFAULT_CAPABILITIES =
             Collections.unmodifiableSet(
@@ -72,6 +75,7 @@ public final class AnthropicProvider implements LlmProvider {
                             ProviderCapability.WEB_SEARCH,
                             ProviderCapability.WEB_FETCH,
                             ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.MCP,
                             ProviderCapability.COMPUTER_USE));
 
     private final ProviderProfile profile;
@@ -140,15 +144,22 @@ public final class AnthropicProvider implements LlmProvider {
         return rb.build();
     }
 
-    private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream) {
+    private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream, boolean mcp) {
         HttpRequest.Builder rb =
                 HttpEgress.newRequestBuilder(uri)
                         .header("content-type", "application/json")
                         .header("anthropic-version", ANTHROPIC_VERSION)
                         .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
         authApplier.apply(rb);
+        List<String> betas = new ArrayList<>(2);
         if (sendOauthBeta) {
-            rb.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
+            betas.add(ANTHROPIC_OAUTH_BETA);
+        }
+        if (mcp) {
+            betas.add(ANTHROPIC_MCP_BETA);
+        }
+        if (!betas.isEmpty()) {
+            rb.header("anthropic-beta", String.join(",", betas));
         }
         if (stream) {
             rb.header("accept", "text/event-stream");
@@ -185,12 +196,13 @@ public final class AnthropicProvider implements LlmProvider {
         Preflight.check(this, request, false, cancel);
         byte[] payload = AdapterSupport.jsonBody(buildBody(request, false));
         URI uri = endpointUri();
+        boolean mcp = hasMcp(request);
 
         String model = request.model();
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                () -> buildHttpRequest(uri, payload, false),
+                () -> buildHttpRequest(uri, payload, false, mcp),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -215,12 +227,13 @@ public final class AnthropicProvider implements LlmProvider {
         Preflight.check(this, request, true, cancel);
         byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
         URI uri = endpointUri();
+        boolean mcp = hasMcp(request);
 
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
-                        () -> buildHttpRequest(uri, payload, true),
+                        () -> buildHttpRequest(uri, payload, true, mcp),
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
@@ -440,21 +453,75 @@ public final class AnthropicProvider implements LlmProvider {
                 .toList();
     }
 
-    private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {
+    /** Whether the request has MCP servers, which take a beta header. */
+    private static boolean hasMcp(LlmRequest request) {
+        return request.providerTools().stream().anyMatch(ProviderTool.Mcp.class::isInstance);
+    }
+
+    /**
+     * The entries of {@code tools} for one provider tool; a container and MCP servers go to the
+     * top of the body.
+     */
+    private static List<JsonValue> wireProviderTool(
+            ProviderTool tool, JsonValue.JsonObject.Builder body) {
         return switch (tool) {
             case ProviderTool.WebSearch search ->
-                    webTool("web_search_20250305", "web_search", search);
-            case ProviderTool.WebFetch fetch -> webTool("web_fetch_20250910", "web_fetch", fetch);
-            case ProviderTool.CodeExecution _ ->
-                    JsonValue.objectBuilder()
-                            .put("type", "code_execution_20250825")
-                            .put("name", "code_execution")
-                            .build();
+                    List.of(webTool("web_search_20250305", "web_search", search));
+            case ProviderTool.WebFetch fetch ->
+                    List.of(webTool("web_fetch_20250910", "web_fetch", fetch));
+            case ProviderTool.CodeExecution(var container) -> {
+                if (container != null) {
+                    body.put("container", container);
+                }
+                yield List.of(
+                        JsonValue.objectBuilder()
+                                .put("type", "code_execution_20250825")
+                                .put("name", "code_execution")
+                                .build());
+            }
             // Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
             case ProviderTool.FileSearch _ ->
                     throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.FILE_SEARCH)
                             .toException();
+            case ProviderTool.Mcp(var servers) -> mcpToolsets(servers, body);
         };
+    }
+
+    /** One {@code mcp_toolset} per server, and the servers in the top-level {@code mcp_servers}. */
+    private static List<JsonValue> mcpToolsets(
+            List<McpServer> servers, JsonValue.JsonObject.Builder body) {
+        List<JsonValue> wireServers = new ArrayList<>(servers.size());
+        List<JsonValue> toolsets = new ArrayList<>(servers.size());
+        for (McpServer server : servers) {
+            JsonValue.JsonObject.Builder wire =
+                    JsonValue.objectBuilder()
+                            .put("type", "url")
+                            .put("url", server.url())
+                            .put("name", server.name());
+            String token = McpTokens.token(server);
+            if (token != null) {
+                wire.put("authorization_token", token);
+            }
+            wireServers.add(wire.build());
+            JsonValue.JsonObject.Builder toolset =
+                    JsonValue.objectBuilder()
+                            .put("type", "mcp_toolset")
+                            .put("mcp_server_name", server.name());
+            List<String> allowed = server.allowedTools();
+            if (allowed != null) {
+                toolset.put(
+                        "default_config",
+                        JsonValue.objectBuilder().put("enabled", false).build());
+                JsonValue.JsonObject.Builder configs = JsonValue.objectBuilder();
+                for (String name : allowed) {
+                    configs.put(name, JsonValue.objectBuilder().put("enabled", true).build());
+                }
+                toolset.put("configs", configs.build());
+            }
+            toolsets.add(toolset.build());
+        }
+        body.put("mcp_servers", JsonValue.array(wireServers));
+        return toolsets;
     }
 
     private static JsonValue.JsonObject webTool(
@@ -626,11 +693,7 @@ public final class AnthropicProvider implements LlmProvider {
                 tools.add(tool.build());
             }
             for (ProviderTool tool : request.providerTools()) {
-                tools.add(wireProviderTool(tool));
-                if (tool instanceof ProviderTool.CodeExecution(var container)
-                        && container != null) {
-                    body.put("container", container);
-                }
+                tools.addAll(wireProviderTool(tool, body));
             }
             if (request.computerUse() != null) {
                 tools.add(wireComputerUse(request.computerUse()));
@@ -745,6 +808,11 @@ public final class AnthropicProvider implements LlmProvider {
                                                 .orElse(null)));
     }
 
+    /** Whether a block is a call of a tool Anthropic runs itself, which a token limit cuts off. */
+    private static boolean isServerToolCall(String type) {
+        return type.equals("server_tool_use") || type.equals("mcp_tool_use");
+    }
+
     /** Whether a block is one of the tools Anthropic runs itself, which is kept whole. */
     private static boolean isProviderToolBlock(String type) {
         return switch (type) {
@@ -752,7 +820,10 @@ public final class AnthropicProvider implements LlmProvider {
                     "web_search_tool_result",
                     "web_fetch_tool_result",
                     "bash_code_execution_tool_result",
-                    "text_editor_code_execution_tool_result" ->
+                    "text_editor_code_execution_tool_result",
+                    "mcp_tool_listing",
+                    "mcp_tool_use",
+                    "mcp_tool_result" ->
                     true;
             default -> false;
         };
@@ -864,7 +935,7 @@ public final class AnthropicProvider implements LlmProvider {
                 && !content.isEmpty()
                 && (content.getLast() instanceof ContentBlock.ToolUse
                         || content.getLast() instanceof ContentBlock.ProviderTool(_, var data)
-                                && "server_tool_use".equals(data.getString("type").orElse("")))) {
+                                && isServerToolCall(data.getString("type").orElse("")))) {
             content.removeLast();
         }
         containerData(obj)
@@ -932,7 +1003,7 @@ public final class AnthropicProvider implements LlmProvider {
             return input.orElseThrow(
                     () ->
                             new LlmProviderError.Parse(
-                                            "Anthropic server_tool_use.input must be a JSON object")
+                                            "the input of an Anthropic server tool call must be a JSON object")
                                     .toException());
         }
 

@@ -82,6 +82,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -118,6 +119,57 @@ final class TckConformanceTest {
                     throw new LlmProviderError.Configuration("unknown credential kind: " + kind)
                             .toException();
         };
+    }
+
+    /**
+     * Gives the request's MCP servers the credentials the scenario names ({@code
+     * mcp_authorization}), which the JSON form of a request cannot hold.
+     */
+    private static LlmRequest withMcpAuthorization(
+            LlmRequest request,
+            JsonValue.@Nullable JsonObject auth,
+            List<ProviderCredential> created) {
+        if (auth == null) {
+            return request;
+        }
+        Map<String, JsonValue> pending = new LinkedHashMap<>(auth.fields());
+        List<ProviderTool> tools = new ArrayList<>(request.providerTools().size());
+        for (ProviderTool tool : request.providerTools()) {
+            if (tool instanceof ProviderTool.Mcp(var servers)) {
+                List<McpServer> updated = new ArrayList<>(servers.size());
+                for (McpServer server : servers) {
+                    JsonValue value = pending.remove(server.name());
+                    if (value == null) {
+                        updated.add(server);
+                    } else {
+                        ProviderCredential credential =
+                                parseCredential(value.asObject().orElseThrow());
+                        created.add(credential);
+                        updated.add(server.withAuthorization(credential));
+                    }
+                }
+                tools.add(ProviderTool.mcp(updated));
+            } else {
+                tools.add(tool);
+            }
+        }
+        if (!pending.isEmpty()) {
+            throw new IllegalStateException(
+                    "mcp_authorization names no server " + pending.keySet());
+        }
+        return new LlmRequest(
+                request.model(),
+                request.messages(),
+                request.maxTokens(),
+                request.tools(),
+                request.toolChoice(),
+                request.responseFormat(),
+                request.sampling(),
+                request.reasoning(),
+                request.promptCaching(),
+                tools,
+                request.computerUse(),
+                request.providerOptions());
     }
 
     @Test
@@ -2067,7 +2119,12 @@ final class TckConformanceTest {
             return;
         }
 
-        LlmRequest request = LlmRequest.fromJson(sc.get("request"));
+        List<ProviderCredential> mcpCredentials = new ArrayList<>();
+        LlmRequest request =
+                withMcpAuthorization(
+                        LlmRequest.fromJson(sc.get("request")),
+                        sc.getObject("mcp_authorization").orElse(null),
+                        mcpCredentials);
         List<StreamingChunk> received = new ArrayList<>();
         LlmResponse actualResp = null;
         LlmProviderError actualErr = null;
@@ -2125,6 +2182,7 @@ final class TckConformanceTest {
         } catch (LlmProviderException ex) {
             actualErr = ex.error();
         } finally {
+            mcpCredentials.forEach(ProviderCredential::close);
             if (cancelThread != null) {
                 cancelThread.interrupt();
             }

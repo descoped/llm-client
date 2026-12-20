@@ -746,6 +746,25 @@ final class SecurityAndRegressionTest {
                     };
             assertTrue(tag > 0);
         }
+        for (ProviderCapability c : ProviderCapability.values()) {
+            int tag =
+                    switch (c) {
+                        case BASIC_COMPLETION -> 1;
+                        case STREAMING -> 2;
+                        case TOOL_USE -> 3;
+                        case STRUCTURED_OUTPUTS -> 4;
+                        case MULTI_TURN_REASONING -> 5;
+                        case PROMPT_CACHING -> 6;
+                        case WEB_SEARCH -> 7;
+                        case WEB_FETCH -> 8;
+                        case CODE_EXECUTION -> 9;
+                        case FILE_SEARCH -> 10;
+                        case MCP -> 11;
+                        case COMPUTER_USE -> 12;
+                    };
+            assertTrue(tag > 0);
+            assertEquals(c, ProviderCapability.fromWireValue(c.wireValue()));
+        }
         for (ReasoningField f : ReasoningField.values()) {
             int tag =
                     switch (f) {
@@ -866,13 +885,16 @@ final class SecurityAndRegressionTest {
                         ProviderTool.webSearch(),
                         ProviderTool.webFetch(),
                         ProviderTool.codeExecution(),
-                        ProviderTool.fileSearch(List.of("store")))) {
+                        ProviderTool.fileSearch(List.of("store")),
+                        ProviderTool.mcp(
+                                List.of(new McpServer("docs", "https://mcp.example.com/mcp"))))) {
             int tag =
                     switch (tool) {
                         case ProviderTool.WebSearch _ -> 1;
                         case ProviderTool.WebFetch _ -> 2;
                         case ProviderTool.CodeExecution _ -> 3;
                         case ProviderTool.FileSearch _ -> 4;
+                        case ProviderTool.Mcp _ -> 5;
                     };
             assertTrue(tag > 0);
         }

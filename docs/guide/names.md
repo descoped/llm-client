@@ -110,6 +110,7 @@ closing methods and scoped resource syntax.
 | Provider web fetch | `ProviderTool::web_fetch`, `WebFetch` | `{ kind: "web_fetch", ... }` | `WebFetch` | `ProviderTool.webFetch`, `ProviderTool.WebFetch` | `WebFetchTool` |
 | Provider code execution | `ProviderTool::code_execution`, `CodeExecution` | `{ kind: "code_execution", ... }` | `CodeExecution` | `ProviderTool.codeExecution`, `ProviderTool.CodeExecution` | `CodeExecutionTool` |
 | Provider file search | `ProviderTool::file_search`, `FileSearch`, `FileFilter` | `{ kind: "file_search", ... }` | `FileSearch` | `ProviderTool.fileSearch`, `ProviderTool.FileSearch` | `FileSearchTool`, `FileFilter` |
+| Provider MCP servers | `ProviderTool::mcp`, `Mcp`, `McpServer` | `{ kind: "mcp", servers }`, `McpServer` | `Mcp`, `McpServer` | `ProviderTool.mcp`, `ProviderTool.Mcp`, `McpServer` | `MCPTool`, `MCPServer` |
 | Place to search from | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
 | Computer use | `ComputerUse`, `with_computer_use` | `computer_use: { ... }` | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
 | Computer environment | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` |

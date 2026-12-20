@@ -729,8 +729,10 @@ public final class OpenAiChatProvider implements LlmProvider {
                             AdapterSupport.putOptions(options, search, "excluded_domains").build();
                     case ProviderTool.WebFetch fetch ->
                             AdapterSupport.putOptions(options, fetch, "blocked_domains").build();
-                    // Refused pre-flight (spec §2.5 step 5): OpenRouter has neither here.
-                    case ProviderTool.CodeExecution _, ProviderTool.FileSearch _ ->
+                    // Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
+                    case ProviderTool.CodeExecution _,
+                            ProviderTool.FileSearch _,
+                            ProviderTool.Mcp _ ->
                             throw new LlmProviderError.CapabilityUnsupported(tool.capability())
                                     .toException();
                 };

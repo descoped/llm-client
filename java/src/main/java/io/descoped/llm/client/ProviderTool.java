@@ -12,7 +12,10 @@ import org.jspecify.annotations.Nullable;
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public sealed interface ProviderTool
-        permits ProviderTool.WebTool, ProviderTool.CodeExecution, ProviderTool.FileSearch {
+        permits ProviderTool.WebTool,
+                ProviderTool.CodeExecution,
+                ProviderTool.FileSearch,
+                ProviderTool.Mcp {
 
     /**
      * Web search without options.
@@ -52,6 +55,16 @@ public sealed interface ProviderTool
     }
 
     /**
+     * Remote MCP servers whose tools the provider lists and calls itself.
+     *
+     * @param servers the servers, each with a name unique in the request
+     * @return MCP tool
+     */
+    static Mcp mcp(List<McpServer> servers) {
+        return new Mcp(servers);
+    }
+
+    /**
      * Returns the capability a provider must have for this tool.
      *
      * @return capability
@@ -62,6 +75,7 @@ public sealed interface ProviderTool
             case WebFetch _ -> ProviderCapability.WEB_FETCH;
             case CodeExecution _ -> ProviderCapability.CODE_EXECUTION;
             case FileSearch _ -> ProviderCapability.FILE_SEARCH;
+            case Mcp _ -> ProviderCapability.MCP;
         };
     }
 
@@ -112,6 +126,13 @@ public sealed interface ProviderTool
                     b.put("filter", filter);
                 }
             }
+            case Mcp(var servers) ->
+                    b.put(
+                            "servers",
+                            JsonValue.array(
+                                    servers.stream()
+                                            .<JsonValue>map(McpServer::toJson)
+                                            .toList()));
         }
         return b.build();
     }
@@ -186,6 +207,17 @@ public sealed interface ProviderTool
                         stores,
                         fields.optionalInt("max_results"),
                         filter == null || filter.isNull() ? null : filter);
+            }
+            case "mcp" -> {
+                JsonFields fields =
+                        JsonFields.of(value, "ProviderTool.mcp", Set.of("kind", "servers"));
+                List<McpServer> servers = fields.optionalList("servers", McpServer::fromJson);
+                if (servers == null) {
+                    throw new LlmProviderError.Configuration(
+                                    "ProviderTool.mcp.servers is required")
+                            .toException();
+                }
+                yield new Mcp(servers);
             }
             default ->
                     throw new LlmProviderError.Configuration(
@@ -416,6 +448,18 @@ public sealed interface ProviderTool
          */
         public FileSearch withFilter(JsonValue.JsonObject filter) {
             return new FileSearch(stores, maxResults, filter);
+        }
+    }
+
+    /**
+     * The provider connects to remote MCP servers, lists their tools and calls them itself.
+     *
+     * @param servers the servers, each with a name unique in the request
+     */
+    record Mcp(List<McpServer> servers) implements ProviderTool {
+        /** Compact constructor copying the list defensively. */
+        public Mcp {
+            servers = List.copyOf(servers);
         }
     }
 }
