@@ -1510,6 +1510,8 @@ export interface ImageRequest {
   readonly output_format?: ImageFormat;
   /** How many images to make; the provider decides when it is left out. */
   readonly count?: number;
+  /** Asks for the same image again, where the server honours it. From 0 to `Number.MAX_SAFE_INTEGER`. */
+  readonly seed?: number;
   /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
   readonly provider_options?: JsonObject;
 }
@@ -1546,6 +1548,7 @@ const IMAGE_REQUEST_KEYS = new Set([
   "background",
   "output_format",
   "count",
+  "seed",
   "provider_options",
 ]);
 const IMAGE_SIZE_KEYS = new Set(["width", "height"]);
@@ -1588,6 +1591,7 @@ export function parseImageRequest(value: unknown): ImageRequest {
   const background = oneOf("background", IMAGE_BACKGROUNDS);
   const output_format = oneOf("output_format", IMAGE_FORMATS);
   const count = optionalNonNegInt(obj, "count", label);
+  const seed = optionalNonNegInt(obj, "seed", label);
   return {
     model: requireString(obj, "model", label),
     prompt: requireString(obj, "prompt", label),
@@ -1599,6 +1603,7 @@ export function parseImageRequest(value: unknown): ImageRequest {
     ...(background !== undefined ? { background } : {}),
     ...(output_format !== undefined ? { output_format } : {}),
     ...(count !== undefined ? { count } : {}),
+    ...(seed !== undefined ? { seed } : {}),
     ...providerOptions(obj, label),
   };
 }

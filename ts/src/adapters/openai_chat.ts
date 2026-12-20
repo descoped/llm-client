@@ -89,13 +89,13 @@ import {
   refusedPrompt,
   refusedPromptIn,
 } from "./images.js";
+import type { CallBody } from "./call_body.js";
 import {
   HttpTranscriber,
   openAiTranscriptionBody,
   openRouterTranscriptionBody,
   readOpenAiTranscript,
   type Audio,
-  type TranscriptionBody,
 } from "./transcription.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -170,7 +170,7 @@ export class OpenAiChatProvider implements LlmProvider {
       kind: profile.kind,
       egress: this.#egress,
       isClosed: () => this.#closed,
-      url: () => this.#endpointUrl(dialect === "openrouter" ? "images" : "images/generations"),
+      url: (request) => this.#imageUrl(request),
       headers: () => this.#buildAuthAndVendorHeaders(),
       body: (request) => this.#imageBody(request),
       classifyError: (resp, model) => refusedPromptIn(resp.body) ?? this.#classifyError(resp, model),
@@ -387,7 +387,7 @@ export class OpenAiChatProvider implements LlmProvider {
     }
   }
 
-  #transcriptionBody(request: TranscriptionRequest, audio: Audio): TranscriptionBody {
+  #transcriptionBody(request: TranscriptionRequest, audio: Audio): CallBody {
     switch (this.#dialect) {
       case "openrouter":
         return openRouterTranscriptionBody(
@@ -403,7 +403,14 @@ export class OpenAiChatProvider implements LlmProvider {
     }
   }
 
-  #imageBody(request: ImageRequest): Record<string, unknown> {
+  #imageUrl({ images = [] }: ImageRequest): string {
+    if (this.#dialect === "openrouter") {
+      return this.#endpointUrl("images");
+    }
+    return this.#endpointUrl(images.length > 0 ? "images/edits" : "images/generations");
+  }
+
+  #imageBody(request: ImageRequest): CallBody {
     switch (this.#dialect) {
       case "openrouter":
         return openRouterImageBody(request, this.#egress.options.openrouterProviderPreferences);
@@ -422,7 +429,8 @@ export class OpenAiChatProvider implements LlmProvider {
       | "embeddings"
       | "audio/transcriptions"
       | "images"
-      | "images/generations",
+      | "images/generations"
+      | "images/edits",
   ): string {
     switch (this.#dialect) {
       case "azure": {

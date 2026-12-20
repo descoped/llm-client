@@ -1,7 +1,6 @@
 // The transcriber of every adapter that has one (`spec/v0.1.md` §7.3): the pre-flight, the request bodies
 // and the answer.
 
-import { randomBytes } from "node:crypto";
 import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
@@ -25,22 +24,15 @@ import {
   finishedGeminiCandidate,
   geminiTokenCounts,
   jsonAnswer,
-  jsonBody,
   nonNegIntField,
   parseProtoSeconds,
-  requireWellFormed,
 } from "./shared.js";
-import { optionParts, withOptions } from "./provider_options.js";
+import { formCallBody, jsonCallBody, type CallBody } from "./call_body.js";
 
 /** The recording after the pre-flight. */
 export type Audio =
   | { readonly kind: "data"; readonly mediaType: string; readonly base64: string; readonly bytes: Buffer }
   | { readonly kind: "url"; readonly url: string };
-
-export interface TranscriptionBody {
-  readonly contentType: string;
-  readonly body: string | Buffer;
-}
 
 /** What the transcriber uses of its provider, which keeps the only copy of the secret and can be closed. */
 export interface TranscriptionConnection {
@@ -50,7 +42,7 @@ export interface TranscriptionConnection {
   url(model: string): string;
   /** The headers without `content-type`, which the body decides. */
   headers(): Record<string, string>;
-  body(request: TranscriptionRequest, audio: Audio): TranscriptionBody;
+  body(request: TranscriptionRequest, audio: Audio): CallBody;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, request: TranscriptionRequest): TranscriptionResponse;
 }
@@ -219,7 +211,7 @@ export function openAiTranscriptionBody(
   request: TranscriptionRequest,
   audio: Audio,
   languageField: "language" | "languages[]",
-): TranscriptionBody {
+): CallBody {
   if (audio.kind === "url") {
     throw LlmClientError.configuration(
       "this provider takes a recording only as base64 data, not by URL",
@@ -238,25 +230,9 @@ export function openAiTranscriptionBody(
   if (request.word_timestamps) {
     fields.push(["response_format", "verbose_json"], ["timestamp_granularities[]", "word"]);
   }
-  fields.push(...optionParts(request, [...fields.map(([name]) => name), "file"]));
-  const boundary = randomBytes(32).toString("hex");
-  const head = fields
-    .map(
-      ([name, value]) =>
-        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
-    )
-    .join("");
-  const file =
-    `--${boundary}\r\nContent-Disposition: form-data; name="file"; ` +
-    `filename="audio.${audioFormat(audio.mediaType)}"\r\nContent-Type: ${audio.mediaType}\r\n\r\n`;
-  return {
-    contentType: `multipart/form-data; boundary=${boundary}`,
-    body: Buffer.concat([
-      Buffer.from(requireWellFormed(head + file)),
-      audio.bytes,
-      Buffer.from(`\r\n--${boundary}--\r\n`),
-    ]),
-  };
+  const { mediaType, bytes } = audio;
+  const filename = `audio.${audioFormat(mediaType)}`;
+  return formCallBody(fields, [{ name: "file", filename, mediaType, bytes }], request);
 }
 
 /** `preferences` is OpenRouter's `provider` object. */
@@ -264,9 +240,9 @@ export function openRouterTranscriptionBody(
   request: TranscriptionRequest,
   audio: Audio,
   preferences: JsonValue | undefined,
-): TranscriptionBody {
+): CallBody {
   const { languages = [], vocabulary = [], prompt } = request;
-  return json(request, {
+  const body = {
     model: request.model,
     input_audio:
       audio.kind === "url"
@@ -279,19 +255,20 @@ export function openRouterTranscriptionBody(
     ...(request.word_timestamps ? { timestamp_granularities: ["word"] } : {}),
     ...(request.speakers ? { diarize: true } : {}),
     ...(preferences !== undefined ? { provider: preferences } : {}),
-  });
+  };
+  return jsonCallBody(body, request);
 }
 
 export function geminiTranscriptionBody(
   request: TranscriptionRequest,
   audio: Audio,
-): TranscriptionBody {
+): CallBody {
   const { languages = [], vocabulary = [] } = request;
   const part =
     audio.kind === "url"
       ? { fileData: { fileUri: audio.url } }
       : { inlineData: { mimeType: audio.mediaType, data: audio.base64 } };
-  return json(request, {
+  const body = {
     contents: [{ role: "user", parts: [part] }],
     generationConfig: {
       audioTranscriptionConfig: {
@@ -301,11 +278,8 @@ export function geminiTranscriptionBody(
         ...(request.speakers ? { diarization: true } : {}),
       },
     },
-  });
-}
-
-function json(request: TranscriptionRequest, body: Record<string, unknown>): TranscriptionBody {
-  return { contentType: "application/json", body: jsonBody(withOptions(body, request)) };
+  };
+  return jsonCallBody(body, request);
 }
 
 /** The transcript in an answer of OpenAI's dialect; the caller has handled an error object. */

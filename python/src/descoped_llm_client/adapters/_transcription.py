@@ -4,22 +4,25 @@ bodies and the answer."""
 from __future__ import annotations
 
 import re
-import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
+from descoped_llm_client.adapters._call_body import (
+    CallBody,
+    FilePart,
+    form_call_body,
+    json_call_body,
+)
 from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
     decode_base64,
     entries,
     finished_gemini_candidate,
     gemini_token_counts,
-    json_body,
     non_empty_str,
     read_answer,
 )
-from descoped_llm_client.adapters._provider_options import option_parts, with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress, parse_proto_seconds
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.observed import counted_tokens
@@ -46,10 +49,6 @@ class Recording:
     data: bytes
 
 
-#: The content type of a request body, and the body.
-Body = tuple[str, bytes]
-
-
 @dataclass(frozen=True, slots=True)
 class TranscriptionConnection:
     """What the transcriber uses of its provider, which keeps the only copy of the secret and can be
@@ -61,7 +60,7 @@ class TranscriptionConnection:
     url: Callable[[str], str]
     #: The headers without `content-type`, which the body decides.
     headers: Callable[[], dict[str, str]]
-    body: Callable[[TranscriptionRequest, Recording | UrlSource], Body]
+    body: Callable[[TranscriptionRequest, Recording | UrlSource], CallBody]
     classify_error: Callable[[ErrorResponse, str], LlmProviderError]
     read: Callable[[bytes, str], TranscriptionResponse]
 
@@ -215,7 +214,7 @@ def _audio_format(media_type: str) -> str | None:
 
 def openai_body(
     request: TranscriptionRequest, audio: Recording | UrlSource, language_field: str
-) -> Body:
+) -> CallBody:
     """The `multipart/form-data` body (RFC 7578) of OpenAI's dialect; ``language_field`` is
     `languages[]` (OpenAI) or `language`."""
     if isinstance(audio, UrlSource):
@@ -229,33 +228,16 @@ def openai_body(
     fields += [("keywords[]", word) for word in request.vocabulary]
     if request.word_timestamps:
         fields += [("response_format", "verbose_json"), ("timestamp_granularities[]", "word")]
-    taken = {name for name, _ in fields} | {"file"}
-    fields += option_parts(request.provider_options, taken)
-    boundary = secrets.token_hex(32)
-    head = "".join(
-        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
-        for name, value in fields
-    )
-    file = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-        f'filename="audio.{_audio_format(audio.media_type)}"\r\n'
-        f"Content-Type: {audio.media_type}\r\n\r\n"
-    )
-    try:
-        start = (head + file).encode()
-    except UnicodeEncodeError:
-        start = b""
-    if not start:
-        raise LlmProviderError.configuration("request is not encodable: UnicodeEncodeError")
-    content = b"".join((start, audio.data, f"\r\n--{boundary}--\r\n".encode()))
-    return f"multipart/form-data; boundary={boundary}", content
+    filename = f"audio.{_audio_format(audio.media_type)}"
+    file = FilePart("file", filename, audio.media_type, audio.data)
+    return form_call_body(fields, [file], request.provider_options)
 
 
 def openrouter_body(
     request: TranscriptionRequest,
     audio: Recording | UrlSource,
     preferences: Mapping[str, Any] | None,
-) -> Body:
+) -> CallBody:
     """``preferences`` is OpenRouter's `provider` object."""
     body: dict[str, Any] = {
         "model": request.model,
@@ -279,10 +261,10 @@ def openrouter_body(
         body["diarize"] = True
     if preferences is not None:
         body["provider"] = preferences
-    return "application/json", json_body(with_options(body, request.provider_options))
+    return json_call_body(body, request.provider_options)
 
 
-def gemini_body(request: TranscriptionRequest, audio: Recording | UrlSource) -> Body:
+def gemini_body(request: TranscriptionRequest, audio: Recording | UrlSource) -> CallBody:
     part: dict[str, Any] = (
         {"fileData": {"fileUri": audio.url}}
         if isinstance(audio, UrlSource)
@@ -301,7 +283,7 @@ def gemini_body(request: TranscriptionRequest, audio: Recording | UrlSource) -> 
         "contents": [{"role": "user", "parts": [part]}],
         "generationConfig": {"audioTranscriptionConfig": config},
     }
-    return "application/json", json_body(with_options(body, request.provider_options))
+    return json_call_body(body, request.provider_options)
 
 
 def read_openai_transcript(val: dict[str, Any]) -> TranscriptionResponse:

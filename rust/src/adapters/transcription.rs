@@ -2,8 +2,9 @@
 //! the answer.
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
+use crate::adapters::multipart::{FilePart, Multipart, form};
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
-use crate::adapters::provider_options::{option_parts, with_options};
+use crate::adapters::provider_options::with_options;
 use crate::adapters::{json_object, non_empty, parse_proto_seconds, token_count};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -15,7 +16,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 /// The recording after the pre-flight.
 pub(crate) enum Audio<'a> {
@@ -119,12 +119,6 @@ fn format(media_type: &str) -> Option<&'static str> {
     })
 }
 
-/// A `multipart/form-data` body (RFC 7578) and its `Content-Type`.
-pub(crate) struct Multipart {
-    pub content_type: String,
-    pub body: Vec<u8>,
-}
-
 /// The body of OpenAI's dialect; `language_field` is `languages[]` (OpenAI) or `language`.
 pub(crate) fn openai_body(
     request: &TranscriptionRequest,
@@ -158,35 +152,13 @@ pub(crate) fn openai_body(
         fields.push(("timestamp_granularities[]", "word"));
     }
 
-    let mut taken: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
-    taken.push("file");
-    let options = option_parts(&request.provider_options, &taken)?;
-    fields.extend(options.iter().map(|(name, value)| (*name, value.as_str())));
-
-    // A version 4 UUID has 122 random bits, and the spec asks for 128.
-    let boundary = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let mut body = Vec::with_capacity(bytes.len() + 1024);
-    for (name, value) in fields {
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-            )
-            .as_bytes(),
-        );
-    }
-    let ending = format(media_type).unwrap_or_default();
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{ending}\"\r\nContent-Type: {media_type}\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    Ok(Multipart {
-        content_type: format!("multipart/form-data; boundary={boundary}"),
-        body,
-    })
+    let file = FilePart {
+        name: "file",
+        filename: format!("audio.{}", format(media_type).unwrap_or_default()),
+        media_type,
+        bytes,
+    };
+    form(&fields, &request.provider_options, &[file])
 }
 
 /// `preferences` is `OpenRouter`'s `provider` object.

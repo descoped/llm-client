@@ -99,13 +99,15 @@ type ImageRequest struct {
 	OutputFormat *ImageFormat     `json:"output_format,omitempty"`
 	// Count is how many images to make; the provider decides when it is nil.
 	Count *uint32 `json:"count,omitempty"`
+	// Seed asks for the same image again, where the server honours it. At most 2^53 - 1.
+	Seed *uint64 `json:"seed,omitempty"`
 	// ProviderOptions are settings of the provider that the request has no field for, by its own names (spec §7).
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
 func (r *ImageRequest) UnmarshalJSON(data []byte) error {
 	raw, err := decodeStrictObject(data, allowedKeys("model", "prompt", "images", "size", "aspect_ratio",
-		"resolution", "quality", "background", "output_format", "count", "provider_options"))
+		"resolution", "quality", "background", "output_format", "count", "seed", "provider_options"))
 	if err != nil {
 		return err
 	}
@@ -156,6 +158,9 @@ func (r *ImageRequest) UnmarshalJSON(data []byte) error {
 	if out.Count, err = decodeOptional[uint32](raw, "count"); err != nil {
 		return err
 	}
+	if out.Seed, err = decodeOptional[uint64](raw, "seed"); err != nil {
+		return err
+	}
 	if out.ProviderOptions, err = decodeProviderOptions(raw); err != nil {
 		return err
 	}
@@ -200,7 +205,7 @@ type httpImageGenerator struct {
 	egress        *httpEgress
 	checkOpen     func(ctx context.Context) error
 	url           func(req ImageRequest) (string, error)
-	body          func(req ImageRequest) (map[string]any, error)
+	body          func(req ImageRequest) (callBody, error)
 	applyHeaders  func(req *http.Request, stream bool) error
 	classifyError func(r errorResponse, model string) *LlmProviderError
 	read          func(raw []byte, model string) (*ImageResponse, error)
@@ -216,16 +221,9 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 	if err := checkImageRequest(g.kind, req); err != nil {
 		return nil, err
 	}
-	body, err := g.body(req)
+	payload, err := g.body(req)
 	if err != nil {
 		return nil, err
-	}
-	if body, err = withProviderOptions(body, req.ProviderOptions); err != nil {
-		return nil, err
-	}
-	payload, err := marshalJSONNoEscape(body)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal image request: %v", err))
 	}
 	endpoint, err := g.url(req)
 	if err != nil {
@@ -233,13 +231,14 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 	}
 	return unaryCall(g.egress, ctx, generateImageCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload.content))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 			}
 			if err := g.applyHeaders(httpReq, false); err != nil {
 				return nil, err
 			}
+			httpReq.Header.Set("Content-Type", payload.contentType)
 			return httpReq, nil
 		},
 		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
@@ -256,6 +255,9 @@ func imageCallUsage(resp *ImageResponse) *TokenUsage {
 	}
 	return countedTokens(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 }
+
+// maxImageSeed is the largest integer that every JSON reader holds exactly (RFC 8259 §6).
+const maxImageSeed = 1<<53 - 1
 
 // checkImageRequest runs the checks of the request before any HTTP call, in the spec's order.
 func checkImageRequest(kind ProviderKind, req ImageRequest) error {
@@ -284,6 +286,9 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 	if req.Count != nil && *req.Count < 1 {
 		return NewConfigurationError("request.count must be at least 1")
 	}
+	if req.Seed != nil && *req.Seed > maxImageSeed {
+		return NewConfigurationError(fmt.Sprintf("request.seed must be at most %d", uint64(maxImageSeed)))
+	}
 	if req.Background != nil && !req.Background.IsValid() {
 		return NewConfigurationError("request.background must be opaque or transparent")
 	}
@@ -294,7 +299,7 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 		return err
 	}
 	for _, image := range req.Images {
-		if err := checkImageSource(image); err != nil {
+		if err := checkImageSource(kind, image); err != nil {
 			return err
 		}
 		if source, ok := image.(URLSource); ok {
@@ -316,14 +321,14 @@ func checkImageFields(kind ProviderKind, req ImageRequest) error {
 	}
 	switch kind {
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible:
-		if kind == ProviderKindOpenAICompatible && len(req.Images) > 0 {
-			return missing("images")
-		}
 		if req.AspectRatio != nil {
 			return missing("aspect_ratio")
 		}
 		if req.Resolution != nil {
 			return missing("resolution")
+		}
+		if req.Seed != nil && kind == ProviderKindOpenAI {
+			return missing("seed")
 		}
 		return nil
 	case ProviderKindOpenRouter:
@@ -338,6 +343,9 @@ func checkImageFields(kind ProviderKind, req ImageRequest) error {
 		if req.Count != nil {
 			return missing("count")
 		}
+		if req.Seed != nil {
+			return missing("seed")
+		}
 		if req.OutputFormat != nil && *req.OutputFormat == ImageFormatWebP {
 			return NewConfigurationError("gemini makes no webp")
 		}
@@ -347,9 +355,12 @@ func checkImageFields(kind ProviderKind, req ImageRequest) error {
 	return NewConfigurationError("this provider makes no images")
 }
 
-func checkImageSource(image MediaSource) error {
+func checkImageSource(kind ProviderKind, image MediaSource) error {
 	switch source := image.(type) {
 	case URLSource:
+		if kind == ProviderKindOpenAICompatible {
+			return errImageByURL()
+		}
 		if strings.TrimSpace(source.URL) == "" {
 			return NewConfigurationError("the url of an image must not be empty")
 		}
@@ -366,46 +377,101 @@ func checkImageSource(image MediaSource) error {
 	return NewConfigurationError("request.images must hold a Base64Source or a URLSource")
 }
 
-func commonImageBody(req ImageRequest) map[string]any {
-	body := map[string]any{"model": req.Model, "prompt": req.Prompt}
+func errImageByURL() error {
+	return NewConfigurationError("this provider takes an image only as base64 data, not by URL")
+}
+
+// imageFields is the fields of OpenAI's dialect, in the order a form has them.
+func imageFields(req ImageRequest) []imageField {
+	fields := []imageField{{"model", req.Model}, {"prompt", req.Prompt}}
 	if req.Size != nil {
-		body["size"] = fmt.Sprintf("%dx%d", req.Size.Width, req.Size.Height)
+		fields = append(fields, imageField{"size", fmt.Sprintf("%dx%d", req.Size.Width, req.Size.Height)})
 	}
 	if req.Quality != nil {
-		body["quality"] = *req.Quality
+		fields = append(fields, imageField{"quality", *req.Quality})
 	}
 	if req.Background != nil {
-		body["background"] = *req.Background
+		fields = append(fields, imageField{"background", string(*req.Background)})
 	}
 	if req.OutputFormat != nil {
-		body["output_format"] = *req.OutputFormat
+		fields = append(fields, imageField{"output_format", string(*req.OutputFormat)})
 	}
 	if req.Count != nil {
-		body["n"] = *req.Count
+		fields = append(fields, imageField{"n", *req.Count})
+	}
+	if req.Seed != nil {
+		fields = append(fields, imageField{"seed", *req.Seed})
+	}
+	return fields
+}
+
+type imageField struct {
+	name  string
+	value any
+}
+
+func imageObject(fields []imageField) map[string]any {
+	body := make(map[string]any, len(fields))
+	for _, field := range fields {
+		body[field.name] = field.value
 	}
 	return body
 }
 
+// compatImageBody is the body for another server of OpenAI's dialect: JSON, or a form when it holds images.
+// responseFormat asks the server for the image instead of its URL; Azure's models refuse the field.
+func compatImageBody(req ImageRequest, responseFormat bool) (callBody, error) {
+	fields := imageFields(req)
+	if responseFormat {
+		fields = append(fields, imageField{"response_format", "b64_json"})
+	}
+	if len(req.Images) == 0 {
+		return jsonCallBody(imageObject(fields), req.ProviderOptions)
+	}
+	name := "image[]"
+	if len(req.Images) == 1 {
+		name = "image"
+	}
+	var files []formFile
+	for _, image := range req.Images {
+		source, ok := image.(Base64Source)
+		if !ok {
+			return callBody{}, errImageByURL()
+		}
+		data, ok := decodeBase64(source.Data)
+		if !ok {
+			return callBody{}, NewConfigurationError("the data of an image must be base64 and not empty")
+		}
+		filename := strings.Replace(strings.ToLower(source.MediaType), "/", ".", 1)
+		files = append(files, formFile{name, filename, source.MediaType, data})
+	}
+	var texts []formField
+	for _, field := range fields {
+		texts = append(texts, formField{field.name, fmt.Sprint(field.value)})
+	}
+	return formCallBody(texts, files, req.ProviderOptions)
+}
+
 // openAIImageBody is the body for OpenAI's own API; with images it goes to images/edits.
-func openAIImageBody(req ImageRequest) (map[string]any, error) {
-	body := commonImageBody(req)
+func openAIImageBody(req ImageRequest) (callBody, error) {
+	body := imageObject(imageFields(req))
 	var images []any
 	for _, image := range req.Images {
 		address, err := mediaURL(image)
 		if err != nil {
-			return nil, err
+			return callBody{}, err
 		}
 		images = append(images, map[string]any{"image_url": address})
 	}
 	if len(images) > 0 {
 		body["images"] = images
 	}
-	return body, nil
+	return jsonCallBody(body, req.ProviderOptions)
 }
 
 // openRouterImageBody is the body of OpenRouter; preferences is its provider object.
-func openRouterImageBody(req ImageRequest, preferences any) (map[string]any, error) {
-	body := commonImageBody(req)
+func openRouterImageBody(req ImageRequest, preferences any) (callBody, error) {
+	body := imageObject(imageFields(req))
 	if req.AspectRatio != nil {
 		body["aspect_ratio"] = *req.AspectRatio
 	}
@@ -416,7 +482,7 @@ func openRouterImageBody(req ImageRequest, preferences any) (map[string]any, err
 	for _, image := range req.Images {
 		address, err := mediaURL(image)
 		if err != nil {
-			return nil, err
+			return callBody{}, err
 		}
 		references = append(references, map[string]any{"type": "image_url", "image_url": map[string]any{"url": address}})
 	}
@@ -426,15 +492,15 @@ func openRouterImageBody(req ImageRequest, preferences any) (map[string]any, err
 	if preferences != nil {
 		body["provider"] = preferences
 	}
-	return body, nil
+	return jsonCallBody(body, req.ProviderOptions)
 }
 
-func geminiImageBody(req ImageRequest) (map[string]any, error) {
+func geminiImageBody(req ImageRequest) (callBody, error) {
 	parts := []any{map[string]any{"text": req.Prompt}}
 	for _, image := range req.Images {
 		part, err := geminiMediaPart(image, "")
 		if err != nil {
-			return nil, err
+			return callBody{}, err
 		}
 		parts = append(parts, part)
 	}
@@ -457,10 +523,10 @@ func geminiImageBody(req ImageRequest) (map[string]any, error) {
 		mimeType := "IMAGE_" + strings.ToUpper(string(*req.OutputFormat))
 		config["responseFormat"] = map[string]any{"image": map[string]any{"mimeType": mimeType}}
 	}
-	return map[string]any{
+	return jsonCallBody(map[string]any{
 		"contents":         []any{map[string]any{"role": "user", "parts": parts}},
 		"generationConfig": config,
-	}, nil
+	}, req.ProviderOptions)
 }
 
 // refusedPrompt is the error of a prompt that OpenAI or Azure refuses, whatever the HTTP status, or nil.

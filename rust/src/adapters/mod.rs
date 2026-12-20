@@ -2,6 +2,7 @@ pub mod anthropic;
 mod embeddings;
 pub mod gemini;
 mod images;
+mod multipart;
 pub mod openai_chat;
 pub mod openai_responses;
 mod provider_options;

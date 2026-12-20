@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import Any, ClassVar, assert_never
 from urllib.parse import quote, quote_plus
 
+from descoped_llm_client.adapters._call_body import CallBody
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     as_nonneg_int,
@@ -51,7 +52,6 @@ from descoped_llm_client.adapters._images import (
 from descoped_llm_client.adapters._images import openrouter_body as openrouter_image_body
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._transcription import (
-    Body,
     HttpTranscriber,
     Recording,
     TranscriptionConnection,
@@ -282,7 +282,12 @@ class OpenAiChatProvider(LlmProvider):
             case _:
                 assert_never(self._dialect)
 
-    def _image_body(self, request: ImageRequest) -> dict[str, Any]:
+    def _image_url(self, request: ImageRequest) -> str:
+        if self._dialect is _ChatDialect.OPENROUTER:
+            return self._endpoint_url("images")
+        return self._endpoint_url("images/edits" if request.images else "images/generations")
+
+    def _image_body(self, request: ImageRequest) -> CallBody:
         match self._dialect:
             case _ChatDialect.OPENROUTER:
                 preferences = self._egress.options.openrouter_provider_preferences
@@ -296,7 +301,7 @@ class OpenAiChatProvider(LlmProvider):
 
     def _transcription_body(
         self, request: TranscriptionRequest, audio: Recording | UrlSource
-    ) -> Body:
+    ) -> CallBody:
         match self._dialect:
             case _ChatDialect.OPENROUTER:
                 preferences = self._egress.options.openrouter_provider_preferences
@@ -424,9 +429,7 @@ class OpenAiChatProvider(LlmProvider):
                 kind=self.kind(),
                 egress=self._egress,
                 is_closed=lambda: self._closed,
-                url=lambda _request: self._endpoint_url(
-                    "images" if is_openrouter else "images/generations"
-                ),
+                url=self._image_url,
                 headers=self._auth_and_vendor_headers,
                 body=self._image_body,
                 classify_error=lambda resp, model: (

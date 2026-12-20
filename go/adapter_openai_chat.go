@@ -496,26 +496,26 @@ func (p *OpenAIChatProvider) Transcriber() (Transcriber, bool) {
 	}, true
 }
 
-func (p *OpenAIChatProvider) imageURL(ImageRequest) (string, error) {
+func (p *OpenAIChatProvider) imageURL(req ImageRequest) (string, error) {
 	if p.dialect == chatDialectOpenRouter {
 		return p.endpointURL("images")
+	}
+	if len(req.Images) > 0 {
+		return p.endpointURL("images/edits")
 	}
 	return p.endpointURL("images/generations")
 }
 
-func (p *OpenAIChatProvider) imageBody(req ImageRequest) (map[string]any, error) {
+func (p *OpenAIChatProvider) imageBody(req ImageRequest) (callBody, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
 		return openRouterImageBody(req, p.egress.Options().OpenRouterProviderPreferences)
 	case chatDialectAzure:
-		return commonImageBody(req), nil
+		return compatImageBody(req, false)
 	case chatDialectGenericCompat:
-		body := commonImageBody(req)
-		// The image instead of its URL; Azure's models refuse the field.
-		body["response_format"] = "b64_json"
-		return body, nil
+		return compatImageBody(req, true)
 	}
-	return nil, NewInternalError("unknown chat dialect")
+	return callBody{}, NewInternalError("unknown chat dialect")
 }
 
 func (p *OpenAIChatProvider) ImageGenerator() (ImageGenerator, bool) {

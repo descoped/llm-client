@@ -24,11 +24,10 @@ import {
   entries,
   finishedGeminiCandidate,
   geminiTokenCounts,
-  jsonBody,
   mediaUrl,
   nonNegIntField,
 } from "./shared.js";
-import { withOptions } from "./provider_options.js";
+import { formCallBody, jsonCallBody, type CallBody } from "./call_body.js";
 
 /** What the image generator uses of its provider, which keeps the only copy of the secret and can be closed. */
 export interface ImageConnection {
@@ -36,8 +35,9 @@ export interface ImageConnection {
   readonly egress: HttpEgress;
   isClosed(): boolean;
   url(request: ImageRequest): string;
+  /** The headers without `content-type`, which the body decides. */
   headers(): Record<string, string>;
-  body(request: ImageRequest): Record<string, unknown>;
+  body(request: ImageRequest): CallBody;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, request: ImageRequest): ImageResponse;
 }
@@ -52,7 +52,7 @@ export class HttpImageGenerator implements ImageGenerator {
   async generateImage(unchecked: ImageRequest, signal?: AbortSignal): Promise<ImageResponse> {
     const connection = this.#connection;
     const request = preflight(connection, unchecked, signal);
-    const body = jsonBody(withOptions(connection.body(request), request));
+    const { contentType, body } = connection.body(request);
     const url = connection.url(request);
     return connection.egress.unary(
       signal,
@@ -60,7 +60,7 @@ export class HttpImageGenerator implements ImageGenerator {
       () => ({
         url,
         method: "POST",
-        headers: { ...connection.headers(), "content-type": "application/json" },
+        headers: { ...connection.headers(), "content-type": contentType },
         body,
       }),
       (resp) => connection.classifyError(resp, request.model),
@@ -70,19 +70,19 @@ export class HttpImageGenerator implements ImageGenerator {
   }
 }
 
-type Field = "images" | "size" | "aspect_ratio" | "resolution" | "quality" | "count";
+type Field = "size" | "aspect_ratio" | "resolution" | "quality" | "count" | "seed";
 
 /** What a provider has no field for; a request with one of them is refused. */
 function missingFields(kind: ProviderKind): readonly Field[] {
   switch (kind) {
     case "openai":
-      return ["aspect_ratio", "resolution"];
+      return ["aspect_ratio", "resolution", "seed"];
     case "openai_compatible":
-      return ["images", "aspect_ratio", "resolution"];
+      return ["aspect_ratio", "resolution"];
     case "openrouter":
       return [];
     case "gemini":
-      return ["size", "quality", "count"];
+      return ["size", "quality", "count", "seed"];
     case "anthropic":
       throw LlmClientError.configuration("anthropic makes no images");
     default:
@@ -104,7 +104,7 @@ function preflight(
   }
   // A caller without types may pass anything.
   const request = parseImageRequest(unchecked);
-  const { model, prompt, images = [], size, count, output_format } = request;
+  const { model, prompt, images = [], size, count, seed, output_format } = request;
   if (isBlank(model)) {
     throw LlmClientError.configuration("request.model must not be empty");
   }
@@ -122,8 +122,13 @@ function preflight(
   if (count !== undefined && count < 1) {
     throw LlmClientError.configuration("request.count must be at least 1");
   }
+  if (seed !== undefined && !Number.isSafeInteger(seed)) {
+    throw LlmClientError.configuration(
+      `request.seed must be at most ${Number.MAX_SAFE_INTEGER}`,
+    );
+  }
   for (const field of missingFields(connection.kind)) {
-    if (field === "images" ? images.length > 0 : request[field] !== undefined) {
+    if (request[field] !== undefined) {
       throw LlmClientError.configuration(`this provider has no field for request.${field}`);
     }
   }
@@ -133,6 +138,9 @@ function preflight(
   for (const image of images) {
     switch (image.kind) {
       case "url":
+        if (connection.kind === "openai_compatible") {
+          throw byUrl();
+        }
         if (isBlank(image.url)) {
           throw LlmClientError.configuration("the url of an image must not be empty");
         }
@@ -154,6 +162,12 @@ function preflight(
   return request;
 }
 
+function byUrl(): LlmClientError {
+  return LlmClientError.configuration(
+    "this provider takes an image only as base64 data, not by URL",
+  );
+}
+
 /** The bytes, or `undefined` when there are none or the text is not base64. */
 function decode(data: string): Buffer | undefined {
   const bytes = Buffer.from(data, "base64");
@@ -161,7 +175,8 @@ function decode(data: string): Buffer | undefined {
   return bytes.length > 0 && bytes.toString("base64") === data ? bytes : undefined;
 }
 
-function commonBody(request: ImageRequest): Record<string, unknown> {
+/** The fields of OpenAI's dialect, in the order a form has them. */
+function commonBody(request: ImageRequest): Record<string, string | number> {
   const { size } = request;
   return {
     model: request.model,
@@ -171,43 +186,64 @@ function commonBody(request: ImageRequest): Record<string, unknown> {
     ...defined("background", request.background),
     ...defined("output_format", request.output_format),
     ...defined("n", request.count),
+    ...defined("seed", request.seed),
   };
 }
 
 /** The body for OpenAI's own API; with images it goes to `images/edits`. */
-export function openAiImageBody(request: ImageRequest): Record<string, unknown> {
+export function openAiImageBody(request: ImageRequest): CallBody {
   const { images = [] } = request;
-  return {
+  const body = {
     ...commonBody(request),
     ...(images.length > 0 ? { images: images.map((i) => ({ image_url: mediaUrl(i) })) } : {}),
   };
+  return jsonCallBody(body, request);
 }
 
-/** `responseFormat` asks a server for the image instead of its URL; Azure's models refuse the field. */
-export function compatImageBody(
-  request: ImageRequest,
-  responseFormat: boolean,
-): Record<string, unknown> {
-  return { ...commonBody(request), ...(responseFormat ? { response_format: "b64_json" } : {}) };
+/**
+ * The body for another server of OpenAI's dialect: JSON, or a form when it holds images. `responseFormat` asks
+ * the server for the image instead of its URL; Azure's models refuse the field.
+ */
+export function compatImageBody(request: ImageRequest, responseFormat: boolean): CallBody {
+  const fields = {
+    ...commonBody(request),
+    ...(responseFormat ? { response_format: "b64_json" } : {}),
+  };
+  const { images = [] } = request;
+  if (images.length === 0) {
+    return jsonCallBody(fields, request);
+  }
+  const name = images.length === 1 ? "image" : "image[]";
+  const files = images.map((image) => {
+    if (image.kind === "url") {
+      throw byUrl();
+    }
+    const { media_type: mediaType, data } = image;
+    const filename = mediaType.toLowerCase().replace("/", ".");
+    return { name, filename, mediaType, bytes: Buffer.from(data, "base64") };
+  });
+  const texts = Object.entries(fields).map(([field, value]) => [field, String(value)] as const);
+  return formCallBody(texts, files, request);
 }
 
 /** `preferences` is OpenRouter's `provider` object. */
 export function openRouterImageBody(
   request: ImageRequest,
   preferences: JsonValue | undefined,
-): Record<string, unknown> {
+): CallBody {
   const { images = [] } = request;
   const references = images.map((i) => ({ type: "image_url", image_url: { url: mediaUrl(i) } }));
-  return {
+  const body = {
     ...commonBody(request),
     ...defined("aspect_ratio", request.aspect_ratio),
     ...defined("resolution", request.resolution),
     ...(references.length > 0 ? { input_references: references } : {}),
     ...defined("provider", preferences),
   };
+  return jsonCallBody(body, request);
 }
 
-export function geminiImageBody(request: ImageRequest): Record<string, unknown> {
+export function geminiImageBody(request: ImageRequest): CallBody {
   const images = (request.images ?? []).map((image) =>
     image.kind === "url"
       ? { fileData: { fileUri: image.url } }
@@ -219,7 +255,7 @@ export function geminiImageBody(request: ImageRequest): Record<string, unknown> 
     ...defined("background", request.background?.toUpperCase()),
   };
   const format = request.output_format;
-  return {
+  const body = {
     contents: [{ role: "user", parts: [{ text: request.prompt }, ...images] }],
     generationConfig: {
       // With TEXT beside it, a model that makes no image answers with a sentence and STOP.
@@ -230,6 +266,7 @@ export function geminiImageBody(request: ImageRequest): Record<string, unknown> 
         : {}),
     },
   };
+  return jsonCallBody(body, request);
 }
 
 /** The error of a prompt that OpenAI or Azure refuses, whatever the HTTP status. */

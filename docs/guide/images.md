@@ -70,7 +70,7 @@ No provider remembers an image between two calls. To change it again, send it ag
 |---|---|---|---|---|---|
 | `model` | The model | yes | yes | yes | yes |
 | `prompt` | What the image shows, or what to change | yes | yes | yes | yes |
-| `images` | Optional. Images to change or to work from, as base64 data or as URLs | yes | refused | yes | yes |
+| `images` | Optional. Images to change or to work from, as base64 data or as URLs | yes | base64 data only | yes | yes |
 | `size` | Optional. `width` and `height` in pixels | yes | yes | yes | refused |
 | `aspect_ratio` | Optional. The shape, such as `16:9` | refused | refused | yes | yes |
 | `resolution` | Optional. The size class that goes with a shape, such as `2K` | refused | refused | yes | yes |
@@ -78,20 +78,58 @@ No provider remembers an image between two calls. To change it again, send it ag
 | `background` | Optional. `opaque` or `transparent` | yes | yes | yes | yes |
 | `output_format` | Optional. `png`, `jpeg` or `webp` | yes | yes | yes | `png`, `jpeg` |
 | `count` | Optional. How many images to make | yes | yes | yes | refused |
+| `seed` | Optional. Asks for the same image again, where the server honours it | refused | yes | yes | refused |
 | `provider_options` | Optional. Settings of the provider that have no field here; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 
 Azure is `openai_compatible`. "Refused" means `configuration` before the network, because the provider has no field for
 it. A model may still lack what its provider has a field for. The provider then refuses the call, as `status`, but
 `openrouter` may also leave the field out or take the nearest value. Check the size of an image that must be exact.
 
-An unknown key, a blank `model`, an empty `prompt`, a `size` or `count` of 0, an empty text in `aspect_ratio`,
-`resolution` or `quality`, and an image without data, with data that is not base64 or with a media type that is not
-`image/*` also fail with `configuration`.
-
-A diffusion model has settings of its own. Pass them as `provider_options`, by the names its server gives them: a
-vLLM-Omni server takes `negative_prompt`, `num_inference_steps`, `guidance_scale` and `seed`.
+An unknown key, a blank `model`, an empty `prompt`, a `size` or `count` of 0, a `seed` above 2^53 − 1, an empty text in
+`aspect_ratio`, `resolution` or `quality`, and an image without data, with data that is not base64 or with a media type
+that is not `image/*` also fail with `configuration`.
 
 A field you leave out is the provider's choice. For `quality` and `size` that is also a choice of price.
+
+## A server of your own
+
+`openai_compatible` also reaches an image server on your own machine. This makes an image with `sd-server` of
+stable-diffusion.cpp and changes it:
+
+```python
+import asyncio
+import base64
+from pathlib import Path
+
+from descoped_llm_client import Base64Source, ImageRequest, ImageSize, openai_compatible
+
+
+async def main() -> None:
+    size = ImageSize(512, 512)
+    async with openai_compatible("http://127.0.0.1:1234") as provider:
+        generator = provider.image_generator()
+        request = ImageRequest("flux-2-klein-4b", "A red paper boat on calm blue water", size=size)
+        boat = (await generator.generate_image(request)).images[0]
+
+        source = Base64Source(boat.media_type, base64.b64encode(boat.data).decode())
+        request = ImageRequest("flux-2-klein-4b", "Make the boat green", images=[source], size=size)
+        boat = (await generator.generate_image(request)).images[0]
+        Path("green.png").write_bytes(boat.data)
+        print(boat.media_type)
+
+
+asyncio.run(main())
+```
+
+```text
+image/png
+```
+
+A diffusion model has settings of its own, and each server takes them in its own way:
+
+- **vLLM-Omni** takes `negative_prompt`, `num_inference_steps` and `guidance_scale`. Pass them as `provider_options`.
+- **`sd-server`** ignores `seed` and settings beside the prompt. It reads them from a tag in the prompt itself:
+  `<sd_cpp_extra_args>{"seed": 7}</sd_cpp_extra_args>`. A prompt that comes from your users can hold such a tag too.
 
 ## Response
 

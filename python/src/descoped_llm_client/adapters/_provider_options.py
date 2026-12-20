@@ -10,7 +10,7 @@ from descoped_llm_client.adapters._common import json_in_string
 from descoped_llm_client.error import LlmProviderError
 
 
-def with_options(body: dict[str, Any], options: Mapping[str, Any] | None) -> dict[str, Any]:
+def with_options(body: Mapping[str, Any], options: Mapping[str, Any] | None) -> dict[str, Any]:
     """The JSON body with the options in it."""
     return _merge(body, _checked(options), "")
 

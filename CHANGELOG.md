@@ -65,7 +65,10 @@ All notable changes to `descoped/llm-client` are documented here.
     and the number of images. What a provider has no field for is refused as `configuration`, before the network.
   - The answer holds the bytes of each image and its media type. An answer without an image fails as `parse`, and a
     prompt the provider refuses as `filtered`.
-  - Images are sent to change on `openai`, `openrouter` and `gemini`.
+  - Images to change go to every provider that makes images. On `openai_compatible`, Azure included, they are files in
+    a form, the way image servers such as vLLM-Omni and stable-diffusion.cpp take them; an image by URL is refused there.
+  - `seed` asks for the same image again. `openrouter` and `openai_compatible` take it, and what it does is up to the
+    server. `openai` has no such field and Gemini does not repeat an image, so both refuse it.
   - The observer reports the call with the operation `generate_image`, and the OpenTelemetry packages count its tokens.
   - In Go, a provider of your own needs the method `ImageGenerator`, which the struct `ChatOnly` has.
 - **All five languages:** speech to text. A provider gives out a `Transcriber` (`transcriber()`), which turns a recording

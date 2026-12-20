@@ -2,20 +2,24 @@
 //! and the answer.
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
+use crate::adapters::multipart::{Body, FilePart, form};
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
-use crate::adapters::provider_options::with_options;
+use crate::adapters::provider_options::{form_text, with_options};
 use crate::adapters::{json_object, media_url, non_empty, put, token_count};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::is_image_type;
 use crate::types::{
-    GeneratedImage, ImageBackground, ImageFormat, ImageRequest, ImageResponse, ImageUsage,
-    MediaSource, SafetyCategory,
+    GeneratedImage, ImageFormat, ImageRequest, ImageResponse, ImageUsage, MediaSource,
+    SafetyCategory,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
+
+/// The largest integer that every JSON reader holds exactly (RFC 8259 §6).
+const MAX_SEED: u64 = (1 << 53) - 1;
 
 /// The checks before any HTTP call, in the spec's order.
 pub(crate) fn preflight(
@@ -48,14 +52,13 @@ pub(crate) fn preflight(
     if request.count == Some(0) {
         return refuse("request.count must be at least 1".into());
     }
+    if request.seed.is_some_and(|seed| seed > MAX_SEED) {
+        return refuse(format!("request.seed must be at most {MAX_SEED}"));
+    }
     // What the provider has no field for.
     let openai = matches!(kind, ProviderKind::Openai | ProviderKind::OpenaiCompatible);
     let gemini = kind == ProviderKind::Gemini;
     for (name, missing) in [
-        (
-            "images",
-            !request.images.is_empty() && kind == ProviderKind::OpenaiCompatible,
-        ),
         ("size", request.size.is_some() && gemini),
         ("aspect_ratio", request.aspect_ratio.is_some() && openai),
         ("resolution", request.resolution.is_some() && openai),
@@ -65,6 +68,10 @@ pub(crate) fn preflight(
             request.output_format == Some(ImageFormat::Webp) && gemini,
         ),
         ("count", request.count.is_some() && gemini),
+        (
+            "seed",
+            request.seed.is_some() && (gemini || kind == ProviderKind::Openai),
+        ),
     ] {
         if missing {
             return refuse(format!("this provider has no field for request.{name}"));
@@ -72,6 +79,11 @@ pub(crate) fn preflight(
     }
     for image in &request.images {
         match image {
+            MediaSource::Url { .. } if kind == ProviderKind::OpenaiCompatible => {
+                return refuse(
+                    "this provider takes an image only as base64 data, not by URL".into(),
+                );
+            }
             MediaSource::Url { url } if url.trim().is_empty() => {
                 return refuse("the url of an image must not be empty".into());
             }
@@ -89,24 +101,45 @@ pub(crate) fn preflight(
     Ok(())
 }
 
-fn fields(request: &ImageRequest) -> Map<String, Value> {
-    let mut body = Map::new();
-    body.insert("model".into(), json!(request.model));
-    body.insert("prompt".into(), json!(request.prompt));
+/// The fields of OpenAI's dialect, in the order a form has them.
+fn fields(request: &ImageRequest) -> Vec<(&'static str, Value)> {
     let size = request.size.map(|s| format!("{}x{}", s.width, s.height));
-    put(&mut body, "size", size.as_ref());
-    put(&mut body, "quality", request.quality.as_ref());
-    let background = request.background.map(ImageBackground::as_str);
-    put(&mut body, "background", background.as_ref());
-    let format = request.output_format.map(ImageFormat::as_str);
-    put(&mut body, "output_format", format.as_ref());
-    put(&mut body, "n", request.count.as_ref());
-    body
+    let optional = [
+        ("size", size.map(Value::from)),
+        ("quality", request.quality.clone().map(Value::from)),
+        (
+            "background",
+            request.background.map(|b| Value::from(b.as_str())),
+        ),
+        (
+            "output_format",
+            request.output_format.map(|f| Value::from(f.as_str())),
+        ),
+        ("n", request.count.map(Value::from)),
+        ("seed", request.seed.map(Value::from)),
+    ];
+    let mut fields = vec![
+        ("model", json!(request.model)),
+        ("prompt", json!(request.prompt)),
+    ];
+    fields.extend(
+        optional
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?))),
+    );
+    fields
+}
+
+fn object(fields: Vec<(&'static str, Value)>) -> Map<String, Value> {
+    let fields = fields.into_iter();
+    fields
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
 }
 
 /// The body for `OpenAI`'s own API; with images it goes to `images/edits`.
 pub(crate) fn openai_body(request: &ImageRequest) -> Result<Value, LlmProviderError> {
-    let mut body = fields(request);
+    let mut body = object(fields(request));
     if !request.images.is_empty() {
         let images = request.images.iter();
         let images: Vec<Value> = images
@@ -117,16 +150,47 @@ pub(crate) fn openai_body(request: &ImageRequest) -> Result<Value, LlmProviderEr
     with_options(Value::Object(body), &request.provider_options)
 }
 
-/// `response_format` asks a server for the image instead of its URL; Azure's models refuse the field.
+/// The body for another server of `OpenAI`'s dialect: JSON, or a form when it holds images. `response_format`
+/// asks the server for the image instead of its URL; Azure's models refuse the field.
 pub(crate) fn compat_body(
     request: &ImageRequest,
     response_format: bool,
-) -> Result<Value, LlmProviderError> {
-    let mut body = fields(request);
+) -> Result<Body, LlmProviderError> {
+    let mut fields = fields(request);
     if response_format {
-        body.insert("response_format".into(), json!("b64_json"));
+        fields.push(("response_format", json!("b64_json")));
     }
-    with_options(Value::Object(body), &request.provider_options)
+    if request.images.is_empty() {
+        let body = Value::Object(object(fields));
+        return with_options(body, &request.provider_options).map(Body::Json);
+    }
+    let images = request.images.iter().map(|image| match image {
+        MediaSource::Base64 { media_type, data } => STANDARD
+            .decode(data)
+            .map(|bytes| (media_type.as_str(), bytes))
+            .map_err(|_| LlmProviderError::configuration("the data of an image must be base64")),
+        MediaSource::Url { .. } => Err(LlmProviderError::configuration(
+            "this provider takes an image only as base64 data, not by URL",
+        )),
+    });
+    let images: Vec<(&str, Vec<u8>)> = images.collect::<Result<_, _>>()?;
+    let name = if images.len() == 1 {
+        "image"
+    } else {
+        "image[]"
+    };
+    let files: Vec<FilePart<'_>> = images
+        .iter()
+        .map(|(media_type, bytes)| FilePart {
+            name,
+            filename: media_type.to_ascii_lowercase().replacen('/', ".", 1),
+            media_type,
+            bytes,
+        })
+        .collect();
+    let texts: Vec<(&str, String)> = fields.iter().map(|(n, v)| (*n, form_text(v))).collect();
+    let texts: Vec<(&str, &str)> = texts.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    form(&texts, &request.provider_options, &files).map(Body::Form)
 }
 
 /// `preferences` is `OpenRouter`'s `provider` object.
@@ -134,7 +198,7 @@ pub(crate) fn openrouter_body(
     request: &ImageRequest,
     preferences: Option<&Value>,
 ) -> Result<Value, LlmProviderError> {
-    let mut body = fields(request);
+    let mut body = object(fields(request));
     put(&mut body, "aspect_ratio", request.aspect_ratio.as_ref());
     put(&mut body, "resolution", request.resolution.as_ref());
     if !request.images.is_empty() {

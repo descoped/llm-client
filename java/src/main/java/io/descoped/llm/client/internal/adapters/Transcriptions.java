@@ -9,21 +9,14 @@ import io.descoped.llm.client.TranscriptionUsage;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
-import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -32,7 +25,6 @@ import org.jspecify.annotations.Nullable;
 
 /** The request bodies and the answers of the transcribers ({@code spec/v0.1.md} §7.3). */
 final class Transcriptions {
-    private static final SecureRandom RANDOM = new SecureRandom();
     private static final Pattern PROTO_DURATION =
             Pattern.compile("[0-9]+(?:\\.[0-9]{1,9})?s");
 
@@ -47,8 +39,6 @@ final class Transcriptions {
     record Recording(String mediaType, String base64, byte[] bytes) implements Audio {}
 
     record Address(String url) implements Audio {}
-
-    record Body(String contentType, byte[] content) {}
 
     /** The ending of a file of this media type, which is also OpenRouter's {@code format}. */
     static Optional<String> format(String mediaType) {
@@ -69,59 +59,29 @@ final class Transcriptions {
      *
      * @param languageField {@code languages[]} (OpenAI) or {@code language}
      */
-    static Body openAiBody(TranscriptionRequest request, Audio audio, String languageField) {
+    static CallBody openAiBody(TranscriptionRequest request, Audio audio, String languageField) {
         if (!(audio instanceof Recording(var mediaType, _, var bytes))) {
             throw new LlmProviderError.Configuration(
                             "this provider takes a recording only as base64 data, not by URL")
                     .toException();
         }
-        byte[] random = new byte[32];
-        RANDOM.nextBytes(random);
-        String boundary = HexFormat.of().formatHex(random);
-        StringBuilder head = new StringBuilder();
-        Set<String> taken = new HashSet<>(Set.of("file"));
-        BiConsumer<String, String> field =
-                (name, value) -> {
-                    taken.add(name);
-                    addField(head, boundary, name, value);
-                };
-        field.accept("model", request.model());
+        List<CallBody.Field> fields = new ArrayList<>();
+        fields.add(new CallBody.Field("model", request.model()));
         if (request.prompt() != null) {
-            field.accept("prompt", request.prompt());
+            fields.add(new CallBody.Field("prompt", request.prompt()));
         }
-        request.languages().forEach(language -> field.accept(languageField, language));
-        request.vocabulary().forEach(word -> field.accept("keywords[]", word));
+        request.languages()
+                .forEach(language -> fields.add(new CallBody.Field(languageField, language)));
+        request.vocabulary().forEach(word -> fields.add(new CallBody.Field("keywords[]", word)));
         if (request.wordTimestamps()) {
-            field.accept("response_format", "verbose_json");
-            field.accept("timestamp_granularities[]", "word");
+            fields.add(new CallBody.Field("response_format", "verbose_json"));
+            fields.add(new CallBody.Field("timestamp_granularities[]", "word"));
         }
-        ProviderOptions.forEachPart(
-                request.providerOptions(),
-                taken,
-                (name, value) -> addField(head, boundary, name, value));
-        head.append("--")
-                .append(boundary)
-                .append("\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.")
-                .append(format(mediaType).orElseThrow())
-                .append("\"\r\nContent-Type: ")
-                .append(mediaType)
-                .append("\r\n\r\n");
-        ByteArrayOutputStream content = new ByteArrayOutputStream(bytes.length + 1024);
-        content.writeBytes(
-                AdapterSupport.requireWellFormed(head.toString()).getBytes(StandardCharsets.UTF_8));
-        content.writeBytes(bytes);
-        content.writeBytes(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII));
-        return new Body("multipart/form-data; boundary=" + boundary, content.toByteArray());
-    }
-
-    private static void addField(StringBuilder head, String boundary, String name, String value) {
-        head.append("--")
-                .append(boundary)
-                .append("\r\nContent-Disposition: form-data; name=\"")
-                .append(name)
-                .append("\"\r\n\r\n")
-                .append(value)
-                .append("\r\n");
+        String filename = "audio." + format(mediaType).orElseThrow();
+        return CallBody.form(
+                fields,
+                List.of(new CallBody.File("file", filename, mediaType, bytes)),
+                request.providerOptions());
     }
 
     /**
@@ -129,7 +89,7 @@ final class Transcriptions {
      *
      * @param preferences the {@code provider} object, or {@code null}
      */
-    static Body openRouterBody(
+    static CallBody openRouterBody(
             TranscriptionRequest request, Audio audio, @Nullable JsonValue preferences) {
         JsonValue.JsonObject.Builder input = JsonValue.objectBuilder();
         switch (audio) {
@@ -162,10 +122,10 @@ final class Transcriptions {
         if (preferences != null) {
             body.put("provider", preferences);
         }
-        return json(request, body.build());
+        return CallBody.json(body.build(), request.providerOptions());
     }
 
-    static Body geminiBody(TranscriptionRequest request, Audio audio) {
+    static CallBody geminiBody(TranscriptionRequest request, Audio audio) {
         JsonValue.JsonObject.Builder part = JsonValue.objectBuilder();
         switch (audio) {
             case Address(var url) ->
@@ -205,13 +165,7 @@ final class Transcriptions {
                                         .put("audioTranscriptionConfig", config.build())
                                         .build())
                         .build();
-        return json(request, body);
-    }
-
-    private static Body json(TranscriptionRequest request, JsonValue.JsonObject body) {
-        return new Body(
-                "application/json",
-                AdapterSupport.jsonBody(ProviderOptions.addTo(body, request.providerOptions())));
+        return CallBody.json(body, request.providerOptions());
     }
 
     private static JsonValue strings(List<String> texts) {

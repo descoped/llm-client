@@ -327,13 +327,13 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
 
         @Override
-        public Transcriptions.Body transcriptionBody(
+        public CallBody transcriptionBody(
                 TranscriptionRequest request, Transcriptions.Audio audio) {
             return Transcriptions.openAiBody(request, audio, "languages[]");
         }
 
         @Override
-        public HttpRequest post(URI uri, Transcriptions.Body body) {
+        public HttpRequest post(URI uri, CallBody body) {
             return postRequest(uri, body.contentType(), body.content());
         }
 
@@ -352,7 +352,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
 
         @Override
-        public byte[] imageBody(ImageRequest request) {
+        public CallBody imageBody(ImageRequest request) {
             return Images.openAiBody(request);
         }
 

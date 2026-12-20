@@ -3,21 +3,26 @@ request bodies and the answer."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
+from descoped_llm_client.adapters._call_body import (
+    CallBody,
+    FilePart,
+    form_call_body,
+    json_call_body,
+)
 from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
     decode_base64,
     entries,
     finished_gemini_candidate,
     gemini_token_counts,
-    json_body,
     media_url,
     non_empty_str,
 )
-from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.observed import counted_tokens
@@ -53,8 +58,9 @@ class ImageConnection:
     egress: HttpEgress
     is_closed: Callable[[], bool]
     url: Callable[[ImageRequest], str]
+    #: The headers without `content-type`, which the body decides.
     headers: Callable[[], dict[str, str]]
-    body: Callable[[ImageRequest], dict[str, Any]]
+    body: Callable[[ImageRequest], CallBody]
     classify_error: Callable[[ErrorResponse, str], LlmProviderError]
     read: Callable[[bytes, str], ImageResponse]
 
@@ -70,7 +76,7 @@ class HttpImageGenerator(ImageGenerator):
     ) -> ImageResponse:
         connection = self._connection
         req = _preflight(connection, request, cancel)
-        content = json_body(with_options(connection.body(req), req.provider_options))
+        content_type, content = connection.body(req)
         url = connection.url(req)
         return await connection.egress.unary(
             cancel,
@@ -78,7 +84,7 @@ class HttpImageGenerator(ImageGenerator):
             lambda client: client.build_request(
                 "POST",
                 url,
-                headers={**connection.headers(), "content-type": "application/json"},
+                headers={**connection.headers(), "content-type": content_type},
                 content=content,
             ),
             lambda resp: connection.classify_error(resp, req.model),
@@ -87,25 +93,30 @@ class HttpImageGenerator(ImageGenerator):
         )
 
 
+#: The largest integer that every JSON reader holds exactly (RFC 8259 §6).
+_MAX_SEED = 2**53 - 1
+_BY_URL = "this provider takes an image only as base64 data, not by URL"
+
+
 def _missing_fields(kind: ProviderKind) -> tuple[str, ...]:
     """What a provider has no field for; a request with one of them is refused."""
     match kind:
         case ProviderKind.OPENAI:
-            return ("aspect_ratio", "resolution")
+            return ("aspect_ratio", "resolution", "seed")
         case ProviderKind.OPENAI_COMPATIBLE:
-            return ("images", "aspect_ratio", "resolution")
+            return ("aspect_ratio", "resolution")
         case ProviderKind.OPENROUTER:
             return ()
         case ProviderKind.GEMINI:
-            return ("size", "quality", "count")
+            return ("size", "quality", "count", "seed")
         case ProviderKind.ANTHROPIC:
             raise LlmProviderError.configuration("anthropic makes no images")
         case _:
             assert_never(kind)
 
 
-def _is_count(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+def _is_int(value: object, least: int, most: float = math.inf) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and least <= value <= most
 
 
 def _preflight(
@@ -126,21 +137,23 @@ def _preflight(
         raise refuse("request.prompt must be a text that is not empty")
     size = req.size
     if size is not None and not (
-        isinstance(size, ImageSize) and _is_count(size.width) and _is_count(size.height)
+        isinstance(size, ImageSize) and _is_int(size.width, 1) and _is_int(size.height, 1)
     ):
         raise refuse("request.size must be an ImageSize of at least 1 pixel each way")
     for name in ("aspect_ratio", "resolution", "quality"):
         text = getattr(req, name)
         if text is not None and (not isinstance(text, str) or not text):
             raise refuse(f"request.{name} must be a text that is not empty")
-    if req.count is not None and not _is_count(req.count):
+    if req.count is not None and not _is_int(req.count, 1):
         raise refuse("request.count must be an integer of at least 1")
+    if req.seed is not None and not _is_int(req.seed, 0, _MAX_SEED):
+        raise refuse(f"request.seed must be an integer from 0 to {_MAX_SEED}")
     if req.background is not None and not isinstance(req.background, ImageBackground):
         raise refuse("request.background must be an ImageBackground")
     if req.output_format is not None and not isinstance(req.output_format, ImageFormat):
         raise refuse("request.output_format must be an ImageFormat")
     for name in _missing_fields(connection.kind):
-        if req.images if name == "images" else getattr(req, name) is not None:
+        if getattr(req, name) is not None:
             raise refuse(f"this provider has no field for request.{name}")
     if connection.kind is ProviderKind.GEMINI and req.output_format is ImageFormat.WEBP:
         raise refuse("gemini makes no webp")
@@ -149,6 +162,8 @@ def _preflight(
             raise refuse("request.images must hold only Base64Source and UrlSource")
         match image:
             case UrlSource(url=url):
+                if connection.kind is ProviderKind.OPENAI_COMPATIBLE:
+                    raise refuse(_BY_URL)
                 if _is_blank(url):
                     raise refuse("the url of an image must not be empty")
             case Base64Source(media_type=media_type, data=data):
@@ -164,6 +179,7 @@ def _preflight(
 
 
 def _common_body(request: ImageRequest) -> dict[str, Any]:
+    """The fields of OpenAI's dialect, in the order a form has them."""
     size = request.size
     fields = {
         "model": request.model,
@@ -173,28 +189,41 @@ def _common_body(request: ImageRequest) -> dict[str, Any]:
         "background": request.background,
         "output_format": request.output_format,
         "n": request.count,
+        "seed": request.seed,
     }
     return {key: value for key, value in fields.items() if value is not None}
 
 
-def openai_body(request: ImageRequest) -> dict[str, Any]:
+def openai_body(request: ImageRequest) -> CallBody:
     """The body for OpenAI's own API; with images it goes to `images/edits`."""
     body = _common_body(request)
     if request.images:
         body["images"] = [{"image_url": media_url(image)} for image in request.images]
-    return body
+    return json_call_body(body, request.provider_options)
 
 
-def compat_body(request: ImageRequest, *, response_format: bool) -> dict[str, Any]:
-    """``response_format`` asks a server for the image instead of its URL; Azure's models refuse the
+def compat_body(request: ImageRequest, *, response_format: bool) -> CallBody:
+    """The body for another server of OpenAI's dialect: JSON, or a form when it holds images.
+    ``response_format`` asks the server for the image instead of its URL; Azure's models refuse the
     field."""
     body = _common_body(request)
     if response_format:
         body["response_format"] = "b64_json"
-    return body
+    if not request.images:
+        return json_call_body(body, request.provider_options)
+    name = "image" if len(request.images) == 1 else "image[]"
+    files = []
+    for image in request.images:
+        if isinstance(image, UrlSource):
+            raise LlmProviderError.configuration(_BY_URL)
+        data = decode_base64(image.data) or b""
+        filename = image.media_type.lower().replace("/", ".", 1)
+        files.append(FilePart(name, filename, image.media_type, data))
+    fields = [(key, str(value)) for key, value in body.items()]
+    return form_call_body(fields, files, request.provider_options)
 
 
-def openrouter_body(request: ImageRequest, preferences: Mapping[str, Any] | None) -> dict[str, Any]:
+def openrouter_body(request: ImageRequest, preferences: Mapping[str, Any] | None) -> CallBody:
     """``preferences`` is OpenRouter's `provider` object."""
     body = _common_body(request)
     if request.aspect_ratio is not None:
@@ -208,10 +237,10 @@ def openrouter_body(request: ImageRequest, preferences: Mapping[str, Any] | None
         ]
     if preferences is not None:
         body["provider"] = preferences
-    return body
+    return json_call_body(body, request.provider_options)
 
 
-def gemini_body(request: ImageRequest) -> dict[str, Any]:
+def gemini_body(request: ImageRequest) -> CallBody:
     parts: list[dict[str, Any]] = [{"text": request.prompt}]
     parts += [
         {"fileData": {"fileUri": image.url}}
@@ -233,7 +262,8 @@ def gemini_body(request: ImageRequest) -> dict[str, Any]:
     if request.output_format is not None:
         mime_type = f"IMAGE_{request.output_format.upper()}"
         config["responseFormat"] = {"image": {"mimeType": mime_type}}
-    return {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
+    body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
+    return json_call_body(body, request.provider_options)
 
 
 def refused_prompt(raw_body: bytes) -> LlmProviderError | None:

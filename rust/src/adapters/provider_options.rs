@@ -36,14 +36,17 @@ pub(crate) fn option_parts<'a>(
             return Err(taken_by_library(name));
         }
         match value {
-            Value::Array(items) => parts.extend(items.iter().map(|i| (name.as_str(), text(i)))),
-            single => parts.push((name.as_str(), text(single))),
+            Value::Array(items) => {
+                parts.extend(items.iter().map(|i| (name.as_str(), form_text(i))))
+            }
+            single => parts.push((name.as_str(), form_text(single))),
         }
     }
     Ok(parts)
 }
 
-fn text(value: &Value) -> String {
+/// A value as a text part: a string as it is, anything else as JSON.
+pub(crate) fn form_text(value: &Value) -> String {
     value
         .as_str()
         .map_or_else(|| value.to_string(), ToOwned::to_owned)

@@ -1,3 +1,4 @@
+use crate::adapters::multipart::Body;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value, images,
@@ -266,6 +267,23 @@ impl Connection {
         self.apply_auth_and_vendor_headers(req)
     }
 
+    /// A call that may upload files.
+    fn post(
+        &self,
+        client: &reqwest::Client,
+        url: &str,
+        body: &Body,
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        match body {
+            Body::Json(body) => Ok(self.apply_headers(client.post(url), false)?.json(body)),
+            Body::Form(form) => {
+                let request = client.post(url).header("content-type", &form.content_type);
+                let request = self.apply_auth_and_vendor_headers(request)?;
+                Ok(request.body(form.body.clone()))
+            }
+        }
+    }
+
     fn classify_error(&self, resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
         let is_openrouter = self.dialect == ChatDialect::OpenRouter;
         let named = is_openrouter
@@ -462,15 +480,18 @@ impl ImageGenerator for Connection {
     ) -> Result<ImageResponse, LlmProviderError> {
         images::preflight(self.profile.kind(), &request, cancel)?;
         let preferences = &self.egress.options().openrouter_provider_preferences;
+        let making = if request.images.is_empty() {
+            "images/generations"
+        } else {
+            "images/edits"
+        };
         let (operation, body) = match self.dialect {
             ChatDialect::OpenRouter => (
                 "images",
-                images::openrouter_body(&request, preferences.as_ref())?,
+                Body::Json(images::openrouter_body(&request, preferences.as_ref())?),
             ),
-            ChatDialect::GenericCompat => {
-                ("images/generations", images::compat_body(&request, true)?)
-            }
-            ChatDialect::Azure => ("images/generations", images::compat_body(&request, false)?),
+            ChatDialect::GenericCompat => (making, images::compat_body(&request, true)?),
+            ChatDialect::Azure => (making, images::compat_body(&request, false)?),
         };
         let url = self.endpoint_url(operation)?;
         let is_openrouter = self.dialect == ChatDialect::OpenRouter;
@@ -478,7 +499,7 @@ impl ImageGenerator for Connection {
             .unary(
                 cancel,
                 &CallSpec::generate_image(&request.model),
-                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |client| self.post(client, &url, &body),
                 |resp| {
                     images::refused_prompt(resp.body)
                         .unwrap_or_else(|| self.classify_error(resp, &request.model))
@@ -499,44 +520,31 @@ impl Transcriber for Connection {
     ) -> Result<TranscriptionResponse, LlmProviderError> {
         let audio = transcription::preflight(self.profile.kind(), &request, cancel)?;
         let url = self.endpoint_url("audio/transcriptions")?;
-        let call = CallSpec::transcribe(&request.model);
-        let classify = |resp: &ErrorResponse<'_>| self.classify_error(resp, &request.model);
-        let tokens =
-            |response: &TranscriptionResponse| response.usage.and_then(TranscriptionUsage::tokens);
-        match self.dialect {
+        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        let body = match self.dialect {
             ChatDialect::OpenRouter => {
                 let preferences = &self.egress.options().openrouter_provider_preferences;
-                let body = transcription::openrouter_body(&request, &audio, preferences.as_ref())?;
-                self.egress
-                    .unary(
-                        cancel,
-                        &call,
-                        |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                        classify,
-                        |raw_body| transcription::parse_openai(raw_body, &request, true),
-                        tokens,
-                    )
-                    .await
+                let preferences = preferences.as_ref();
+                Body::Json(transcription::openrouter_body(
+                    &request,
+                    &audio,
+                    preferences,
+                )?)
             }
             ChatDialect::GenericCompat | ChatDialect::Azure => {
-                let form = transcription::openai_body(&request, &audio, "language")?;
-                self.egress
-                    .unary(
-                        cancel,
-                        &call,
-                        |client| {
-                            let request =
-                                client.post(&url).header("content-type", &form.content_type);
-                            let request = self.apply_auth_and_vendor_headers(request)?;
-                            Ok(request.body(form.body.clone()))
-                        },
-                        classify,
-                        |raw_body| transcription::parse_openai(raw_body, &request, false),
-                        tokens,
-                    )
-                    .await
+                Body::Form(transcription::openai_body(&request, &audio, "language")?)
             }
-        }
+        };
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::transcribe(&request.model),
+                |client| self.post(client, &url, &body),
+                |resp| self.classify_error(resp, &request.model),
+                |raw_body| transcription::parse_openai(raw_body, &request, is_openrouter),
+                |response| response.usage.and_then(TranscriptionUsage::tokens),
+            )
+            .await
     }
 }
 

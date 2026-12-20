@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
 final class Images {
     private Images() {}
 
+    /** The fields of OpenAI's dialect, in the order a form has them. */
     private static JsonValue.JsonObject.Builder commonBody(ImageRequest request) {
         JsonValue.JsonObject.Builder body =
                 JsonValue.objectBuilder()
@@ -44,34 +45,64 @@ final class Images {
         if (request.count() != null) {
             body.put("n", request.count().longValue());
         }
+        if (request.seed() != null) {
+            body.put("seed", request.seed().longValue());
+        }
         return body;
     }
 
     /** The body for OpenAI's own API; with images it goes to {@code images/edits}. */
-    static byte[] openAiBody(ImageRequest request) {
+    static CallBody openAiBody(ImageRequest request) {
         JsonValue.JsonObject.Builder body = commonBody(request);
         if (!request.images().isEmpty()) {
             body.put(
                     "images",
                     each(request.images(), image -> object("image_url", AdapterSupport.mediaUrl(image))));
         }
-        return AdapterSupport.jsonBody(
-                ProviderOptions.addTo(body.build(), request.providerOptions()));
+        return CallBody.json(body.build(), request.providerOptions());
     }
 
     /**
-     * The body for another server of OpenAI's dialect.
+     * The body for another server of OpenAI's dialect: JSON, or a form when it holds images.
      *
      * @param responseFormat whether to ask for the image instead of its URL; Azure's models refuse the
      *     field
      */
-    static byte[] compatBody(ImageRequest request, boolean responseFormat) {
-        JsonValue.JsonObject.Builder body = commonBody(request);
+    static CallBody compatBody(ImageRequest request, boolean responseFormat) {
+        JsonValue.JsonObject.Builder builder = commonBody(request);
         if (responseFormat) {
-            body.put("response_format", "b64_json");
+            builder.put("response_format", "b64_json");
         }
-        return AdapterSupport.jsonBody(
-                ProviderOptions.addTo(body.build(), request.providerOptions()));
+        JsonValue.JsonObject body = builder.build();
+        if (request.images().isEmpty()) {
+            return CallBody.json(body, request.providerOptions());
+        }
+        List<CallBody.Field> fields = new ArrayList<>();
+        body.fields()
+                .forEach(
+                        (name, value) ->
+                                fields.add(
+                                        new CallBody.Field(
+                                                name, ProviderOptions.partText(value))));
+        String name = request.images().size() == 1 ? "image" : "image[]";
+        List<CallBody.File> files = new ArrayList<>();
+        for (MediaSource image : request.images()) {
+            switch (image) {
+                case MediaSource.Url _ -> throw byUrl();
+                case MediaSource.Base64(var mediaType, var data) -> {
+                    String filename = mediaType.toLowerCase(Locale.ROOT).replace('/', '.');
+                    byte[] bytes = AdapterSupport.decodeBase64(data).orElseThrow();
+                    files.add(new CallBody.File(name, filename, mediaType, bytes));
+                }
+            }
+        }
+        return CallBody.form(fields, files, request.providerOptions());
+    }
+
+    static LlmProviderException byUrl() {
+        return new LlmProviderError.Configuration(
+                        "this provider takes an image only as base64 data, not by URL")
+                .toException();
     }
 
     /**
@@ -79,7 +110,7 @@ final class Images {
      *
      * @param preferences the {@code provider} object, or {@code null}
      */
-    static byte[] openRouterBody(ImageRequest request, @Nullable JsonValue preferences) {
+    static CallBody openRouterBody(ImageRequest request, @Nullable JsonValue preferences) {
         JsonValue.JsonObject.Builder body = commonBody(request);
         if (request.aspectRatio() != null) {
             body.put("aspect_ratio", request.aspectRatio());
@@ -103,11 +134,10 @@ final class Images {
         if (preferences != null) {
             body.put("provider", preferences);
         }
-        return AdapterSupport.jsonBody(
-                ProviderOptions.addTo(body.build(), request.providerOptions()));
+        return CallBody.json(body.build(), request.providerOptions());
     }
 
-    static byte[] geminiBody(ImageRequest request) {
+    static CallBody geminiBody(ImageRequest request) {
         List<JsonValue> parts = new ArrayList<>();
         parts.add(object("text", request.prompt()));
         for (MediaSource image : request.images()) {
@@ -162,7 +192,7 @@ final class Images {
                         .put("contents", JsonValue.array(content))
                         .put("generationConfig", config.build())
                         .build();
-        return AdapterSupport.jsonBody(ProviderOptions.addTo(body, request.providerOptions()));
+        return CallBody.json(body, request.providerOptions());
     }
 
     private static String upper(String text) {

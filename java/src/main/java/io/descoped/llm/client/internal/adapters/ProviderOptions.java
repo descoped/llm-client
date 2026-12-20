@@ -51,14 +51,13 @@ final class ProviderOptions {
                             value instanceof JsonValue.JsonArray(var elements)
                                     ? elements
                                     : List.of(value);
-                    values.forEach(
-                            v ->
-                                    part.accept(
-                                            name,
-                                            v.asString()
-                                                    .orElseGet(
-                                                            () -> AdapterSupport.jsonInString(v))));
+                    values.forEach(v -> part.accept(name, partText(v)));
                 });
+    }
+
+    /** A value as a text part: a string as it is, anything else as JSON. */
+    static String partText(JsonValue value) {
+        return value.asString().orElseGet(() -> AdapterSupport.jsonInString(value));
     }
 
     /** The call decides how the answer is read. */
