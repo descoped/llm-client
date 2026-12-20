@@ -16,6 +16,7 @@ import {
   type ContentBlock,
   type MediaBlock,
   type MediaSource,
+  type FinishReason,
 } from "../types.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
@@ -673,4 +674,80 @@ export function parseOpenAiError(
 
   const formatted = code !== undefined && code.length > 0 ? `${code}: ${message}` : message;
   return { kind: "message", message: formatted };
+}
+
+/** The objects of a list; another entry is an object without fields, so what it lacks is refused. */
+export function entries(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? value.map((entry) => asRecord(entry) ?? {}) : [];
+}
+
+/** The entry for an object literal, or nothing when there is no value. */
+export function defined<K extends string, V>(key: K, value: V | undefined): { readonly [P in K]?: V } {
+  return (value === undefined ? {} : { [key]: value }) as { readonly [P in K]?: V };
+}
+
+/** The sum of the named counts, or `undefined` when there is none of them. */
+function sumOf(
+  counts: Record<string, unknown> | undefined,
+  ...names: readonly string[]
+): number | undefined {
+  const found = names.map((name) => nonNegIntField(counts, name)).filter((n) => n !== undefined);
+  return found.length > 0 ? sumTokenCounts(...found) : undefined;
+}
+
+/** The input and output tokens of a Gemini answer (spec §8). */
+export function geminiTokenCounts(
+  root: Record<string, unknown>,
+): readonly [input: number | undefined, output: number | undefined] {
+  const counts = asRecord(root["usageMetadata"]);
+  return [
+    sumOf(counts, "promptTokenCount", "toolUsePromptTokenCount"),
+    sumOf(counts, "candidatesTokenCount", "thoughtsTokenCount"),
+  ];
+}
+
+/**
+ * The first candidate of a complete Gemini answer, or the error that says why there is none. `what` names
+ * the answer; `finishReason` maps Gemini's reasons (spec §7).
+ */
+export function finishedGeminiCandidate(
+  root: Record<string, unknown>,
+  what: string,
+  finishReason: (reason: string | undefined) => FinishReason,
+): Record<string, unknown> {
+  const candidate = entries(root["candidates"])[0];
+  const finish = finishReason(
+    asNonEmptyString(
+      candidate === undefined
+        ? asRecord(root["promptFeedback"])?.["blockReason"]
+        : candidate["finishReason"],
+    ),
+  );
+  if (finish.kind === "filtered") {
+    throw LlmClientError.filtered(finish.reason);
+  }
+  if (finish.kind === "max_tokens") {
+    throw LlmClientError.parse(`the ${what} answer is cut off at the model's output limit`);
+  }
+  if (candidate === undefined) {
+    throw LlmClientError.parse(`the ${what} answer has no candidate`);
+  }
+  return candidate;
+}
+
+/** The JSON object of an answer; `what` names the answer. */
+export function jsonAnswer(raw: Uint8Array, what: string): Record<string, unknown> {
+  let val: unknown;
+  try {
+    val = parseWireJson(decodeUtf8Lossy(raw));
+  } catch (err) {
+    throw LlmClientError.parse(
+      `invalid ${what} JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const root = asRecord(val);
+  if (root === undefined) {
+    throw LlmClientError.parse(`the ${what} answer is not a JSON object`);
+  }
+  return root;
 }

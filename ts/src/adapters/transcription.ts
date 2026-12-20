@@ -5,12 +5,11 @@ import { randomBytes } from "node:crypto";
 import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { transcriptionTokens } from "../observer.js";
+import { countedTokens } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
 import { isBlank, type Transcriber } from "../provider.js";
 import {
   parseTranscriptionRequest,
-  parseWireJson,
   type FinishReason,
   type JsonValue,
   type TranscriptionRequest,
@@ -21,12 +20,15 @@ import {
 import {
   asNonEmptyString,
   asRecord,
-  decodeUtf8Lossy,
+  defined,
+  entries,
+  finishedGeminiCandidate,
+  geminiTokenCounts,
+  jsonAnswer,
   jsonBody,
   nonNegIntField,
   parseProtoSeconds,
   requireWellFormed,
-  sumTokenCounts,
 } from "./shared.js";
 
 /** The recording after the pre-flight. */
@@ -78,7 +80,7 @@ export class HttpTranscriber implements Transcriber {
       }),
       (resp) => connection.classifyError(resp, request.model),
       (raw) => complete(request, connection.read(raw, request)),
-      (response) => transcriptionTokens(response.usage),
+      (response) => countedTokens(response.usage),
     );
   }
 }
@@ -304,23 +306,6 @@ function json(body: Record<string, unknown>): TranscriptionBody {
   return { contentType: "application/json", body: jsonBody(body) };
 }
 
-/** The answer's JSON object. */
-export function transcriptionAnswer(raw: Uint8Array): Record<string, unknown> {
-  let val: unknown;
-  try {
-    val = parseWireJson(decodeUtf8Lossy(raw));
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid transcription JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("the transcription answer is not a JSON object");
-  }
-  return root;
-}
-
 /** The transcript in an answer of OpenAI's dialect; the caller has handled an error object. */
 export function readOpenAiTranscript(root: Record<string, unknown>): TranscriptionResponse {
   const text = root["text"];
@@ -368,24 +353,11 @@ export function parseGeminiTranscript(
   raw: Uint8Array,
   finishReason: (reason: string | undefined) => FinishReason,
 ): TranscriptionResponse {
-  const root = transcriptionAnswer(raw);
-  const candidate = entries(root["candidates"])[0];
-  const blocked = asNonEmptyString(asRecord(root["promptFeedback"])?.["blockReason"]);
-  if (candidate === undefined && blocked === undefined) {
-    throw LlmClientError.parse("the transcription answer has no candidate");
-  }
-  const finish = finishReason(
-    candidate === undefined ? blocked : asNonEmptyString(candidate["finishReason"]),
-  );
-  if (finish.kind === "filtered") {
-    throw LlmClientError.filtered(finish.reason);
-  }
-  if (finish.kind === "max_tokens") {
-    throw LlmClientError.parse("the transcript is cut off at the model's output limit");
-  }
+  const root = jsonAnswer(raw, "transcription");
+  const candidate = finishedGeminiCandidate(root, "transcription", finishReason);
   const segments: TranscriptSegment[] = [];
   const words: TranscriptWord[] = [];
-  for (const part of entries(asRecord(candidate?.["content"])?.["parts"])) {
+  for (const part of entries(asRecord(candidate["content"])?.["parts"])) {
     const heard = asRecord(part["audioTranscription"]);
     if (heard === undefined) {
       if (asNonEmptyString(part["text"]) !== undefined) {
@@ -406,7 +378,6 @@ export function parseGeminiTranscript(
     }
   }
   const languages = segments.map((s) => s.language).filter((l) => l !== undefined);
-  const metadata = asRecord(root["usageMetadata"]);
   return {
     text: segments
       .map((s) => s.text)
@@ -416,11 +387,7 @@ export function parseGeminiTranscript(
     segments,
     words,
     ...defined("model", asNonEmptyString(root["modelVersion"])),
-    ...usage(
-      undefined,
-      sumOf(metadata, "promptTokenCount", "toolUsePromptTokenCount"),
-      sumOf(metadata, "candidatesTokenCount", "thoughtsTokenCount"),
-    ),
+    ...usage(undefined, ...geminiTokenCounts(root)),
   };
 }
 
@@ -437,15 +404,6 @@ function complete(
     throw LlmClientError.parse("the transcript names no speaker, which was asked for");
   }
   return response;
-}
-
-/** The objects of a list; another entry is an object without fields, so what it lacks is refused. */
-function entries(value: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(value) ? value.map((entry) => asRecord(entry) ?? {}) : [];
-}
-
-function defined<K extends string, V>(key: K, value: V | undefined): { readonly [P in K]?: V } {
-  return (value === undefined ? {} : { [key]: value }) as { readonly [P in K]?: V };
 }
 
 /** Seconds as a JSON number; absent when there is none. */
@@ -479,15 +437,6 @@ function speakerOf(entry: Record<string, unknown>): string | undefined {
     asNonEmptyString(entry["speaker"]) ??
     nonNegIntField(entry, "speaker")?.toString()
   );
-}
-
-/** The sum of the named counts, or `undefined` when there is none of them. */
-function sumOf(
-  counts: Record<string, unknown> | undefined,
-  ...names: readonly string[]
-): number | undefined {
-  const found = names.map((name) => nonNegIntField(counts, name)).filter((n) => n !== undefined);
-  return found.length > 0 ? sumTokenCounts(...found) : undefined;
 }
 
 function usage(

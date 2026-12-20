@@ -6,11 +6,13 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, Embedder, LlmProvider, Transcriber } from "./provider.js";
+import type { ChunkStream, Embedder, ImageGenerator, LlmProvider, Transcriber } from "./provider.js";
 import type { RetrySource } from "./retry.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
+  ImageRequest,
+  ImageResponse,
   TranscriptionRequest,
   TranscriptionResponse,
   LlmRequest,
@@ -21,7 +23,13 @@ import type {
   TokenUsage,
 } from "./types.js";
 
-export type Operation = "dispatch" | "dispatch_stream" | "list_models" | "embed" | "transcribe";
+export type Operation =
+  | "dispatch"
+  | "dispatch_stream"
+  | "list_models"
+  | "embed"
+  | "transcribe"
+  | "generate_image";
 
 /** The wait the retry policy decided on after an attempt (§6.2). */
 export interface RetryWait {
@@ -64,7 +72,8 @@ export interface CallEndEvent {
   readonly ttft_ms?: number;
   /**
    * With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens. Absent for
-   * `list_models`, and for `embed` and `transcribe` when the provider reports no tokens.
+   * `list_models`, and for the other calls that are no chat when the provider reports
+   * no tokens.
    */
   readonly usage?: TokenUsage;
   /** `transcribe` only: the length of the recording, when the provider reports it. */
@@ -227,6 +236,7 @@ class ObservedProvider implements LlmProvider {
   readonly #observer: LlmObserver;
   readonly embedder?: Embedder;
   readonly transcriber?: Transcriber;
+  readonly imageGenerator?: ImageGenerator;
   #nextCallId = 1;
 
   constructor(inner: LlmProvider, observer: LlmObserver) {
@@ -240,6 +250,12 @@ class ObservedProvider implements LlmProvider {
     if (transcriber !== undefined) {
       this.transcriber = {
         transcribe: (request, signal) => this.#transcribe(transcriber, request, signal),
+      };
+    }
+    const generator = inner.imageGenerator;
+    if (generator !== undefined) {
+      this.imageGenerator = {
+        generateImage: (request, signal) => this.#generateImage(generator, request, signal),
       };
     }
   }
@@ -329,7 +345,23 @@ class ObservedProvider implements LlmProvider {
     try {
       const response = await CALL.run(call.state, () => transcriber.transcribe(request, signal));
       const { usage } = response;
-      call.finish("ok", undefined, undefined, transcriptionTokens(usage), usage?.audio_seconds);
+      call.finish("ok", undefined, undefined, countedTokens(usage), usage?.audio_seconds);
+      return response;
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+  }
+
+  async #generateImage(
+    generator: ImageGenerator,
+    request: ImageRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<ImageResponse> {
+    const call = this.#begin("generate_image", request.model);
+    try {
+      const response = await CALL.run(call.state, () => generator.generateImage(request, signal));
+      call.finish("ok", undefined, undefined, countedTokens(response.usage));
       return response;
     } catch (err) {
       call.finish("error", err, undefined, undefined);
@@ -353,8 +385,10 @@ export function callUsage(usage: EmbeddingResponse["usage"]): TokenUsage | undef
     : { input_tokens: usage.input_tokens, output_tokens: 0, cached_tokens: 0 };
 }
 
-/** The tokens of a `transcribe` call as an event and a limiter get them; absent when it reports none. */
-export function transcriptionTokens(usage: TranscriptionResponse["usage"]): TokenUsage | undefined {
+/** The counted tokens as an event and a limiter get them; absent when the provider reports none. */
+export function countedTokens(
+  usage: TranscriptionResponse["usage"] | ImageResponse["usage"],
+): TokenUsage | undefined {
   return usage?.input_tokens === undefined && usage?.output_tokens === undefined
     ? undefined
     : {

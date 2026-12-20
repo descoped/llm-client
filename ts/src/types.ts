@@ -1455,6 +1455,123 @@ export function parseTranscriptionRequest(value: unknown): TranscriptionRequest 
   };
 }
 
+export interface ImageSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export type ImageBackground = "opaque" | "transparent";
+
+export type ImageFormat = "png" | "jpeg" | "webp";
+
+/** An image to make or to change with `ImageGenerator.generateImage` (`spec/v0.1.md` §7.4). */
+export interface ImageRequest {
+  readonly model: string;
+  /** What the image shows, or what to change. */
+  readonly prompt: string;
+  /** Images to edit or to work from. */
+  readonly images?: readonly MediaSource[];
+  /** The size in pixels. Gemini takes `aspect_ratio` and `resolution` instead. */
+  readonly size?: ImageSize;
+  /** The shape, such as `16:9`. */
+  readonly aspect_ratio?: string;
+  /** The size class that goes with a shape, such as `2K`. */
+  readonly resolution?: string;
+  /** In the provider's own words, such as `low` or `high`. */
+  readonly quality?: string;
+  readonly background?: ImageBackground;
+  readonly output_format?: ImageFormat;
+  /** How many images to make; the provider decides when it is left out. */
+  readonly count?: number;
+}
+
+export interface GeneratedImage {
+  readonly media_type: string;
+  readonly data: Uint8Array;
+}
+
+/** What the provider counted for one `generateImage` call. */
+export interface ImageUsage {
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+}
+
+export interface ImageResponse {
+  /** At least one. */
+  readonly images: readonly GeneratedImage[];
+  /** The model the provider names in its answer; absent when it names none. */
+  readonly model?: string;
+  /** Absent when the provider reports no count. */
+  readonly usage?: ImageUsage;
+  readonly upstream_route?: UpstreamRoute;
+}
+
+const IMAGE_REQUEST_KEYS = new Set([
+  "model",
+  "prompt",
+  "images",
+  "size",
+  "aspect_ratio",
+  "resolution",
+  "quality",
+  "background",
+  "output_format",
+  "count",
+]);
+const IMAGE_SIZE_KEYS = new Set(["width", "height"]);
+const IMAGE_BACKGROUNDS = ["opaque", "transparent"] as const satisfies readonly ImageBackground[];
+const IMAGE_FORMATS = ["png", "jpeg", "webp"] as const satisfies readonly ImageFormat[];
+
+function parseImageSize(value: unknown): ImageSize {
+  const label = "ImageSize";
+  const obj = assertObject(value, label);
+  rejectUnknownKeys(obj, IMAGE_SIZE_KEYS, label);
+  const width = optionalNonNegInt(obj, "width", label);
+  const height = optionalNonNegInt(obj, "height", label);
+  if (width === undefined || height === undefined) {
+    throw LlmClientError.configuration("ImageSize needs a width and a height");
+  }
+  return { width, height };
+}
+
+export function parseImageRequest(value: unknown): ImageRequest {
+  const label = "ImageRequest";
+  const obj = assertObject(value, label);
+  rejectUnknownKeys(obj, IMAGE_REQUEST_KEYS, label);
+  const text = (field: "aspect_ratio" | "resolution" | "quality"): Partial<ImageRequest> => {
+    const found = optionalString(obj, field, label);
+    return found === undefined ? {} : { [field]: found };
+  };
+  const oneOf = <T extends string>(field: string, values: readonly T[]): T | undefined => {
+    const found = optionalString(obj, field, label);
+    const match = values.find((value) => value === found);
+    if (found !== undefined && match === undefined) {
+      throw LlmClientError.configuration(`${label}.${field} must be one of ${values.join(", ")}`);
+    }
+    return match;
+  };
+  const images = obj["images"];
+  if (images !== undefined && !Array.isArray(images)) {
+    throw LlmClientError.configuration("ImageRequest.images must be an array");
+  }
+  const size = obj["size"];
+  const background = oneOf("background", IMAGE_BACKGROUNDS);
+  const output_format = oneOf("output_format", IMAGE_FORMATS);
+  const count = optionalNonNegInt(obj, "count", label);
+  return {
+    model: requireString(obj, "model", label),
+    prompt: requireString(obj, "prompt", label),
+    ...(images !== undefined ? { images: images.map(parseMediaSource) } : {}),
+    ...(size !== undefined ? { size: parseImageSize(size) } : {}),
+    ...text("aspect_ratio"),
+    ...text("resolution"),
+    ...text("quality"),
+    ...(background !== undefined ? { background } : {}),
+    ...(output_format !== undefined ? { output_format } : {}),
+    ...(count !== undefined ? { count } : {}),
+  };
+}
+
 const EMBEDDING_REQUEST_KEYS = new Set(["model", "inputs", "dimensions", "input_type"]);
 
 export function parseEmbeddingRequest(value: unknown): EmbeddingRequest {

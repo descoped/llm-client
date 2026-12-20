@@ -39,6 +39,7 @@ import {
   parseContentBlock,
   parseEmbeddingRequest,
   parseTranscriptionRequest,
+  parseImageRequest,
   parseLlmRequest,
   parseLlmResponse,
   parseMessage,
@@ -104,6 +105,7 @@ import {
   type LlmProviderError,
   type EmbeddingResponse,
   type TranscriptionResponse,
+  type ImageResponse,
   type LlmResponse,
   type ModelInfo,
   type ModelSpec,
@@ -1078,7 +1080,7 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/request-decoding.json")) as {
     cases: Array<{
       id: string;
-      type?: "embedding_request" | "transcription_request";
+      type?: "embedding_request" | "transcription_request" | "image_request";
       request: unknown;
       expected: { ok: boolean };
     }>;
@@ -1095,6 +1097,9 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
           break;
         case "transcription_request":
           parseTranscriptionRequest(c.request);
+          break;
+        case "image_request":
+          parseImageRequest(c.request);
           break;
         default:
           assertNever(c.type);
@@ -1725,7 +1730,7 @@ async function executeWireScenario(
 
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   // Taken before the provider is closed: closing must end it too.
-  const { embedder, transcriber } = provider;
+  const { embedder, transcriber, imageGenerator } = provider;
   const closeAfterMs = co?.["close_after_ms"];
   if (closeAfterMs === 0) {
     provider.close();
@@ -1739,6 +1744,7 @@ async function executeWireScenario(
   let models: readonly ModelInfo[] | undefined;
   let embedded: EmbeddingResponse | undefined;
   let transcribed: TranscriptionResponse | undefined;
+  let drawn: ImageResponse | undefined;
   let caughtErr: LlmClientError | undefined;
 
   try {
@@ -1760,6 +1766,14 @@ async function executeWireScenario(
         return;
       }
       transcribed = await transcriber.transcribe(parseTranscriptionRequest(sc["request"]), ac.signal);
+    } else if (mode === "generate_image") {
+      if ((imageGenerator === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+        throw new Error(`image generator there: ${imageGenerator !== undefined}`);
+      }
+      if (imageGenerator === undefined) {
+        return;
+      }
+      drawn = await imageGenerator.generateImage(parseImageRequest(sc["request"]), ac.signal);
     } else if (mode === "unary") {
       const request = parseLlmRequest(sc["request"]);
       response = await provider.dispatch(request, ac.signal);
@@ -1898,6 +1912,19 @@ async function executeWireScenario(
           `embedding response mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp["embedding_response"])}`,
         );
       }
+    } else if (mode === "generate_image") {
+      const got = drawn && {
+        ...drawn,
+        images: drawn.images.map(({ media_type, data }) => ({
+          media_type,
+          data: Buffer.from(data).toString("base64"),
+        })),
+      };
+      if (!deepEqual(got, exp["image_response"])) {
+        throw new Error(
+          `image response mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp["image_response"])}`,
+        );
+      }
     } else if (mode === "transcribe") {
       if (!deepEqual(transcribed, exp["transcription_response"])) {
         throw new Error(
@@ -1918,7 +1945,7 @@ async function executeWireScenario(
   } else if (outcome === "error") {
     if (caughtErr === undefined) {
       throw new Error(
-        `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? transcribed ?? response)}`,
+        `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? transcribed ?? drawn ?? response)}`,
       );
     }
     const expErr = exp["error"] as Record<string, unknown>;
@@ -1955,6 +1982,13 @@ async function executeWireScenario(
           throw new Error(`phase mismatch: got ${e.phase}, exp ${expErr["phase"]}`);
         }
         break;
+      case "filtered":
+        if (!deepEqual(e.reason, expErr["reason"])) {
+          throw new Error(
+            `reason mismatch: got ${JSON.stringify(e.reason)}, exp ${JSON.stringify(expErr["reason"])}`,
+          );
+        }
+        break;
       case "rate_limited":
         if (typeof expErr["reason"] === "string" && e.reason !== expErr["reason"]) {
           throw new Error(`reason mismatch: got ${e.reason}, exp ${expErr["reason"]}`);
@@ -1978,7 +2012,6 @@ async function executeWireScenario(
         break;
       case "cancelled":
       case "configuration":
-      case "filtered":
       case "parse":
       case "http":
       case "internal":

@@ -16,6 +16,7 @@ import {
   type ChunkStream,
   type ClientOptions,
   type Embedder,
+  type ImageGenerator,
   type Transcriber,
   type LlmProvider,
   type ResolvedClientOptions,
@@ -25,6 +26,8 @@ import type { SseEvent } from "../sse.js";
 import {
   type EmbeddingRequest,
   type EmbeddingResponse,
+  type ImageRequest,
+  type ImageResponse,
   type TranscriptionRequest,
   type TranscriptionResponse,
   isPlainObject,
@@ -67,6 +70,7 @@ import {
   setOptions,
   urlCitation,
   wireLocation,
+  jsonAnswer,
 } from "./shared.js";
 import {
   embeddingAnswer,
@@ -77,11 +81,18 @@ import {
   vectorsInOrder,
 } from "./embeddings.js";
 import {
+  compatImageBody,
+  HttpImageGenerator,
+  openRouterImageBody,
+  readOpenAiImages,
+  refusedPrompt,
+  refusedPromptIn,
+} from "./images.js";
+import {
   HttpTranscriber,
   openAiTranscriptionBody,
   openRouterTranscriptionBody,
   readOpenAiTranscript,
-  transcriptionAnswer,
   type Audio,
   type TranscriptionBody,
 } from "./transcription.js";
@@ -113,6 +124,7 @@ export class OpenAiChatProvider implements LlmProvider {
   readonly #capabilities: ReadonlySet<ProviderCapability>;
   readonly embedder: Embedder;
   readonly transcriber: Transcriber;
+  readonly imageGenerator: ImageGenerator;
   #closed = false;
 
   private constructor(
@@ -152,6 +164,16 @@ export class OpenAiChatProvider implements LlmProvider {
       body: (request, audio) => this.#transcriptionBody(request, audio),
       classifyError: (resp, model) => this.#classifyError(resp, model),
       read: (raw, { model }) => parseOpenAiTranscript(raw, model, dialect === "openrouter"),
+    });
+    this.imageGenerator = new HttpImageGenerator({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => this.#endpointUrl(dialect === "openrouter" ? "images" : "images/generations"),
+      headers: () => this.#buildAuthAndVendorHeaders(),
+      body: (request) => this.#imageBody(request),
+      classifyError: (resp, model) => refusedPromptIn(resp.body) ?? this.#classifyError(resp, model),
+      read: (raw, { model }) => parseOpenAiImages(raw, model, dialect === "openrouter"),
     });
   }
 
@@ -380,7 +402,27 @@ export class OpenAiChatProvider implements LlmProvider {
     }
   }
 
-  #endpointUrl(operation: "chat/completions" | "embeddings" | "audio/transcriptions"): string {
+  #imageBody(request: ImageRequest): Record<string, unknown> {
+    switch (this.#dialect) {
+      case "openrouter":
+        return openRouterImageBody(request, this.#egress.options.openrouterProviderPreferences);
+      case "azure":
+        return compatImageBody(request, false);
+      case "generic_compat":
+        return compatImageBody(request, true);
+      default:
+        return assertNever(this.#dialect, "unhandled ChatDialect");
+    }
+  }
+
+  #endpointUrl(
+    operation:
+      | "chat/completions"
+      | "embeddings"
+      | "audio/transcriptions"
+      | "images"
+      | "images/generations",
+  ): string {
     switch (this.#dialect) {
       case "azure": {
         const base = this.#profile.baseUrl;
@@ -1172,7 +1214,7 @@ export function parseOpenAiTranscript(
   model: string,
   isOpenRouter: boolean,
 ): TranscriptionResponse {
-  const root = transcriptionAnswer(raw);
+  const root = jsonAnswer(raw, "transcription");
   const error = asRecord(root["error"]);
   if (error !== undefined) {
     throw classifyChatErrorObject(error, raw, model, isOpenRouter);
@@ -1180,6 +1222,24 @@ export function parseOpenAiTranscript(
   const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
   return {
     ...readOpenAiTranscript(root),
+    ...(route !== undefined ? { upstream_route: route } : {}),
+  };
+}
+
+/** Reads a `generate_image` answer of OpenAI's dialect (spec §7.4). */
+export function parseOpenAiImages(
+  raw: Uint8Array,
+  model: string,
+  isOpenRouter: boolean,
+): ImageResponse {
+  const root = jsonAnswer(raw, "image");
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw refusedPrompt(error) ?? classifyChatErrorObject(error, raw, model, isOpenRouter);
+  }
+  const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
+  return {
+    ...readOpenAiImages(root),
     ...(route !== undefined ? { upstream_route: route } : {}),
   };
 }

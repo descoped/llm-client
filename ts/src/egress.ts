@@ -645,6 +645,10 @@ export class CallSpec {
     return new CallSpec("transcribe", model);
   }
 
+  static generateImage(model: string): CallSpec {
+    return new CallSpec("generate_image", model);
+  }
+
   /** The most bytes a `2xx` body of this call may have (spec §6.1). */
   get bodyLimit(): number {
     switch (this.operation) {
@@ -654,6 +658,7 @@ export class CallSpec {
       case "transcribe":
         return MAX_RESPONSE_BODY_BYTES;
       case "embed":
+      case "generate_image":
         return MAX_DATA_RESPONSE_BODY_BYTES;
       default:
         return assertNever(this.operation, "unhandled Operation");
