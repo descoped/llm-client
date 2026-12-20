@@ -442,8 +442,8 @@
       }
     },
     {
-      "id": "vectors/retry/rate-limit-hint-capped",
-      "description": "A hint is capped at max_retry_after",
+      "id": "vectors/retry/rate-limit-hint-at-max",
+      "description": "A hint as long as max_retry_after is waited for",
       "operation": "decide",
       "policy": {
         "kind": "rate_limit",
@@ -459,14 +459,38 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 120
+          "retry_after_seconds": 60
         },
-        "retry_after_ms": 120000
+        "retry_after_ms": 60000
       },
       "expected": {
         "delay_ms": 60000,
         "source": "retry_after"
       }
+    },
+    {
+      "id": "vectors/retry/rate-limit-hint-over-max-stops",
+      "description": "A hint longer than max_retry_after stops at once: the vendor refuses an earlier attempt",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 61
+        },
+        "retry_after_ms": 60001
+      },
+      "expected": "stop"
     },
     {
       "id": "vectors/retry/rate-limit-hint-zero",
@@ -632,6 +656,29 @@
         "delay_ms": 2000,
         "source": "retry_after"
       }
+    },
+    {
+      "id": "vectors/retry/resilient-transient-hint-over-max-stops",
+      "description": "A 503 with a hint longer than max_retry_after stops at once",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "transient",
+          "status": 503
+        },
+        "retry_after_ms": 60001
+      },
+      "expected": "stop"
     },
     {
       "id": "vectors/retry/resilient-http",

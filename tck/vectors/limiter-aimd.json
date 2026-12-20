@@ -91,7 +91,8 @@
       "description": "provider_model keys each model separately; provider keys them together",
       "operation": "aimd_sequence",
       "limiter": {
-        "initial_limit": 1
+        "initial_limit": 1,
+        "min_limit": 1
       },
       "steps": [
         {
@@ -154,6 +155,7 @@
       "operation": "aimd_sequence",
       "limiter": {
         "initial_limit": 1,
+        "min_limit": 1,
         "key": "provider"
       },
       "steps": [
@@ -528,7 +530,8 @@
       "description": "Answers to attempts admitted before the last cut do not cut again",
       "operation": "aimd_sequence",
       "limiter": {
-        "initial_limit": 4
+        "initial_limit": 4,
+        "min_limit": 1
       },
       "steps": [
         {
@@ -875,11 +878,115 @@
       ]
     },
     {
+      "id": "vectors/limiter/default-floor-is-two",
+      "description": "Cuts stop at 2 with the default min_limit",
+      "operation": "aimd_sequence",
+      "limiter": {
+        "initial_limit": 2
+      },
+      "steps": [
+        {
+          "at_ms": 0,
+          "acquire": "a",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 1,
+          "release": "a",
+          "outcome": {
+            "http_status": 429,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          },
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 2,
+          "acquire": "b",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 3,
+          "release": "b",
+          "outcome": {
+            "http_status": 429,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          },
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 4,
+          "acquire": "c",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 5,
+          "release": "c",
+          "outcome": {
+            "http_status": 429,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          },
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 5,
+          "snapshot": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect_snapshot": {
+            "limit": 2.0,
+            "in_flight": 0,
+            "waiting": 0,
+            "paused_until_ms": null
+          }
+        }
+      ]
+    },
+    {
       "id": "vectors/limiter/pause-capped-at-max-pause",
       "description": "A hint longer than max_pause pauses for max_pause",
       "operation": "aimd_sequence",
       "limiter": {
         "initial_limit": 2,
+        "min_limit": 1,
         "max_pause_ms": 1000,
         "max_queue_wait_ms": 5000
       },
@@ -998,6 +1105,7 @@
       "operation": "aimd_sequence",
       "limiter": {
         "initial_limit": 1,
+        "min_limit": 1,
         "max_queue_wait_ms": 500
       },
       "steps": [
@@ -1168,7 +1276,8 @@
       "description": "Releasing an id that was never admitted changes nothing",
       "operation": "aimd_sequence",
       "limiter": {
-        "initial_limit": 1
+        "initial_limit": 1,
+        "min_limit": 1
       },
       "steps": [
         {
@@ -1227,7 +1336,8 @@
       "description": "A cancelled waiting attempt is withdrawn; the next waiting one keeps its place and is admitted when a place frees",
       "operation": "aimd_sequence",
       "limiter": {
-        "initial_limit": 1
+        "initial_limit": 1,
+        "min_limit": 1
       },
       "steps": [
         {
@@ -1328,7 +1438,8 @@
       "description": "A good answer counts toward growth whatever the epoch it was admitted in",
       "operation": "aimd_sequence",
       "limiter": {
-        "initial_limit": 2
+        "initial_limit": 2,
+        "min_limit": 1
       },
       "steps": [
         {
@@ -1511,7 +1622,8 @@
       "description": "list_models uses the profile id alone as its key",
       "operation": "aimd_sequence",
       "limiter": {
-        "initial_limit": 1
+        "initial_limit": 1,
+        "min_limit": 1
       },
       "steps": [
         {
@@ -1718,6 +1830,16 @@
       "operation": "construct_aimd",
       "limiter": {
         "max_limit": 8
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/limiter/construct-limit-one-below-default-min",
+      "description": "A limit of 1 needs min_limit 1 too: the default min_limit is 2",
+      "operation": "construct_aimd",
+      "limiter": {
+        "initial_limit": 1,
+        "max_limit": 1
       },
       "expected": "configuration"
     }

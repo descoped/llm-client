@@ -203,8 +203,9 @@ credentials never leave their origin. Unary responses cap at 32 MiB and error bo
 
 ### Retries follow a policy you choose
 
-By default only a `429` rate limit is retried, up to 6 times. Each wait is the vendor's delay hint capped at `60 s`,
-or a jittered backoff from `0.5 s` to `8 s`.
+By default only a `429` rate limit is retried, up to 6 times. Each wait is the vendor's delay hint, or a
+jittered backoff from `0.5 s` to `8 s`. When the vendor asks for more than `60 s`, the call returns at once and tells
+you how long to wait.
 
 Opting in to `ResilientRetry` also retries `5xx`, overload and transport errors, only before the vendor answers
 `2xx`. Such a request may already have run at the vendor and been billed, so it is a choice you make. An optional [limiter](/docs/guide/limiters/) admits each attempt,

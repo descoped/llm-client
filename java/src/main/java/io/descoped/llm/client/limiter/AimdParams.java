@@ -27,8 +27,8 @@ public record AimdParams(
         Duration maxPause,
         Duration maxQueueWait) {
 
-    /** Default lowest limit (1). */
-    public static final int DEFAULT_MIN_LIMIT = 1;
+    /** Default lowest limit (2). */
+    public static final int DEFAULT_MIN_LIMIT = 2;
     /** Default highest limit (64). */
     public static final int DEFAULT_MAX_LIMIT = 64;
     /**

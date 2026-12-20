@@ -37,7 +37,7 @@ from descoped_llm_client.types import ProviderKind, TokenUsage
 if TYPE_CHECKING:
     from descoped_llm_client.provider import CancellationToken
 
-DEFAULT_MIN_LIMIT: int = 1
+DEFAULT_MIN_LIMIT: int = 2
 DEFAULT_MAX_LIMIT: int = 64
 #: The limit stays open until a vendor says it is busy; it does not follow a caller's `max_limit`.
 DEFAULT_INITIAL_LIMIT: int = DEFAULT_MAX_LIMIT

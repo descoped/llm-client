@@ -17,7 +17,7 @@ import java.util.function.DoubleSupplier;
  *     exactly one
  * @param backoffBase the first backoff cap
  * @param backoffCeiling the largest backoff cap
- * @param maxRetryAfter caps a delay hint
+ * @param maxRetryAfter the longest delay hint to wait for; a longer one stops the call at once
  * @param random returns a number in {@code [0, 1)}; a parameter so that tests can fix it
  */
 public record RetryParams(
@@ -33,7 +33,7 @@ public record RetryParams(
     public static final Duration DEFAULT_BACKOFF_BASE = Duration.ofMillis(500);
     /** Default largest backoff cap (8 s). */
     public static final Duration DEFAULT_BACKOFF_CEILING = Duration.ofSeconds(8);
-    /** Default cap of a delay hint (60 s). */
+    /** Default longest delay hint to wait for (60 s). */
     public static final Duration DEFAULT_MAX_RETRY_AFTER = Duration.ofSeconds(60);
 
     /** The largest duration the egress can arm: it counts time in {@code long} nanoseconds. */
@@ -89,8 +89,8 @@ public record RetryParams(
     }
 
     /**
-     * Steps 2 and 3 of §6.2.3: the attempt budget, then the delay (the capped hint, or equal-jitter
-     * backoff).
+     * Steps 2 and 3 of §6.2.3: the attempt budget, then the delay (the hint, or equal-jitter
+     * backoff). Empty when the budget is spent or the hint is longer than {@code maxRetryAfter}.
      */
     Optional<RetryDecision> delay(RetryContext context) {
         if (context.attempt() > maxRetries) {
@@ -98,8 +98,9 @@ public record RetryParams(
         }
         Duration hint = context.retryAfter();
         if (hint != null) {
-            Duration capped = hint.compareTo(maxRetryAfter) > 0 ? maxRetryAfter : hint;
-            return Optional.of(RetryDecision.retry(capped, RetrySource.RETRY_AFTER));
+            return hint.compareTo(maxRetryAfter) > 0
+                    ? Optional.empty()
+                    : Optional.of(RetryDecision.retry(hint, RetrySource.RETRY_AFTER));
         }
         return Optional.of(RetryDecision.retry(equalJitter(context.attempt()), RetrySource.BACKOFF));
     }
@@ -186,9 +187,9 @@ public record RetryParams(
         }
 
         /**
-         * Sets the cap of a delay hint.
+         * Sets the longest delay hint to wait for; a longer one stops the call at once.
          *
-         * @param maxRetryAfter delay hint cap
+         * @param maxRetryAfter longest delay hint
          * @return this builder
          */
         public Builder maxRetryAfter(Duration maxRetryAfter) {

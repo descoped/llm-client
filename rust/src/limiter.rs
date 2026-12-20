@@ -16,7 +16,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 pub const DEFAULT_INITIAL_LIMIT: u32 = DEFAULT_MAX_LIMIT;
-pub const DEFAULT_MIN_LIMIT: u32 = 1;
+pub const DEFAULT_MIN_LIMIT: u32 = 2;
 pub const DEFAULT_MAX_LIMIT: u32 = 64;
 pub const DEFAULT_DECREASE_FACTOR: f64 = 0.7;
 pub const DEFAULT_HINTED_DECREASE_FACTOR: f64 = 0.5;

@@ -350,6 +350,7 @@ fn call(model: &str) -> CallInfo {
 fn one_place(max_queue_wait: Duration) -> AimdLimiter {
     AimdLimiter::new(AimdParams {
         initial_limit: 1,
+        min_limit: 1,
         max_queue_wait,
         ..AimdParams::default()
     })
@@ -448,6 +449,7 @@ async fn the_default_limiter_and_core_use_the_default_parameters() {
 async fn a_waiting_attempt_is_admitted_when_a_later_pause_ends() {
     let limiter = AimdLimiter::new(AimdParams {
         initial_limit: 1,
+        min_limit: 1,
         max_queue_wait: Duration::from_secs(3),
         ..AimdParams::default()
     })

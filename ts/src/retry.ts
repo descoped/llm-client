@@ -67,7 +67,7 @@ export interface RetryParams {
   readonly maxRetries?: number;
   readonly backoffBaseMs?: number;
   readonly backoffCeilingMs?: number;
-  /** Caps a delay hint. */
+  /** The longest delay hint the policy waits for; a longer one stops the call at once. */
   readonly maxRetryAfterMs?: number;
   /** Returns a number in `[0, 1)`; `Math.random` by default. A parameter so that tests can fix it. */
   readonly random?: () => number;
@@ -197,10 +197,9 @@ class SharedParams {
       return undefined;
     }
     if (context.retry_after_ms !== undefined) {
-      return {
-        delayMs: Math.min(context.retry_after_ms, this.maxRetryAfterMs),
-        source: "retry_after",
-      };
+      return context.retry_after_ms > this.maxRetryAfterMs
+        ? undefined
+        : { delayMs: context.retry_after_ms, source: "retry_after" };
     }
     return { delayMs: this.equalJitter(context.attempt), source: "backoff" };
   }

@@ -106,8 +106,8 @@ func DefaultRandom() float64 {
 // RetryParams are the parameters both shipped retrying policies share (spec §6.2.3).
 //
 // Unlike ClientOptions, a zero field is a real value here, not "use the default": MaxRetries 0 makes
-// exactly one attempt, BackoffBase 0 retries without a wait, and MaxRetryAfter 0 caps every vendor delay
-// hint at 0. Start from DefaultRetryParams() and change the fields you need:
+// exactly one attempt, BackoffBase 0 retries without a wait, and MaxRetryAfter 0 stops on every vendor
+// delay hint above 0. Start from DefaultRetryParams() and change the fields you need:
 //
 //	params := llmclient.DefaultRetryParams()
 //	params.MaxRetries = 2
@@ -117,14 +117,14 @@ type RetryParams struct {
 	MaxRetries     int
 	BackoffBase    time.Duration
 	BackoffCeiling time.Duration
-	// MaxRetryAfter caps a delay hint.
+	// MaxRetryAfter is the longest delay hint the policy waits for; a longer one stops the call at once.
 	MaxRetryAfter time.Duration
 	// Random returns a number in [0, 1) for the equal jitter; nil selects DefaultRandom. A parameter so
 	// that tests can fix it. A value outside [0, 1), or NaN, is taken as 0.
 	Random func() float64
 }
 
-// DefaultRetryParams returns the normative defaults: 6 retries, 500 ms to 8 s backoff, hints capped at 60 s.
+// DefaultRetryParams returns the normative defaults: 6 retries, 500 ms to 8 s backoff, hints up to 60 s.
 func DefaultRetryParams() RetryParams {
 	return RetryParams{
 		MaxRetries:     DefaultMaxRetries,
@@ -161,13 +161,13 @@ func (p RetryParams) validated(policy string) (RetryParams, error) {
 }
 
 // delay is steps 2 and 3 of spec §6.2.3: the attempt budget, then the delay. ok is false when the
-// budget is spent.
+// budget is spent or the vendor asks for a longer wait than MaxRetryAfter.
 func (p RetryParams) delay(c RetryContext) (time.Duration, RetrySource, bool) {
 	if c.Attempt > p.MaxRetries {
 		return 0, "", false
 	}
 	if c.RetryAfter != nil {
-		return min(*c.RetryAfter, p.MaxRetryAfter), RetrySourceRetryAfter, true
+		return *c.RetryAfter, RetrySourceRetryAfter, *c.RetryAfter <= p.MaxRetryAfter
 	}
 	return p.equalJitter(c.Attempt), RetrySourceBackoff, true
 }

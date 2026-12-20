@@ -105,7 +105,7 @@ pub struct RetryParams {
     pub max_retries: u32,
     pub backoff_base: Duration,
     pub backoff_ceiling: Duration,
-    /// Caps a delay hint.
+    /// The longest delay hint the policy waits for; a longer one stops the call at once.
     pub max_retry_after: Duration,
     pub random: RandomSource,
 }
@@ -149,7 +149,7 @@ impl RetryParams {
             return None;
         }
         if let Some(hint) = context.retry_after {
-            return Some((hint.min(self.max_retry_after), RetrySource::RetryAfter));
+            return (hint <= self.max_retry_after).then_some((hint, RetrySource::RetryAfter));
         }
         Some((self.equal_jitter(context.attempt), RetrySource::Backoff))
     }

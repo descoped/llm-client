@@ -98,8 +98,8 @@ produces the same `LlmResponse` and `FinishReason` that `dispatch` returns, and 
 Every concrete provider shares one egress layer with explicit bounds. Default timeouts are 30 s for connect, 600 s for
 a unary deadline, 600 s awaiting response headers, and 600 s for raw-byte stream idle. Each attempt passes through an
 optional limiter and a replaceable retry policy, and only an attempt that failed before any `2xx` head can be retried.
-The default `RateLimitRetry` retries a `429` rate limit up to 6 times, waiting the vendor's delay hint capped at 60 s or
-equal-jitter backoff from 0.5 s to 8 s.
+The default `RateLimitRetry` retries a `429` rate limit up to 6 times, waiting the vendor's delay hint or equal-jitter
+backoff from 0.5 s to 8 s. It does not wait for a hint longer than 60 s: the call returns at once with the hint.
 
 Egress caps SSE lines at 1 MiB, one SSE event's data at 32 MiB, and unary response bodies at 32 MiB. It never follows
 HTTP `3xx` redirects so authorization headers cannot leak across origins or downgrade to `http://`. Cooperative

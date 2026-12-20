@@ -237,7 +237,7 @@ async def test_an_admitted_attempt_reports_its_queue_time_and_releases_its_place
 
 
 def _one_place(max_queue_wait: float) -> AimdLimiter:
-    return AimdLimiter(AimdParams(initial_limit=1, max_queue_wait=max_queue_wait))
+    return AimdLimiter(AimdParams(initial_limit=1, min_limit=1, max_queue_wait=max_queue_wait))
 
 
 async def test_a_waiting_attempt_is_admitted_when_a_place_is_released() -> None:
@@ -561,7 +561,7 @@ def test_the_default_limiter_starts_at_max_limit() -> None:
 
 
 async def test_a_waiting_attempt_is_admitted_when_a_pause_set_while_it_waits_ends() -> None:
-    limiter = AimdLimiter(AimdParams(initial_limit=1, max_queue_wait=3.0))
+    limiter = AimdLimiter(AimdParams(initial_limit=1, min_limit=1, max_queue_wait=3.0))
     held = await limiter.acquire(_loopback_call(), None)
     waiter = asyncio.create_task(limiter.acquire(_loopback_call(), None))
     await asyncio.sleep(0.02)

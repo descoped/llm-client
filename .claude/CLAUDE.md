@@ -87,8 +87,8 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 - **Egress & errors:** configurable timeouts (`connect = 30 s`, `unary_deadline = 600 s`, `awaiting_response = 600 s`,
   `stream_idle = 600 s` on raw wire bytes). Retries follow the pluggable `RetryPolicy` (spec §6.2): the default
   `RateLimitRetry` retries only a `429` rate limit (`reason: rate`; max 6 retries, a `retry-after-ms` or `Retry-After`
-  delay hint capped at `60 s`, else equal-jitter `0.5 s`..`8 s` backoff with an injectable random source, re-invoking
-  the send closure, cancellable while waiting); `ResilientRetry` (opt-in) also retries `transient` and `http` before a
+  delay hint up to `60 s`, a longer one stops the call, else equal-jitter `0.5 s`..`8 s` backoff with an injectable
+  random source, re-invoking the send closure, cancellable while waiting); `ResilientRetry` (opt-in) also retries `transient` and `http` before a
   `2xx` head; `NoRetry` never retries. A quota `429` is never retried. Nothing is retried after a `2xx` head. An
   optional `Limiter` (shipped: `AimdLimiter`, with the pure `AimdCore`) admits each attempt. HTTP 3xx redirects are
   never followed (fail closed as `status`). Only the safe diagnostic header allowlist (spec §6.3) reaches the observer (`ClientOptions.observer`, the one telemetry hook, spec §6.5: closed,
