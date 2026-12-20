@@ -78,9 +78,12 @@ function serializeMediaSource(source: MediaSource): JsonObject {
 
 function serializeCitation(citation: Citation): JsonObject {
   return {
-    url: citation.url,
+    ...(citation.url !== undefined ? { url: citation.url } : {}),
+    ...(citation.file_id !== undefined ? { file_id: citation.file_id } : {}),
+    ...(citation.container_id !== undefined ? { container_id: citation.container_id } : {}),
     ...(citation.title !== undefined ? { title: citation.title } : {}),
     ...(citation.cited_text !== undefined ? { cited_text: citation.cited_text } : {}),
+    ...(citation.page !== undefined ? { page: citation.page } : {}),
     ...(citation.start !== undefined ? { start: citation.start } : {}),
     ...(citation.end !== undefined ? { end: citation.end } : {}),
     ...(citation.encrypted !== undefined ? { encrypted: citation.encrypted } : {}),
@@ -140,6 +143,30 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
 }
 
 function serializeProviderTool(tool: ProviderTool): JsonObject {
+  switch (tool.kind) {
+    case "web_search":
+    case "web_fetch":
+      return serializeWebTool(tool);
+    case "code_execution":
+      return {
+        kind: tool.kind,
+        ...(tool.container !== undefined ? { container: tool.container } : {}),
+      };
+    case "file_search":
+      return {
+        kind: tool.kind,
+        stores: tool.stores,
+        ...(tool.max_results !== undefined ? { max_results: tool.max_results } : {}),
+        ...(tool.filter !== undefined ? { filter: tool.filter } : {}),
+      };
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+function serializeWebTool(
+  tool: Extract<ProviderTool, { kind: "web_search" | "web_fetch" }>,
+): JsonObject {
   const common = {
     kind: tool.kind,
     ...(tool.max_uses !== undefined ? { max_uses: tool.max_uses } : {}),

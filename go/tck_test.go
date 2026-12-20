@@ -863,6 +863,16 @@ func runResponseHelperVectors(t *testing.T, root string, passed, failed *[]strin
 				ok = false
 			}
 		}
+		if want, has := exp["container_id"]; has {
+			var got any
+			if id := resp.ContainerID(); id != nil {
+				got = *id
+			}
+			if got != want {
+				t.Logf("%s: container id mismatch: got %v, exp %v", id, got, want)
+				ok = false
+			}
+		}
 		if expThinking, has := jsonString(exp, "thinking"); has {
 			if resp.Thinking() != expThinking {
 				t.Logf("%s: thinking mismatch: got %q, exp %q", id, resp.Thinking(), expThinking)
@@ -1235,6 +1245,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 					{"tool_use", actual.ToolUse},
 					{"structured_outputs", actual.StructuredOutputs},
 					{"web_search", actual.WebSearch},
+					{"code_execution", actual.CodeExecution},
 				} {
 					got, _ := json.Marshal(f.got)
 					want, _ := json.Marshal(em[f.name])
@@ -1738,7 +1749,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, c := range AllProviderCapabilities() {
 		switch c {
 		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
-			CapabilityWebSearch, CapabilityWebFetch:
+			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch:
 		default:
 			t.Fatalf("unhandled ProviderCapability: %v", c)
 		}
@@ -1899,10 +1910,10 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		}
 	}
 
-	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}}
+	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}, CodeExecutionTool{}, FileSearchTool{}}
 	for _, tool := range providerTools {
 		switch tool.(type) {
-		case WebSearchTool, WebFetchTool:
+		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool:
 		default:
 			t.Fatalf("unhandled ProviderTool: %T", tool)
 		}
@@ -1923,7 +1934,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	chunks := []StreamingChunk{
 		TextDeltaChunk{Text: "a"},
 		TextStopChunk{},
-		CitationChunk{Citation: Citation{URL: "https://example.com"}},
+		CitationChunk{Citation: Citation{URL: new("https://example.com")}},
 		ProviderToolChunk{Provider: ProviderKindOpenAI, Data: map[string]any{}},
 		ThinkingDeltaChunk{Text: "t"},
 		ThinkingSignatureChunk{Signature: "s"},

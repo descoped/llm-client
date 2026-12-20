@@ -1289,6 +1289,81 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"is_error\":false,\"kind\":\"tool_result\",\"media\":[{\"kind\":\"image\",\"source\":{\"kind\":\"url\",\"url\":\"https://example.com/photo.jpg\"}}],\"output\":\"Front\",\"tool_use_id\":\"call_1\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "bc896cb1195ba1944de6b34cb2aa3773ef9e86d4d54697eb736eec7e9d1214e0"
+    },
+    {
+      "id": "vectors/cassette/jcs-code-execution-and-file-search-request",
+      "description": "Code execution, file search and citations of files are part of the digest",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compute the 50th Fibonacci number and plot the sequence."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Done.",
+                "citations": [
+                  {
+                    "file_id": "cfile_1",
+                    "container_id": "cntr_1",
+                    "title": "plot.png",
+                    "start": 40,
+                    "end": 66
+                  },
+                  {
+                    "title": "cafe.pdf",
+                    "page": 2
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "code_execution",
+            "container": "cntr_1"
+          },
+          {
+            "kind": "file_search",
+            "stores": [
+              "vs_1"
+            ],
+            "max_results": 3,
+            "filter": {
+              "type": "eq",
+              "key": "topic",
+              "value": "cafe"
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Compute the 50th Fibonacci number and plot the sequence.\"}],\"role\":\"user\"},{\"content\":[{\"citations\":[{\"container_id\":\"cntr_1\",\"end\":66,\"file_id\":\"cfile_1\",\"start\":40,\"title\":\"plot.png\"},{\"page\":2,\"title\":\"cafe.pdf\"}],\"kind\":\"text\",\"text\":\"Done.\"}],\"role\":\"assistant\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Thanks\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"container\":\"cntr_1\",\"kind\":\"code_execution\"},{\"filter\":{\"key\":\"topic\",\"type\":\"eq\",\"value\":\"cafe\"},\"kind\":\"file_search\",\"max_results\":3,\"stores\":[\"vs_1\"]}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "e9973664e6eab496914da7addf331fcf459456734f247626b3a897cfbe9ad13f"
     }
   ]
 }

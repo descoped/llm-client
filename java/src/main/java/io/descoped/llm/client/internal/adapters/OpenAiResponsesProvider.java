@@ -45,6 +45,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jspecify.annotations.Nullable;
 
 /** Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.1.md} §7). */
 public final class OpenAiResponsesProvider implements LlmProvider {
@@ -60,7 +61,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             ProviderCapability.STRUCTURED_OUTPUTS,
                             ProviderCapability.MULTI_TURN_REASONING,
                             ProviderCapability.PROMPT_CACHING,
-                            ProviderCapability.WEB_SEARCH));
+                            ProviderCapability.WEB_SEARCH,
+                            ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.FILE_SEARCH));
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
@@ -259,13 +262,81 @@ public final class OpenAiResponsesProvider implements LlmProvider {
             case ProviderTool.WebFetch _ ->
                     throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.WEB_FETCH)
                             .toException();
+            case ProviderTool.CodeExecution(var container) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "code_interpreter")
+                            .put(
+                                    "container",
+                                    container != null
+                                            ? JsonValue.of(container)
+                                            : JsonValue.objectBuilder().put("type", "auto").build())
+                            .build();
+            case ProviderTool.FileSearch(var stores, var maxResults, var filter) -> {
+                JsonValue.JsonObject.Builder wire =
+                        JsonValue.objectBuilder()
+                                .put("type", "file_search")
+                                .put("vector_store_ids", JsonValue.fromJava(stores));
+                if (maxResults != null) {
+                    wire.put("max_num_results", maxResults.longValue());
+                }
+                if (filter != null) {
+                    wire.put("filters", filter);
+                }
+                yield wire.build();
+            }
+        };
+    }
+
+    /** What OpenAI adds to its answer only when asked: what the tool found. */
+    private static Optional<JsonValue> includeOf(ProviderTool tool) {
+        return switch (tool) {
+            case ProviderTool.CodeExecution _ ->
+                    Optional.of(JsonValue.of("code_interpreter_call.outputs"));
+            case ProviderTool.FileSearch _ ->
+                    Optional.of(JsonValue.of("file_search_call.results"));
+            case ProviderTool.WebTool _ -> Optional.empty();
         };
     }
 
     private static Optional<Citation> parseAnnotation(JsonValue.JsonObject annotation) {
-        return "url_citation".equals(annotation.getString("type").orElse(""))
-                ? AdapterSupport.urlCitation(annotation)
-                : Optional.empty();
+        return switch (annotation.getString("type").orElse("")) {
+            case "url_citation" -> AdapterSupport.urlCitation(annotation);
+            case "file_citation" -> fileCitation(annotation, null, null, null);
+            case "container_file_citation" -> {
+                Long start = AdapterSupport.tokenCount(annotation, "start_index").orElse(null);
+                Long end = AdapterSupport.tokenCount(annotation, "end_index").orElse(null);
+                boolean placed = start != null && end != null && start < end;
+                yield fileCitation(
+                        annotation,
+                        AdapterSupport.nonEmpty(annotation, "container_id").orElse(null),
+                        placed ? start : null,
+                        placed ? end : null);
+            }
+            default -> Optional.empty();
+        };
+    }
+
+    /** A file OpenAI names by its id, empty without one. */
+    private static Optional<Citation> fileCitation(
+            JsonValue.JsonObject annotation,
+            @Nullable String containerId,
+            @Nullable Long start,
+            @Nullable Long end) {
+        String title = AdapterSupport.nonEmpty(annotation, "filename").orElse(null);
+        return AdapterSupport.nonEmpty(annotation, "file_id")
+                .map(
+                        fileId ->
+                                new Citation(
+                                        null, fileId, containerId, title, null, null, start, end,
+                                        null));
+    }
+
+    /** Whether an output item is a call of a tool OpenAI runs itself, which is kept whole. */
+    private static boolean isProviderToolItem(String type) {
+        return switch (type) {
+            case "web_search_call", "code_interpreter_call", "file_search_call" -> true;
+            default -> false;
+        };
     }
 
     private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
@@ -381,14 +452,21 @@ public final class OpenAiResponsesProvider implements LlmProvider {
             }
             for (ProviderTool tool : request.providerTools()) {
                 tools.add(wireProviderTool(tool));
-                // OpenAI limits the calls of all its tools together, and search is the only one
-                // sent.
-                Integer maxUses = tool.maxUses();
-                if (maxUses != null) {
+                // OpenAI limits the calls of all its tools together; pre-flight keeps search the
+                // only one.
+                if (tool instanceof ProviderTool.WebSearch(var maxUses, _, _, _)
+                        && maxUses != null) {
                     body.put("max_tool_calls", maxUses.longValue());
                 }
             }
             body.put("tools", JsonValue.array(tools));
+            List<JsonValue> include =
+                    request.providerTools().stream()
+                            .flatMap(tool -> includeOf(tool).stream())
+                            .toList();
+            if (!include.isEmpty()) {
+                body.put("include", JsonValue.array(include));
+            }
         }
 
         if (request.toolChoice() != null) {
@@ -603,7 +681,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         sawToolCall = true;
                         content.add(new ContentBlock.ToolUse(id, name, input, null));
                     }
-                    case "web_search_call" ->
+                    case "web_search_call", "code_interpreter_call", "file_search_call" ->
                             content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
                     case "refusal" -> {
                         sawRefusal = true;
@@ -846,8 +924,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     } else {
                         itemOpt.filter(
                                         item ->
-                                                "web_search_call"
-                                                        .equals(item.getString("type").orElse("")))
+                                                isProviderToolItem(
+                                                        item.getString("type").orElse("")))
                                 .ifPresent(
                                         item ->
                                                 chunks.add(

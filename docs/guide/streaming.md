@@ -84,8 +84,8 @@ Each vendor adapter maps wire SSE frames into a closed set of fifteen `Streaming
 | --- | --- | --- |
 | `text_delta` | `TextDeltaChunk` | `text`; answer text fragment |
 | `text_stop` | `TextStopChunk` | Closes the open text block; sent only when another one follows directly |
-| `citation` | `CitationChunk` | `citation`; a [source](web-search.md#sources) of the open text block, or of the last one when none is open |
-| `provider_tool` | `ProviderToolChunk` | `provider`, `data`; a whole [`provider_tool` block](web-search.md#what-the-provider-did) |
+| `citation` | `CitationChunk` | `citation`; a [source](provider-tools.md#sources) of the open text block, or of the last one when none is open |
+| `provider_tool` | `ProviderToolChunk` | `provider`, `data`; a whole [`provider_tool` block](provider-tools.md#what-the-provider-did) |
 | `thinking_delta` | `ThinkingDeltaChunk` | `text`; reasoning text fragment |
 | `thinking_signature` | `ThinkingSignatureChunk` | `signature`; opaque signature fragment for the open thinking block |
 | `thinking_encrypted` | `ThinkingEncryptedChunk` | `encrypted`; encrypted reasoning fragment for the open thinking block |

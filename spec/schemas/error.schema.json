@@ -15,7 +15,9 @@
         "multi_turn_reasoning",
         "prompt_caching",
         "web_search",
-        "web_fetch"
+        "web_fetch",
+        "code_execution",
+        "file_search"
       ]
     },
     "UpstreamTimeoutPhase": {

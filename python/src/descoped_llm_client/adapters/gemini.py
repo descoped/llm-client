@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, assert_never
 from urllib.parse import quote
 
@@ -15,6 +16,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     non_empty_str,
+    set_options,
     sum_token_counts,
 )
 from descoped_llm_client.aggregator import cite_last_text
@@ -41,8 +43,10 @@ from descoped_llm_client.types import (
     Base64Source,
     Citation,
     CitationChunk,
+    CodeExecution,
     ContentBlock,
     DocumentBlock,
+    FileSearch,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
@@ -107,6 +111,8 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.PROMPT_CACHING,
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.WEB_FETCH,
+        ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.FILE_SEARCH,
     }
 )
 
@@ -558,6 +564,15 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                 tools.append({"googleSearch": {}})
             case WebFetch():
                 tools.append({"urlContext": {}})
+            case CodeExecution():
+                tools.append({"codeExecution": {}})
+            case FileSearch(stores=stores, max_results=max_results, filter=file_filter):
+                search = set_options(
+                    fileSearchStoreNames=list(stores),
+                    topK=max_results,
+                    metadataFilter=file_filter,
+                )
+                tools.append({"fileSearch": search})
             case _:
                 assert_never(provider_tool)
     if tools:
@@ -621,9 +636,39 @@ def _parse_gemini_usage(usage_val: Any) -> TokenUsage:
     )
 
 
+_PROVIDER_TOOL_PARTS = (
+    "toolCall",
+    "toolResponse",
+    "executableCode",
+    "codeExecutionResult",
+    "inlineData",
+)
+
+
 def _is_provider_tool_part(part: Mapping[str, Any]) -> bool:
-    """A part in which Gemini reports a call of its own tools, or the answer to one."""
-    return "toolCall" in part or "toolResponse" in part
+    """A part in which Gemini reports a call of its own tools, the answer to one, or a file one
+    made."""
+    return any(name in part for name in _PROVIDER_TOOL_PARTS)
+
+
+def _chunk_source(chunk: Mapping[str, Any]) -> Citation | None:
+    """The source a grounding chunk names: a web page, or text of a stored file (spec §7)."""
+    web = chunk.get("web")
+    if isinstance(web, dict):
+        url = non_empty_str(web.get("uri"))
+        return None if url is None else Citation(url=url, title=non_empty_str(web.get("title")))
+    retrieved = chunk.get("retrievedContext")
+    if not isinstance(retrieved, dict):
+        return None
+    url, title = non_empty_str(retrieved.get("uri")), non_empty_str(retrieved.get("title"))
+    if url is None and title is None:
+        return None
+    return Citation(
+        url=url,
+        title=title,
+        cited_text=non_empty_str(retrieved.get("text")),
+        page=as_token_count_or_none(retrieved.get("pageNumber")),
+    )
 
 
 class _Grounding:
@@ -677,11 +722,9 @@ class _Grounding:
             for index in indices:
                 at = as_token_count_or_none(index)
                 source = sources[at] if at is not None and at < len(sources) else None
-                web = source.get("web") if isinstance(source, dict) else None
-                url = non_empty_str(web.get("uri")) if isinstance(web, dict) else None
-                if web is not None and url is not None:
-                    title = non_empty_str(web.get("title"))
-                    found.append(Citation(url=url, title=title, start=start, end=end))
+                cited = _chunk_source(source) if isinstance(source, dict) else None
+                if cited is not None:
+                    found.append(replace(cited, start=start, end=end))
         return found
 
     def _span(self, segment: Any) -> tuple[int, int] | tuple[None, None]:

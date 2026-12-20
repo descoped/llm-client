@@ -61,6 +61,8 @@ func NewOpenAIResponsesProvider(
 			CapabilityMultiTurnReasoning,
 			CapabilityPromptCaching,
 			CapabilityWebSearch,
+			CapabilityCodeExecution,
+			CapabilityFileSearch,
 		)
 	}
 
@@ -306,10 +308,39 @@ func responsesWebSearch(tool WebSearchTool) map[string]any {
 }
 
 func parseResponsesAnnotation(annotation map[string]any) (Citation, bool) {
-	if ty, _ := jsonString(annotation, "type"); ty != "url_citation" {
-		return Citation{}, false
+	citation := Citation{FileID: nonEmptyString(annotation, "file_id"), Title: nonEmptyString(annotation, "filename")}
+	switch ty, _ := jsonString(annotation, "type"); ty {
+	case "url_citation":
+		return urlCitation(annotation)
+	case "file_citation":
+		return citation, citation.FileID != nil
+	case "container_file_citation":
+		citation.ContainerID = nonEmptyString(annotation, "container_id")
+		citation.Start, citation.End = citationSpan(annotation)
+		return citation, citation.FileID != nil
 	}
-	return urlCitation(annotation)
+	return Citation{}, false
+}
+
+// isResponsesProviderTool reports whether an output item is a call of a tool OpenAI runs itself, which
+// is kept whole.
+func isResponsesProviderTool(itemType string) bool {
+	switch itemType {
+	case "web_search_call", "code_interpreter_call", "file_search_call":
+		return true
+	}
+	return false
+}
+
+func responsesFileSearch(tool FileSearchTool) map[string]any {
+	wire := map[string]any{"type": "file_search", "vector_store_ids": tool.Stores}
+	if tool.MaxResults != nil {
+		wire["max_num_results"] = *tool.MaxResults
+	}
+	if tool.Filter != nil {
+		wire["filters"] = tool.Filter
+	}
+	return wire
 }
 
 // responsesMediaPart is an image or a document as one content part.
@@ -457,20 +488,34 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				"strict":      strictTool(t),
 			})
 		}
+		var include []string // what OpenAI adds to its answer only when asked: what the tool found
 		for _, t := range req.ProviderTools {
 			switch tool := t.(type) {
 			case WebSearchTool:
 				tools = append(tools, responsesWebSearch(tool))
-				// OpenAI limits the calls of all its tools together, and search is the only one sent.
+				// OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
 				if tool.MaxUses != nil {
 					body["max_tool_calls"] = *tool.MaxUses
 				}
 			case WebFetchTool:
 				// Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
 				return nil, NewCapabilityUnsupportedError(CapabilityWebFetch)
+			case CodeExecutionTool:
+				var container any = map[string]any{"type": "auto"}
+				if tool.Container != nil {
+					container = *tool.Container
+				}
+				tools = append(tools, map[string]any{"type": "code_interpreter", "container": container})
+				include = append(include, "code_interpreter_call.outputs")
+			case FileSearchTool:
+				tools = append(tools, responsesFileSearch(tool))
+				include = append(include, "file_search_call.results")
 			}
 		}
 		body["tools"] = tools
+		if len(include) > 0 {
+			body["include"] = include
+		}
 	}
 	if req.ToolChoice != nil {
 		switch tc := req.ToolChoice.(type) {
@@ -615,7 +660,7 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					Name:  name,
 					Input: input,
 				})
-			case "web_search_call":
+			case "web_search_call", "code_interpreter_call", "file_search_call":
 				content = append(content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
 			case "refusal":
 				sawRefusal = true
@@ -835,7 +880,7 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 					}
 				}
 			} else if item, ok := jsonMap(val, "item"); ok {
-				if ty, _ := jsonString(item, "type"); ty == "web_search_call" {
+				if ty, _ := jsonString(item, "type"); isResponsesProviderTool(ty) {
 					chunks = append(chunks, ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item})
 				}
 			}

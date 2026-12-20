@@ -36,7 +36,7 @@ the platform publishes about the model. Gemini's leading `models/` is stripped f
 | `reasoning_efforts` | yes | — | yes | — |
 | `tool_use` | — | — | yes | — |
 | `structured_outputs` | yes | — | yes | — |
-| `web_search` | yes | — | — | — |
+| `web_search`, `code_execution` | yes | — | — | — |
 
 A field the platform does not publish is absent (`None`), which is not the same as `false`: OpenAI's list says nothing
 about a model but its id, so nothing is known about its tools. llm-client never fills a field from the model's name.

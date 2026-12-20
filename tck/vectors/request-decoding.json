@@ -240,6 +240,163 @@
       }
     },
     {
+      "id": "vectors/request/ok-code-execution-and-file-search",
+      "description": "Code execution and file search with every option decode",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "code_execution",
+            "container": "c"
+          },
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ],
+            "max_results": 3,
+            "filter": {
+              "type": "eq",
+              "key": "topic",
+              "value": "cafe"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/request/ok-file-search-string-filter",
+      "description": "A filter can be a string",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ],
+            "filter": "topic=\"cafe\""
+          }
+        ]
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/request/err-file-search-number-filter",
+      "description": "A filter is a string or an object, nothing else",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ],
+            "filter": 3
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-file-search-missing-stores",
+      "description": "A file search without stores is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "file_search"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-code-execution",
+      "description": "An unknown option of code execution is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "code_execution",
+            "memory_limit": "4g"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/ok-provider-tools-and-replayed-search",
       "description": "Provider tools, a provider_tool block and a cited text decode",
       "request": {

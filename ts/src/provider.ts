@@ -324,7 +324,7 @@ export function preflightCheck(
     }
   }
   for (const tool of providerTools) {
-    checkProviderTool(kind, request.tool_choice, tool);
+    checkProviderTool(kind, request, tool);
   }
   if (kind === "gemini" && request.tools.some((tool) => tool.strict === true)) {
     throw LlmClientError.configuration(
@@ -360,16 +360,77 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         default:
           return assertNever(kind, "unhandled ProviderKind");
       }
+    case "code_execution":
+      switch (kind) {
+        case "openai":
+        case "gemini":
+        case "anthropic":
+          return true;
+        case "openrouter":
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
+    case "file_search":
+      switch (kind) {
+        case "openai":
+        case "gemini":
+          return true;
+        case "anthropic":
+        case "openrouter":
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
 }
 
 /** Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10). */
-function checkProviderTool(
+function checkProviderTool(kind: ProviderKind, request: LlmRequest, tool: ProviderTool): void {
+  if (kind === "gemini" && request.tool_choice?.kind === "none") {
+    throw LlmClientError.configuration(
+      "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
+    );
+  }
+  switch (tool.kind) {
+    case "web_search":
+    case "web_fetch":
+      checkWebTool(kind, request, tool);
+      break;
+    case "code_execution":
+      if (tool.container === "") {
+        throw LlmClientError.configuration("code_execution.container must not be empty");
+      }
+      if (tool.container !== undefined && kind === "gemini") {
+        throw LlmClientError.configuration("Gemini's code execution takes no container");
+      }
+      break;
+    case "file_search":
+      if (tool.stores.length === 0 || tool.stores.includes("")) {
+        throw LlmClientError.configuration(
+          "file_search needs at least one store, and none may be empty",
+        );
+      }
+      if (kind === "openai" && typeof tool.filter === "string") {
+        throw LlmClientError.configuration("OpenAI's file_search.filter is a JSON object");
+      }
+      if (kind === "gemini" && typeof tool.filter === "object") {
+        throw LlmClientError.configuration("Gemini's file_search.filter is a string");
+      }
+      break;
+    default:
+      assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+function checkWebTool(
   kind: ProviderKind,
-  toolChoice: ToolChoice | undefined,
-  tool: ProviderTool,
+  request: LlmRequest,
+  tool: Extract<ProviderTool, { kind: "web_search" | "web_fetch" }>,
 ): void {
   if (tool.allowed_domains !== undefined && tool.blocked_domains !== undefined) {
     throw LlmClientError.configuration(
@@ -394,13 +455,14 @@ function checkProviderTool(
       if (options.length > 0) {
         throw LlmClientError.configuration("Gemini's web search and fetch take no options");
       }
-      if (toolChoice?.kind === "none") {
+      break;
+    case "openai":
+      if (tool.max_uses !== undefined && (request.provider_tools?.length ?? 0) > 1) {
         throw LlmClientError.configuration(
-          "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
+          "OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool",
         );
       }
       break;
-    case "openai":
     case "openai_compatible":
     case "openrouter":
     case "anthropic":

@@ -51,6 +51,7 @@ import {
   DEFAULT_DOCUMENT_NAME,
   mediaUrl,
   toolResultOutput,
+  citation,
   citationsIn,
   providerToolBlock,
   setOptions,
@@ -69,6 +70,8 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
   "multi_turn_reasoning",
   "prompt_caching",
   "web_search",
+  "code_execution",
+  "file_search",
 ];
 
 export class OpenAiResponsesProvider implements LlmProvider {
@@ -273,13 +276,68 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
     case "web_fetch":
       // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
       throw LlmClientError.capabilityUnsupported("web_fetch");
+    case "code_execution":
+      return { type: "code_interpreter", container: tool.container ?? { type: "auto" } };
+    case "file_search":
+      return setOptions({
+        type: "file_search",
+        vector_store_ids: tool.stores,
+        max_num_results: tool.max_results,
+        filters: tool.filter,
+      });
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
 }
 
 function parseAnnotation(annotation: Record<string, unknown>): Citation | undefined {
-  return annotation["type"] === "url_citation" ? urlCitation(annotation) : undefined;
+  switch (annotation["type"]) {
+    case "url_citation":
+      return urlCitation(annotation);
+    case "file_citation":
+      return fileCitation(annotation, {});
+    case "container_file_citation":
+      return fileCitation(annotation, {
+        container_id: asNonEmptyString(annotation["container_id"]),
+        start: nonNegIntField(annotation, "start_index"),
+        end: nonNegIntField(annotation, "end_index"),
+      });
+    default:
+      return undefined;
+  }
+}
+
+/** A file OpenAI names by its id, or `undefined` without one. */
+function fileCitation(
+  annotation: Record<string, unknown>,
+  fields: Parameters<typeof citation>[0],
+): Citation | undefined {
+  const file_id = asNonEmptyString(annotation["file_id"]);
+  return file_id === undefined
+    ? undefined
+    : citation({ ...fields, file_id, title: asNonEmptyString(annotation["filename"]) });
+}
+
+/** Output items of the tools OpenAI runs itself, kept whole. */
+const PROVIDER_TOOL_ITEMS: ReadonlySet<unknown> = new Set([
+  "web_search_call",
+  "code_interpreter_call",
+  "file_search_call",
+]);
+
+/** What OpenAI adds to its answer only when asked: what the tool found. */
+function includeOf(tool: ProviderTool): string[] {
+  switch (tool.kind) {
+    case "code_execution":
+      return ["code_interpreter_call.outputs"];
+    case "file_search":
+      return ["file_search_call.results"];
+    case "web_search":
+    case "web_fetch":
+      return [];
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
 }
 
 /** An image or a document as one content part. */
@@ -408,10 +466,14 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
     ];
   }
   for (const tool of providerTools) {
-    // OpenAI limits the calls of all its tools together, and search is the only one sent.
-    if (tool.max_uses !== undefined) {
+    // OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
+    if (tool.kind === "web_search" && tool.max_uses !== undefined) {
       body["max_tool_calls"] = tool.max_uses;
     }
+  }
+  const include = providerTools.flatMap(includeOf);
+  if (include.length > 0) {
+    body["include"] = include;
   }
 
   if (request.tool_choice !== undefined) {
@@ -624,7 +686,7 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
         }
         sawToolCall = true;
         content.push({ kind: "tool_use", id, name, input });
-      } else if (ty === "web_search_call") {
+      } else if (PROVIDER_TOOL_ITEMS.has(ty)) {
         content.push(providerToolBlock("openai", item));
       } else if (ty === "refusal") {
         sawRefusal = true;
@@ -771,7 +833,7 @@ class ResponsesStreamTranslator {
           if (enc !== undefined) {
             chunks.push({ kind: "thinking_encrypted", encrypted: enc });
           }
-        } else if (item !== undefined && item["type"] === "web_search_call") {
+        } else if (item !== undefined && PROVIDER_TOOL_ITEMS.has(item["type"])) {
           chunks.push(providerToolBlock("openai", item));
         }
         break;

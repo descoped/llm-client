@@ -506,6 +506,10 @@ function openRouterTool(tool: ProviderTool): Record<string, unknown> {
         max_content_tokens: tool.max_content_tokens,
       });
       break;
+    case "code_execution":
+    case "file_search":
+      // Refused pre-flight (spec §2.5 step 5): OpenRouter has neither here.
+      throw LlmClientError.capabilityUnsupported(tool.kind);
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }

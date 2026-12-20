@@ -75,18 +75,31 @@ func (g *geminiGrounding) citations() []Citation {
 				continue
 			}
 			source, _ := sources[at].(map[string]any)
-			web, _ := jsonMap(source, "web")
-			if uri := nonEmptyString(web, "uri"); uri != nil {
-				found = append(found, Citation{
-					URL:   *uri,
-					Title: nonEmptyString(web, "title"),
-					Start: start,
-					End:   end,
-				})
+			if citation, ok := geminiSource(source); ok {
+				citation.Start, citation.End = start, end
+				found = append(found, citation)
 			}
 		}
 	}
 	return found
+}
+
+// geminiSource is the source a grounding chunk names: a web page, or text of a stored file (spec §7).
+func geminiSource(chunk map[string]any) (Citation, bool) {
+	if web, ok := jsonMap(chunk, "web"); ok {
+		citation := Citation{URL: nonEmptyString(web, "uri"), Title: nonEmptyString(web, "title")}
+		return citation, citation.URL != nil
+	}
+	retrieved, _ := jsonMap(chunk, "retrievedContext")
+	citation := Citation{
+		URL:       nonEmptyString(retrieved, "uri"),
+		Title:     nonEmptyString(retrieved, "title"),
+		CitedText: nonEmptyString(retrieved, "text"),
+	}
+	if page, ok := jsonTokenCount(retrieved, "pageNumber"); ok {
+		citation.Page = &page
+	}
+	return citation, citation.URL != nil || citation.Title != nil
 }
 
 // span gives a segment's bytes of the answer as code points of the last text block, nil when the

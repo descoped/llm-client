@@ -102,6 +102,8 @@ closing methods and scoped resource syntax.
 | Provider tool union | `ProviderTool` | `ProviderTool` | `ProviderTool` | `ProviderTool` | `ProviderTool` |
 | Provider web search | `ProviderTool::web_search`, `WebSearch` | `{ kind: "web_search", ... }` | `WebSearch` | `ProviderTool.webSearch`, `ProviderTool.WebSearch` | `WebSearchTool` |
 | Provider web fetch | `ProviderTool::web_fetch`, `WebFetch` | `{ kind: "web_fetch", ... }` | `WebFetch` | `ProviderTool.webFetch`, `ProviderTool.WebFetch` | `WebFetchTool` |
+| Provider code execution | `ProviderTool::code_execution`, `CodeExecution` | `{ kind: "code_execution", ... }` | `CodeExecution` | `ProviderTool.codeExecution`, `ProviderTool.CodeExecution` | `CodeExecutionTool` |
+| Provider file search | `ProviderTool::file_search`, `FileSearch`, `FileFilter` | `{ kind: "file_search", ... }` | `FileSearch` | `ProviderTool.fileSearch`, `ProviderTool.FileSearch` | `FileSearchTool`, `FileFilter` |
 | Place to search from | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
 | Provider tool block | `ContentBlock::ProviderTool` | `{ kind: "provider_tool", ... }` | `ProviderToolBlock` | `ContentBlock.ProviderTool` | `ProviderToolBlock` |
 | Source of a text | `Citation` | `Citation` | `Citation` | `Citation` | `Citation` |
@@ -122,6 +124,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 | Completion response | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` |
 | Concatenated text | `resp.text()` | `responseText(resp)` | `resp.text` | `resp.text()` | `resp.Text()` |
 | Concatenated thinking | `resp.thinking()` | `responseThinking(resp)` | `resp.thinking` | `resp.thinking()` | `resp.Thinking()` |
+| Container the provider ran code in | `resp.container_id()` | `responseContainerId(resp)` | `resp.container_id` | `resp.containerId()` | `resp.ContainerID()` |
 | Tool-use blocks | `resp.tool_uses()` (`Vec<ToolUseRef>`) | `responseToolUses(resp)` | `resp.tool_uses` | `resp.toolUses()` | `resp.ToolUses()` |
 | Assistant replay message | `resp.to_assistant_message()` | `toAssistantMessage(resp)` | `resp.to_assistant_message()` | `resp.toAssistantMessage()` | `resp.ToAssistantMessage()` |
 | Strict JSON parse | `resp.parse_json()` | `responseParseJson(resp)` | `resp.parse_json()` | `resp.parseJson()` | `resp.DecodeJSON(&dst)` |

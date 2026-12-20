@@ -82,8 +82,20 @@ All notable changes to `descoped/llm-client` are documented here.
     `TextBlock` can no longer be compared with `==`. Rust literals of `LlmRequest` and `TokenUsage` name their new
     fields, and Java's canonical `LlmRequest` constructor takes `providerTools` last; its builder, `new Text(text)`
     and the `TokenUsage` constructor with three counts stay as they are.
+- **All five languages:** two more tools the provider runs itself, in `provider_tools`. `code_execution` runs code the
+  model writes, on `anthropic`, `openai` and `gemini`. `file_search` searches files you have given the provider, on
+  `openai` and `gemini`. Any other combination is refused before the network.
+  - The answer names the container the code ran in (`container_id`). Set it as `container` in the next request, and the
+    files are still there. Gemini names none.
+  - `file_search` takes the stores to search, a limit on results, and a filter in the provider's own form: a JSON object
+    on `openai`, a string on `gemini`.
+  - A citation can name a file instead of a page, so `url` is optional, and `file_id`, `container_id` and `page` are new.
+  - `code_execution` in `list_models` says which Anthropic models can run code, and `ProviderCapability` has the two new
+    values.
+  - OpenAI counts the calls of all its tools together, so `max_uses` beside a second provider tool is refused there.
 - **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` search the web and send the answer back for a second
-  turn, and all but `openai` fetch a page.
+  turn, and all but `openai` fetch a page. All but `openrouter` run code, and `anthropic` and `openai` go
+  on in the same container.
 - **All five languages:** a tool result can hold images and PDFs, such as a screenshot: `tool_result` has the new field
   `media`, a list of `image` and `document` blocks sent after the text. `openai` and `gemini` take both, `anthropic` takes
   both unless the result is an error, and `openrouter` takes images. Anything else is refused as `configuration` before

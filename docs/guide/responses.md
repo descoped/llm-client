@@ -31,6 +31,7 @@ method, and free-function names are listed in [Names across languages](names.md#
 | `text` | Concatenates all `text` blocks in wire order (`""` when none exist) |
 | `thinking` | Concatenates all `thinking` blocks' text in wire order (`""` when none exist; excludes `redacted_thinking`) |
 | `tool_uses` | Returns all `tool_use` blocks in wire order; see [Tool use](tool-use.md) |
+| `container_id` | Returns the id of the container the provider ran code in, absent when no block names one; see [Provider tools](provider-tools.md#code-execution) |
 | `to_assistant_message()` | Wraps `content` verbatim in an assistant `Message` for multi-turn replay |
 | `parse_json()` | Parses `text` strictly as JSON without stripping markdown fences; see [Structured output](structured-output.md) |
 
@@ -51,7 +52,7 @@ kind, and `dispatch` for all but `anthropic`, which reports `tool_use` itself.
 | `max_tokens` | Output was cut off at `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`), at the limit of one request (Gemini `CONTINUATION`) or at the end of the context window (Anthropic `model_context_window_exceeded`) |
 | `stop_sequence` | Output matched a stop sequence (Anthropic `stop_sequence`) |
 | `tool_use` | Model emitted one or more tool calls |
-| `paused` | Provider stopped in the middle of its own tool calls (Anthropic `pause_turn`); see [Web search and fetch](web-search.md#a-paused-answer) |
+| `paused` | Provider stopped in the middle of its own tool calls (Anthropic `pause_turn`); see [Provider tools](provider-tools.md#a-paused-answer) |
 | `filtered` | Output was blocked or refused; carries `reason: SafetyCategory` |
 
 When an OpenAI Responses reply is `incomplete`, a tool call it cut short is dropped and the text is kept, in `dispatch`

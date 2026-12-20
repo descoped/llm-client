@@ -24,7 +24,7 @@ constructors in each language.
 | `sampling` | No | Empty `Sampling` | Optional `temperature`, `top_p`, and `top_k` controls |
 | `reasoning` | No | Absent | Optional `ReasoningEffort` level; see [Reasoning](reasoning.md) |
 | `prompt_caching` | No | `false` | Ask the provider to cache the prompt: `anthropic` sends its top-level `cache_control` marker, `openai` and `gemini` cache a long enough prefix on their own, and `openai_compatible` and `openrouter` refuse it |
-| `provider_tools` | No | Empty | `ProviderTool` items the provider runs itself (`web_search`, `web_fetch`); see [Web search and fetch](web-search.md) |
+| `provider_tools` | No | Empty | `ProviderTool` items the provider runs itself (`web_search`, `web_fetch`, `code_execution`, `file_search`); see [Provider tools](provider-tools.md) |
 
 Each provider declares a `min_output_tokens()` floor. It is `16` for `openai` (Responses API) and `1` for
 `openai_compatible`, `gemini`, `anthropic`, and `openrouter`.
@@ -43,7 +43,7 @@ values.
 | `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
 | `thinking` | `text`, optional `signature`, optional `encrypted` | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
-| `provider_tool` | `provider`, `data` | What a provider did with its own tool, in `assistant` turns; see [Web search and fetch](web-search.md) |
+| `provider_tool` | `provider`, `data` | What a provider did with its own tool, in `assistant` turns; see [Provider tools](provider-tools.md) |
 
 `Message` provides constructor helpers for common turns: `system`, `user`, `assistant`, `tool_result`, `tool_error`,
 and `tool_results`. `tool_results` groups parallel `tool_result` blocks into one `user` turn and fails with
@@ -150,7 +150,7 @@ flowchart LR
     CL --> M["Non-blank model"]
     M --> MT["max_tokens >= min"]
     MT --> TN["Non-empty unique tool names; each provider tool once"]
-    TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, web_search, web_fetch"]
+    TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools"]
     CAP --> SD["Schema dialect (json_schema)"]
     SD --> TK["Finite temperature/top_p; no top_k on OpenAI family"]
     TK --> RN["No reasoning none on Gemini"]
@@ -167,7 +167,7 @@ features such as `tool_use`, `structured_outputs`, `streaming`, or `prompt_cachi
 `capabilities()` is what the adapter can send, the same for every model; what a provider publishes about one model is in
 its [model list](models-and-routing.md#live-model-discovery). Every adapter advertises `basic_completion`, `streaming`,
 `tool_use`, `structured_outputs`, and `multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`,
-and `openai` (Responses), and `web_search` and `web_fetch` where [Web search and fetch](web-search.md) lists them.
+and `openai` (Responses), and the kinds of provider tools where [Provider tools](provider-tools.md) lists them.
 Prompt caching changes the wire only on `anthropic`: advertising `prompt_caching` on another kind lets the request
 through and sends nothing extra. A provider tool the kind's wire has no form for stays refused, whatever is advertised.
 

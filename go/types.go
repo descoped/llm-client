@@ -240,7 +240,7 @@ func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProviderCapability is the closed capability vocabulary (8 variants).
+// ProviderCapability is the closed capability vocabulary (10 variants).
 type ProviderCapability string
 
 const (
@@ -252,6 +252,8 @@ const (
 	CapabilityPromptCaching      ProviderCapability = "prompt_caching"
 	CapabilityWebSearch          ProviderCapability = "web_search"
 	CapabilityWebFetch           ProviderCapability = "web_fetch"
+	CapabilityCodeExecution      ProviderCapability = "code_execution"
+	CapabilityFileSearch         ProviderCapability = "file_search"
 )
 
 func AllProviderCapabilities() []ProviderCapability {
@@ -264,6 +266,8 @@ func AllProviderCapabilities() []ProviderCapability {
 		CapabilityPromptCaching,
 		CapabilityWebSearch,
 		CapabilityWebFetch,
+		CapabilityCodeExecution,
+		CapabilityFileSearch,
 	}
 }
 
@@ -276,7 +280,9 @@ func (c ProviderCapability) IsValid() bool {
 		CapabilityMultiTurnReasoning,
 		CapabilityPromptCaching,
 		CapabilityWebSearch,
-		CapabilityWebFetch:
+		CapabilityWebFetch,
+		CapabilityCodeExecution,
+		CapabilityFileSearch:
 		return true
 	}
 	return false
@@ -1738,6 +1744,30 @@ func (r LlmResponse) ToolUses() []ToolUseBlock {
 	return out
 }
 
+// ContainerID is the id of the container the provider ran code in, from the last block that names one,
+// nil for none. Set it as CodeExecutionTool.Container to go on with the same files.
+func (r LlmResponse) ContainerID() *string {
+	for _, block := range slices.Backward(r.Content) {
+		tool, ok := block.(ProviderToolBlock)
+		if !ok {
+			continue
+		}
+		named, key := map[string]any(nil), ""
+		switch tool.Provider {
+		case ProviderKindAnthropic:
+			named, _ = jsonMap(tool.Data, "container")
+			key = "id"
+		case ProviderKindOpenAI:
+			named, key = tool.Data, "container_id"
+		case ProviderKindGemini, ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+		}
+		if id, ok := jsonString(named, key); ok {
+			return &id
+		}
+	}
+	return nil
+}
+
 // ToAssistantMessage copies r.Content verbatim into an assistant Message, preserving
 // ThinkingBlock signatures/encrypted payloads, RedactedThinkingBlock, and ToolUseBlock signatures.
 func (r LlmResponse) ToAssistantMessage() Message {
@@ -1973,6 +2003,8 @@ type ModelInfo struct {
 	StructuredOutputs *bool
 	// WebSearch is whether the model can use the provider's web search.
 	WebSearch *bool
+	// CodeExecution is whether the model can use the provider's code execution.
+	CodeExecution *bool
 }
 
 // StreamingChunk is a closed sum type (15 variants) sealed by an unexported marker method.

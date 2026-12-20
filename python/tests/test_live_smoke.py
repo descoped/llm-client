@@ -24,6 +24,7 @@ from descoped_llm_client import (
     CancellationToken,
     ChunkStream,
     ClientOptions,
+    CodeExecution,
     ConfigurationErrorDetail,
     DocumentBlock,
     ImageBlock,
@@ -799,7 +800,7 @@ def _check_citations(resp: LlmResponse) -> tuple[bool, str | None]:
             continue
         for citation in block.citations:
             cited = True
-            if not citation.url.startswith("http") or (citation.end or 0) > len(block.text):
+            if not (citation.url or "").startswith("http") or (citation.end or 0) > len(block.text):
                 return cited, f"{citation!r} does not fit a text of {len(block.text)}"
     return cited, None
 
@@ -1227,6 +1228,53 @@ async def run_edges(
             if vendor.provider_tool_blocks and not _has_provider_tool(resp):
                 raise fail("web_fetch", "no provider_tool block")
             _report_ok(target_name, model, "web_fetch", resp.usage)
+
+    # code_execution: the provider runs code the model writes; the streamed answer then goes back
+    # whole, with its container where the provider names one.
+    if vendor.kind is not ProviderKind.OPENROUTER:
+        question = Message.user(
+            "Use code execution to add up the first 20 prime numbers. Reply with only the number."
+        )
+        code = LlmRequest(
+            model=model,
+            messages=(question,),
+            max_tokens=4096,
+            provider_tools=(CodeExecution(),),
+        )
+        try:
+            ran, _ = await _stream_collect(direct, code, cancel)
+        except LlmProviderError as exc:
+            if not _refused_by_model(exc):
+                raise fail("code_execution", f"turn 1 stream failed: {exc}") from exc
+            _report_refused(target_name, model, "code_execution", exc)
+        except AggregatorError as exc:
+            raise fail("code_execution", f"turn 1 stream failed: {exc}") from exc
+        else:
+            if "639" not in ran.text or not _has_provider_tool(ran):
+                raise fail(
+                    "code_execution", f"expected 639 and a provider_tool block, got {ran.text!r}"
+                )
+            container = ran.container_id
+            if container is None and vendor.kind is not ProviderKind.GEMINI:
+                raise fail("code_execution", "no container id")
+            again = replace(
+                code,
+                messages=(
+                    question,
+                    ran.to_assistant_message(),
+                    Message.user(
+                        "Now use code execution to subtract 39 from it. Reply with only the number."
+                    ),
+                ),
+                provider_tools=(CodeExecution(container=container),),
+            )
+            try:
+                resp = await direct.dispatch(again, cancel)
+            except LlmProviderError as exc:
+                raise fail("code_execution", f"turn 2 dispatch failed: {exc}") from exc
+            if "600" not in resp.text:
+                raise fail("code_execution", f"expected 600, got {resp.text!r}")
+            _report_ok(target_name, model, "code_execution", ran.usage, resp.usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

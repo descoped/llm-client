@@ -211,12 +211,22 @@ fn deserialize_media<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ContentBlock
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Citation {
-    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The provider's id of the file that is the source, or of a file the model made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    /// The container that holds the file, when it is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// Text of the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cited_text: Option<String>,
+    /// Page of the source, as the provider counts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u64>,
     /// Where the cited part of the block's text begins, counted in `char`s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<u64>,
@@ -351,6 +361,10 @@ pub enum ProviderTool {
     WebSearch(WebSearch),
     /// The model reads pages by their address.
     WebFetch(WebFetch),
+    /// The model writes code and the provider runs it.
+    CodeExecution(CodeExecution),
+    /// The model searches files the caller has given the provider.
+    FileSearch(FileSearch),
 }
 
 impl ProviderTool {
@@ -364,11 +378,27 @@ impl ProviderTool {
         Self::WebFetch(WebFetch::default())
     }
 
+    /// Code execution in a container of its own.
+    pub fn code_execution() -> Self {
+        Self::CodeExecution(CodeExecution::default())
+    }
+
+    /// A search of the files in `stores`, without options.
+    pub fn file_search(stores: Vec<String>) -> Self {
+        Self::FileSearch(FileSearch {
+            stores,
+            max_results: None,
+            filter: None,
+        })
+    }
+
     /// The capability a provider must advertise to take this tool.
     pub fn capability(&self) -> ProviderCapability {
         match self {
             Self::WebSearch(_) => ProviderCapability::WebSearch,
             Self::WebFetch(_) => ProviderCapability::WebFetch,
+            Self::CodeExecution(_) => ProviderCapability::CodeExecution,
+            Self::FileSearch(_) => ProviderCapability::FileSearch,
         }
     }
 }
@@ -402,6 +432,46 @@ pub struct WebFetch {
     /// Most tokens of a page the model gets to read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_content_tokens: Option<u32>,
+}
+
+/// Options of [`ProviderTool::CodeExecution`]. A provider refuses one it has no field for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeExecution {
+    /// The id of an earlier container, whose files are still there: [`LlmResponse::container_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+}
+
+/// Where [`ProviderTool::FileSearch`] searches, and its options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileSearch {
+    /// The provider's ids or names of the places that hold the files.
+    pub stores: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_results: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<FileFilter>,
+}
+
+/// Limits the files of a [`FileSearch`], in the provider's own form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FileFilter {
+    /// Gemini's filter expression.
+    Expression(String),
+    /// OpenAI's filter object.
+    Object(Map<String, Value>),
+}
+
+impl From<FileFilter> for Value {
+    fn from(filter: FileFilter) -> Self {
+        match filter {
+            FileFilter::Expression(text) => Value::String(text),
+            FileFilter::Object(object) => Value::Object(object),
+        }
+    }
 }
 
 /// An approximate place to search from.
@@ -712,6 +782,27 @@ impl LlmResponse {
         out
     }
 
+    /// The id of the container the provider ran code in, from the last block that names one. Send it
+    /// as [`CodeExecution::container`] to go on with the same files.
+    pub fn container_id(&self) -> Option<&str> {
+        self.content.iter().rev().find_map(|block| match block {
+            ContentBlock::ProviderTool { provider, data } => match provider {
+                ProviderKind::Anthropic => data.get("container")?.get("id")?.as_str(),
+                ProviderKind::Openai => data.get("container_id")?.as_str(),
+                ProviderKind::Gemini
+                | ProviderKind::Openrouter
+                | ProviderKind::OpenaiCompatible => None,
+            },
+            ContentBlock::Text { .. }
+            | ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
+            | ContentBlock::ToolUse { .. }
+            | ContentBlock::ToolResult { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. } => None,
+        })
+    }
+
     /// Wraps `self.content` verbatim as an assistant [`Message`], preserving `Thinking`,
     /// `RedactedThinking`, `ProviderTool`, citations, and `ToolUse.signature` for multi-turn replay.
     pub fn to_assistant_message(&self) -> Message {
@@ -741,6 +832,8 @@ pub enum ProviderCapability {
     PromptCaching,
     WebSearch,
     WebFetch,
+    CodeExecution,
+    FileSearch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -780,6 +873,8 @@ pub struct ModelInfo {
     pub structured_outputs: Option<bool>,
     /// Whether the model takes [`ProviderTool::WebSearch`].
     pub web_search: Option<bool>,
+    /// Whether the model takes [`ProviderTool::CodeExecution`].
+    pub code_execution: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

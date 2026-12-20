@@ -62,7 +62,8 @@ implementations.
   HTTP request.
 - **Default capability sets**: every kind advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`
   and `multi_turn_reasoning`. `openai`, `gemini` and `anthropic` add `prompt_caching`; those three and `openrouter` add
-  `web_search`; `gemini`, `anthropic` and `openrouter` add `web_fetch`. Callers can replace defaults through
+  `web_search`; `gemini`, `anthropic` and `openrouter` add `web_fetch`; `openai`, `gemini` and `anthropic` add
+  `code_execution`; `openai` and `gemini` add `file_search`. Callers can replace defaults through
   `ClientOptions.capabilities_override`, but a provider tool without a form on the kind's wire stays refused.
 - **Capabilities are the adapter's, not a model's**: `capabilities()` says what the adapter can send, and
   `preflight_check` reads it. Facts about a model come only from the vendor's list, through `list_models`.

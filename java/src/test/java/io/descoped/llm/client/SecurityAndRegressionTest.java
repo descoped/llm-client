@@ -825,11 +825,18 @@ final class SecurityAndRegressionTest {
                     };
             assertTrue(tag > 0);
         }
-        for (ProviderTool tool : List.of(ProviderTool.webSearch(), ProviderTool.webFetch())) {
+        for (ProviderTool tool :
+                List.of(
+                        ProviderTool.webSearch(),
+                        ProviderTool.webFetch(),
+                        ProviderTool.codeExecution(),
+                        ProviderTool.fileSearch(List.of("store")))) {
             int tag =
                     switch (tool) {
                         case ProviderTool.WebSearch _ -> 1;
                         case ProviderTool.WebFetch _ -> 2;
+                        case ProviderTool.CodeExecution _ -> 3;
+                        case ProviderTool.FileSearch _ -> 4;
                     };
             assertTrue(tag > 0);
         }
@@ -857,7 +864,16 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.TextDelta("a"),
                         StreamingChunk.TEXT_STOP,
                         new StreamingChunk.CitationChunk(
-                                new Citation("https://example.com", null, null, null, null, null)),
+                                new Citation(
+                                        "https://example.com",
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                        null)),
                         new StreamingChunk.ProviderTool(
                                 ProviderKind.OPENAI, JsonValue.emptyObject()),
                         new StreamingChunk.ThinkingDelta("b"),

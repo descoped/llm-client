@@ -69,7 +69,8 @@ public final class AnthropicProvider implements LlmProvider {
                             ProviderCapability.MULTI_TURN_REASONING,
                             ProviderCapability.PROMPT_CACHING,
                             ProviderCapability.WEB_SEARCH,
-                            ProviderCapability.WEB_FETCH));
+                            ProviderCapability.WEB_FETCH,
+                            ProviderCapability.CODE_EXECUTION));
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
@@ -290,6 +291,8 @@ public final class AnthropicProvider implements LlmProvider {
                         obj.getString("display_name").filter(s -> !s.isEmpty()).orElse(null);
                 JsonValue.JsonObject capabilities =
                         obj.getObject("capabilities").orElse(JsonValue.JsonObject.EMPTY);
+                JsonValue.JsonObject serverTools =
+                        capabilities.getObject("server_tools").orElse(JsonValue.JsonObject.EMPTY);
                 models.add(
                         new ModelInfo(
                                 id,
@@ -301,10 +304,8 @@ public final class AnthropicProvider implements LlmProvider {
                                 publishedEfforts(capabilities),
                                 null,
                                 supported(capabilities, "structured_outputs").orElse(null),
-                                capabilities
-                                        .getObject("server_tools")
-                                        .flatMap(tools -> supported(tools, "web_search"))
-                                        .orElse(null)));
+                                supported(serverTools, "web_search").orElse(null),
+                                supported(serverTools, "code_execution").orElse(null)));
             }
 
             boolean hasMore = root.getBoolean("has_more").orElse(false);
@@ -397,8 +398,24 @@ public final class AnthropicProvider implements LlmProvider {
                 && message.content().stream()
                         .anyMatch(
                                 block ->
-                                        block instanceof ContentBlock.ProviderTool(var provider, _)
-                                                && provider == ProviderKind.ANTHROPIC);
+                                        block
+                                                        instanceof
+                                                        ContentBlock.ProviderTool(
+                                                                var provider,
+                                                                var data)
+                                                && provider == ProviderKind.ANTHROPIC
+                                                && isMessageBlock(data));
+    }
+
+    /** The {@code container} of an answer is no block of its message, so it is not sent back (§7). */
+    private static boolean isMessageBlock(JsonValue.JsonObject data) {
+        return !data.containsKey("container");
+    }
+
+    /** The container that ran code, which Anthropic names beside the blocks (spec §7). */
+    private static Optional<JsonValue.JsonObject> containerData(JsonValue.JsonObject object) {
+        return object.getObject("container")
+                .map(container -> JsonValue.objectBuilder().put("container", container).build());
     }
 
     /** The citations Anthropic gave, which it wants back with their text. */
@@ -422,17 +439,26 @@ public final class AnthropicProvider implements LlmProvider {
     }
 
     private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {
+        return switch (tool) {
+            case ProviderTool.WebSearch search ->
+                    webTool("web_search_20250305", "web_search", search);
+            case ProviderTool.WebFetch fetch -> webTool("web_fetch_20250910", "web_fetch", fetch);
+            case ProviderTool.CodeExecution _ ->
+                    JsonValue.objectBuilder()
+                            .put("type", "code_execution_20250825")
+                            .put("name", "code_execution")
+                            .build();
+            // Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
+            case ProviderTool.FileSearch _ ->
+                    throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.FILE_SEARCH)
+                            .toException();
+        };
+    }
+
+    private static JsonValue.JsonObject webTool(
+            String type, String name, ProviderTool.WebTool tool) {
         JsonValue.JsonObject.Builder wire =
-                switch (tool) {
-                    case ProviderTool.WebSearch _ ->
-                            JsonValue.objectBuilder()
-                                    .put("type", "web_search_20250305")
-                                    .put("name", "web_search");
-                    case ProviderTool.WebFetch _ ->
-                            JsonValue.objectBuilder()
-                                    .put("type", "web_fetch_20250910")
-                                    .put("name", "web_fetch");
-                };
+                JsonValue.objectBuilder().put("type", type).put("name", name);
         return AdapterSupport.putOptions(wire, tool, "blocked_domains").build();
     }
 
@@ -473,7 +499,7 @@ public final class AnthropicProvider implements LlmProvider {
                         blocks.add(wire.build());
                     }
                     case ContentBlock.ProviderTool(var provider, var data) -> {
-                        if (provider == ProviderKind.ANTHROPIC) {
+                        if (provider == ProviderKind.ANTHROPIC && isMessageBlock(data)) {
                             blocks.add(data);
                         }
                     }
@@ -559,6 +585,10 @@ public final class AnthropicProvider implements LlmProvider {
             }
             for (ProviderTool tool : request.providerTools()) {
                 tools.add(wireProviderTool(tool));
+                if (tool instanceof ProviderTool.CodeExecution(var container)
+                        && container != null) {
+                    body.put("container", container);
+                }
             }
             body.put("tools", JsonValue.array(tools));
         }
@@ -658,9 +688,12 @@ public final class AnthropicProvider implements LlmProvider {
                         url ->
                                 new Citation(
                                         url,
+                                        null,
+                                        null,
                                         AdapterSupport.nonEmpty(location, "title").orElse(null),
                                         AdapterSupport.nonEmpty(location, "cited_text")
                                                 .orElse(null),
+                                        null,
                                         null,
                                         null,
                                         AdapterSupport.nonEmpty(location, "encrypted_index")
@@ -670,7 +703,12 @@ public final class AnthropicProvider implements LlmProvider {
     /** Whether a block is one of the tools Anthropic runs itself, which is kept whole. */
     private static boolean isProviderToolBlock(String type) {
         return switch (type) {
-            case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result" -> true;
+            case "server_tool_use",
+                    "web_search_tool_result",
+                    "web_fetch_tool_result",
+                    "bash_code_execution_tool_result",
+                    "text_editor_code_execution_tool_result" ->
+                    true;
             default -> false;
         };
     }
@@ -778,6 +816,12 @@ public final class AnthropicProvider implements LlmProvider {
                                 && "server_tool_use".equals(data.getString("type").orElse("")))) {
             content.removeLast();
         }
+        containerData(obj)
+                .ifPresent(
+                        data ->
+                                content.add(
+                                        new ContentBlock.ProviderTool(
+                                                ProviderKind.ANTHROPIC, data)));
         String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);
         return new LlmResponse(content, finishReason, parseUsage(obj.optional("usage")), modelId, null);
     }
@@ -986,6 +1030,12 @@ public final class AnthropicProvider implements LlmProvider {
                 }
                 case "message_delta" -> {
                     Optional<JsonValue.JsonObject> deltaOpt = val.getObject("delta");
+                    deltaOpt.flatMap(AnthropicProvider::containerData)
+                            .ifPresent(
+                                    container ->
+                                            chunks.add(
+                                                    new StreamingChunk.ProviderTool(
+                                                            ProviderKind.ANTHROPIC, container)));
                     Optional<String> stopReason =
                             deltaOpt.flatMap(d -> d.getString("stop_reason"));
                     Optional<JsonValue.JsonObject> stopDetails =

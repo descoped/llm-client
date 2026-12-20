@@ -5854,6 +5854,803 @@
           "model_id": "gemini-3.5-flash-lite"
         }
       }
+    },
+    {
+      "id": "wire/gemini/code-execution-unary",
+      "description": "The code, its result and the file it made are kept whole, each as one block",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compute the 50th Fibonacci number and plot the sequence."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Compute the 50th Fibonacci number and plot the sequence."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "codeExecution": {}
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "executableCode": {
+                          "language": "PYTHON",
+                          "code": "print(12586269025)",
+                          "id": "call_1"
+                        },
+                        "thoughtSignature": "sig-x"
+                      },
+                      {
+                        "codeExecutionResult": {
+                          "outcome": "OUTCOME_OK",
+                          "output": "12586269025\n",
+                          "id": "call_1"
+                        }
+                      },
+                      {
+                        "inlineData": {
+                          "mimeType": "image/png",
+                          "data": "iVBORw0KGgo=",
+                          "displayName": "plot.png"
+                        }
+                      },
+                      {
+                        "text": "F50 is 12586269025."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.5-flash-lite",
+              "usageMetadata": {
+                "promptTokenCount": 210,
+                "candidatesTokenCount": 257,
+                "toolUsePromptTokenCount": 1560,
+                "thoughtsTokenCount": 184
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "executableCode": {
+                  "language": "PYTHON",
+                  "code": "print(12586269025)",
+                  "id": "call_1"
+                },
+                "thoughtSignature": "sig-x"
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "codeExecutionResult": {
+                  "outcome": "OUTCOME_OK",
+                  "output": "12586269025\n",
+                  "id": "call_1"
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "inlineData": {
+                  "mimeType": "image/png",
+                  "data": "iVBORw0KGgo=",
+                  "displayName": "plot.png"
+                }
+              }
+            },
+            {
+              "kind": "text",
+              "text": "F50 is 12586269025."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1770,
+            "output_tokens": 441,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/code-execution-stream",
+      "description": "The same parts as a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compute the 50th Fibonacci number and plot the sequence."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Compute the 50th Fibonacci number and plot the sequence."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "codeExecution": {}
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"executableCode\":{\"language\":\"PYTHON\",\"code\":\"print(12586269025)\",\"id\":\"call_1\"},\"thoughtSignature\":\"sig-x\"}]}}],\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"codeExecutionResult\":{\"outcome\":\"OUTCOME_OK\",\"output\":\"12586269025\\n\",\"id\":\"call_1\"}}]}}],\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBORw0KGgo=\",\"displayName\":\"plot.png\"}}]}}],\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"F50 is 12586269025.\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-flash-lite\",\"usageMetadata\":{\"promptTokenCount\":210,\"candidatesTokenCount\":257,\"toolUsePromptTokenCount\":1560,\"thoughtsTokenCount\":184}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": {
+              "executableCode": {
+                "language": "PYTHON",
+                "code": "print(12586269025)",
+                "id": "call_1"
+              },
+              "thoughtSignature": "sig-x"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": {
+              "codeExecutionResult": {
+                "outcome": "OUTCOME_OK",
+                "output": "12586269025\n",
+                "id": "call_1"
+              }
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": {
+              "inlineData": {
+                "mimeType": "image/png",
+                "data": "iVBORw0KGgo=",
+                "displayName": "plot.png"
+              }
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "text_delta",
+            "text": "F50 is 12586269025."
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 1770,
+              "output_tokens": 441,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "executableCode": {
+                  "language": "PYTHON",
+                  "code": "print(12586269025)",
+                  "id": "call_1"
+                },
+                "thoughtSignature": "sig-x"
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "codeExecutionResult": {
+                  "outcome": "OUTCOME_OK",
+                  "output": "12586269025\n",
+                  "id": "call_1"
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "inlineData": {
+                  "mimeType": "image/png",
+                  "data": "iVBORw0KGgo=",
+                  "displayName": "plot.png"
+                }
+              }
+            },
+            {
+              "kind": "text",
+              "text": "F50 is 12586269025."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1770,
+            "output_tokens": 441,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/code-execution-replayed",
+      "description": "The parts of a code execution go back unchanged",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compute the 50th Fibonacci number and plot the sequence."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "executableCode": {
+                    "language": "PYTHON",
+                    "code": "print(12586269025)",
+                    "id": "call_1"
+                  },
+                  "thoughtSignature": "sig-x"
+                }
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "codeExecutionResult": {
+                    "outcome": "OUTCOME_OK",
+                    "output": "12586269025\n",
+                    "id": "call_1"
+                  }
+                }
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "inlineData": {
+                    "mimeType": "image/png",
+                    "data": "iVBORw0KGgo=",
+                    "displayName": "plot.png"
+                  }
+                }
+              },
+              {
+                "kind": "text",
+                "text": "F50 is 12586269025."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Compute the 50th Fibonacci number and plot the sequence."
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "executableCode": {
+                        "language": "PYTHON",
+                        "code": "print(12586269025)",
+                        "id": "call_1"
+                      },
+                      "thoughtSignature": "sig-x"
+                    },
+                    {
+                      "codeExecutionResult": {
+                        "outcome": "OUTCOME_OK",
+                        "output": "12586269025\n",
+                        "id": "call_1"
+                      }
+                    },
+                    {
+                      "inlineData": {
+                        "mimeType": "image/png",
+                        "data": "iVBORw0KGgo=",
+                        "displayName": "plot.png"
+                      }
+                    },
+                    {
+                      "text": "F50 is 12586269025."
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Thanks"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "codeExecution": {}
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "You are welcome."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.5-flash-lite",
+              "usageMetadata": {
+                "promptTokenCount": 210,
+                "candidatesTokenCount": 257,
+                "toolUsePromptTokenCount": 1560,
+                "thoughtsTokenCount": 184
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "You are welcome."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1770,
+            "output_tokens": 441,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/file-search-unary",
+      "description": "A file search with every option; a citation has the name, the text and the page of its source, and an address when there is one",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "When is the cafe open on Saturday?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "fileSearchStores/s1"
+            ],
+            "max_results": 3,
+            "filter": "topic=\"cafe\""
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "When is the cafe open on Saturday?"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "fileSearch": {
+                    "fileSearchStoreNames": [
+                      "fileSearchStores/s1"
+                    ],
+                    "topK": 3,
+                    "metadataFilter": "topic=\"cafe\""
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Open 09:00 to 14:00 on Saturday."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP",
+                  "groundingMetadata": {
+                    "groundingChunks": [
+                      {
+                        "retrievedContext": {
+                          "title": "cafe.pdf",
+                          "text": "Saturday 09:00 to 14:00",
+                          "fileSearchStore": "fileSearchStores/s1",
+                          "pageNumber": 2
+                        }
+                      },
+                      {
+                        "retrievedContext": {
+                          "uri": "https://example.com/hours",
+                          "title": "Hours",
+                          "text": "Sat 9-14"
+                        }
+                      }
+                    ],
+                    "groundingSupports": [
+                      {
+                        "segment": {
+                          "endIndex": 19,
+                          "text": "Open 09:00 to 14:00"
+                        },
+                        "groundingChunkIndices": [
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "modelVersion": "gemini-3.5-flash-lite",
+              "usageMetadata": {
+                "promptTokenCount": 210,
+                "candidatesTokenCount": 257,
+                "toolUsePromptTokenCount": 1560,
+                "thoughtsTokenCount": 184
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Open 09:00 to 14:00 on Saturday.",
+              "citations": [
+                {
+                  "title": "cafe.pdf",
+                  "cited_text": "Saturday 09:00 to 14:00",
+                  "page": 2,
+                  "start": 0,
+                  "end": 19
+                },
+                {
+                  "url": "https://example.com/hours",
+                  "title": "Hours",
+                  "cited_text": "Sat 9-14",
+                  "start": 0,
+                  "end": 19
+                }
+              ]
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "groundingMetadata": {
+                  "groundingChunks": [
+                    {
+                      "retrievedContext": {
+                        "title": "cafe.pdf",
+                        "text": "Saturday 09:00 to 14:00",
+                        "fileSearchStore": "fileSearchStores/s1",
+                        "pageNumber": 2
+                      }
+                    },
+                    {
+                      "retrievedContext": {
+                        "uri": "https://example.com/hours",
+                        "title": "Hours",
+                        "text": "Sat 9-14"
+                      }
+                    }
+                  ],
+                  "groundingSupports": [
+                    {
+                      "segment": {
+                        "endIndex": 19,
+                        "text": "Open 09:00 to 14:00"
+                      },
+                      "groundingChunkIndices": [
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1770,
+            "output_tokens": 441,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
     }
   ]
 }

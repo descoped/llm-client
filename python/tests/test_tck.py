@@ -38,12 +38,14 @@ from descoped_llm_client import (
     CapabilityUnsupportedErrorDetail,
     ChunkStream,
     ClientOptions,
+    CodeExecution,
     CoercionError,
     ContentBlock,
     ContextExceededErrorDetail,
     DialectViolationError,
     DocumentBlock,
     FieldNotHonouredErrorDetail,
+    FileSearch,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
@@ -939,6 +941,8 @@ def _run_response_helper_vectors(root: pathlib.Path, passed: list[str], failed: 
         ok = True
         if "text" in exp and resp.text != exp["text"]:
             ok = False
+        if "container_id" in exp and resp.container_id != exp["container_id"]:
+            ok = False
         if "thinking" in exp and resp.thinking != exp["thinking"]:
             ok = False
         if "tool_uses" in exp:
@@ -1365,6 +1369,7 @@ async def _execute_wire_scenario(
                     "tool_use",
                     "structured_outputs",
                     "web_search",
+                    "code_execution",
                 ):
                     value = getattr(actual, field)
                     got = list(value) if isinstance(value, tuple) else value
@@ -1765,10 +1770,15 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
             case _:
                 assert_never(tc)
 
-    pt_cases: list[ProviderTool] = [WebSearch(), WebFetch()]
+    pt_cases: list[ProviderTool] = [
+        WebSearch(),
+        WebFetch(),
+        CodeExecution(),
+        FileSearch(stores=("s",)),
+    ]
     for pt in pt_cases:
         match pt:
-            case WebSearch() | WebFetch():
+            case WebSearch() | WebFetch() | CodeExecution() | FileSearch():
                 pass
             case _:
                 assert_never(pt)

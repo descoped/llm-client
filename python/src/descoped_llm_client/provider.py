@@ -21,8 +21,10 @@ from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     Base64Source,
+    CodeExecution,
     ContentBlock,
     DocumentBlock,
+    FileSearch,
     ImageBlock,
     LlmRequest,
     LlmResponse,
@@ -39,7 +41,6 @@ from descoped_llm_client.types import (
     StreamingChunk,
     TextBlock,
     ThinkingBlock,
-    ToolChoice,
     ToolChoiceNone,
     ToolResultBlock,
     ToolUseBlock,
@@ -313,7 +314,7 @@ def preflight_check(
         for block in message.content:
             _check_media(provider, message.role, block)
     for provider_tool in request.provider_tools:
-        _check_provider_tool(kind, request.tool_choice, provider_tool)
+        _check_provider_tool(kind, request, provider_tool)
     if kind is ProviderKind.GEMINI and any(tool.strict for tool in request.tools):
         raise LlmProviderError.configuration(
             "gemini has no strict tools: leave ToolDefinition.strict unset"
@@ -345,14 +346,58 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
                     return False
                 case _:
                     assert_never(kind)
+        case CodeExecution():
+            match kind:
+                case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
+                    return True
+                case ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+                    return False
+                case _:
+                    assert_never(kind)
+        case FileSearch():
+            match kind:
+                case ProviderKind.OPENAI | ProviderKind.GEMINI:
+                    return True
+                case (
+                    ProviderKind.ANTHROPIC
+                    | ProviderKind.OPENROUTER
+                    | ProviderKind.OPENAI_COMPATIBLE
+                ):
+                    return False
+                case _:
+                    assert_never(kind)
         case _:
             assert_never(tool)
 
 
-def _check_provider_tool(
-    kind: ProviderKind, tool_choice: ToolChoice | None, tool: ProviderTool
-) -> None:
+def _check_provider_tool(kind: ProviderKind, request: LlmRequest, tool: ProviderTool) -> None:
     """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 10)."""
+    if kind is ProviderKind.GEMINI and isinstance(request.tool_choice, ToolChoiceNone):
+        raise LlmProviderError.configuration(
+            "Gemini uses a provider tool even when tool_choice is none; leave the tool out"
+        )
+    match tool:
+        case WebSearch() | WebFetch():
+            _check_web_tool(kind, request, tool)
+        case CodeExecution(container=container):
+            if container == "":
+                raise LlmProviderError.configuration("code_execution.container must not be empty")
+            if container is not None and kind is ProviderKind.GEMINI:
+                raise LlmProviderError.configuration("Gemini's code execution takes no container")
+        case FileSearch(stores=stores, filter=file_filter):
+            if not stores or "" in stores:
+                raise LlmProviderError.configuration(
+                    "file_search needs at least one store, and none may be empty"
+                )
+            if kind is ProviderKind.OPENAI and isinstance(file_filter, str):
+                raise LlmProviderError.configuration("OpenAI's file_search.filter is a JSON object")
+            if kind is ProviderKind.GEMINI and isinstance(file_filter, dict):
+                raise LlmProviderError.configuration("Gemini's file_search.filter is a string")
+        case _:
+            assert_never(tool)
+
+
+def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | WebFetch) -> None:
     allowed, blocked = tool.allowed_domains, tool.blocked_domains
     if allowed is not None and blocked is not None:
         raise LlmProviderError.configuration(
@@ -368,16 +413,13 @@ def _check_provider_tool(
                 raise LlmProviderError.configuration(
                     "Gemini's web search and fetch take no options"
                 )
-            if isinstance(tool_choice, ToolChoiceNone):
+        case ProviderKind.OPENAI:
+            if tool.max_uses is not None and len(request.provider_tools) > 1:
                 raise LlmProviderError.configuration(
-                    "Gemini uses a provider tool even when tool_choice is none; leave the tool out"
+                    "OpenAI counts the calls of all its tools together; leave max_uses out beside "
+                    "another provider tool"
                 )
-        case (
-            ProviderKind.OPENAI
-            | ProviderKind.OPENAI_COMPATIBLE
-            | ProviderKind.OPENROUTER
-            | ProviderKind.ANTHROPIC
-        ):
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.ANTHROPIC:
             pass
         case _:
             assert_never(kind)

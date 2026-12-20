@@ -75,6 +75,7 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -1326,6 +1327,12 @@ final class TckConformanceTest {
                         id + ": text() mismatch: got '" + resp.text() + "', exp '" + expText.get() + "'");
                 ok = false;
             }
+            if (exp.containsKey("container_id")
+                    && !Objects.equals(
+                            resp.containerId(), exp.getString("container_id").orElse(null))) {
+                System.err.println(id + ": containerId() mismatch: got " + resp.containerId());
+                ok = false;
+            }
             Optional<String> expThinking = exp.getString("thinking");
             if (expThinking.isPresent() && !resp.thinking().equals(expThinking.get())) {
                 System.err.println(
@@ -1749,6 +1756,7 @@ final class TckConformanceTest {
                     checkPublished(i, "tool_use", actual.toolUse(), expM);
                     checkPublished(i, "structured_outputs", actual.structuredOutputs(), expM);
                     checkPublished(i, "web_search", actual.webSearch(), expM);
+                    checkPublished(i, "code_execution", actual.codeExecution(), expM);
                 }
             } else if ("error".equals(outcome)) {
                 if (actualErr == null) {

@@ -7631,6 +7631,1081 @@
           "model_id": "gpt-6-luna"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/code-execution-unary",
+      "description": "Code runs in an earlier container; the call is kept whole with its output, and the file it made is a citation",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compute the 50th Fibonacci number and plot the sequence."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "code_execution",
+            "container": "cntr_1"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Compute the 50th Fibonacci number and plot the sequence."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "code_interpreter",
+                  "container": "cntr_1"
+                }
+              ],
+              "include": [
+                "code_interpreter_call.outputs"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "ci_1",
+                  "type": "code_interpreter_call",
+                  "status": "completed",
+                  "code": "print(12586269025)",
+                  "container_id": "cntr_1",
+                  "outputs": [
+                    {
+                      "type": "logs",
+                      "logs": "12586269025\n"
+                    }
+                  ]
+                },
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [
+                        {
+                          "type": "container_file_citation",
+                          "container_id": "cntr_1",
+                          "file_id": "cfile_1",
+                          "filename": "plot.png",
+                          "start_index": 40,
+                          "end_index": 66
+                        }
+                      ],
+                      "logprobs": [],
+                      "text": "F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 1525,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 296,
+                "output_tokens_details": {
+                  "reasoning_tokens": 64
+                },
+                "total_tokens": 1821
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "ci_1",
+                "type": "code_interpreter_call",
+                "status": "completed",
+                "code": "print(12586269025)",
+                "container_id": "cntr_1",
+                "outputs": [
+                  {
+                    "type": "logs",
+                    "logs": "12586269025\n"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)",
+              "citations": [
+                {
+                  "file_id": "cfile_1",
+                  "container_id": "cntr_1",
+                  "title": "plot.png",
+                  "start": 40,
+                  "end": 66
+                }
+              ]
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1525,
+            "output_tokens": 296,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/code-execution-stream",
+      "description": "The same answer as a stream, in a container the provider makes",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compute the 50th Fibonacci number and plot the sequence."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Compute the 50th Fibonacci number and plot the sequence."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": true,
+              "tools": [
+                {
+                  "type": "code_interpreter",
+                  "container": {
+                    "type": "auto"
+                  }
+                }
+              ],
+              "include": [
+                "code_interpreter_call.outputs"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6-luna\",\"output\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"ci_1\",\"type\":\"code_interpreter_call\",\"status\":\"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.code_interpreter_call.in_progress\ndata: {\"type\":\"response.code_interpreter_call.in_progress\",\"item_id\":\"ci_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.code_interpreter_call_code.delta\ndata: {\"type\":\"response.code_interpreter_call_code.delta\",\"item_id\":\"ci_1\",\"output_index\":0,\"delta\":\"print(12586269025)\"}\n\n"
+              },
+              {
+                "data": "event: response.code_interpreter_call_code.done\ndata: {\"type\":\"response.code_interpreter_call_code.done\",\"item_id\":\"ci_1\",\"output_index\":0,\"code\":\"print(12586269025)\"}\n\n"
+              },
+              {
+                "data": "event: response.code_interpreter_call.interpreting\ndata: {\"type\":\"response.code_interpreter_call.interpreting\",\"item_id\":\"ci_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.code_interpreter_call.completed\ndata: {\"type\":\"response.code_interpreter_call.completed\",\"item_id\":\"ci_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"ci_1\",\"type\":\"code_interpreter_call\",\"status\":\"completed\",\"code\":\"print(12586269025)\",\"container_id\":\"cntr_1\",\"outputs\":[{\"type\":\"logs\",\"logs\":\"12586269025\\n\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.annotation.added\ndata: {\"type\":\"response.output_text.annotation.added\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"annotation_index\":0,\"annotation\":{\"type\":\"container_file_citation\",\"container_id\":\"cntr_1\",\"file_id\":\"cfile_1\",\"filename\":\"plot.png\",\"start_index\":40,\"end_index\":66}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"text\":\"F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[{\"type\":\"container_file_citation\",\"container_id\":\"cntr_1\",\"file_id\":\"cfile_1\",\"filename\":\"plot.png\",\"start_index\":40,\"end_index\":66}],\"logprobs\":[],\"text\":\"F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-luna\",\"output\":[{\"id\":\"ci_1\",\"type\":\"code_interpreter_call\",\"status\":\"completed\",\"code\":\"print(12586269025)\",\"container_id\":\"cntr_1\",\"outputs\":[{\"type\":\"logs\",\"logs\":\"12586269025\\n\"}]},{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[{\"type\":\"container_file_citation\",\"container_id\":\"cntr_1\",\"file_id\":\"cfile_1\",\"filename\":\"plot.png\",\"start_index\":40,\"end_index\":66}],\"logprobs\":[],\"text\":\"F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)\"}]}],\"usage\":{\"input_tokens\":1525,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":296,\"output_tokens_details\":{\"reasoning_tokens\":64},\"total_tokens\":1821}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "ci_1",
+              "type": "code_interpreter_call",
+              "status": "completed",
+              "code": "print(12586269025)",
+              "container_id": "cntr_1",
+              "outputs": [
+                {
+                  "type": "logs",
+                  "logs": "12586269025\n"
+                }
+              ]
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)"
+          },
+          {
+            "kind": "citation",
+            "citation": {
+              "file_id": "cfile_1",
+              "container_id": "cntr_1",
+              "title": "plot.png",
+              "start": 40,
+              "end": 66
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 1525,
+              "output_tokens": 296,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "ci_1",
+                "type": "code_interpreter_call",
+                "status": "completed",
+                "code": "print(12586269025)",
+                "container_id": "cntr_1",
+                "outputs": [
+                  {
+                    "type": "logs",
+                    "logs": "12586269025\n"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)",
+              "citations": [
+                {
+                  "file_id": "cfile_1",
+                  "container_id": "cntr_1",
+                  "title": "plot.png",
+                  "start": 40,
+                  "end": 66
+                }
+              ]
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1525,
+            "output_tokens": 296,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/file-search-unary",
+      "description": "A file search with every option; what it found is kept whole, and a citation names the file",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "When is the cafe open on Saturday?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "vs_1"
+            ],
+            "max_results": 3,
+            "filter": {
+              "type": "eq",
+              "key": "topic",
+              "value": "cafe"
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "When is the cafe open on Saturday?"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "file_search",
+                  "vector_store_ids": [
+                    "vs_1"
+                  ],
+                  "max_num_results": 3,
+                  "filters": {
+                    "type": "eq",
+                    "key": "topic",
+                    "value": "cafe"
+                  }
+                }
+              ],
+              "include": [
+                "file_search_call.results"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "fs_1",
+                  "type": "file_search_call",
+                  "status": "completed",
+                  "queries": [
+                    "cafe opening hours Saturday"
+                  ],
+                  "results": [
+                    {
+                      "attributes": {
+                        "topic": "cafe"
+                      },
+                      "file_id": "file-1",
+                      "filename": "cafe.txt",
+                      "score": 0.97,
+                      "text": "Saturday 09:00 to 14:00",
+                      "vector_store_id": ""
+                    }
+                  ]
+                },
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [
+                        {
+                          "type": "file_citation",
+                          "file_id": "file-1",
+                          "filename": "cafe.txt",
+                          "index": 36
+                        }
+                      ],
+                      "logprobs": [],
+                      "text": "The cafe is open from 09:00 to 14:00."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 1525,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 296,
+                "output_tokens_details": {
+                  "reasoning_tokens": 64
+                },
+                "total_tokens": 1821
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "fs_1",
+                "type": "file_search_call",
+                "status": "completed",
+                "queries": [
+                  "cafe opening hours Saturday"
+                ],
+                "results": [
+                  {
+                    "attributes": {
+                      "topic": "cafe"
+                    },
+                    "file_id": "file-1",
+                    "filename": "cafe.txt",
+                    "score": 0.97,
+                    "text": "Saturday 09:00 to 14:00",
+                    "vector_store_id": ""
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The cafe is open from 09:00 to 14:00.",
+              "citations": [
+                {
+                  "file_id": "file-1",
+                  "title": "cafe.txt"
+                }
+              ]
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1525,
+            "output_tokens": 296,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/file-search-stream",
+      "description": "The same answer as a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "When is the cafe open on Saturday?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "vs_1"
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "When is the cafe open on Saturday?"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": true,
+              "tools": [
+                {
+                  "type": "file_search",
+                  "vector_store_ids": [
+                    "vs_1"
+                  ]
+                }
+              ],
+              "include": [
+                "file_search_call.results"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6-luna\",\"output\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"fs_1\",\"type\":\"file_search_call\",\"status\":\"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.file_search_call.in_progress\ndata: {\"type\":\"response.file_search_call.in_progress\",\"item_id\":\"fs_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.file_search_call.searching\ndata: {\"type\":\"response.file_search_call.searching\",\"item_id\":\"fs_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.file_search_call.completed\ndata: {\"type\":\"response.file_search_call.completed\",\"item_id\":\"fs_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"fs_1\",\"type\":\"file_search_call\",\"status\":\"completed\",\"queries\":[\"cafe opening hours Saturday\"],\"results\":[{\"attributes\":{\"topic\":\"cafe\"},\"file_id\":\"file-1\",\"filename\":\"cafe.txt\",\"score\":0.97,\"text\":\"Saturday 09:00 to 14:00\",\"vector_store_id\":\"\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"The cafe is open from 09:00 to 14:00.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.annotation.added\ndata: {\"type\":\"response.output_text.annotation.added\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"annotation_index\":0,\"annotation\":{\"type\":\"file_citation\",\"file_id\":\"file-1\",\"filename\":\"cafe.txt\",\"index\":36}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"text\":\"The cafe is open from 09:00 to 14:00.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[{\"type\":\"file_citation\",\"file_id\":\"file-1\",\"filename\":\"cafe.txt\",\"index\":36}],\"logprobs\":[],\"text\":\"The cafe is open from 09:00 to 14:00.\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-luna\",\"output\":[{\"id\":\"fs_1\",\"type\":\"file_search_call\",\"status\":\"completed\",\"queries\":[\"cafe opening hours Saturday\"],\"results\":[{\"attributes\":{\"topic\":\"cafe\"},\"file_id\":\"file-1\",\"filename\":\"cafe.txt\",\"score\":0.97,\"text\":\"Saturday 09:00 to 14:00\",\"vector_store_id\":\"\"}]},{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[{\"type\":\"file_citation\",\"file_id\":\"file-1\",\"filename\":\"cafe.txt\",\"index\":36}],\"logprobs\":[],\"text\":\"The cafe is open from 09:00 to 14:00.\"}]}],\"usage\":{\"input_tokens\":1525,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":296,\"output_tokens_details\":{\"reasoning_tokens\":64},\"total_tokens\":1821}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "fs_1",
+              "type": "file_search_call",
+              "status": "completed",
+              "queries": [
+                "cafe opening hours Saturday"
+              ],
+              "results": [
+                {
+                  "attributes": {
+                    "topic": "cafe"
+                  },
+                  "file_id": "file-1",
+                  "filename": "cafe.txt",
+                  "score": 0.97,
+                  "text": "Saturday 09:00 to 14:00",
+                  "vector_store_id": ""
+                }
+              ]
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "The cafe is open from 09:00 to 14:00."
+          },
+          {
+            "kind": "citation",
+            "citation": {
+              "file_id": "file-1",
+              "title": "cafe.txt"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 1525,
+              "output_tokens": 296,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "fs_1",
+                "type": "file_search_call",
+                "status": "completed",
+                "queries": [
+                  "cafe opening hours Saturday"
+                ],
+                "results": [
+                  {
+                    "attributes": {
+                      "topic": "cafe"
+                    },
+                    "file_id": "file-1",
+                    "filename": "cafe.txt",
+                    "score": 0.97,
+                    "text": "Saturday 09:00 to 14:00",
+                    "vector_store_id": ""
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The cafe is open from 09:00 to 14:00.",
+              "citations": [
+                {
+                  "file_id": "file-1",
+                  "title": "cafe.txt"
+                }
+              ]
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1525,
+            "output_tokens": 296,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/code-execution-replayed",
+      "description": "The call goes back unchanged, and both tools ask for their results",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compute the 50th Fibonacci number and plot the sequence."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "openai",
+                "data": {
+                  "id": "ci_1",
+                  "type": "code_interpreter_call",
+                  "status": "completed",
+                  "code": "print(12586269025)",
+                  "container_id": "cntr_1",
+                  "outputs": [
+                    {
+                      "type": "logs",
+                      "logs": "12586269025\n"
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "text",
+                "text": "F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)",
+                "citations": [
+                  {
+                    "file_id": "cfile_1",
+                    "container_id": "cntr_1",
+                    "title": "plot.png",
+                    "start": 40,
+                    "end": 66
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Now plot it as a log scale."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "vs_1"
+            ]
+          },
+          {
+            "kind": "code_execution",
+            "container": "cntr_1"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Compute the 50th Fibonacci number and plot the sequence."
+                    }
+                  ]
+                },
+                {
+                  "id": "ci_1",
+                  "type": "code_interpreter_call",
+                  "status": "completed",
+                  "code": "print(12586269025)",
+                  "container_id": "cntr_1",
+                  "outputs": [
+                    {
+                      "type": "logs",
+                      "logs": "12586269025\n"
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "F50 is 12586269025. [Download the plot](sandbox:/mnt/data/plot.png)"
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Now plot it as a log scale."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "file_search",
+                  "vector_store_ids": [
+                    "vs_1"
+                  ]
+                },
+                {
+                  "type": "code_interpreter",
+                  "container": "cntr_1"
+                }
+              ],
+              "include": [
+                "file_search_call.results",
+                "code_interpreter_call.outputs"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "logprobs": [],
+                      "text": "Done."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 1525,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 296,
+                "output_tokens_details": {
+                  "reasoning_tokens": 64
+                },
+                "total_tokens": 1821
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1525,
+            "output_tokens": 296,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }

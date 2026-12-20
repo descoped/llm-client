@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -337,7 +338,7 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 	}
 	for _, tool := range req.ProviderTools {
-		if err := checkProviderTool(provider.Kind(), req.ToolChoice, tool); err != nil {
+		if err := checkProviderTool(provider.Kind(), req, tool); err != nil {
 			return err
 		}
 	}
@@ -364,6 +365,10 @@ func providerToolCapability(tool ProviderTool) ProviderCapability {
 		return CapabilityWebSearch
 	case WebFetchTool:
 		return CapabilityWebFetch
+	case CodeExecutionTool:
+		return CapabilityCodeExecution
+	case FileSearchTool:
+		return CapabilityFileSearch
 	}
 	return ""
 }
@@ -386,25 +391,72 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 		case ProviderKindOpenAI, ProviderKindOpenAICompatible:
 			return false
 		}
+	case CodeExecutionTool:
+		switch kind {
+		case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic:
+			return true
+		case ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+			return false
+		}
+	case FileSearchTool:
+		switch kind {
+		case ProviderKindOpenAI, ProviderKindGemini:
+			return true
+		case ProviderKindAnthropic, ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+			return false
+		}
 	}
 	return false
 }
 
 // checkProviderTool refuses a provider tool whose options this provider cannot be sent (spec §2.5,
 // step 10).
-func checkProviderTool(kind ProviderKind, toolChoice ToolChoice, tool ProviderTool) error {
-	var allowed, blocked []string
-	var location *UserLocation
-	hasOptions := false
+func checkProviderTool(kind ProviderKind, req LlmRequest, tool ProviderTool) error {
+	if _, none := req.ToolChoice.(ToolChoiceNone); none && kind == ProviderKindGemini {
+		return NewConfigurationError("Gemini uses a provider tool even when tool_choice is none; leave the tool out")
+	}
 	switch t := tool.(type) {
 	case WebSearchTool:
-		allowed, blocked, location = t.AllowedDomains, t.BlockedDomains, t.UserLocation
-		hasOptions = t.MaxUses != nil || location != nil
+		if kind == ProviderKindOpenAI && t.MaxUses != nil && len(req.ProviderTools) > 1 {
+			return NewConfigurationError("OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool")
+		}
+		return checkWebTool(kind, t.AllowedDomains, t.BlockedDomains, t.UserLocation, t.MaxUses != nil)
 	case WebFetchTool:
-		allowed, blocked = t.AllowedDomains, t.BlockedDomains
-		hasOptions = t.MaxUses != nil || t.MaxContentTokens != nil
+		return checkWebTool(kind, t.AllowedDomains, t.BlockedDomains, nil, t.MaxUses != nil || t.MaxContentTokens != nil)
+	case CodeExecutionTool:
+		if t.Container != nil && *t.Container == "" {
+			return NewConfigurationError("code_execution.container must not be empty")
+		}
+		if t.Container != nil && kind == ProviderKindGemini {
+			return NewConfigurationError("Gemini's code execution takes no container")
+		}
+	case FileSearchTool:
+		return checkFileSearch(kind, t)
 	}
-	hasOptions = hasOptions || allowed != nil || blocked != nil
+	return nil
+}
+
+func checkFileSearch(kind ProviderKind, tool FileSearchTool) error {
+	if len(tool.Stores) == 0 || slices.Contains(tool.Stores, "") {
+		return NewConfigurationError("file_search needs at least one store, and none may be empty")
+	}
+	if isPointerVariant(tool.Filter) {
+		return NewConfigurationError("file_search.filter must be a FileFilter value, not a pointer")
+	}
+	switch tool.Filter.(type) {
+	case FileFilterExpression:
+		if kind == ProviderKindOpenAI {
+			return NewConfigurationError("OpenAI's file_search.filter is a JSON object")
+		}
+	case FileFilterObject:
+		if kind == ProviderKindGemini {
+			return NewConfigurationError("Gemini's file_search.filter is a string")
+		}
+	}
+	return nil
+}
+
+func checkWebTool(kind ProviderKind, allowed, blocked []string, location *UserLocation, hasLimit bool) error {
 	if allowed != nil && blocked != nil {
 		return NewConfigurationError("a provider tool takes allowed_domains or blocked_domains, not both")
 	}
@@ -416,11 +468,8 @@ func checkProviderTool(kind ProviderKind, toolChoice ToolChoice, tool ProviderTo
 	}
 	switch kind {
 	case ProviderKindGemini:
-		if hasOptions {
+		if hasLimit || location != nil || allowed != nil || blocked != nil {
 			return NewConfigurationError("Gemini's web search and fetch take no options")
-		}
-		if _, none := toolChoice.(ToolChoiceNone); none {
-			return NewConfigurationError("Gemini uses a provider tool even when tool_choice is none; leave the tool out")
 		}
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic:
 	}

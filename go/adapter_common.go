@@ -441,13 +441,19 @@ func urlCitation(obj map[string]any) (citation Citation, ok bool) {
 	if url == nil {
 		return Citation{}, false
 	}
-	citation = Citation{URL: *url, Title: nonEmptyString(obj, "title"), CitedText: nonEmptyString(obj, "content")}
-	start, hasStart := jsonTokenCount(obj, "start_index")
-	end, hasEnd := jsonTokenCount(obj, "end_index")
-	if hasStart && hasEnd && start < end {
-		citation.Start, citation.End = &start, &end
-	}
+	citation = Citation{URL: url, Title: nonEmptyString(obj, "title"), CitedText: nonEmptyString(obj, "content")}
+	citation.Start, citation.End = citationSpan(obj)
 	return citation, true
+}
+
+// citationSpan is the part of the text an OpenAI annotation is about, nil when it names none (spec §7).
+func citationSpan(obj map[string]any) (start, end *uint64) {
+	from, hasStart := jsonTokenCount(obj, "start_index")
+	to, hasEnd := jsonTokenCount(obj, "end_index")
+	if hasStart && hasEnd && from < to {
+		return &from, &to
+	}
+	return nil, nil
 }
 
 // citationsIn returns every item of the array key that read finds a citation in.
@@ -464,7 +470,7 @@ func citationsIn(obj map[string]any, key string, read func(map[string]any) (Cita
 	return found
 }
 
-// setToolOptions adds the options of tool that are set to wire, as Anthropic and OpenRouter name
+// setToolOptions adds the options of a web tool that are set to wire, as Anthropic and OpenRouter name
 // them, with the blocked domains under blockedName.
 func setToolOptions(wire map[string]any, tool ProviderTool, blockedName string) {
 	var maxUses *uint32
@@ -478,6 +484,7 @@ func setToolOptions(wire map[string]any, tool ProviderTool, blockedName string) 
 		if t.MaxContentTokens != nil {
 			wire["max_content_tokens"] = *t.MaxContentTokens
 		}
+	case CodeExecutionTool, FileSearchTool:
 	}
 	if maxUses != nil {
 		wire["max_uses"] = *maxUses

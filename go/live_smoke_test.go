@@ -1279,6 +1279,45 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "web_fetch", resp.Usage)
 		}},
+		// code_execution: the provider runs code the model writes; the streamed answer then goes back
+		// whole, with its container where the provider names one.
+		{"code_execution", func(t *testing.T) {
+			if vendor.kind == ProviderKindOpenRouter {
+				return
+			}
+			req := LlmRequest{
+				Model:         model,
+				Messages:      []Message{UserMessage("Use code execution to add up the first 20 prime numbers. Reply with only the number.")},
+				MaxTokens:     4096,
+				ProviderTools: []ProviderTool{CodeExecutionTool{}},
+			}
+			turn1, _, err := smokeStreamCollect(ctx, direct, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "code_execution", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/code_execution: turn 1 stream failed: %v", targetName, err)
+			}
+			if !strings.Contains(turn1.Text(), "639") || !smokeHasProviderTool(turn1) {
+				t.Fatalf("%s/code_execution: expected 639 and a provider_tool block, got %q", targetName, turn1.Text())
+			}
+			container := turn1.ContainerID()
+			if container == nil && vendor.kind != ProviderKindGemini {
+				t.Fatalf("%s/code_execution: no container id", targetName)
+			}
+			req.Messages = append(req.Messages, turn1.ToAssistantMessage(),
+				UserMessage("Now use code execution to subtract 39 from it. Reply with only the number."))
+			req.ProviderTools = []ProviderTool{CodeExecutionTool{Container: container}}
+			turn2, err := direct.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/code_execution: turn 2 dispatch failed: %v", targetName, err)
+			}
+			if !strings.Contains(turn2.Text(), "600") {
+				t.Fatalf("%s/code_execution: expected 600, got %q", targetName, turn2.Text())
+			}
+			logSmokeOK(t, targetName, model, "code_execution", turn1.Usage, turn2.Usage)
+		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
 		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
 		// the tool result; the vendor checks it. A model without reasoning refuses the level.
@@ -1445,7 +1484,7 @@ func smokeCheckCitations(resp *LlmResponse) (cited bool, err error) {
 		length := uint64(utf8.RuneCountInString(text.Text))
 		for _, c := range text.Citations {
 			cited = true
-			if !strings.HasPrefix(c.URL, "http") || (c.End != nil && *c.End > length) {
+			if c.URL == nil || !strings.HasPrefix(*c.URL, "http") || (c.End != nil && *c.End > length) {
 				raw, _ := json.Marshal(c)
 				return cited, fmt.Errorf("citation %s does not fit a text of %d", raw, length)
 			}

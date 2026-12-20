@@ -255,8 +255,11 @@ public final class AdapterSupport {
                         url ->
                                 new Citation(
                                         url,
+                                        null,
+                                        null,
                                         nonEmpty(object, "title").orElse(null),
                                         nonEmpty(object, "content").orElse(null),
+                                        null,
                                         placed ? start : null,
                                         placed ? end : null,
                                         null));
@@ -277,7 +280,7 @@ public final class AdapterSupport {
      * blocked domains under {@code blockedName}.
      */
     static JsonValue.JsonObject.Builder putOptions(
-            JsonValue.JsonObject.Builder out, ProviderTool tool, String blockedName) {
+            JsonValue.JsonObject.Builder out, ProviderTool.WebTool tool, String blockedName) {
         Integer maxUses = tool.maxUses();
         if (maxUses != null) {
             out.put("max_uses", maxUses.longValue());
@@ -573,6 +576,7 @@ public final class AdapterSupport {
                         .orElse(null),
                 parameters.map(p -> p.contains("tools")).orElse(null),
                 parameters.map(p -> p.contains("structured_outputs")).orElse(null),
+                null,
                 null);
     }
 
