@@ -12,9 +12,11 @@ from descoped_llm_client.adapters._common import (
     classify_generic_status,
     encode_path_segment,
     extract_single_system_text,
+    has_mcp,
     is_well_formed,
     json_body,
     json_in_string,
+    mcp_token,
     non_empty_str,
     read_answer,
     set_options,
@@ -90,6 +92,8 @@ from descoped_llm_client.types import (
     ImageBlock,
     LlmRequest,
     LlmResponse,
+    Mcp,
+    McpServer,
     MediaSource,
     MessageDeltaChunk,
     ModelIdChunk,
@@ -147,6 +151,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.WEB_FETCH,
         ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.MCP,
         ProviderCapability.COMPUTER_USE,
         ProviderCapability.FILE_SEARCH,
     }
@@ -632,8 +637,13 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                 case RedactedThinkingBlock():
                     pass
                 case ProviderToolBlock(provider=provider, data=tool_data):
-                    # The metadata of an answer is not a part, so it is not sent (spec §7).
-                    if provider is ProviderKind.GEMINI and _is_provider_tool_part(tool_data):
+                    # The metadata of an answer is not a part, and Gemini refuses an MCP call back
+                    # (spec §7), so neither is sent.
+                    if (
+                        provider is ProviderKind.GEMINI
+                        and _is_provider_tool_part(tool_data)
+                        and not _is_untyped_tool_part(tool_data)
+                    ):
                         parts.append(tool_data)
                 case _:
                     assert_never(block)
@@ -712,14 +722,17 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                     metadataFilter=file_filter,
                 )
                 tools.append({"fileSearch": search})
+            case Mcp():
+                tools.append(_wire_mcp_servers(provider_tool))
             case _:
                 assert_never(provider_tool)
     if request.computer_use is not None:
         tools.append({"computerUse": _wire_computer_use(request.computer_use)})
     if tools:
         body["tools"] = tools
-    if request.provider_tools and len(tools) > len(request.provider_tools):
-        # Without it Gemini answers 400 to its own tools beside those the caller runs.
+    if (request.provider_tools and len(tools) > len(request.provider_tools)) or has_mcp(request):
+        # Without it Gemini answers 400 to its own tools beside those the caller runs, and
+        # answers an MCP server's calls with text alone, without a record of them.
         tool_config["includeServerSideToolInvocations"] = True
     if request.tool_choice is not None:
         tc = request.tool_choice
@@ -784,6 +797,27 @@ _PROVIDER_TOOL_PARTS = (
     "codeExecutionResult",
     "inlineData",
 )
+
+
+def _wire_mcp_servers(mcp: Mcp) -> dict[str, Any]:
+    """One ``tools`` entry with every MCP server, the token as a bearer header (spec §7)."""
+    return {"mcpServers": [_wire_mcp_server(server) for server in mcp.servers]}
+
+
+def _wire_mcp_server(server: McpServer) -> dict[str, Any]:
+    transport: dict[str, Any] = {"url": server.url}
+    if server.authorization is not None:
+        transport["headers"] = {"Authorization": f"Bearer {mcp_token(server.authorization)}"}
+    return {"name": server.name, "streamableHttpTransport": transport}
+
+
+def _is_untyped_tool_part(part: Mapping[str, Any]) -> bool:
+    """A ``toolCall`` or ``toolResponse`` part without a ``toolType``: a call of an MCP server's
+    tool."""
+    return any(
+        name in part and not (isinstance(part[name], dict) and "toolType" in part[name])
+        for name in ("toolCall", "toolResponse")
+    )
 
 
 def _is_provider_tool_part(part: Mapping[str, Any]) -> bool:

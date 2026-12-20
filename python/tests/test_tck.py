@@ -65,6 +65,8 @@ from descoped_llm_client import (
     LlmProviderError,
     LlmRequest,
     LlmResponse,
+    Mcp,
+    McpServer,
     Message,
     MessageDeltaChunk,
     ModelInfo,
@@ -1283,6 +1285,29 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         )
 
 
+def _with_mcp_authorization(request: LlmRequest, auth: dict[str, Any] | None) -> LlmRequest:
+    """The request with the credentials the scenario gives its MCP servers by name
+    (``mcp_authorization``), which the JSON form of a request cannot hold."""
+    if not auth:
+        return request
+    unused = set(auth)
+
+    def with_token(server: McpServer) -> McpServer:
+        if server.name not in auth:
+            return server
+        unused.discard(server.name)
+        return dataclasses.replace(server, authorization=credential_from_dict(auth[server.name]))
+
+    tools = tuple(
+        Mcp(servers=tuple(with_token(server) for server in tool.servers))
+        if isinstance(tool, Mcp)
+        else tool
+        for tool in request.provider_tools
+    )
+    assert not unused, f"mcp_authorization names no server {sorted(unused)!r}"
+    return dataclasses.replace(request, provider_tools=tools)
+
+
 async def _execute_wire_scenario(
     http: httpx.AsyncClient,
     server_url: str,
@@ -1572,7 +1597,9 @@ async def _execute_wire_scenario(
         assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
         return
 
-    request = LlmRequest.from_dict(sc["request"])
+    request = _with_mcp_authorization(
+        LlmRequest.from_dict(sc["request"]), sc.get("mcp_authorization")
+    )
 
     received: list[StreamingChunk] = []
     call_resp: LlmResponse | None = None
@@ -1958,10 +1985,11 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         WebFetch(),
         CodeExecution(),
         FileSearch(stores=("s",)),
+        Mcp(servers=(McpServer(name="docs", url="https://mcp.example.com/mcp"),)),
     ]
     for pt in pt_cases:
         match pt:
-            case WebSearch() | WebFetch() | CodeExecution() | FileSearch():
+            case WebSearch() | WebFetch() | CodeExecution() | FileSearch() | Mcp():
                 pass
             case _:
                 assert_never(pt)

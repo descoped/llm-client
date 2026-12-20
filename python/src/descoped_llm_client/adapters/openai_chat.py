@@ -110,6 +110,7 @@ from descoped_llm_client.types import (
     ImageResponse,
     LlmRequest,
     LlmResponse,
+    Mcp,
     MessageDeltaChunk,
     ModelIdChunk,
     ModelInfo,
@@ -703,11 +704,13 @@ def _openrouter_tool(tool: ProviderTool) -> dict[str, Any]:
                 blocked_domains=wire_domains(tool.blocked_domains),
                 max_content_tokens=tool.max_content_tokens,
             )
+        # Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
         case CodeExecution():
-            # Refused pre-flight (spec §2.5 step 5), as file search is: OpenRouter has neither here.
             raise LlmProviderError.capability_unsupported(ProviderCapability.CODE_EXECUTION)
         case FileSearch():
             raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
+        case Mcp():
+            raise LlmProviderError.capability_unsupported(ProviderCapability.MCP)
         case _:
             assert_never(tool)
     return set_options(type=f"openrouter:{tool.kind}", parameters=parameters or None)

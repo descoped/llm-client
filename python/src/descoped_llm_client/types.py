@@ -5,7 +5,10 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
-from typing import Any, Literal, NoReturn, TypeAlias, assert_never
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeAlias, assert_never
+
+if TYPE_CHECKING:
+    from descoped_llm_client.credential import ProviderCredential
 
 
 class ProviderKind(StrEnum):
@@ -71,6 +74,7 @@ class ProviderCapability(StrEnum):
     WEB_FETCH = "web_fetch"
     CODE_EXECUTION = "code_execution"
     FILE_SEARCH = "file_search"
+    MCP = "mcp"
     COMPUTER_USE = "computer_use"
 
 
@@ -908,7 +912,7 @@ class ToolDefinition:
         )
 
 
-# --- ProviderTool (closed 2-variant union) ---
+# --- ProviderTool (closed 5-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -1015,6 +1019,58 @@ class FileSearch:
         _refuse_bare_string(self.stores, "stores")
 
 
+@dataclass(frozen=True, slots=True)
+class McpServer:
+    """One remote MCP server the provider reaches over HTTPS (spec/v0.1.md §2.4).
+
+    ``name`` is the caller's name for the server, unique in the request; ``url`` its absolute
+    ``https://`` URL. ``authorization`` is the OAuth access token the server takes, an
+    :class:`OauthBearerCredential` that stays the caller's: it shows as
+    ``<redacted:oauth_bearer>``, is never part of the JSON form (so the ``request_digest`` and a
+    cassette never hold it), and decoding refuses the key. ``allowed_tools`` are the only tools of
+    the server the model may call; all when ``None``.
+    """
+
+    name: str
+    url: str
+    authorization: ProviderCredential | None = None
+    allowed_tools: Sequence[str] | None = None
+
+    def __post_init__(self) -> None:
+        _refuse_bare_string(self.allowed_tools, "allowed_tools")
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form, which never holds ``authorization``."""
+        return _present(
+            name=self.name,
+            url=self.url,
+            allowed_tools=None if self.allowed_tools is None else list(self.allowed_tools),
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> McpServer:
+        data = _require_mapping(value, "McpServer")
+        _check_unknown_keys(data, frozenset({"name", "url", "allowed_tools"}), "McpServer")
+        return cls(
+            name=_require_str(data, "name", "McpServer"),
+            url=_require_str(data, "url", "McpServer"),
+            allowed_tools=_strings(data, "allowed_tools", "McpServer"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Mcp:
+    """The provider connects to remote MCP servers, lists their tools and calls them itself
+    (spec/v0.1.md §2.4)."""
+
+    servers: Sequence[McpServer]
+    kind: Literal["mcp"] = "mcp"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.servers, tuple):
+            object.__setattr__(self, "servers", tuple(self.servers))
+
+
 class ComputerEnvironment(StrEnum):
     """The screen the caller has for the model."""
 
@@ -1058,7 +1114,7 @@ class ComputerUse:
         )
 
 
-ProviderTool: TypeAlias = WebSearch | WebFetch | CodeExecution | FileSearch
+ProviderTool: TypeAlias = WebSearch | WebFetch | CodeExecution | FileSearch | Mcp
 
 
 def provider_tool_to_dict(tool: ProviderTool) -> dict[str, Any]:
@@ -1074,6 +1130,8 @@ def provider_tool_to_dict(tool: ProviderTool) -> dict[str, Any]:
                 max_results=tool.max_results,
                 filter=tool.filter,
             )
+        case Mcp(servers=servers):
+            return {"kind": tool.kind, "servers": [server.to_dict() for server in servers]}
         case _:
             assert_never(tool)
 
@@ -1153,6 +1211,12 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
                 max_results=_optional_nonneg_int(data, "max_results", "ProviderTool"),
                 filter=_file_filter(data.get("filter")),
             )
+        case "mcp":
+            _check_unknown_keys(data, frozenset({"kind", "servers"}), "ProviderTool")
+            servers = _optional_list(data, "servers", "ProviderTool")
+            if servers is None:
+                raise _config_error("ProviderTool.servers is required")
+            return Mcp(servers=tuple(McpServer.from_dict(server) for server in servers))
         case _:
             raise _config_error(f"unknown ProviderTool kind '{kind}'")
 

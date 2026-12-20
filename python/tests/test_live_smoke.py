@@ -40,6 +40,8 @@ from descoped_llm_client import (
     LlmProviderError,
     LlmRequest,
     LlmResponse,
+    Mcp,
+    McpServer,
     Message,
     ProviderCredential,
     ProviderKind,
@@ -824,6 +826,12 @@ async def _stream_collect(
     return agg.finalize(), seen
 
 
+#: A public MCP server that takes no token, which every provider with MCP servers can reach.
+_MCP_SERVER_URL = "https://developers.openai.com/mcp"
+#: The server's name: Gemini takes no ``-`` in it.
+_MCP_SERVER_NAME = "openai_docs"
+
+
 def _has_provider_tool(resp: LlmResponse) -> bool:
     return any(isinstance(block, ProviderToolBlock) for block in resp.content)
 
@@ -1486,6 +1494,41 @@ async def run_edges(
             if not all(word in resp.text.lower() for word in media["tool_answer_contains"]):
                 raise fail("computer_use", f"unexpected answer {resp.text!r}")
             _report_ok(target_name, model, "computer_use", asked.usage, resp.usage)
+
+    # mcp: the provider lists a public MCP server's tools and calls them itself; the answer then
+    # goes back whole for a second turn, which the vendor must take.
+    if vendor.kind is not ProviderKind.OPENROUTER:
+        docs = (Mcp(servers=(McpServer(name=_MCP_SERVER_NAME, url=_MCP_SERVER_URL),)),)
+        question = Message.user(
+            "Use the docs server to find what the Responses API is. Answer in one sentence."
+        )
+        listed = LlmRequest(model=model, messages=(question,), max_tokens=4096, provider_tools=docs)
+        try:
+            first = await direct.dispatch(listed, cancel)
+        except LlmProviderError as exc:
+            if not _refused_by_model(exc):
+                raise fail("mcp", f"turn 1 dispatch failed: {exc}") from exc
+            _report_refused(target_name, model, "mcp", exc)
+        else:
+            if not _has_provider_tool(first):
+                raise fail("mcp", "turn 1 has no provider_tool block")
+            if not first.text.strip():
+                raise fail("mcp", "turn 1 has no text")
+            again = replace(
+                listed,
+                messages=(
+                    question,
+                    first.to_assistant_message(),
+                    Message.user("Now name one built-in tool of that API, in a few words."),
+                ),
+            )
+            try:
+                resp = await direct.dispatch(again, cancel)
+            except LlmProviderError as exc:
+                raise fail("mcp", f"turn 2 dispatch failed: {exc}") from exc
+            if not resp.text.strip():
+                raise fail("mcp", "turn 2 has no text")
+            _report_ok(target_name, model, "mcp", first.usage, resp.usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

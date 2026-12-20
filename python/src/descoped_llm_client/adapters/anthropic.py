@@ -12,8 +12,10 @@ from descoped_llm_client.adapters._common import (
     citations_in,
     classify_generic_status,
     extract_single_system_text,
+    has_mcp,
     is_well_formed,
     json_body,
+    mcp_token,
     non_empty_str,
     rate_limit_reason,
     set_options,
@@ -63,6 +65,8 @@ from descoped_llm_client.types import (
     ImageBlock,
     LlmRequest,
     LlmResponse,
+    Mcp,
+    McpServer,
     MediaSource,
     Message,
     MessageDeltaChunk,
@@ -111,6 +115,8 @@ from descoped_llm_client.types import (
 ANTHROPIC_DEFAULT_BASE_URL: str = "https://api.anthropic.com"
 ANTHROPIC_VERSION: str = "2023-06-01"
 ANTHROPIC_OAUTH_BETA: str = "oauth-2025-04-20"
+#: The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
+ANTHROPIC_MCP_BETA: str = "mcp-client-2026-11-21"
 
 _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
     {
@@ -123,6 +129,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.WEB_FETCH,
         ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.MCP,
         ProviderCapability.COMPUTER_USE,
     }
 )
@@ -185,21 +192,26 @@ class AnthropicProvider(LlmProvider):
             return f"{base}/v1/models?limit=1000&after_id={quote(after_id, safe='')}"
         return f"{base}/v1/models?limit=1000"
 
-    def _auth_and_version_headers(self) -> dict[str, str]:
+    def _auth_and_version_headers(self, *, mcp: bool = False) -> dict[str, str]:
         headers: dict[str, str] = {"anthropic-version": ANTHROPIC_VERSION}
+        betas: list[str] = []
         cred = self._credential
         match cred:
             case ApiKeyCredential():
                 headers["x-api-key"] = cred._expose_key()
             case OauthBearerCredential():
                 headers["authorization"] = f"Bearer {cred._expose_token()}"
-                headers["anthropic-beta"] = ANTHROPIC_OAUTH_BETA
+                betas.append(ANTHROPIC_OAUTH_BETA)
             case _:
                 assert_never(cred)
+        if mcp:
+            betas.append(ANTHROPIC_MCP_BETA)
+        if betas:
+            headers["anthropic-beta"] = ",".join(betas)
         return headers
 
-    def _headers(self, *, stream: bool) -> dict[str, str]:
-        headers = self._auth_and_version_headers()
+    def _headers(self, *, stream: bool, mcp: bool) -> dict[str, str]:
+        headers = self._auth_and_version_headers(mcp=mcp)
         headers["content-type"] = "application/json"
         if stream:
             headers["accept"] = "text/event-stream"
@@ -233,6 +245,7 @@ class AnthropicProvider(LlmProvider):
         preflight_check(self, req, False, cancel)
         body = _build_anthropic_body(req, stream=False)
         url = self._endpoint_url()
+        mcp = has_mcp(req)
 
         model = req.model
 
@@ -249,7 +262,7 @@ class AnthropicProvider(LlmProvider):
             cancel,
             CallSpec.dispatch(model),
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), content=json_body(body)
+                "POST", url, headers=self._headers(stream=False, mcp=mcp), content=json_body(body)
             ),
             lambda resp: _classify_anthropic_error(resp, model),
             parse,
@@ -269,12 +282,13 @@ class AnthropicProvider(LlmProvider):
         preflight_check(self, req, True, cancel)
         body = _build_anthropic_body(req, stream=True)
         url = self._endpoint_url()
+        mcp = has_mcp(req)
 
         head = await self._egress.stream(
             cancel,
             CallSpec.dispatch_stream(req.model),
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True), content=json_body(body)
+                "POST", url, headers=self._headers(stream=True, mcp=mcp), content=json_body(body)
             ),
             lambda resp: _classify_anthropic_error(resp, req.model),
         )
@@ -419,33 +433,57 @@ def _wire_citations(citations: tuple[Citation, ...]) -> list[dict[str, Any]]:
     ]
 
 
-def _wire_provider_tool(tool: ProviderTool) -> dict[str, Any]:
+def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:
+    """The entries of ``tools`` for one provider tool: one per MCP server, one for any other."""
     match tool:
         case WebSearch():
-            return set_options(
-                type="web_search_20250305",
-                name="web_search",
-                max_uses=tool.max_uses,
-                allowed_domains=wire_domains(tool.allowed_domains),
-                blocked_domains=wire_domains(tool.blocked_domains),
-                user_location=wire_location(tool.user_location),
-            )
+            return [
+                set_options(
+                    type="web_search_20250305",
+                    name="web_search",
+                    max_uses=tool.max_uses,
+                    allowed_domains=wire_domains(tool.allowed_domains),
+                    blocked_domains=wire_domains(tool.blocked_domains),
+                    user_location=wire_location(tool.user_location),
+                )
+            ]
         case WebFetch():
-            return set_options(
-                type="web_fetch_20250910",
-                name="web_fetch",
-                max_uses=tool.max_uses,
-                allowed_domains=wire_domains(tool.allowed_domains),
-                blocked_domains=wire_domains(tool.blocked_domains),
-                max_content_tokens=tool.max_content_tokens,
-            )
+            return [
+                set_options(
+                    type="web_fetch_20250910",
+                    name="web_fetch",
+                    max_uses=tool.max_uses,
+                    allowed_domains=wire_domains(tool.allowed_domains),
+                    blocked_domains=wire_domains(tool.blocked_domains),
+                    max_content_tokens=tool.max_content_tokens,
+                )
+            ]
         case CodeExecution():
-            return {"type": "code_execution_20250825", "name": "code_execution"}
+            return [{"type": "code_execution_20250825", "name": "code_execution"}]
         case FileSearch():
             # Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
             raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
+        case Mcp(servers=servers):
+            return [_mcp_toolset(server) for server in servers]
         case _:
             assert_never(tool)
+
+
+def _mcp_toolset(server: McpServer) -> dict[str, Any]:
+    """The ``mcp_toolset`` of one server; its allowlist turns every other tool off (spec §7)."""
+    toolset: dict[str, Any] = {"type": "mcp_toolset", "mcp_server_name": server.name}
+    if server.allowed_tools is not None:
+        toolset["default_config"] = {"enabled": False}
+        toolset["configs"] = {name: {"enabled": True} for name in server.allowed_tools}
+    return toolset
+
+
+def _mcp_server(server: McpServer) -> dict[str, Any]:
+    """One server of the top-level ``mcp_servers``, with its token when it has one."""
+    wire: dict[str, Any] = {"type": "url", "url": server.url, "name": server.name}
+    if server.authorization is not None:
+        wire["authorization_token"] = mcp_token(server.authorization)
+    return wire
 
 
 def _toolset_name(toolset: str | None) -> dict[str, Any]:
@@ -573,12 +611,14 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                 }
                 for t in request.tools
             ),
-            *(_wire_provider_tool(t) for t in request.provider_tools),
+            *(entry for t in request.provider_tools for entry in _wire_provider_tool(t)),
             *([] if request.computer_use is None else [_wire_computer_use(request.computer_use)]),
         ]
     for provider_tool in request.provider_tools:
         if isinstance(provider_tool, CodeExecution) and provider_tool.container is not None:
             body["container"] = provider_tool.container
+        if isinstance(provider_tool, Mcp):
+            body["mcp_servers"] = [_mcp_server(server) for server in provider_tool.servers]
     if request.tool_choice is not None:
         tc = request.tool_choice
         match tc:
@@ -679,6 +719,9 @@ _PROVIDER_TOOL_BLOCKS = (
     "web_fetch_tool_result",
     "bash_code_execution_tool_result",
     "text_editor_code_execution_tool_result",
+    "mcp_tool_listing",
+    "mcp_tool_use",
+    "mcp_tool_result",
 )
 
 
@@ -768,7 +811,8 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     if isinstance(finish_reason, FinishReasonMaxTokens) and content:
         last = content[-1]
         if isinstance(last, ToolUseBlock) or (
-            isinstance(last, ProviderToolBlock) and last.data.get("type") == "server_tool_use"
+            isinstance(last, ProviderToolBlock)
+            and last.data.get("type") in ("server_tool_use", "mcp_tool_use")
         ):
             content.pop()
     if (container := _container_data(val)) is not None:
@@ -826,7 +870,7 @@ class _AnthropicStreamTranslator:
                 tool_input = None
             if not isinstance(tool_input, dict):
                 raise LlmProviderError.parse(
-                    "Anthropic server_tool_use.input must be a JSON object"
+                    "the input of an Anthropic server tool call must be a JSON object"
                 )
             data = {**data, "input": tool_input}
         chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=data))
