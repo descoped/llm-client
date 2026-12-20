@@ -527,18 +527,26 @@ final class SecurityAndRegressionTest {
             LlmResponse liveResp;
             LlmCassette cassette;
             Embedder embedder;
+            Transcriber transcriber;
             try (RecordingProvider recorder =
                     new RecordingProvider(LlmProviders.create(profile, null))) {
                 embedder = recorder.embedder().orElseThrow();
+                transcriber = recorder.transcriber().orElseThrow();
                 liveResp = recorder.dispatch(req, cancel);
                 cassette = recorder.toCassette("local-echo");
             }
 
-            // The recorder gives out the embedder of the provider inside it, closed with it.
+            // The recorder gives out those of the provider inside it, closed with it.
             EmbeddingRequest embedding = new EmbeddingRequest("m", List.of("hi"));
             LlmProviderException closed =
                     assertThrows(LlmProviderException.class, () -> embedder.embed(embedding));
             assertEquals("configuration", closed.error().kind());
+            TranscriptionRequest recording =
+                    new TranscriptionRequest("m", MediaSource.base64("audio/wav", "UklGRg=="));
+            LlmProviderException closedToo =
+                    assertThrows(
+                            LlmProviderException.class, () -> transcriber.transcribe(recording));
+            assertEquals("configuration", closedToo.error().kind());
 
             // Round-trip cassette through JSON.
             LlmCassette reparsed = LlmCassette.fromJson(JsonCodec.parse(JsonCodec.stringify(cassette.toJson())));

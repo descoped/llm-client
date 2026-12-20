@@ -171,6 +171,7 @@ EDGE_CHECKS = (
     "thinking_replay",
     "cancel_stream",
     "embeddings",
+    "transcription",
     "error_unknown_model",
     "error_bad_key",
 )
@@ -186,6 +187,8 @@ NO_COMPUTER_USE = ("openrouter",)
 
 # Anthropic has no embeddings.
 NO_EMBEDDINGS = ("anthropic",)
+# Anthropic has no speech to text.
+NO_TRANSCRIPTION = ("anthropic",)
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
@@ -197,6 +200,7 @@ def checks_for(vendor: str) -> tuple[str, ...]:
         "code_execution": vendor in NO_CODE_EXECUTION,
         "computer_use": vendor in NO_COMPUTER_USE,
         "embeddings": vendor in NO_EMBEDDINGS,
+        "transcription": vendor in NO_TRANSCRIPTION,
     }
     return tuple(c for c in EDGE_CHECKS if not left_out.get(c))
 
@@ -211,17 +215,18 @@ def paid_calls(vendor: str) -> int:
     stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
     web_fetch (not openai), code_execution (two, not openrouter), computer_use (two, not
     openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
-    anthropic). A vendor bills each web search on top, and may bill a container.
+    anthropic), transcription (not anthropic). A vendor bills each web search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
         return 5
     return (
-        43
+        44
         - 2 * (vendor in NO_PROMPT_CACHE)
         - (vendor in NO_WEB_FETCH)
         - 2 * (vendor in NO_CODE_EXECUTION)
         - 2 * (vendor in NO_COMPUTER_USE)
         - (vendor in NO_EMBEDDINGS)
+        - (vendor in NO_TRANSCRIPTION)
     )
 
 

@@ -69,6 +69,7 @@ from descoped_llm_client import (
     ToolUseDeltaChunk,
     ToolUseSignatureChunk,
     ToolUseStartChunk,
+    TranscriptionRequest,
     WebFetch,
     WebSearch,
     create_provider,
@@ -144,6 +145,8 @@ class _EdgeVendor:
     reasoning_optional: bool
     # The model of the `embeddings` check (Anthropic has no embeddings).
     embedding_model: str | None
+    # The model of the `transcription` check (Anthropic has no speech to text).
+    transcription_model: str | None
 
 
 _ANTHROPIC_EDGES = _EdgeVendor(
@@ -164,6 +167,7 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     cache_guaranteed=True,
     reasoning_optional=False,
     embedding_model=None,
+    transcription_model=None,
 )
 
 _OPENAI_EDGES = _EdgeVendor(
@@ -184,6 +188,7 @@ _OPENAI_EDGES = _EdgeVendor(
     cache_guaranteed=False,
     reasoning_optional=True,
     embedding_model="text-embedding-3-small",
+    transcription_model="gpt-transcribe",
 )
 
 _GEMINI_EDGES = _EdgeVendor(
@@ -205,6 +210,7 @@ _GEMINI_EDGES = _EdgeVendor(
     cache_guaranteed=False,
     reasoning_optional=False,
     embedding_model="gemini-embedding-2",
+    transcription_model="gemini-transcribe-1",
 )
 
 _OPENROUTER_EDGES = _EdgeVendor(
@@ -226,6 +232,7 @@ _OPENROUTER_EDGES = _EdgeVendor(
     cache_guaranteed=False,
     reasoning_optional=True,
     embedding_model="openai/text-embedding-3-small",
+    transcription_model="elevenlabs/scribe-v2",
 )
 
 
@@ -1497,6 +1504,40 @@ async def run_edges(
             raise fail("embeddings", f"expected context_exceeded for a long text, got {refusal!r}")
         usage = TokenUsage(input_tokens=embedded.usage.input_tokens, output_tokens=0)
         _report_ok(target_name, model, "embeddings", usage)
+
+    # transcription: the recording comes back as text, with word times and a speaker where the
+    # provider has them.
+    if vendor.transcription_model is not None:
+        transcriber = recorded.transcriber()
+        if transcriber is None:
+            raise fail("transcription", "the provider gives out no transcriber")
+        recording = media["recording"]
+        detailed = recorded.kind() is not ProviderKind.OPENAI
+        try:
+            transcript = await transcriber.transcribe(
+                TranscriptionRequest(
+                    vendor.transcription_model,
+                    Base64Source(media_type=recording["media_type"], data=recording["data"]),
+                    languages=(recording["language"],),
+                    vocabulary=(recording["term"],),
+                    word_timestamps=detailed,
+                    speakers=detailed,
+                ),
+                cancel,
+            )
+        except LlmProviderError as exc:
+            raise fail("transcription", f"transcribe failed: {exc}") from exc
+        if recording["says"] not in transcript.text.lower():
+            raise fail("transcription", f"unexpected transcript {transcript.text!r}")
+        if detailed and not transcript.words[0].start < transcript.words[-1].end:
+            raise fail("transcription", f"the words are not in order: {transcript.words}")
+        counted = transcript.usage
+        if counted is None:
+            raise fail("transcription", "no usage")
+        usage = TokenUsage(
+            input_tokens=counted.input_tokens or 0, output_tokens=counted.output_tokens or 0
+        )
+        _report_ok(target_name, model, "transcription", usage)
 
     # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     req = LlmRequest(

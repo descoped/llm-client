@@ -152,6 +152,8 @@ def _preflight(
             raise refuse(f"request.{name} must be a list of texts, not one")
         if not all(isinstance(text, str) and text for text in texts):
             raise refuse(f"request.{name} must hold only non-empty texts")
+    if req.prompt is not None and not isinstance(req.prompt, str):
+        raise refuse("request.prompt must be a text")
     if req.prompt == "":
         raise refuse("request.prompt must not be empty")
     fields = _fields_of(connection.kind)
@@ -164,6 +166,8 @@ def _preflight(
     if not fields.speakers and req.speakers:
         raise refuse("this provider has no field for request.speakers")
     audio = req.audio
+    if not isinstance(audio, (Base64Source, UrlSource)):
+        raise refuse("request.audio must be a Base64Source or a UrlSource")
     match audio:
         case UrlSource(url=url):
             if not fields.url:
@@ -172,6 +176,8 @@ def _preflight(
                 raise refuse("the url of a recording must not be empty")
             return req, audio
         case Base64Source(media_type=media_type, data=data):
+            if not isinstance(media_type, str) or not isinstance(data, str):
+                raise refuse("the media_type and the data of a recording must be texts")
             if _AUDIO_TYPE.fullmatch(media_type) is None:
                 raise refuse("a recording must have an audio media type, such as audio/wav")
             if connection.kind is not ProviderKind.GEMINI and _audio_format(media_type) is None:

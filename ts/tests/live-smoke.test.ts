@@ -95,6 +95,13 @@ const SMOKE_TOOL_DEFINITIONS: readonly ToolDefinition[] = SMOKE_TOOLS.tools.map(
 const SMOKE_MEDIA = JSON.parse(
   readFileSync(join(REPO_ROOT, "tck/smoke-media.json"), "utf8"),
 ) as {
+  readonly recording: {
+    readonly media_type: string;
+    readonly data: string;
+    readonly language: string;
+    readonly term: string;
+    readonly says: string;
+  };
   readonly question: string;
   readonly image: { readonly media_type: string; readonly data: string };
   readonly document: {
@@ -165,6 +172,8 @@ interface EdgeVendor {
   readonly reasoningOptional: boolean;
   /** The model of the `embeddings` check (Anthropic has no embeddings). */
   readonly embeddingModel?: string;
+  /** The model of the `transcription` check (Anthropic has no speech to text). */
+  readonly transcriptionModel?: string;
 }
 
 /**
@@ -211,6 +220,7 @@ const OPENAI_EDGES: EdgeVendor = {
   cacheGuaranteed: false,
   reasoningOptional: true,
   embeddingModel: "text-embedding-3-small",
+  transcriptionModel: "gpt-transcribe",
 };
 
 const GEMINI_EDGES: EdgeVendor = {
@@ -232,6 +242,7 @@ const GEMINI_EDGES: EdgeVendor = {
   cacheGuaranteed: false,
   reasoningOptional: false,
   embeddingModel: "gemini-embedding-2",
+  transcriptionModel: "gemini-transcribe-1",
 };
 
 const OPENROUTER_EDGES: EdgeVendor = {
@@ -253,6 +264,7 @@ const OPENROUTER_EDGES: EdgeVendor = {
   cacheGuaranteed: false,
   reasoningOptional: true,
   embeddingModel: "openai/text-embedding-3-small",
+  transcriptionModel: "elevenlabs/scribe-v2",
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -1462,6 +1474,41 @@ export async function runEdges(
     report(targetName, model, "embeddings", [
       { input_tokens: resp.usage.input_tokens, output_tokens: 0, cached_tokens: 0 },
     ]);
+  }
+
+  // transcription: the recording comes back as text, with word times and a speaker where the provider has them.
+  if (vendor.transcriptionModel !== undefined) {
+    const { media_type, data, language, term, says } = SMOKE_MEDIA.recording;
+    const transcriber = recorded.transcriber;
+    if (transcriber === undefined) {
+      throw fail("transcription", "the provider gives out no transcriber");
+    }
+    const detailed = recorded.kind() !== "openai";
+    const resp = await transcriber
+      .transcribe({
+        model: vendor.transcriptionModel,
+        audio: { kind: "base64", media_type, data },
+        languages: [language],
+        vocabulary: [term],
+        word_timestamps: detailed,
+        speakers: detailed,
+      })
+      .catch((e: unknown) => {
+        throw fail("transcription", `transcribe failed: ${errorText(e)}`);
+      });
+    if (!resp.text.toLowerCase().includes(says)) {
+      throw fail("transcription", `unexpected transcript ${resp.text}`);
+    }
+    const first = resp.words[0];
+    const last = resp.words.at(-1);
+    if (detailed && !(first !== undefined && last !== undefined && first.start < last.end)) {
+      throw fail("transcription", `the words are not in order: ${JSON.stringify(resp.words)}`);
+    }
+    if (resp.usage === undefined) {
+      throw fail("transcription", "no usage");
+    }
+    const { input_tokens = 0, output_tokens = 0 } = resp.usage;
+    report(targetName, model, "transcription", [{ input_tokens, output_tokens, cached_tokens: 0 }]);
   }
 
   // error_unknown_model and error_bad_key: vendor refusals surface as status errors.

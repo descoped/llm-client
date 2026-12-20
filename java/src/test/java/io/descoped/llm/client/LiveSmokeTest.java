@@ -98,6 +98,8 @@ final class LiveSmokeTest {
      *     both fail
      * @param embeddingModel the model of the {@code embeddings} check; null where the provider has no
      *     embeddings (Anthropic)
+     * @param transcriptionModel the model of the {@code transcription} check; null where the provider
+     *     has no speech to text (Anthropic)
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -116,7 +118,8 @@ final class LiveSmokeTest {
             boolean providerToolBlocks,
             boolean cacheGuaranteed,
             boolean reasoningOptional,
-            @Nullable String embeddingModel) {}
+            @Nullable String embeddingModel,
+            @Nullable String transcriptionModel) {}
 
     /** What a vendor returns with its reasoning that it checks again when the reply is replayed. */
     private enum ThinkingProof {
@@ -149,6 +152,7 @@ final class LiveSmokeTest {
                     true,
                     true,
                     false,
+                    null,
                     null);
 
     private static final EdgeVendor OPENAI_EDGES =
@@ -169,7 +173,8 @@ final class LiveSmokeTest {
                     true,
                     false,
                     true,
-                    "text-embedding-3-small");
+                    "text-embedding-3-small",
+                    "gpt-transcribe");
 
     private static final EdgeVendor GEMINI_EDGES =
             new EdgeVendor(
@@ -190,7 +195,8 @@ final class LiveSmokeTest {
                     true,
                     false,
                     false,
-                    "gemini-embedding-2");
+                    "gemini-embedding-2",
+                    "gemini-transcribe-1");
 
     private static final EdgeVendor OPENROUTER_EDGES =
             new EdgeVendor(
@@ -211,7 +217,8 @@ final class LiveSmokeTest {
                     false,
                     false,
                     true,
-                    "openai/text-embedding-3-small");
+                    "openai/text-embedding-3-small",
+                    "elevenlabs/scribe-v2");
 
     /** The edge checks the loopback self-test runs for a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
@@ -1382,7 +1389,7 @@ final class LiveSmokeTest {
      * Runs the edge checks of {@code vendor} in order: {@code unicode}, {@code reasoning}, {@code
      * max_tokens}, {@code sampling}, {@code structured_reasoning}, {@code tool_choice_required},
      * {@code parallel_tools}, {@code stream_tool}, {@code thinking_replay}, {@code cancel_stream},
-     * {@code embeddings}, {@code error_unknown_model} and {@code error_bad_key}.
+     * {@code embeddings}, {@code transcription}, {@code error_unknown_model} and {@code error_bad_key}.
      */
     private static void runEdges(
             EdgeVendor vendor,
@@ -1842,6 +1849,12 @@ final class LiveSmokeTest {
             embeddings(recorded, vendor.embeddingModel(), targetName, model);
         }
 
+        // transcription: the recording comes back as text, with word times and a speaker where the
+        // provider has them.
+        if (vendor.transcriptionModel() != null) {
+            transcription(recorded, vendor.transcriptionModel(), targetName, model);
+        }
+
         // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
         LlmRequest unknownModelReq =
                 LlmRequest.builder(vendor.unknownModel(), List.of(Message.user(PONG_PROMPT)), 16)
@@ -1915,6 +1928,58 @@ final class LiveSmokeTest {
                 refused.error(),
                 targetName + "/embeddings: the refusal of a long text");
         reportOk(targetName, model, "embeddings", new TokenUsage(usage.inputTokens(), 0, 0));
+    }
+
+    private static void transcription(
+            LlmProvider provider, String transcriptionModel, String targetName, String model) {
+        Transcriber transcriber =
+                provider.transcriber()
+                        .orElseThrow(
+                                () ->
+                                        edgeFailure(
+                                                targetName,
+                                                "transcription",
+                                                "the provider gives out no transcriber"));
+        JsonValue.JsonObject recording = smokeMedia().getObject("recording").orElseThrow();
+        boolean detailed = provider.kind() != ProviderKind.OPENAI;
+        TranscriptionResponse resp;
+        try {
+            resp =
+                    transcriber.transcribe(
+                            new TranscriptionRequest(transcriptionModel, base64Source(recording))
+                                    .withLanguages(
+                                            List.of(recording.getString("language").orElseThrow()))
+                                    .withVocabulary(
+                                            List.of(recording.getString("term").orElseThrow()))
+                                    .withWordTimestamps(detailed)
+                                    .withSpeakers(detailed));
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "transcription", "transcribe failed: " + e.getMessage(), e);
+        }
+        assertTrue(
+                resp.text()
+                        .toLowerCase(Locale.ROOT)
+                        .contains(recording.getString("says").orElseThrow()),
+                () -> targetName + "/transcription: unexpected transcript " + resp.text());
+        if (detailed) {
+            assertTrue(
+                    resp.words().getFirst().start() < resp.words().getLast().end(),
+                    () ->
+                            targetName
+                                    + "/transcription: the words are not in order: "
+                                    + resp.words());
+        }
+        TranscriptionUsage usage = resp.usage();
+        assertNotNull(usage, targetName + "/transcription: no usage");
+        reportOk(
+                targetName,
+                model,
+                "transcription",
+                new TokenUsage(
+                        Objects.requireNonNullElse(usage.inputTokens(), 0L),
+                        Objects.requireNonNullElse(usage.outputTokens(), 0L),
+                        0));
     }
 
     private static double cosine(float[] a, float[] b) {

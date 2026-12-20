@@ -91,6 +91,9 @@ type smokeEdgeVendor struct {
 	// embeddingModel is the model of the embeddings check, empty where the provider has no
 	// embeddings (Anthropic).
 	embeddingModel string
+	// transcriptionModel is the model of the transcription check, empty where the provider has no
+	// speech to text (Anthropic).
+	transcriptionModel string
 }
 
 // smokeThinkingProof is what a vendor returns with its reasoning that it checks again when the
@@ -145,6 +148,7 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	cacheGuaranteed:    false,
 	reasoningOptional:  true,
 	embeddingModel:     "text-embedding-3-small",
+	transcriptionModel: "gpt-transcribe",
 }
 
 var smokeGeminiEdges = smokeEdgeVendor{
@@ -166,6 +170,7 @@ var smokeGeminiEdges = smokeEdgeVendor{
 	cacheGuaranteed:    false,
 	reasoningOptional:  false,
 	embeddingModel:     "gemini-embedding-2",
+	transcriptionModel: "gemini-transcribe-1",
 }
 
 var smokeOpenRouterEdges = smokeEdgeVendor{
@@ -187,6 +192,7 @@ var smokeOpenRouterEdges = smokeEdgeVendor{
 	cacheGuaranteed:    false,
 	reasoningOptional:  true,
 	embeddingModel:     "openai/text-embedding-3-small",
+	transcriptionModel: "elevenlabs/scribe-v2",
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -743,6 +749,13 @@ type smokeMediaDoc struct {
 		Data      string `json:"data"`
 		Filename  string `json:"filename"`
 	} `json:"document"`
+	Recording struct {
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+		Language  string `json:"language"`
+		Term      string `json:"term"`
+		Says      string `json:"says"`
+	} `json:"recording"`
 	AnswerContains     []string       `json:"answer_contains"`
 	ScreenQuestion     string         `json:"screen_question"`
 	ToolQuestion       string         `json:"tool_question"`
@@ -1541,6 +1554,44 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				t.Fatalf("%s/embeddings: expected context_exceeded for a long text, got %v", targetName, err)
 			}
 			logSmokeOK(t, targetName, model, "embeddings", TokenUsage{InputTokens: resp.Usage.InputTokens})
+		}},
+		// transcription: the recording comes back as text, with word times and a speaker where the
+		// provider has them.
+		{"transcription", func(t *testing.T) {
+			if vendor.transcriptionModel == "" {
+				return
+			}
+			transcriber, ok := recorded.Transcriber()
+			if !ok {
+				t.Fatalf("%s/transcription: the provider gives out no transcriber", targetName)
+			}
+			recording := readSmokeMedia(t).Recording
+			detailed := recorded.Kind() != ProviderKindOpenAI
+			resp, err := transcriber.Transcribe(ctx, TranscriptionRequest{
+				Model:          vendor.transcriptionModel,
+				Audio:          Base64Source{MediaType: recording.MediaType, Data: recording.Data},
+				Languages:      []string{recording.Language},
+				Vocabulary:     []string{recording.Term},
+				WordTimestamps: detailed,
+				Speakers:       detailed,
+			})
+			if err != nil {
+				t.Fatalf("%s/transcription: transcribe failed: %v", targetName, err)
+			}
+			if !strings.Contains(strings.ToLower(resp.Text), recording.Says) {
+				t.Fatalf("%s/transcription: unexpected transcript %q", targetName, resp.Text)
+			}
+			if detailed && !(resp.Words[0].Start < resp.Words[len(resp.Words)-1].End) {
+				t.Fatalf("%s/transcription: the words are not in order: %v", targetName, resp.Words)
+			}
+			if resp.Usage == nil {
+				t.Fatalf("%s/transcription: no usage", targetName)
+			}
+			var tokens TokenUsage
+			if counted := transcribeCallUsage(resp); counted != nil {
+				tokens = *counted
+			}
+			logSmokeOK(t, targetName, model, "transcription", tokens)
 		}},
 		// error_unknown_model and error_bad_key: vendor refusals surface as status errors.
 		{"error_unknown_model", func(t *testing.T) {

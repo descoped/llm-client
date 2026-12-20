@@ -9,6 +9,7 @@ import { transcriptionTokens } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
 import { isBlank, type Transcriber } from "../provider.js";
 import {
+  parseTranscriptionRequest,
   parseWireJson,
   type FinishReason,
   type JsonValue,
@@ -122,16 +123,16 @@ function preflight(
   if (connection.isClosed()) {
     throw LlmClientError.configuration("provider has been closed");
   }
-  if (isBlank(request.model)) {
+  // A caller without types may pass anything.
+  const { model, audio, languages = [], vocabulary = [], prompt, speakers } = parseTranscriptionRequest(request);
+  if (isBlank(model)) {
     throw LlmClientError.configuration("request.model must not be empty");
   }
-  const { audio, languages = [], vocabulary = [], prompt } = request;
-  const notText = (text: unknown): boolean => typeof text !== "string" || text === "";
-  if (languages.some(notText)) {
-    throw LlmClientError.configuration("request.languages must hold only non-empty codes");
+  if (languages.includes("")) {
+    throw LlmClientError.configuration("request.languages must not hold an empty code");
   }
-  if (vocabulary.some(notText)) {
-    throw LlmClientError.configuration("request.vocabulary must hold only non-empty words");
+  if (vocabulary.includes("")) {
+    throw LlmClientError.configuration("request.vocabulary must not hold an empty word");
   }
   if (prompt === "") {
     throw LlmClientError.configuration("request.prompt must not be empty");
@@ -146,7 +147,7 @@ function preflight(
   if (!fields.prompt && prompt !== undefined) {
     throw LlmClientError.configuration("this provider has no field for request.prompt");
   }
-  if (!fields.speakers && request.speakers) {
+  if (!fields.speakers && speakers) {
     throw LlmClientError.configuration("this provider has no field for request.speakers");
   }
   switch (audio.kind) {

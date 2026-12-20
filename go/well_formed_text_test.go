@@ -70,6 +70,13 @@ func TestWellFormedTextRefusesInvalidUTF8(t *testing.T) {
 		t.Fatalf("text to embed: got %v", err)
 	}
 
+	transcriber, _ := compat.Transcriber()
+	prompt := "a\xffb"
+	recording := TranscriptionRequest{Model: "m", Audio: Base64Source{MediaType: "audio/wav", Data: "UklGRg=="}, Prompt: &prompt}
+	if _, err := transcriber.Transcribe(ctx, recording); errorKind(t, err) != ErrKindConfiguration {
+		t.Fatalf("prompt of a recording: got %v", err)
+	}
+
 	gemini := must(Gemini("key", WithBaseURL(closedPort)))
 	if _, err := gemini.Dispatch(ctx, wellFormedRequest("g-\xff", UserMessage("hi"))); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("path segment: got %v", err)

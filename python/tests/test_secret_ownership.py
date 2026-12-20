@@ -15,6 +15,7 @@ from descoped_llm_client import (
     ANTHROPIC_OAUTH_BETA,
     AnthropicProvider,
     ApiKeyCredential,
+    Base64Source,
     CancellationToken,
     CancelledErrorDetail,
     ChunkStream,
@@ -39,6 +40,7 @@ from descoped_llm_client import (
     Role,
     StreamAggregator,
     TextBlock,
+    TranscriptionRequest,
     create_provider,
 )
 from descoped_llm_client.credential import _clone_credential
@@ -791,6 +793,8 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
         async with RecordingProvider(inner) as recorder:
             embedder = recorder.embedder()
             assert embedder is not None
+            transcriber = recorder.transcriber()
+            assert transcriber is not None
             resp = await recorder.dispatch(_sample_request())
             assert resp.content == (TextBlock(text="ok-resp"),)
             cassette = recorder.into_cassette("secret-ownership")
@@ -810,6 +814,9 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
             recorder.dispatch_stream(_sample_request()),
             recorder.list_models(),
             embedder.embed(EmbeddingRequest("m", ["hi"])),
+            transcriber.transcribe(
+                TranscriptionRequest("m", Base64Source(media_type="audio/wav", data="UklGRg=="))
+            ),
         ):
             with pytest.raises(LlmProviderError) as exc_info:
                 await call
