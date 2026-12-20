@@ -7296,6 +7296,394 @@
           "model_id": "gemini-3.8-flash"
         }
       }
+    },
+    {
+      "id": "wire/gemini/mcp-unary",
+      "description": "Two MCP servers in one mcpServers entry, the token as a bearer header, server-side calls asked for, and the call and its answer as provider_tool blocks",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "mcpServers": [
+                    {
+                      "name": "docs",
+                      "streamableHttpTransport": {
+                        "url": "https://mcp.example.com/mcp",
+                        "headers": {
+                          "Authorization": "Bearer mcp-token-tck"
+                        }
+                      }
+                    },
+                    {
+                      "name": "tickets",
+                      "streamableHttpTransport": {
+                        "url": "https://tools.example.org/mcp"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": {
+                "includeServerSideToolInvocations": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "toolCall": {
+                          "args": {
+                            "query": "Responses API"
+                          },
+                          "id": "call_1",
+                          "toolName": "docs:search_docs"
+                        },
+                        "thoughtSignature": "sig-c"
+                      },
+                      {
+                        "toolResponse": {
+                          "response": {
+                            "result": "{\"hits\":[{\"title\":\"Responses\"}]}"
+                          },
+                          "id": "call_1"
+                        },
+                        "thoughtSignature": "sig-r"
+                      },
+                      {
+                        "text": "The Responses API is OpenAI's interface for model responses."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 109,
+                "candidatesTokenCount": 95,
+                "toolUsePromptTokenCount": 5191,
+                "thoughtsTokenCount": 31,
+                "totalTokenCount": 5426
+              },
+              "modelVersion": "gemini-3.8-flash"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "toolCall": {
+                  "args": {
+                    "query": "Responses API"
+                  },
+                  "id": "call_1",
+                  "toolName": "docs:search_docs"
+                },
+                "thoughtSignature": "sig-c"
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "toolResponse": {
+                  "response": {
+                    "result": "{\"hits\":[{\"title\":\"Responses\"}]}"
+                  },
+                  "id": "call_1"
+                },
+                "thoughtSignature": "sig-r"
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The Responses API is OpenAI's interface for model responses."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5300,
+            "output_tokens": 126,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/mcp-replayed",
+      "description": "On replay the call and the answer of an MCP server's tool, which have no toolType, are left out: Gemini refuses them back",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "toolCall": {
+                    "args": {
+                      "query": "Responses API"
+                    },
+                    "id": "call_1",
+                    "toolName": "docs:search_docs"
+                  },
+                  "thoughtSignature": "sig-c"
+                }
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "toolResponse": {
+                    "response": {
+                      "result": "{\"hits\":[{\"title\":\"Responses\"}]}"
+                    },
+                    "id": "call_1"
+                  },
+                  "thoughtSignature": "sig-r"
+                }
+              },
+              {
+                "kind": "text",
+                "text": "The Responses API is OpenAI's interface for model responses."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "The Responses API is OpenAI's interface for model responses."
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Thanks"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "mcpServers": [
+                    {
+                      "name": "docs",
+                      "streamableHttpTransport": {
+                        "url": "https://mcp.example.com/mcp"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": {
+                "includeServerSideToolInvocations": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "You are welcome."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 40,
+                "candidatesTokenCount": 4,
+                "totalTokenCount": 44
+              },
+              "modelVersion": "gemini-3.8-flash"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "You are welcome."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 40,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
     }
   ]
 }

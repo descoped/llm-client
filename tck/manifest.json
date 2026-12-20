@@ -29,7 +29,8 @@
         "vectors/cassette/jcs-code-execution-and-file-search-request",
         "vectors/cassette/jcs-computer-use-request",
         "vectors/cassette/replay-no-embedder",
-        "vectors/cassette/jcs-provider-options-request"
+        "vectors/cassette/jcs-provider-options-request",
+        "vectors/cassette/jcs-mcp-request"
       ]
     },
     {
@@ -223,7 +224,10 @@
         "vectors/request/err-speech-unknown-key",
         "vectors/request/err-speech-unknown-format",
         "vectors/request/err-speech-without-format",
-        "vectors/request/err-speech-provider-options-not-an-object"
+        "vectors/request/err-speech-provider-options-not-an-object",
+        "vectors/request/ok-mcp",
+        "vectors/request/err-mcp-authorization-in-json",
+        "vectors/request/err-mcp-missing-servers"
       ]
     },
     {
@@ -533,7 +537,10 @@
         "wire/anthropic/web-fetch-failed-page",
         "wire/anthropic/web-search-cut-off-unary",
         "wire/anthropic/web-search-cut-off-stream",
-        "wire/anthropic/provider-options"
+        "wire/anthropic/provider-options",
+        "wire/anthropic/mcp-unary",
+        "wire/anthropic/mcp-stream",
+        "wire/anthropic/mcp-cut-off-unary"
       ]
     },
     {
@@ -662,7 +669,9 @@
         "wire/gemini/computer-use-unary",
         "wire/gemini/computer-use-stream",
         "wire/gemini/computer-use-replayed",
-        "wire/gemini/provider-options"
+        "wire/gemini/provider-options",
+        "wire/gemini/mcp-unary",
+        "wire/gemini/mcp-replayed"
       ]
     },
     {
@@ -848,7 +857,9 @@
         "wire/openai-responses/computer-use-replayed",
         "wire/openai-responses/computer-use-cut-off-unary",
         "wire/openai-responses/computer-use-no-actions-unary",
-        "wire/openai-responses/provider-options"
+        "wire/openai-responses/provider-options",
+        "wire/openai-responses/mcp-unary",
+        "wire/openai-responses/mcp-stream"
       ]
     },
     {
@@ -974,7 +985,20 @@
         "wire/preflight/err-provider-options-same-value",
         "wire/preflight/err-provider-options-object-over-list",
         "wire/preflight/err-provider-options-value-over-object",
-        "wire/preflight/err-provider-options-stream"
+        "wire/preflight/err-provider-options-stream",
+        "wire/preflight/err-mcp-without-servers",
+        "wire/preflight/err-mcp-blank-server-name",
+        "wire/preflight/err-mcp-server-name-twice",
+        "wire/preflight/err-mcp-http-url",
+        "wire/preflight/err-mcp-url-without-host",
+        "wire/preflight/err-mcp-empty-allowed-tools",
+        "wire/preflight/err-mcp-allowed-tool-empty-name",
+        "wire/preflight/err-mcp-allowed-tool-twice",
+        "wire/preflight/err-mcp-allowed-tools-on-gemini",
+        "wire/preflight/err-mcp-authorization-not-oauth-bearer",
+        "wire/preflight/err-mcp-on-vertex",
+        "wire/preflight/err-capability-unsupported-mcp",
+        "wire/preflight/err-mcp-without-wire-form-despite-override"
       ]
     },
     {

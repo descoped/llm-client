@@ -5599,6 +5599,723 @@
           "model_id": "claude-sonnet-4-5"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/mcp-unary",
+      "description": "Two MCP servers: the token and the allowlist in place, the beta joined to the OAuth one, and the listing, call and result as provider_tool blocks",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "oauth_bearer",
+        "token": "sk-ant-oat-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "authorization": "Bearer sk-ant-oat-tck",
+              "anthropic-beta": "oauth-2025-04-20,mcp-client-2026-11-21"
+            },
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "docs",
+                  "default_config": {
+                    "enabled": false
+                  },
+                  "configs": {
+                    "search_docs": {
+                      "enabled": true
+                    },
+                    "fetch_doc": {
+                      "enabled": true
+                    }
+                  }
+                },
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "tickets"
+                }
+              ],
+              "mcp_servers": [
+                {
+                  "type": "url",
+                  "url": "https://mcp.example.com/mcp",
+                  "name": "docs",
+                  "authorization_token": "mcp-token-tck"
+                },
+                {
+                  "type": "url",
+                  "url": "https://tools.example.org/mcp",
+                  "name": "tickets"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_mcp",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "mcp_tool_listing",
+                  "mcp_server_name": "docs",
+                  "tools": [
+                    {
+                      "name": "search_docs",
+                      "description": "Search the docs",
+                      "input_schema": {
+                        "type": "object",
+                        "properties": {
+                          "query": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "query"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "mcp_tool_use",
+                  "id": "mcptoolu_01",
+                  "name": "search_docs",
+                  "input": {
+                    "query": "Responses API"
+                  },
+                  "server_name": "docs"
+                },
+                {
+                  "type": "mcp_tool_result",
+                  "tool_use_id": "mcptoolu_01",
+                  "is_error": false,
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "{\"hits\":[{\"title\":\"Responses\"}]}"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "The Responses API is OpenAI's interface for model responses."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 8812,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 298
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "mcp_tool_listing",
+                "mcp_server_name": "docs",
+                "tools": [
+                  {
+                    "name": "search_docs",
+                    "description": "Search the docs",
+                    "input_schema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "mcp_tool_use",
+                "id": "mcptoolu_01",
+                "name": "search_docs",
+                "input": {
+                  "query": "Responses API"
+                },
+                "server_name": "docs"
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "mcp_tool_result",
+                "tool_use_id": "mcptoolu_01",
+                "is_error": false,
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"hits\":[{\"title\":\"Responses\"}]}"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The Responses API is OpenAI's interface for model responses."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8812,
+            "output_tokens": 298,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/mcp-stream",
+      "description": "The same answer as a stream with an API key: the beta alone, the call's input joined from its fragments, the listing and the result whole",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-beta": "mcp-client-2026-11-21"
+            },
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "docs",
+                  "default_config": {
+                    "enabled": false
+                  },
+                  "configs": {
+                    "search_docs": {
+                      "enabled": true
+                    },
+                    "fetch_doc": {
+                      "enabled": true
+                    }
+                  }
+                },
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "tickets"
+                }
+              ],
+              "mcp_servers": [
+                {
+                  "type": "url",
+                  "url": "https://mcp.example.com/mcp",
+                  "name": "docs",
+                  "authorization_token": "mcp-token-tck"
+                },
+                {
+                  "type": "url",
+                  "url": "https://tools.example.org/mcp",
+                  "name": "tickets"
+                }
+              ],
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_mcp\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":8812,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"mcp_tool_listing\",\"mcp_server_name\":\"docs\",\"tools\":[{\"name\":\"search_docs\",\"description\":\"Search the docs\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]}}]}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"mcp_tool_use\",\"id\":\"mcptoolu_01\",\"name\":\"search_docs\",\"input\":{},\"server_name\":\"docs\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\": \\\"Respon\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ses API\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"mcp_tool_result\",\"tool_use_id\":\"mcptoolu_01\",\"is_error\":false,\"content\":[{\"type\":\"text\",\"text\":\"{\\\"hits\\\":[{\\\"title\\\":\\\"Responses\\\"}]}\"}]}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"The Responses API is OpenAI's interface for model responses.\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":8812,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":298}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "mcp_tool_listing",
+              "mcp_server_name": "docs",
+              "tools": [
+                {
+                  "name": "search_docs",
+                  "description": "Search the docs",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "query": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "query"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "mcp_tool_use",
+              "id": "mcptoolu_01",
+              "name": "search_docs",
+              "input": {
+                "query": "Responses API"
+              },
+              "server_name": "docs"
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "mcp_tool_result",
+              "tool_use_id": "mcptoolu_01",
+              "is_error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"hits\":[{\"title\":\"Responses\"}]}"
+                }
+              ]
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "The Responses API is OpenAI's interface for model responses."
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 8812,
+              "output_tokens": 298,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "mcp_tool_listing",
+                "mcp_server_name": "docs",
+                "tools": [
+                  {
+                    "name": "search_docs",
+                    "description": "Search the docs",
+                    "input_schema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "mcp_tool_use",
+                "id": "mcptoolu_01",
+                "name": "search_docs",
+                "input": {
+                  "query": "Responses API"
+                },
+                "server_name": "docs"
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "mcp_tool_result",
+                "tool_use_id": "mcptoolu_01",
+                "is_error": false,
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"hits\":[{\"title\":\"Responses\"}]}"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The Responses API is OpenAI's interface for model responses."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8812,
+            "output_tokens": 298,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/mcp-cut-off-unary",
+      "description": "An MCP call that ends an answer cut off at max_tokens is left out, as a cut-off server tool call is",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "anthropic-beta": "mcp-client-2026-11-21"
+            },
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "docs"
+                }
+              ],
+              "mcp_servers": [
+                {
+                  "type": "url",
+                  "url": "https://mcp.example.com/mcp",
+                  "name": "docs"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_cut",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Let me search."
+                },
+                {
+                  "type": "mcp_tool_use",
+                  "id": "mcptoolu_01",
+                  "name": "search_docs",
+                  "input": {},
+                  "server_name": "docs"
+                }
+              ],
+              "stop_reason": "max_tokens",
+              "usage": {
+                "input_tokens": 8812,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 64
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Let me search."
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 8812,
+            "output_tokens": 64,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
     }
   ]
 }

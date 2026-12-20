@@ -1480,6 +1480,51 @@
       },
       "expected_canonical_json": "{\"max_tokens\":256,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"provider_options\":{\"chat_template_kwargs\":{\"enable_thinking\":false},\"top_k\":40},\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "2273a7987d7ba4a0eb5675914b61a0ed0f7b26f56585c2cfd40c03e5ab5a3406"
+    },
+    {
+      "id": "vectors/cassette/jcs-mcp-request",
+      "description": "MCP servers, their URLs and allowed tools are part of the digest",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hi\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"mcp\",\"servers\":[{\"allowed_tools\":[\"search_docs\",\"fetch_doc\"],\"name\":\"docs\",\"url\":\"https://mcp.example.com/mcp\"},{\"name\":\"tickets\",\"url\":\"https://tools.example.org/mcp\"}]}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "b7c9322a7b63e5e9ba903bf073c0db5bedd94bb3c87d16b74bdd93328b3b1a8f"
     }
   ]
 }

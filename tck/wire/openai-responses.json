@@ -9785,6 +9785,547 @@
           "model_id": "gpt-6.2-sol"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/mcp-unary",
+      "description": "Two MCP servers: the token, the allowlist and require_approval never, and the tool list and the call as provider_tool blocks",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "tools": [
+                {
+                  "type": "mcp",
+                  "server_label": "docs",
+                  "server_url": "https://mcp.example.com/mcp",
+                  "authorization": "mcp-token-tck",
+                  "allowed_tools": [
+                    "search_docs",
+                    "fetch_doc"
+                  ],
+                  "require_approval": "never"
+                },
+                {
+                  "type": "mcp",
+                  "server_label": "tickets",
+                  "server_url": "https://tools.example.org/mcp",
+                  "require_approval": "never"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_mcp",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "mcpl_1",
+                  "type": "mcp_list_tools",
+                  "server_label": "docs",
+                  "tools": [
+                    {
+                      "annotations": {
+                        "read_only": true
+                      },
+                      "description": "Search the docs",
+                      "input_schema": {
+                        "type": "object",
+                        "properties": {
+                          "query": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "query"
+                        ]
+                      },
+                      "name": "search_docs"
+                    }
+                  ]
+                },
+                {
+                  "id": "mcp_1",
+                  "type": "mcp_call",
+                  "status": "completed",
+                  "approval_request_id": null,
+                  "arguments": "{\"query\":\"Responses API\"}",
+                  "error": null,
+                  "name": "search_docs",
+                  "output": "{\"hits\":[{\"title\":\"Responses\"}]}",
+                  "server_label": "docs"
+                },
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "phase": "final_answer",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "logprobs": [],
+                      "text": "The Responses API is OpenAI's interface for model responses."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 16938,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 105,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 17043
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "mcpl_1",
+                "type": "mcp_list_tools",
+                "server_label": "docs",
+                "tools": [
+                  {
+                    "annotations": {
+                      "read_only": true
+                    },
+                    "description": "Search the docs",
+                    "input_schema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ]
+                    },
+                    "name": "search_docs"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "mcp_1",
+                "type": "mcp_call",
+                "status": "completed",
+                "approval_request_id": null,
+                "arguments": "{\"query\":\"Responses API\"}",
+                "error": null,
+                "name": "search_docs",
+                "output": "{\"hits\":[{\"title\":\"Responses\"}]}",
+                "server_label": "docs"
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The Responses API is OpenAI's interface for model responses."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 16938,
+            "output_tokens": 105,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/mcp-stream",
+      "description": "The same answer as a stream: the response.mcp_* events are passed over and each whole item comes at its output_item.done",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "tools": [
+                {
+                  "type": "mcp",
+                  "server_label": "docs",
+                  "server_url": "https://mcp.example.com/mcp",
+                  "authorization": "mcp-token-tck",
+                  "allowed_tools": [
+                    "search_docs",
+                    "fetch_doc"
+                  ],
+                  "require_approval": "never"
+                },
+                {
+                  "type": "mcp",
+                  "server_label": "tickets",
+                  "server_url": "https://tools.example.org/mcp",
+                  "require_approval": "never"
+                }
+              ],
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_mcp\",\"model\":\"gpt-6-luna\",\"output\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"mcpl_1\",\"type\":\"mcp_list_tools\",\"server_label\":\"docs\",\"tools\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.mcp_list_tools.in_progress\ndata: {\"type\":\"response.mcp_list_tools.in_progress\",\"item_id\":\"mcpl_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.mcp_list_tools.completed\ndata: {\"type\":\"response.mcp_list_tools.completed\",\"item_id\":\"mcpl_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"mcpl_1\",\"type\":\"mcp_list_tools\",\"server_label\":\"docs\",\"tools\":[{\"annotations\":{\"read_only\":true},\"description\":\"Search the docs\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]},\"name\":\"search_docs\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"mcp_1\",\"type\":\"mcp_call\",\"status\":\"in_progress\",\"approval_request_id\":null,\"arguments\":\"\",\"error\":null,\"name\":\"search_docs\",\"output\":null,\"server_label\":\"docs\"}}\n\n"
+              },
+              {
+                "data": "event: response.mcp_call.in_progress\ndata: {\"type\":\"response.mcp_call.in_progress\",\"item_id\":\"mcp_1\",\"output_index\":1}\n\n"
+              },
+              {
+                "data": "event: response.mcp_call_arguments.delta\ndata: {\"type\":\"response.mcp_call_arguments.delta\",\"item_id\":\"mcp_1\",\"output_index\":1,\"delta\":\"{\\\"query\\\":\\\"Responses API\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.mcp_call_arguments.done\ndata: {\"type\":\"response.mcp_call_arguments.done\",\"item_id\":\"mcp_1\",\"output_index\":1,\"arguments\":\"{\\\"query\\\":\\\"Responses API\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.mcp_call.completed\ndata: {\"type\":\"response.mcp_call.completed\",\"item_id\":\"mcp_1\",\"output_index\":1}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"mcp_1\",\"type\":\"mcp_call\",\"status\":\"completed\",\"approval_request_id\":null,\"arguments\":\"{\\\"query\\\":\\\"Responses API\\\"}\",\"error\":null,\"name\":\"search_docs\",\"output\":\"{\\\"hits\\\":[{\\\"title\\\":\\\"Responses\\\"}]}\",\"server_label\":\"docs\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_1\",\"output_index\":2,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":2,\"content_index\":0,\"delta\":\"The Responses API is OpenAI's interface for model responses.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"output_index\":2,\"content_index\":0,\"text\":\"The Responses API is OpenAI's interface for model responses.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"The Responses API is OpenAI's interface for model responses.\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_mcp\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-luna\",\"output\":[{\"id\":\"mcpl_1\",\"type\":\"mcp_list_tools\",\"server_label\":\"docs\",\"tools\":[{\"annotations\":{\"read_only\":true},\"description\":\"Search the docs\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]},\"name\":\"search_docs\"}]},{\"id\":\"mcp_1\",\"type\":\"mcp_call\",\"status\":\"completed\",\"approval_request_id\":null,\"arguments\":\"{\\\"query\\\":\\\"Responses API\\\"}\",\"error\":null,\"name\":\"search_docs\",\"output\":\"{\\\"hits\\\":[{\\\"title\\\":\\\"Responses\\\"}]}\",\"server_label\":\"docs\"},{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"The Responses API is OpenAI's interface for model responses.\"}]}],\"usage\":{\"input_tokens\":16938,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":105,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":17043}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "mcpl_1",
+              "type": "mcp_list_tools",
+              "server_label": "docs",
+              "tools": [
+                {
+                  "annotations": {
+                    "read_only": true
+                  },
+                  "description": "Search the docs",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "query": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "query"
+                    ]
+                  },
+                  "name": "search_docs"
+                }
+              ]
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "mcp_1",
+              "type": "mcp_call",
+              "status": "completed",
+              "approval_request_id": null,
+              "arguments": "{\"query\":\"Responses API\"}",
+              "error": null,
+              "name": "search_docs",
+              "output": "{\"hits\":[{\"title\":\"Responses\"}]}",
+              "server_label": "docs"
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "The Responses API is OpenAI's interface for model responses."
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 16938,
+              "output_tokens": 105,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "mcpl_1",
+                "type": "mcp_list_tools",
+                "server_label": "docs",
+                "tools": [
+                  {
+                    "annotations": {
+                      "read_only": true
+                    },
+                    "description": "Search the docs",
+                    "input_schema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ]
+                    },
+                    "name": "search_docs"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "mcp_1",
+                "type": "mcp_call",
+                "status": "completed",
+                "approval_request_id": null,
+                "arguments": "{\"query\":\"Responses API\"}",
+                "error": null,
+                "name": "search_docs",
+                "output": "{\"hits\":[{\"title\":\"Responses\"}]}",
+                "server_label": "docs"
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The Responses API is OpenAI's interface for model responses."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 16938,
+            "output_tokens": 105,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }
