@@ -664,6 +664,28 @@ fn parse_proto_duration(text: &str) -> Option<Duration> {
     Some(Duration::from_millis(millis))
 }
 
+/// The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
+/// `BadRequestError` is vLLM's type for every `400`, so there the message decides.
+pub(crate) fn is_openai_context_overflow(
+    code: Option<&str>,
+    ty: Option<&str>,
+    message: &str,
+) -> bool {
+    const PHRASES: [&str; 5] = [
+        "exceeds the available context size",
+        "maximum context length",
+        "maximum model length",
+        "context window",
+        "n_ctx",
+    ];
+    let lower = message.to_ascii_lowercase();
+    code == Some("context_length_exceeded")
+        || ty == Some("exceed_context_size_error")
+        || (code.is_none()
+            && matches!(ty, None | Some("BadRequestError"))
+            && PHRASES.iter().any(|phrase| lower.contains(phrase)))
+}
+
 /// Classifies OpenAI-family `{ error: { code, type, message } }` error bodies.
 pub(crate) fn parse_openai_error(
     status: u16,
@@ -689,23 +711,12 @@ pub(crate) fn parse_openai_error(
         .and_then(serde_json::Value::as_str)
         .unwrap_or(&raw);
 
-    if status == 400 {
-        let lower = message.to_ascii_lowercase();
-        let is_overflow = code == Some("context_length_exceeded")
-            || ty == Some("exceed_context_size_error")
-            || (code.is_none()
-                && ty.is_none()
-                && (lower.contains("exceeds the available context size")
-                    || lower.contains("maximum context length")
-                    || lower.contains("context window")
-                    || lower.contains("n_ctx")));
-        if is_overflow {
-            return Ok(LlmProviderError::ContextExceeded {
-                model: model.to_string(),
-                limit_tokens: None,
-                requested_tokens: None,
-            });
-        }
+    if status == 400 && is_openai_context_overflow(code, ty, message) {
+        return Ok(LlmProviderError::ContextExceeded {
+            model: model.to_string(),
+            limit_tokens: None,
+            requested_tokens: None,
+        });
     }
 
     let formatted = match code {

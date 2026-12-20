@@ -620,17 +620,18 @@ func encodePathSegment(segment string) string {
 }
 
 // isOpenAIContextOverflow is the spec §7 OpenAI context-overflow rule, shared by error bodies and
-// mid-stream Responses error events.
+// mid-stream Responses error events. BadRequestError is vLLM's type for every 400, so there the message decides.
 func isOpenAIContextOverflow(code, ty, msg string) bool {
 	if code == "context_length_exceeded" || ty == "exceed_context_size_error" {
 		return true
 	}
-	if code != "" || ty != "" {
+	if code != "" || (ty != "" && ty != "BadRequestError") {
 		return false
 	}
 	lower := strings.ToLower(msg)
 	return strings.Contains(lower, "exceeds the available context size") ||
 		strings.Contains(lower, "maximum context length") ||
+		strings.Contains(lower, "maximum model length") ||
 		strings.Contains(lower, "context window") ||
 		strings.Contains(lower, "n_ctx")
 }

@@ -200,16 +200,18 @@ def sum_token_counts(*counts: int) -> int:
 
 def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:
     """The spec §7 OpenAI context-overflow rule, shared by error bodies and mid-stream
-    Responses error events."""
+    Responses error events. ``BadRequestError`` is vLLM's type for every ``400``, so there the
+    message decides."""
     if code == "context_length_exceeded" or ty == "exceed_context_size_error":
         return True
     # An empty code or type counts as absent.
-    if code or ty:
+    if code or ty not in (None, "", "BadRequestError"):
         return False
     lower = message.lower()
     return (
         "exceeds the available context size" in lower
         or "maximum context length" in lower
+        or "maximum model length" in lower
         or "context window" in lower
         or "n_ctx" in lower
     )

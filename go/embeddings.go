@@ -194,15 +194,15 @@ func hasEmbeddingInputType(kind ProviderKind) bool {
 }
 
 // openAITextTooLong recognizes a text too long for the model, refused in OpenAI's dialect. type is absent
-// (OpenRouter) or names only a bad request, and code is absent or the number of the status (OpenRouter,
-// vLLM), so the message decides.
+// (OpenRouter) or names only a bad request, and code is absent or the number of the status (OpenRouter), so the
+// message decides.
 func openAITextTooLong(r errorResponse, model string) *LlmProviderError {
 	errObj := errorObjectOf400(r)
 	code, _ := jsonString(errObj, "code")
 	errType, _ := jsonString(errObj, "type")
 	message, _ := jsonString(errObj, "message")
 	lower := strings.ToLower(message)
-	if code != "" || (errType != "" && errType != "invalid_request_error" && errType != "BadRequestError") ||
+	if code != "" || (errType != "" && errType != "invalid_request_error") ||
 		(!strings.Contains(lower, "maximum input length") && !strings.Contains(lower, "maximum context length")) {
 		return nil
 	}

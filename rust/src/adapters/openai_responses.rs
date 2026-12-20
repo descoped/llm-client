@@ -1,7 +1,7 @@
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
-    is_openai_quota_code, media_url, non_empty, parse_openai_error, parse_openai_models_list, put,
-    tool_result_output, url_citation, wire_location,
+    is_openai_context_overflow, is_openai_quota_code, media_url, non_empty, parse_openai_error,
+    parse_openai_models_list, put, tool_result_output, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -885,16 +885,7 @@ fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or("upstream stream error");
-    let lower = msg.to_ascii_lowercase();
-    if code == Some("context_length_exceeded")
-        || ty == Some("exceed_context_size_error")
-        || (code.is_none()
-            && ty.is_none()
-            && (lower.contains("exceeds the available context size")
-                || lower.contains("maximum context length")
-                || lower.contains("context window")
-                || lower.contains("n_ctx")))
-    {
+    if is_openai_context_overflow(code, ty, msg) {
         return LlmProviderError::ContextExceeded {
             model: model.to_string(),
             limit_tokens: None,

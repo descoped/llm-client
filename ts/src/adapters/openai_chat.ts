@@ -50,6 +50,7 @@ import {
   decodeUtf8Lossy,
   encodePathSegment,
   encodeQueryValue,
+  isOpenAiContextOverflow,
   isOpenAiQuotaCode,
   jsonBody,
   jsonInString,
@@ -1176,18 +1177,7 @@ function classifyChatErrorObject(
       return orErr;
     }
   }
-  const lower = msg.toLowerCase();
-  if (
-    (statusNum ?? 400) === 400 &&
-    (code === "context_length_exceeded" ||
-      ty === "exceed_context_size_error" ||
-      (code === undefined &&
-        ty === undefined &&
-        (lower.includes("exceeds the available context size") ||
-          lower.includes("maximum context length") ||
-          lower.includes("context window") ||
-          lower.includes("n_ctx"))))
-  ) {
+  if ((statusNum ?? 400) === 400 && isOpenAiContextOverflow(code, ty, msg)) {
     return LlmClientError.contextExceeded(model);
   }
   const quota = !isOpenRouter && isOpenAiQuotaCode(code);

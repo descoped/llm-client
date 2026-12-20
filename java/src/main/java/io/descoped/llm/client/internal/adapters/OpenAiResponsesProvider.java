@@ -41,7 +41,6 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -878,15 +877,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         String type =
                 error.getString("type").filter(t -> !"error".equals(t)).orElse("");
         String message = error.getString("message").orElse("upstream stream error");
-        String lower = message.toLowerCase(Locale.ROOT);
-        if ("context_length_exceeded".equals(code)
-                || "exceed_context_size_error".equals(type)
-                || (code.isEmpty()
-                        && type.isEmpty()
-                        && (lower.contains("exceeds the available context size")
-                                || lower.contains("maximum context length")
-                                || lower.contains("context window")
-                                || lower.contains("n_ctx")))) {
+        if (AdapterSupport.isOpenAiContextOverflow(code, type, message)) {
             return LlmProviderError.ContextExceeded.of(model);
         }
         boolean quota = AdapterSupport.isOpenAiQuotaCode(code);
