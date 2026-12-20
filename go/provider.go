@@ -248,6 +248,8 @@ type LlmProvider interface {
 	Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error)
 	DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error)
 	ListModels(ctx context.Context) ([]ModelInfo, error)
+	// Embedder returns the provider's embeddings (spec §7.2), or false when it has none.
+	Embedder() (Embedder, bool)
 }
 
 // PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call.

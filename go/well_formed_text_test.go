@@ -64,6 +64,12 @@ func TestWellFormedTextRefusesInvalidUTF8(t *testing.T) {
 		t.Fatalf("replayed tool arguments: got %v", err)
 	}
 
+	embedder, _ := compat.Embedder()
+	texts := EmbeddingRequest{Model: "m", Inputs: []string{"ok", "a\xffb"}}
+	if _, err := embedder.Embed(ctx, texts); errorKind(t, err) != ErrKindConfiguration {
+		t.Fatalf("text to embed: got %v", err)
+	}
+
 	gemini := must(Gemini("key", WithBaseURL(closedPort)))
 	if _, err := gemini.Dispatch(ctx, wellFormedRequest("g-\xff", UserMessage("hi"))); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("path segment: got %v", err)

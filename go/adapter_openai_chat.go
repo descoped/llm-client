@@ -202,7 +202,7 @@ func (p *OpenAIChatProvider) MarshalText() ([]byte, error) {
 	return nil, errors.New("OpenAIChatProvider cannot be serialized to text")
 }
 
-func (p *OpenAIChatProvider) endpointURL() (string, error) {
+func (p *OpenAIChatProvider) endpointURL(operation string) (string, error) {
 	switch p.dialect {
 	case chatDialectAzure:
 		if p.profile.BaseURL() == nil {
@@ -220,18 +220,18 @@ func (p *OpenAIChatProvider) endpointURL() (string, error) {
 		}
 		deployment := encodePathSegment(*p.profile.Deployment())
 		apiVersion := url.QueryEscape(*p.profile.APIVersion())
-		return fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s", base, deployment, apiVersion), nil
+		return fmt.Sprintf("%s/openai/deployments/%s/%s?api-version=%s", base, deployment, operation, apiVersion), nil
 	case chatDialectGenericCompat:
 		if p.profile.BaseURL() == nil {
 			return "", NewConfigurationError("missing openai_compatible base_url")
 		}
-		return *p.profile.BaseURL() + "/v1/chat/completions", nil
+		return *p.profile.BaseURL() + "/v1/" + operation, nil
 	case chatDialectOpenRouter:
 		base := OpenRouterDefaultBaseURL
 		if p.profile.BaseURL() != nil {
 			base = *p.profile.BaseURL()
 		}
-		return base + "/chat/completions", nil
+		return base + "/" + operation, nil
 	default:
 		return "", NewConfigurationError("unknown chat dialect")
 	}
@@ -356,7 +356,7 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 	if err != nil {
 		return nil, NewInternalError(fmt.Sprintf("marshal Chat Completions request: %v", err))
 	}
-	endpoint, err := p.endpointURL()
+	endpoint, err := p.endpointURL("chat/completions")
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +415,7 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 	if err != nil {
 		return nil, NewInternalError(fmt.Sprintf("marshal Chat Completions stream request: %v", err))
 	}
-	endpoint, err := p.endpointURL()
+	endpoint, err := p.endpointURL("chat/completions")
 	if err != nil {
 		return nil, err
 	}
@@ -443,6 +443,32 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 		model:        req.Model,
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
+}
+
+func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) map[string]any {
+	switch p.dialect {
+	case chatDialectOpenRouter:
+		return openAIEmbeddingBody(req, "base64", p.egress.Options().OpenRouterProviderPreferences)
+	case chatDialectAzure, chatDialectGenericCompat:
+		return openAIEmbeddingBody(req, "float", nil)
+	}
+	return nil
+}
+
+func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
+	return &httpEmbedder{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           func(string) (string, error) { return p.endpointURL("embeddings") },
+		body:          p.embeddingBody,
+		applyHeaders:  p.applyHeaders,
+		textTooLong:   openAITextTooLong,
+		classifyError: p.classifyError,
+		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
+			return parseOpenAIEmbeddings(raw, req, p.dialect == chatDialectOpenRouter)
+		},
+	}, true
 }
 
 func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {

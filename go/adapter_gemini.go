@@ -179,6 +179,14 @@ func (p *GeminiProvider) endpointURL(model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta/models/%s:%s", base, encodedModel, action)
 }
 
+func (p *GeminiProvider) embeddingsURL(model string) (string, error) {
+	base := GeminiDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	return fmt.Sprintf("%s/v1beta/models/%s:batchEmbedContents", base, encodePathSegment(model)), nil
+}
+
 func (p *GeminiProvider) modelsURL(pageToken string) string {
 	base := GeminiDefaultBaseURL
 	if p.profile.BaseURL() != nil {
@@ -309,6 +317,24 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
 	translator := &geminiStreamTranslator{model: req.Model}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
+}
+
+// Embedder returns false when the credential is gcp_adc (spec §7.2).
+func (p *GeminiProvider) Embedder() (Embedder, bool) {
+	if p.isVertex {
+		return nil, false
+	}
+	return &httpEmbedder{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           p.embeddingsURL,
+		body:          geminiEmbeddingBody,
+		applyHeaders:  p.applyHeaders,
+		textTooLong:   geminiTextTooLong,
+		classifyError: classifyGeminiError,
+		read:          parseGeminiEmbeddings,
+	}, true
 }
 
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {

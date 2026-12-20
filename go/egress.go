@@ -24,6 +24,10 @@ const MaxErrorBodyBytes = 1_048_576
 // MaxResponseBodyBytes caps a unary response body (32 MiB, spec §6.1); a larger one fails closed as parse.
 const MaxResponseBodyBytes = 33_554_432
 
+// MaxDataResponseBodyBytes caps the answer of an Embed call, whose content is data (spec §6.1): the vectors
+// of one full OpenAI call are 118 MiB as JSON numbers.
+const MaxDataResponseBodyBytes = 268_435_456
+
 // parseUnsignedOWS parses an unsigned decimal integer trimmed of ASCII space and tab only (RFC 9110 OWS,
 // never Unicode whitespace); one beyond 64 bits saturates.
 func parseUnsignedOWS(value string) (uint64, bool) {
@@ -397,6 +401,21 @@ func listModelsCall() *callSpec {
 	return &callSpec{operation: OperationListModels, started: time.Now()}
 }
 
+func embedCall(model string) *callSpec {
+	return &callSpec{operation: OperationEmbed, model: model, started: time.Now()}
+}
+
+// bodyLimit is the most bytes a 2xx body of this call may have (spec §6.1).
+func (c *callSpec) bodyLimit() int64 {
+	switch c.operation {
+	case OperationDispatch, OperationDispatchStream, OperationListModels:
+		return MaxResponseBodyBytes
+	case OperationEmbed:
+		return MaxDataResponseBodyBytes
+	}
+	return MaxResponseBodyBytes
+}
+
 // errorResponse is a non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's
 // error format and the 429 reason; the egress has already read the delay hint (the headers', else a
 // 429's body hint).
@@ -542,7 +561,7 @@ func unaryCall[T any](
 	if err != nil {
 		return zero, err
 	}
-	body, readErr := e.readSuccessBody(ctx, resp, cancelReq, b)
+	body, readErr := e.readSuccessBody(ctx, resp, cancelReq, b, call.bodyLimit())
 	if readErr != nil {
 		permit.release(readErr, nil, nil)
 		return zero, readErr
@@ -560,13 +579,14 @@ func unaryCall[T any](
 // noUsage is the usage function of a request whose result carries none (a list_models page).
 func noUsage[T any](T) *TokenUsage { return nil }
 
-// readSuccessBody reads a 2xx unary body within the call's deadline, capped at MaxResponseBodyBytes
+// readSuccessBody reads a 2xx unary body within the call's deadline, capped at limit
 // (larger fails as parse).
 func (e *httpEgress) readSuccessBody(
 	ctx context.Context,
 	resp *http.Response,
 	cancelReq context.CancelFunc,
 	b bounds,
+	limit int64,
 ) ([]byte, *LlmProviderError) {
 	defer func() {
 		_ = resp.Body.Close()
@@ -579,12 +599,12 @@ func (e *httpEgress) readSuccessBody(
 	if err != nil {
 		return nil, err
 	}
-	body, readErr := e.readBody(ctx, resp, cancelReq, rem, b.phase, MaxResponseBodyBytes+1)
+	body, readErr := e.readBody(ctx, resp, cancelReq, rem, b.phase, limit+1)
 	if readErr != nil {
 		return nil, readErr
 	}
-	if len(body) > MaxResponseBodyBytes {
-		return nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", MaxResponseBodyBytes))
+	if int64(len(body)) > limit {
+		return nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", limit))
 	}
 	return body, nil
 }
