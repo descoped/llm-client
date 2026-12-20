@@ -185,6 +185,8 @@ An option adds to the request and never changes it, so a field you set elsewhere
 - A call that uploads a file sends each key as a part of the form, and a list as one part per element. Use the part's
   full name, such as `include[]`.
 - For Gemini embeddings the options go to every text of the call.
+- llm-client does not know what an option means, so a [capability](#preflight-checks-and-capabilities) is checked
+  only for the request's own fields. Use the field where there is one.
 
 llm-client does not check the settings. A provider refuses one it does not know, mostly as `status`, or ignores it
 without a sign. A setting that belongs to one provider makes the request fit only that one, so set it where you choose

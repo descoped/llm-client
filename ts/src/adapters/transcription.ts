@@ -243,7 +243,7 @@ export function openAiTranscriptionBody(
   const head = fields
     .map(
       ([name, value]) =>
-        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${requireWellFormed(value)}\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
     )
     .join("");
   const file =
@@ -252,7 +252,7 @@ export function openAiTranscriptionBody(
   return {
     contentType: `multipart/form-data; boundary=${boundary}`,
     body: Buffer.concat([
-      Buffer.from(head + file),
+      Buffer.from(requireWellFormed(head + file)),
       audio.bytes,
       Buffer.from(`\r\n--${boundary}--\r\n`),
     ]),

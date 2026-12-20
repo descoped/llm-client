@@ -58,6 +58,19 @@ describe("well-formed request text", () => {
     expect(await kindOf(() => provider.dispatch(req))).toBe("configuration");
   });
 
+  it("refuses a lone surrogate anywhere in a form: a field, an option and the name of an option", async () => {
+    const transcriber = openaiCompatible(CLOSED).transcriber!;
+    const audio = { kind: "base64", media_type: "audio/mpeg", data: "UklG" } as const;
+    for (const extra of [
+      { prompt: LONE },
+      { provider_options: { a: LONE } },
+      { provider_options: { [LONE]: "a" } },
+    ]) {
+      const call = () => transcriber.transcribe({ model: "m", audio, ...extra });
+      expect(await kindOf(call)).toBe("configuration");
+    }
+  });
+
   it("refuses a lone surrogate in a URL path segment and a query value", async () => {
     const vertexless = gemini("key", { base_url: CLOSED });
     expect(await kindOf(() => vertexless.dispatch(request(`g-${LONE}`, [userMessage("hi")])))).toBe(
