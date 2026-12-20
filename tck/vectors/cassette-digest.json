@@ -1525,6 +1525,82 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hi\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"mcp\",\"servers\":[{\"allowed_tools\":[\"search_docs\",\"fetch_doc\"],\"name\":\"docs\",\"url\":\"https://mcp.example.com/mcp\"},{\"name\":\"tickets\",\"url\":\"https://tools.example.org/mcp\"}]}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "b7c9322a7b63e5e9ba903bf073c0db5bedd94bb3c87d16b74bdd93328b3b1a8f"
+    },
+    {
+      "id": "vectors/cassette/jcs-tool-search-request",
+      "description": "tool_search and defer_loading are part of the digest",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_time",
+            "description": "Get the time in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          }
+        ],
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          },
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs"
+                ],
+                "defer_loading": true
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hi\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"tool_search\"},{\"kind\":\"mcp\",\"servers\":[{\"allowed_tools\":[\"search_docs\"],\"defer_loading\":true,\"name\":\"docs\",\"url\":\"https://mcp.example.com/mcp\"}]}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[{\"description\":\"Get the time in a city\",\"input_schema\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"name\":\"get_time\"},{\"defer_loading\":true,\"description\":\"Get the current weather for a city\",\"input_schema\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"name\":\"get_weather\"}]}",
+      "expected_sha256_hex": "4b426833605287db8cdf625c2ceba8b45da421dee6e92182b1140366c35cbbcf"
     }
   ]
 }
