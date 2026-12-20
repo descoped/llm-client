@@ -12,7 +12,8 @@ get vectors that lie close together, which is what semantic search and grouping 
 
 A provider gives out an `Embedder`, with one method: `embed`. It uses the provider's own credential, address, limiter,
 retry policy, timeouts and observer, so there is nothing more to configure. It ends with the provider: after the
-provider is closed, `embed` fails with `configuration`. In Rust, it works until it is dropped too.
+provider is closed, `embed` fails with `configuration`. Rust has no close, and an embedder there works on after the
+provider is dropped.
 
 | Provider kind | `Embedder` | `input_type` |
 |---|---|---|
