@@ -110,7 +110,7 @@ vendors can be added one at a time.
 | `anthropic` | `ANTHROPIC_API_KEY` or `anthropic-api-key` | `SMOKE_ANTHROPIC_MODEL` or `anthropic-model`, `SMOKE_ANTHROPIC_BASE_URL` or `anthropic-base-url` |
 | `openrouter` | `OPENROUTER_API_KEY` or `openrouter-api-key` | `SMOKE_OPENROUTER_MODEL` or `openrouter-model`, `SMOKE_OPENROUTER_BASE_URL` or `openrouter-base-url` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` (or `azure-openai-api-key`, `azure-openai-endpoint`, `azure-openai-deployment`) | `SMOKE_AZURE_MODEL` or `azure-model`, `SMOKE_AZURE_API_VERSION` or `azure-api-version` |
-| `compat` | `SMOKE_COMPAT_BASE_URL` or `compat-base-url`, `SMOKE_COMPAT_MODEL` or `compat-model` | `SMOKE_COMPAT_API_KEY` or `compat-api-key` |
+| `compat` | `SMOKE_COMPAT_BASE_URL` or `compat-base-url`, `SMOKE_COMPAT_MODEL` or `compat-model` | `SMOKE_COMPAT_API_KEY` or `compat-api-key`, `SMOKE_COMPAT_EMBEDDING_MODEL` or `compat-embedding-model`, `SMOKE_COMPAT_TRANSCRIPTION_MODEL` or `compat-transcription-model` |
 
 Each configured target runs these checks in order.
 
@@ -133,6 +133,10 @@ Each configured target runs these checks in order.
    minimum), so on `openai` and `gemini` such a reply is reported as `not_cached` instead of failing.
 6. `list_models`: live model listing verifying non-empty ids and, on `anthropic`, `gemini` and `openrouter`, at least
    one published context window.
+
+`compat` then runs a shorter `embeddings` and `transcription`, each when its model is named: the vectors of texts that
+mean the same lie closer, and the recording comes back as text. A local server may count no tokens, cut a long text and
+give no word times, so those are not checked.
 
 `anthropic`, `openai`, `gemini` and `openrouter` then run the edge checks, one for each request feature their adapters
 map (`openrouter` has no `prompt_cache`):

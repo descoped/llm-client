@@ -112,7 +112,8 @@ the model's limit:
 - `gemini-embedding-001` cuts at 2,048 tokens, although llm-client asks Gemini to refuse instead. `gemini-embedding-2`
   does refuse.
 - Gemini models reached through `openrouter` cut, because OpenRouter has no such setting.
-- A local server may cut. Hugging Face's Text Embeddings Inference does by default, says its documentation.
+- Ollama and LM Studio cut. llama.cpp's `llama-server` refuses. Hugging Face's Text Embeddings Inference cuts by
+  default, says its documentation.
 
 ## Use the vectors
 

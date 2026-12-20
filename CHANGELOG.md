@@ -83,6 +83,8 @@ All notable changes to `descoped/llm-client` are documented here.
     embeds the new struct `ChatOnly`.
   - **Breaking for exhaustive matches:** `Operation` has the new value `embed`.
 - **Live tests:** `openai`, `gemini` and `openrouter` embed three texts, compare them, and refuse one that is too long.
+- **Live tests:** a server of your own (`compat`) is also checked for embeddings and for speech to text, each when you
+  name a model for it. The guide says what Ollama, `llama-server` and LM Studio can do beside chat.
 - **All five languages:** an optional OpenTelemetry package in `otel/` that reports every call as a span and as metrics:
   duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and the wait for a
   limiter. It is an observer in a package of its own, so the client gets no new dependency. Prompts, answers and headers

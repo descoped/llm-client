@@ -104,6 +104,17 @@ in what they do with a request:
 - **A refusal may be a `500`.** `llama-server` answers an image it cannot read with `500`, which is `transient`, and
   `ResilientRetry` tries it again.
 
+They also do more than chat:
+
+| Call | Ollama | `llama-server` | LM Studio |
+|---|---|---|---|
+| [Embeddings](embeddings.md) | yes | yes, started with `--embedding` | yes |
+| `dimensions` | shortens the vector | ignored, so `parse` | ignored, so `parse` |
+| A text that is too long | cut without a word | `context_exceeded` | cut without a word |
+| [Speech to text](transcription.md) | yes, with a model that hears | yes, with a model that hears | no: `415`, as `status` |
+| `word_timestamps` | no times come back, so `parse` | `400`, as `status` | no |
+| [Images](images.md) | no: `404`, as `status` | no: `404`, as `status` | no: `parse` |
+
 ## Proxies and certificates
 
 Each client uses its platform's own settings for `https://` requests, so a company proxy or a private certificate

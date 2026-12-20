@@ -735,6 +735,51 @@ function cosine(a: Float32Array, b: Float32Array): number {
   return dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b));
 }
 
+/**
+ * What a server of one's own does beside chat, when its model is named. Such a server may count no tokens, and give
+ * no word times.
+ */
+async function runCompatExtras(recorded: LlmProvider, targetName: string, model: string): Promise<void> {
+  const fail = (check: string, msg: string): Error => new Error(`${targetName}/${check} ${msg}`);
+
+  const embeddingModel = envNonEmpty("SMOKE_COMPAT_EMBEDDING_MODEL");
+  if (embeddingModel !== undefined) {
+    const resp = await recorded.embedder
+      ?.embed({ model: embeddingModel, inputs: EMBEDDING_TEXTS })
+      .catch((e: unknown) => {
+        throw fail("embeddings", `embed failed: ${errorText(e)}`);
+      });
+    const [cat, kitten, bank] = resp?.embeddings ?? [];
+    if (cat === undefined || kitten === undefined || bank === undefined) {
+      throw fail("embeddings", `${resp?.embeddings.length} vectors for 3 texts`);
+    }
+    const near = cosine(cat, kitten);
+    const far = cosine(cat, bank);
+    if (!(near > far)) {
+      throw fail("embeddings", `the texts that mean the same are not closer: ${near} and ${far}`);
+    }
+    report(targetName, model, "embeddings", []);
+  }
+
+  const transcriptionModel = envNonEmpty("SMOKE_COMPAT_TRANSCRIPTION_MODEL");
+  if (transcriptionModel !== undefined) {
+    const { media_type, data, language, says } = SMOKE_MEDIA.recording;
+    const resp = await recorded.transcriber
+      ?.transcribe({
+        model: transcriptionModel,
+        audio: { kind: "base64", media_type, data },
+        languages: [language],
+      })
+      .catch((e: unknown) => {
+        throw fail("transcription", `transcribe failed: ${errorText(e)}`);
+      });
+    if (!resp?.text.toLowerCase().includes(says)) {
+      throw fail("transcription", `unexpected transcript ${resp?.text}`);
+    }
+    report(targetName, model, "transcription", []);
+  }
+}
+
 export async function runEdges(
   vendor: EdgeVendor,
   recorded: LlmProvider,
@@ -1701,7 +1746,7 @@ interface LiveTargetConfig {
   };
 }
 
-/** The edge checks of a live target, by its name: azure and compat run only the shared checks. */
+/** The edge checks of a live target, by its name: azure and compat have none. */
 function liveEdgeVendor(targetName: string): EdgeVendor | undefined {
   switch (targetName) {
     case "anthropic":
@@ -1923,7 +1968,7 @@ describe("@descoped/llm-client live smoke harness", () => {
             "  - anthropic:  ANTHROPIC_API_KEY (optional: SMOKE_ANTHROPIC_MODEL, SMOKE_ANTHROPIC_BASE_URL)",
             "  - openrouter: OPENROUTER_API_KEY (optional: SMOKE_OPENROUTER_MODEL, SMOKE_OPENROUTER_BASE_URL)",
             "  - azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)",
-            "  - compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY)",
+            "  - compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL)",
           ].join("\n"),
         );
         const requireAny = envNonEmpty("SMOKE_REQUIRE_ANY")?.toLowerCase();
@@ -1944,12 +1989,15 @@ describe("@descoped/llm-client live smoke harness", () => {
           // Closing the recorder closes `direct`, the provider it wraps.
           const direct = createProvider(profile, credential, smokeOptions(target.targetName));
           using recorder = new RecordingProvider(direct);
-          // azure and compat (both openai_compatible) run only the shared checks.
+          // azure and compat (both openai_compatible) have no edge checks.
           const edges = liveEdgeVendor(target.targetName);
           await runSmokeTarget(recorder, target.targetName, target.model, edges);
           if (edges !== undefined) {
             using badKey = badKeyProvider(edges, envNonEmpty(edges.baseUrlEnv));
             await runEdges(edges, recorder, direct, badKey, target.targetName, target.model);
+          }
+          if (target.targetName === "compat") {
+            await runCompatExtras(recorder, target.targetName, target.model);
           }
           writeCassette(recorder, target.targetName);
         } catch (err) {

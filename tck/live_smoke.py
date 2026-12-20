@@ -111,7 +111,11 @@ VENDORS: dict[str, Vendor] = {
     ),
     "compat": Vendor(
         {"SMOKE_COMPAT_BASE_URL": "compat-base-url", "SMOKE_COMPAT_MODEL": "compat-model"},
-        {"SMOKE_COMPAT_API_KEY": "compat-api-key"},
+        {
+            "SMOKE_COMPAT_API_KEY": "compat-api-key",
+            "SMOKE_COMPAT_EMBEDDING_MODEL": "compat-embedding-model",
+            "SMOKE_COMPAT_TRANSCRIPTION_MODEL": "compat-transcription-model",
+        },
     ),
 }
 # Another environment variable the runners accept for a required one, never passed on itself.
@@ -194,9 +198,16 @@ NO_TRANSCRIPTION = ("anthropic",)
 NO_IMAGE = ("anthropic",)
 
 
-def checks_for(vendor: str) -> tuple[str, ...]:
+# What a server of one's own can do beside chat: checked when its model is named.
+COMPAT_CHECKS = {
+    "SMOKE_COMPAT_EMBEDDING_MODEL": "embeddings",
+    "SMOKE_COMPAT_TRANSCRIPTION_MODEL": "transcription",
+}
+
+
+def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
     if vendor not in EDGE_VENDORS:
-        return CHECKS
+        return (*CHECKS, *(check for var, check in COMPAT_CHECKS.items() if var in values))
     left_out = {
         "prompt_cache": vendor in NO_PROMPT_CACHE,
         "web_fetch": vendor in NO_WEB_FETCH,
@@ -209,7 +220,7 @@ def checks_for(vendor: str) -> tuple[str, ...]:
     return tuple(c for c in EDGE_CHECKS if not left_out.get(c))
 
 
-def paid_calls(vendor: str) -> int:
+def paid_calls(vendor: str, values: dict[str, str]) -> int:
     """The most billed calls: list_models, refusals and the error checks are not billed.
 
     Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic, openai and
@@ -223,7 +234,7 @@ def paid_calls(vendor: str) -> int:
     search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
-        return 5
+        return len(checks_for(vendor, values))
     return (
         46
         - 2 * (vendor in NO_PROMPT_CACHE)
@@ -310,7 +321,7 @@ class Outcome:
 def run_language(
     lang: str, chosen: dict[str, dict[str, str]], cassettes: Path
 ) -> tuple[dict[str, Outcome], int]:
-    outcomes = {name: Outcome(checks_for(name)) for name in chosen}
+    outcomes = {name: Outcome(checks_for(name, values)) for name, values in chosen.items()}
     print(f"\n=== {lang}: {', '.join(chosen)}", flush=True)
     proc = subprocess.Popen(
         LANGUAGES[lang],
@@ -439,7 +450,7 @@ def main() -> int:
         print(f"nothing to run: no vendor has its credentials (secrets directory: {directory})")
         return 1
 
-    calls = sum(paid_calls(name) for name in chosen) * len(langs) * max(len(models), 1)
+    calls = sum(paid_calls(name, values) for name, values in chosen.items()) * len(langs) * max(len(models), 1)
     on = f"; models: {', '.join(models)}" if models else ""
     print(
         f"vendors: {', '.join(chosen)}; languages: {', '.join(langs)}{on}; "

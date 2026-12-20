@@ -1945,6 +1945,64 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "embeddings", new TokenUsage(usage.inputTokens(), 0, 0));
     }
 
+    /**
+     * What a server of one's own does beside chat, when its model is named. Such a server may count
+     * no tokens, and give no word times.
+     */
+    private static void runCompatExtras(LlmProvider provider, String targetName, String model) {
+        String embeddingModel = envOrNull("SMOKE_COMPAT_EMBEDDING_MODEL");
+        if (embeddingModel != null) {
+            List<float[]> vectors;
+            try {
+                vectors =
+                        provider.embedder()
+                                .orElseThrow()
+                                .embed(new EmbeddingRequest(embeddingModel, EMBEDDING_TEXTS))
+                                .embeddings();
+            } catch (LlmProviderException e) {
+                throw edgeFailure(targetName, "embeddings", "embed failed: " + e.getMessage(), e);
+            }
+            double near = cosine(vectors.get(0), vectors.get(1));
+            double far = cosine(vectors.get(0), vectors.get(2));
+            assertTrue(
+                    near > far,
+                    () ->
+                            targetName
+                                    + "/embeddings: texts that mean the same are not closer: "
+                                    + near
+                                    + " and "
+                                    + far);
+            reportOk(targetName, model, "embeddings");
+        }
+        String transcriptionModel = envOrNull("SMOKE_COMPAT_TRANSCRIPTION_MODEL");
+        if (transcriptionModel != null) {
+            JsonValue.JsonObject recording = smokeMedia().getObject("recording").orElseThrow();
+            String text;
+            try {
+                text =
+                        provider.transcriber()
+                                .orElseThrow()
+                                .transcribe(
+                                        new TranscriptionRequest(
+                                                        transcriptionModel, base64Source(recording))
+                                                .withLanguages(
+                                                        List.of(
+                                                                recording
+                                                                        .getString("language")
+                                                                        .orElseThrow())))
+                                .text();
+            } catch (LlmProviderException e) {
+                throw edgeFailure(
+                        targetName, "transcription", "transcribe failed: " + e.getMessage(), e);
+            }
+            assertTrue(
+                    text.toLowerCase(Locale.ROOT)
+                            .contains(recording.getString("says").orElseThrow()),
+                    () -> targetName + "/transcription: unexpected transcript " + text);
+            reportOk(targetName, model, "transcription");
+        }
+    }
+
     private static void transcription(
             LlmProvider provider, String transcriptionModel, String targetName, String model) {
         Transcriber transcriber =
@@ -2314,7 +2372,7 @@ final class LiveSmokeTest {
                       anthropic:  ANTHROPIC_API_KEY [SMOKE_ANTHROPIC_MODEL=claude-haiku-5-5] [SMOKE_ANTHROPIC_BASE_URL]
                       openrouter: OPENROUTER_API_KEY [SMOKE_OPENROUTER_MODEL=openai/gpt-6-luna] [SMOKE_OPENROUTER_BASE_URL]
                       azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT [SMOKE_AZURE_API_VERSION=2025-04-01-preview] [SMOKE_AZURE_MODEL=<deployment>]
-                      compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL [SMOKE_COMPAT_API_KEY]
+                      compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL [SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL]
                     """;
             System.out.println(hint);
             String requireAny = envOrNull("SMOKE_REQUIRE_ANY");
@@ -2335,7 +2393,7 @@ final class LiveSmokeTest {
                             LlmProviders.create(
                                     target.profile(), credential, smokeOptions(target.name()))) {
                 RecordingProvider recorder = new RecordingProvider(direct);
-                // azure and compat (both openai_compatible) run only the shared checks.
+                // azure and compat (both openai_compatible) have no edge checks.
                 Optional<EdgeVendor> edges =
                         switch (target.name()) {
                             case "anthropic" -> Optional.of(ANTHROPIC_EDGES);
@@ -2352,6 +2410,9 @@ final class LiveSmokeTest {
                         runEdges(
                                 vendor, recorder, direct, badKey, target.name(), target.model());
                     }
+                }
+                if (target.name().equals("compat")) {
+                    runCompatExtras(recorder, target.name(), target.model());
                 }
                 writeCassette(recorder, target.name());
             } catch (RuntimeException | AssertionError e) {

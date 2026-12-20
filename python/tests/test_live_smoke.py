@@ -847,6 +847,51 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot(a, b) / math.sqrt(dot(a, a) * dot(b, b))
 
 
+async def run_compat_extras(recorded: LlmProvider, target_name: str, model: str) -> None:
+    """What a server of one's own does beside chat, when its model is named.
+
+    Such a server may count no tokens, and give no word times.
+    """
+
+    def fail(check: str, msg: str) -> AssertionError:
+        return AssertionError(f"{target_name}: {check} {msg}")
+
+    embedding_model = _env("SMOKE_COMPAT_EMBEDDING_MODEL")
+    if embedding_model is not None:
+        embedder = recorded.embedder()
+        if embedder is None:
+            raise fail("embeddings", "the provider gives out no embedder")
+        try:
+            embedded = await embedder.embed(EmbeddingRequest(embedding_model, _EMBEDDING_TEXTS))
+        except LlmProviderError as exc:
+            raise fail("embeddings", f"embed failed: {exc}") from exc
+        cat, kitten, bank = embedded.embeddings
+        near, far = _cosine(cat, kitten), _cosine(cat, bank)
+        if not near > far:
+            raise fail("embeddings", f"texts that mean the same are not closer: {near} and {far}")
+        _report_ok(target_name, model, "embeddings")
+
+    transcription_model = _env("SMOKE_COMPAT_TRANSCRIPTION_MODEL")
+    if transcription_model is not None:
+        transcriber = recorded.transcriber()
+        if transcriber is None:
+            raise fail("transcription", "the provider gives out no transcriber")
+        recording = _smoke_media()["recording"]
+        try:
+            transcript = await transcriber.transcribe(
+                TranscriptionRequest(
+                    transcription_model,
+                    Base64Source(media_type=recording["media_type"], data=recording["data"]),
+                    languages=(recording["language"],),
+                )
+            )
+        except LlmProviderError as exc:
+            raise fail("transcription", f"transcribe failed: {exc}") from exc
+        if recording["says"] not in transcript.text.lower():
+            raise fail("transcription", f"unexpected transcript {transcript.text!r}")
+        _report_ok(target_name, model, "transcription")
+
+
 async def run_edges(
     vendor: _EdgeVendor,
     recorded: LlmProvider,
@@ -1820,7 +1865,8 @@ async def test_live_vendor_smoke() -> None:
             "  azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + "
             "AZURE_OPENAI_DEPLOYMENT [SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL]\n"
             "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL "
-            "[SMOKE_COMPAT_API_KEY]"
+            "[SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, "
+            "SMOKE_COMPAT_TRANSCRIPTION_MODEL]"
         )
         require_any = (os.environ.get("SMOKE_REQUIRE_ANY") or "").strip().lower()
         if require_any in {"1", "true"}:
@@ -1841,7 +1887,7 @@ async def test_live_vendor_smoke() -> None:
                     target.profile, target.credential, _smoke_options(target.name)
                 )
                 async with RecordingProvider(direct) as recorder:
-                    # azure and compat (both openai_compatible) run only the shared checks.
+                    # azure and compat (both openai_compatible) have no edge checks.
                     edges = _LIVE_EDGES.get(target.name)
                     await run_smoke_target(recorder, target.name, target.model, edges)
                     if edges is not None:
@@ -1849,6 +1895,8 @@ async def test_live_vendor_smoke() -> None:
                             await run_edges(
                                 edges, recorder, direct, bad_key, target.name, target.model
                             )
+                    if target.name == "compat":
+                        await run_compat_extras(recorder, target.name, target.model)
                     _write_cassette(recorder, target.name)
         except (Exception, pytest.fail.Exception) as exc:
             msg = f"{target.name} ({target.model}): {exc}"

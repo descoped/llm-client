@@ -1975,6 +1975,47 @@ type liveSmokeTarget struct {
 	deployment string
 }
 
+// runSmokeCompatExtras checks what a server of one's own does beside chat, when its model is named. Such a server
+// may count no tokens, and give no word times.
+func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded LlmProvider, targetName, model string) {
+	t.Helper()
+	if embeddingModel := envTrimmed("SMOKE_COMPAT_EMBEDDING_MODEL"); embeddingModel != "" {
+		embedder, ok := recorded.Embedder()
+		if !ok {
+			t.Fatalf("%s/embeddings: the provider gives out no embedder", targetName)
+		}
+		resp, err := embedder.Embed(ctx, EmbeddingRequest{Model: embeddingModel, Inputs: smokeEmbeddingTexts})
+		if err != nil {
+			t.Fatalf("%s/embeddings: embed failed: %v", targetName, err)
+		}
+		near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
+		far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
+		if !(near > far) {
+			t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", targetName, near, far)
+		}
+		logSmokeOK(t, targetName, model, "embeddings")
+	}
+	if transcriptionModel := envTrimmed("SMOKE_COMPAT_TRANSCRIPTION_MODEL"); transcriptionModel != "" {
+		transcriber, ok := recorded.Transcriber()
+		if !ok {
+			t.Fatalf("%s/transcription: the provider gives out no transcriber", targetName)
+		}
+		recording := readSmokeMedia(t).Recording
+		resp, err := transcriber.Transcribe(ctx, TranscriptionRequest{
+			Model:     transcriptionModel,
+			Audio:     Base64Source{MediaType: recording.MediaType, Data: recording.Data},
+			Languages: []string{recording.Language},
+		})
+		if err != nil {
+			t.Fatalf("%s/transcription: transcribe failed: %v", targetName, err)
+		}
+		if !strings.Contains(strings.ToLower(resp.Text), recording.Says) {
+			t.Fatalf("%s/transcription: unexpected transcript %q", targetName, resp.Text)
+		}
+		logSmokeOK(t, targetName, model, "transcription")
+	}
+}
+
 func envTrimmed(key string) string {
 	return strings.TrimSpace(os.Getenv(key))
 }
@@ -2082,7 +2123,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 		t.Log("  anthropic:  ANTHROPIC_API_KEY (optional: SMOKE_ANTHROPIC_MODEL, SMOKE_ANTHROPIC_BASE_URL)")
 		t.Log("  openrouter: OPENROUTER_API_KEY (optional: SMOKE_OPENROUTER_MODEL, SMOKE_OPENROUTER_BASE_URL)")
 		t.Log("  azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)")
-		t.Log("  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY)")
+		t.Log("  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL)")
 
 		reqAny := strings.ToLower(envTrimmed("SMOKE_REQUIRE_ANY"))
 		if reqAny == "1" || reqAny == "true" {
@@ -2138,7 +2179,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 			// Closing the recorder closes the provider, which wipes its copy of the key.
 			defer recorder.Close()
 
-			// azure and compat (both openai_compatible) run only the shared checks.
+			// azure and compat (both openai_compatible) have no edge checks.
 			var edges *smokeEdgeVendor
 			switch target.name {
 			case "anthropic":
@@ -2156,6 +2197,9 @@ func TestLiveVendorSmoke(t *testing.T) {
 				defer badKey.Close()
 				// Calls whose request carries an earlier reply, or a stream, go to the unwrapped provider.
 				runSmokeEdges(t, t.Context(), edges, recorder, provider, badKey, target.name, target.model)
+			}
+			if target.name == "compat" && !t.Failed() {
+				runSmokeCompatExtras(t, t.Context(), recorder, target.name, target.model)
 			}
 			if t.Failed() {
 				t.Logf("[smoke] FAIL %s: see the failure above", target.name)
