@@ -2068,7 +2068,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, c := range AllProviderCapabilities() {
 		switch c {
 		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
-			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityComputerUse:
+			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityToolSearch, CapabilityComputerUse:
 		default:
 			t.Fatalf("unhandled ProviderCapability: %v", c)
 		}
@@ -2229,10 +2229,10 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		}
 	}
 
-	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}, CodeExecutionTool{}, FileSearchTool{}, MCPTool{}}
+	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}, CodeExecutionTool{}, FileSearchTool{}, MCPTool{}, ToolSearchTool{}}
 	for _, tool := range providerTools {
 		switch tool.(type) {
-		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool, MCPTool:
+		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool, MCPTool, ToolSearchTool:
 		default:
 			t.Fatalf("unhandled ProviderTool: %T", tool)
 		}

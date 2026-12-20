@@ -1547,6 +1547,71 @@ export async function runEdges(
     }
   }
 
+  // tool_search: three deferred tools behind the provider's tool search; the model must find and
+  // call the weather tool, and the answer goes back whole with the result. OpenAI takes the call
+  // back only with its namespace.
+  if (vendor.kind === "anthropic" || vendor.kind === "openai") {
+    const other = (name: string, description: string): ToolDefinition => ({
+      name,
+      description,
+      input_schema: {
+        type: "object",
+        properties: { city: { type: "string" } },
+        required: ["city"],
+        additionalProperties: false,
+      },
+      defer_loading: true,
+    });
+    const tools: ToolDefinition[] = [
+      { ...WEATHER_TOOL, defer_loading: true },
+      other("get_stock_price", "Return the price of a stock."),
+      other("send_email", "Send an email."),
+    ];
+    const searchRequest = (messages: readonly Message[]): LlmRequest =>
+      createRequest({
+        model,
+        messages,
+        max_tokens: 1024,
+        tools,
+        provider_tools: [{ kind: "tool_search" }],
+      });
+    const question = userMessage("What is the weather in Oslo? Use your tools.");
+    let turn1: LlmResponse | undefined;
+    try {
+      turn1 = await direct.dispatch(searchRequest([question]));
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("tool_search", `turn 1 dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "tool_search", e);
+    }
+    if (turn1 !== undefined) {
+      if (!hasProviderTool(turn1)) {
+        throw fail("tool_search", "turn 1 has no provider_tool block");
+      }
+      const call = responseToolUses(turn1).find((c) => c.name === WEATHER_TOOL.name);
+      if (call === undefined) {
+        throw fail("tool_search", "turn 1 did not call get_weather");
+      }
+      let turn2: LlmResponse;
+      try {
+        turn2 = await direct.dispatch(
+          searchRequest([
+            question,
+            toAssistantMessage(turn1),
+            toolResultsMessage([toolResultBlock(call.id, "Sunny, 3 C")]),
+          ]),
+        );
+      } catch (e) {
+        throw fail("tool_search", `turn 2 dispatch failed: ${errorText(e)}`);
+      }
+      if (concatText(turn2.content).trim().length === 0) {
+        throw fail("tool_search", "turn 2 has no text");
+      }
+      report(targetName, model, "tool_search", [turn1.usage, turn2.usage]);
+    }
+  }
+
   // thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
   // (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
   // result; the vendor checks it. A model without reasoning refuses the level.

@@ -127,6 +127,7 @@ from descoped_llm_client.types import (
     ToolChoiceRequired,
     ToolChoiceTool,
     ToolResultBlock,
+    ToolSearch,
     ToolUseBlock,
     ToolUseDeltaChunk,
     ToolUseSignatureChunk,
@@ -724,6 +725,9 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                 tools.append({"fileSearch": search})
             case Mcp():
                 tools.append(_wire_mcp_servers(provider_tool))
+            case ToolSearch():
+                # Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
+                raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_SEARCH)
             case _:
                 assert_never(provider_tool)
     if request.computer_use is not None:

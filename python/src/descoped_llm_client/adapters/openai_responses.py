@@ -120,6 +120,7 @@ from descoped_llm_client.types import (
     ToolChoiceRequired,
     ToolChoiceTool,
     ToolResultBlock,
+    ToolSearch,
     ToolUseBlock,
     ToolUseDeltaChunk,
     ToolUseStartChunk,
@@ -143,6 +144,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.CODE_EXECUTION,
         ProviderCapability.MCP,
+        ProviderCapability.TOOL_SEARCH,
         ProviderCapability.COMPUTER_USE,
         ProviderCapability.FILE_SEARCH,
     }
@@ -409,6 +411,8 @@ def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:
             ]
         case Mcp(servers=servers):
             return [_mcp_tool(server) for server in servers]
+        case ToolSearch():
+            return [{"type": "tool_search"}]
         case _:
             assert_never(tool)
 
@@ -421,8 +425,14 @@ def _mcp_tool(server: McpServer) -> dict[str, Any]:
         server_url=server.url,
         authorization=None if server.authorization is None else mcp_token(server.authorization),
         allowed_tools=None if server.allowed_tools is None else list(server.allowed_tools),
+        defer_loading=_deferred(server.defer_loading),
         require_approval="never",
     )
+
+
+def _deferred(defer_loading: bool | None) -> bool | None:
+    """``True`` for a deferred tool or server; only ``true`` is ever sent (spec §7)."""
+    return True if defer_loading is True else None
 
 
 def _include_of(tool: ProviderTool) -> tuple[str, ...]:
@@ -432,7 +442,7 @@ def _include_of(tool: ProviderTool) -> tuple[str, ...]:
             return ("code_interpreter_call.outputs",)
         case FileSearch():
             return ("file_search_call.results",)
-        case WebSearch() | WebFetch() | Mcp():
+        case WebSearch() | WebFetch() | Mcp() | ToolSearch():
             return ()
         case _:
             assert_never(tool)
@@ -464,6 +474,8 @@ _PROVIDER_TOOL_ITEMS = (
     "file_search_call",
     "mcp_list_tools",
     "mcp_call",
+    "tool_search_call",
+    "tool_search_output",
 )
 
 
@@ -553,15 +565,17 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                 ):
                     _flush_parts()
                     input_items.append({**inp, "type": OPENAI_COMPUTER_CALL, "call_id": id_})
-                case ToolUseBlock(id=id_, name=name, input=inp):
+                case ToolUseBlock(id=id_, name=name, input=inp, namespace=namespace):
                     _flush_parts()
+                    # OpenAI refuses a loaded tool's call without its namespace (spec §7).
                     input_items.append(
-                        {
-                            "type": "function_call",
-                            "call_id": id_,
-                            "name": name,
-                            "arguments": json_in_string(inp),
-                        }
+                        set_options(
+                            type="function_call",
+                            call_id=id_,
+                            name=name,
+                            arguments=json_in_string(inp),
+                            namespace=namespace,
+                        )
                     )
                 case ToolResultBlock(tool_use_id=tid, media=media, data=data) if (
                     toolsets.get(tid) == OPENAI_COMPUTER_CALL
@@ -626,15 +640,14 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     if request.tools or request.provider_tools or request.computer_use is not None:
         body["tools"] = [
             *(
-                {
-                    "type": "function",
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.input_schema,
-                    "strict": (
-                        is_strict_conformant(t.input_schema) if t.strict is None else t.strict
-                    ),
-                }
+                set_options(
+                    type="function",
+                    name=t.name,
+                    description=t.description,
+                    parameters=t.input_schema,
+                    strict=(is_strict_conformant(t.input_schema) if t.strict is None else t.strict),
+                    defer_loading=_deferred(t.defer_loading),
+                )
                 for t in request.tools
             ),
             *(entry for t in request.provider_tools for entry in _wire_provider_tool(t)),
@@ -821,7 +834,15 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                     saw_cut_call = True
                     continue
                 saw_tool_call = True
-                content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=None))
+                content.append(
+                    ToolUseBlock(
+                        id=call_id,
+                        name=name,
+                        input=inp,
+                        signature=None,
+                        namespace=non_empty_str(item.get("namespace")),
+                    )
+                )
             elif ty == OPENAI_COMPUTER_CALL:
                 if saw_cut_call:
                     raise LlmProviderError.parse("OpenAI computer_call item after a cut-off call")
@@ -961,7 +982,13 @@ class _ResponsesStreamTranslator:
                     raw_name = item.get("name")
                     name = raw_name if isinstance(raw_name, str) else ""
                     self._call_args[idx] = []
-                    chunks.append(ToolUseStartChunk(id=call_id, name=name))
+                    chunks.append(
+                        ToolUseStartChunk(
+                            id=call_id,
+                            name=name,
+                            namespace=non_empty_str(item.get("namespace")),
+                        )
+                    )
         elif event_name == "response.output_item.done":
             idx = as_nonneg_int(val.get("output_index"))
             ty_str = self._open_items.pop(idx, None)

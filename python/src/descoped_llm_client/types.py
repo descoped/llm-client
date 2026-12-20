@@ -75,6 +75,7 @@ class ProviderCapability(StrEnum):
     CODE_EXECUTION = "code_execution"
     FILE_SEARCH = "file_search"
     MCP = "mcp"
+    TOOL_SEARCH = "tool_search"
     COMPUTER_USE = "computer_use"
 
 
@@ -576,7 +577,8 @@ class ToolUseBlock:
     """A call the model asks the caller to run.
 
     ``toolset`` is the provider's own mark of a call that belongs to its computer use, not to
-    ``LlmRequest.tools``.
+    ``LlmRequest.tools``. ``namespace`` is OpenAI's namespace of a call to a tool that tool search
+    loaded, which OpenAI requires back with the call.
     """
 
     id: str
@@ -584,6 +586,7 @@ class ToolUseBlock:
     input: dict[str, Any]
     signature: str | None = None
     toolset: str | None = None
+    namespace: str | None = None
     kind: Literal["tool_use"] = "tool_use"
 
 
@@ -658,7 +661,9 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             if filename is not None:
                 document["filename"] = filename
             return document
-        case ToolUseBlock(id=id_, name=name, input=inp, signature=sig, toolset=toolset):
+        case ToolUseBlock(
+            id=id_, name=name, input=inp, signature=sig, toolset=toolset, namespace=namespace
+        ):
             out: dict[str, Any] = {
                 "kind": "tool_use",
                 "id": id_,
@@ -669,6 +674,8 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
                 out["toolset"] = toolset
             if sig is not None:
                 out["signature"] = sig
+            if namespace is not None:
+                out["namespace"] = namespace
             return out
         case ToolResultBlock(
             tool_use_id=tid, output=output, is_error=is_error, media=media, data=own
@@ -746,7 +753,7 @@ def content_block_from_dict(value: Any) -> ContentBlock:
         case "tool_use":
             _check_unknown_keys(
                 data,
-                frozenset({"kind", "id", "name", "input", "toolset", "signature"}),
+                frozenset({"kind", "id", "name", "input", "toolset", "signature", "namespace"}),
                 "ContentBlock",
             )
             inp = data.get("input")
@@ -758,6 +765,7 @@ def content_block_from_dict(value: Any) -> ContentBlock:
                 input=dict(inp),
                 signature=_optional_str(data, "signature", "ContentBlock"),
                 toolset=_optional_str(data, "toolset", "ContentBlock"),
+                namespace=_optional_str(data, "namespace", "ContentBlock"),
             )
         case "tool_result":
             _check_unknown_keys(
@@ -882,6 +890,8 @@ class ToolDefinition:
     strict: bool | None = None
     """Whether the provider must hold the arguments to the schema. ``None`` leaves the choice to
     the adapter."""
+    defer_loading: bool | None = None
+    """``True`` keeps the tool out of the model's context until a :class:`ToolSearch` finds it."""
 
     def to_dict(self) -> dict[str, Any]:
         return _present(
@@ -889,13 +899,16 @@ class ToolDefinition:
             description=self.description,
             input_schema=self.input_schema,
             strict=self.strict,
+            defer_loading=self.defer_loading,
         )
 
     @classmethod
     def from_dict(cls, value: Any) -> ToolDefinition:
         data = _require_mapping(value, "ToolDefinition")
         _check_unknown_keys(
-            data, frozenset({"name", "description", "input_schema", "strict"}), "ToolDefinition"
+            data,
+            frozenset({"name", "description", "input_schema", "strict", "defer_loading"}),
+            "ToolDefinition",
         )
         schema = data.get("input_schema")
         if not isinstance(schema, dict):
@@ -909,10 +922,15 @@ class ToolDefinition:
                 if data.get("strict") is not None
                 else None
             ),
+            defer_loading=(
+                _require_bool(data, "defer_loading", "ToolDefinition")
+                if data.get("defer_loading") is not None
+                else None
+            ),
         )
 
 
-# --- ProviderTool (closed 5-variant union) ---
+# --- ProviderTool (closed 6-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -1028,21 +1046,24 @@ class McpServer:
     :class:`OauthBearerCredential` that stays the caller's: it shows as
     ``<redacted:oauth_bearer>``, is never part of the JSON form (so the ``request_digest`` and a
     cassette never hold it), and decoding refuses the key. ``allowed_tools`` are the only tools of
-    the server the model may call; all when ``None``. Two servers that differ only in which token
-    they hold are equal: equality sees whether a token is there, never the token.
+    the server the model may call; all when ``None``. ``defer_loading`` ``True`` keeps the server's
+    tools out of the model's context until a :class:`ToolSearch` finds them. Two servers that
+    differ only in which token they hold are equal: equality sees whether a token is there, never
+    the token.
     """
 
     name: str
     url: str
     authorization: ProviderCredential | None = None
     allowed_tools: Sequence[str] | None = None
+    defer_loading: bool | None = None
 
     def __post_init__(self) -> None:
         _refuse_bare_string(self.allowed_tools, "allowed_tools")
 
-    def _key(self) -> tuple[str, str, bool, tuple[str, ...] | None]:
+    def _key(self) -> tuple[str, str, bool, tuple[str, ...] | None, bool | None]:
         tools = None if self.allowed_tools is None else tuple(self.allowed_tools)
-        return (self.name, self.url, self.authorization is not None, tools)
+        return (self.name, self.url, self.authorization is not None, tools, self.defer_loading)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, McpServer):
@@ -1058,16 +1079,24 @@ class McpServer:
             name=self.name,
             url=self.url,
             allowed_tools=None if self.allowed_tools is None else list(self.allowed_tools),
+            defer_loading=self.defer_loading,
         )
 
     @classmethod
     def from_dict(cls, value: Any) -> McpServer:
         data = _require_mapping(value, "McpServer")
-        _check_unknown_keys(data, frozenset({"name", "url", "allowed_tools"}), "McpServer")
+        _check_unknown_keys(
+            data, frozenset({"name", "url", "allowed_tools", "defer_loading"}), "McpServer"
+        )
         return cls(
             name=_require_str(data, "name", "McpServer"),
             url=_require_str(data, "url", "McpServer"),
             allowed_tools=_strings(data, "allowed_tools", "McpServer"),
+            defer_loading=(
+                _require_bool(data, "defer_loading", "McpServer")
+                if data.get("defer_loading") is not None
+                else None
+            ),
         )
 
 
@@ -1082,6 +1111,14 @@ class Mcp:
     def __post_init__(self) -> None:
         if not isinstance(self.servers, tuple):
             object.__setattr__(self, "servers", tuple(self.servers))
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSearch:
+    """The model searches the deferred tools and MCP servers (``defer_loading``) by what they do
+    and loads the ones it needs (spec/v0.1.md §2.4)."""
+
+    kind: Literal["tool_search"] = "tool_search"
 
 
 class ComputerEnvironment(StrEnum):
@@ -1127,7 +1164,7 @@ class ComputerUse:
         )
 
 
-ProviderTool: TypeAlias = WebSearch | WebFetch | CodeExecution | FileSearch | Mcp
+ProviderTool: TypeAlias = WebSearch | WebFetch | CodeExecution | FileSearch | Mcp | ToolSearch
 
 
 def provider_tool_to_dict(tool: ProviderTool) -> dict[str, Any]:
@@ -1145,6 +1182,8 @@ def provider_tool_to_dict(tool: ProviderTool) -> dict[str, Any]:
             )
         case Mcp(servers=servers):
             return {"kind": tool.kind, "servers": [server.to_dict() for server in servers]}
+        case ToolSearch():
+            return {"kind": tool.kind}
         case _:
             assert_never(tool)
 
@@ -1230,6 +1269,9 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
             if servers is None:
                 raise _config_error("ProviderTool.servers is required")
             return Mcp(servers=tuple(McpServer.from_dict(server) for server in servers))
+        case "tool_search":
+            _check_unknown_keys(data, frozenset({"kind"}), "ProviderTool")
+            return ToolSearch()
         case _:
             raise _config_error(f"unknown ProviderTool kind '{kind}'")
 
@@ -2234,6 +2276,7 @@ class ToolUseStartChunk:
     id: str
     name: str
     toolset: str | None = None
+    namespace: str | None = None
     kind: Literal["tool_use_start"] = "tool_use_start"
 
 
@@ -2326,12 +2369,13 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
             return ProviderToolChunk(provider=provider, data=tool_data)
         case "tool_use_start":
             _check_unknown_keys(
-                data, frozenset({"kind", "id", "name", "toolset"}), "StreamingChunk"
+                data, frozenset({"kind", "id", "name", "toolset", "namespace"}), "StreamingChunk"
             )
             return ToolUseStartChunk(
                 id=_require_str(data, "id", "StreamingChunk"),
                 name=_require_str(data, "name", "StreamingChunk"),
                 toolset=_optional_str(data, "toolset", "StreamingChunk"),
+                namespace=_optional_str(data, "namespace", "StreamingChunk"),
             )
         case "tool_use_delta":
             _check_unknown_keys(data, frozenset({"kind", "partial_args"}), "StreamingChunk")

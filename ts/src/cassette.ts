@@ -124,6 +124,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         input: block.input,
         ...(block.toolset !== undefined ? { toolset: block.toolset } : {}),
         ...(block.signature !== undefined ? { signature: block.signature } : {}),
+        ...(block.namespace !== undefined ? { namespace: block.namespace } : {}),
       };
     case "tool_result":
       return {
@@ -185,8 +186,11 @@ function serializeProviderTool(tool: ProviderTool): JsonObject {
           name: server.name,
           url: server.url,
           ...(server.allowed_tools !== undefined ? { allowed_tools: server.allowed_tools } : {}),
+          ...(server.defer_loading !== undefined ? { defer_loading: server.defer_loading } : {}),
         })),
       };
+    case "tool_search":
+      return { kind: tool.kind };
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
@@ -276,6 +280,7 @@ export function requestToJson(request: LlmRequest): JsonObject {
       description: t.description,
       input_schema: t.input_schema,
       ...(t.strict !== undefined ? { strict: t.strict } : {}),
+      ...(t.defer_loading !== undefined ? { defer_loading: t.defer_loading } : {}),
     })),
     ...(request.provider_tools !== undefined && request.provider_tools.length > 0
       ? { provider_tools: request.provider_tools.map(serializeProviderTool) }

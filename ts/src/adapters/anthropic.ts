@@ -82,6 +82,7 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ProviderCapability[] = [
   "web_fetch",
   "code_execution",
   "mcp",
+  "tool_search",
   "computer_use",
 ];
 
@@ -433,14 +434,17 @@ function hasMcp(request: LlmRequest): boolean {
 function mcpToolsets(tool: Extract<ProviderTool, { kind: "mcp" }>): Record<string, unknown>[] {
   return tool.servers.map((server) => {
     const allowed = server.allowed_tools;
+    const defaultConfig = {
+      ...(allowed !== undefined ? { enabled: false } : {}),
+      // The tools of `configs` take the default's `defer_loading` (spec §7).
+      ...(server.defer_loading === true ? { defer_loading: true } : {}),
+    };
     return {
       type: "mcp_toolset",
       mcp_server_name: server.name,
+      ...(Object.keys(defaultConfig).length > 0 ? { default_config: defaultConfig } : {}),
       ...(allowed !== undefined
-        ? {
-            default_config: { enabled: false },
-            configs: Object.fromEntries(allowed.map((name) => [name, { enabled: true }])),
-          }
+        ? { configs: Object.fromEntries(allowed.map((name) => [name, { enabled: true }])) }
         : {}),
     };
   });
@@ -468,6 +472,7 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown>[] {
     case "web_fetch":
     case "code_execution":
     case "file_search":
+    case "tool_search":
       return [wireSingleTool(tool)];
     default:
       return assertNever(tool, "unhandled ProviderTool");
@@ -499,6 +504,9 @@ function wireSingleTool(tool: Exclude<ProviderTool, { kind: "mcp" }>): Record<st
     case "file_search":
       // Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
       throw LlmClientError.capabilityUnsupported("file_search");
+    case "tool_search":
+      // The BM25 variant takes a query in words, as OpenAI's search does (spec §7).
+      return { type: "tool_search_tool_bm25_20251119", name: "tool_search_tool_bm25" };
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
@@ -643,6 +651,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
       description: t.description,
       input_schema: t.input_schema,
       ...(t.strict !== undefined ? { strict: t.strict } : {}),
+      ...(t.defer_loading === true ? { defer_loading: true } : {}),
     })),
     ...(request.provider_tools ?? []).flatMap(wireProviderTool),
     ...(request.computer_use !== undefined ? [wireComputerUse(request.computer_use)] : []),
@@ -798,6 +807,7 @@ const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
   "mcp_tool_listing",
   "mcp_tool_use",
   "mcp_tool_result",
+  "tool_search_tool_result",
 ]);
 
 /** The blocks of a call of Anthropic's tools, whose `input` comes in `input_json_delta` fragments. */

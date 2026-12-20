@@ -395,6 +395,7 @@ export function preflightCheck(
   for (const tool of providerTools) {
     checkProviderTool(provider, request, tool);
   }
+  checkDeferred(request, providerTools);
   if (kind === "gemini" && request.tools.some((tool) => tool.strict === true)) {
     throw LlmClientError.configuration(
       "gemini has no strict tools: leave ToolDefinition.strict unset",
@@ -571,8 +572,49 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         default:
           return assertNever(kind, "unhandled ProviderKind");
       }
+    case "tool_search":
+      switch (kind) {
+        case "openai":
+        case "anthropic":
+          return true;
+        case "gemini":
+        case "openrouter":
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
     default:
       return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+/** Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 10). */
+function checkDeferred(request: LlmRequest, providerTools: readonly ProviderTool[]): void {
+  const deferredTool = request.tools.some((tool) => tool.defer_loading === true);
+  let deferredServer = false;
+  let searched = false;
+  for (const tool of providerTools) {
+    switch (tool.kind) {
+      case "mcp":
+        deferredServer ||= tool.servers.some((server) => server.defer_loading === true);
+        break;
+      case "tool_search":
+        searched = true;
+        break;
+      case "web_search":
+      case "web_fetch":
+      case "code_execution":
+      case "file_search":
+        break;
+      default:
+        assertNever(tool, "unhandled ProviderTool");
+    }
+  }
+  if ((deferredTool || deferredServer) && !searched) {
+    throw LlmClientError.configuration(
+      "a tool or MCP server with defer_loading needs a tool_search provider tool to load it",
+    );
   }
 }
 
@@ -612,6 +654,8 @@ function checkProviderTool(provider: LlmProvider, request: LlmRequest, tool: Pro
       break;
     case "mcp":
       checkMcp(provider, tool);
+      break;
+    case "tool_search":
       break;
     default:
       assertNever(tool, "unhandled ProviderTool");

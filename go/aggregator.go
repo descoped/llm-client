@@ -12,6 +12,7 @@ type toolUseInFlight struct {
 	id        string
 	name      string
 	toolset   *string
+	namespace *string
 	args      strings.Builder
 	signature strings.Builder
 	hasSig    bool
@@ -98,9 +99,10 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 			return &AggregatorError{Kind: AggErrOverlappingToolUseStart}
 		}
 		a.toolUseBuf = &toolUseInFlight{
-			id:      c.ID,
-			name:    c.Name,
-			toolset: c.Toolset,
+			id:        c.ID,
+			name:      c.Name,
+			toolset:   c.Toolset,
+			namespace: c.Namespace,
 		}
 		return nil
 	case ToolUseDeltaChunk:
@@ -163,6 +165,7 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 			Input:     input,
 			Signature: sig,
 			Toolset:   inFlight.toolset,
+			Namespace: inFlight.namespace,
 		})
 		a.sawToolUse = true
 		return nil

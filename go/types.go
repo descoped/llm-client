@@ -240,7 +240,7 @@ func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProviderCapability is the closed capability vocabulary (12 variants).
+// ProviderCapability is the closed capability vocabulary (13 variants).
 type ProviderCapability string
 
 const (
@@ -255,6 +255,7 @@ const (
 	CapabilityCodeExecution      ProviderCapability = "code_execution"
 	CapabilityFileSearch         ProviderCapability = "file_search"
 	CapabilityMCP                ProviderCapability = "mcp"
+	CapabilityToolSearch         ProviderCapability = "tool_search"
 	CapabilityComputerUse        ProviderCapability = "computer_use"
 )
 
@@ -271,6 +272,7 @@ func AllProviderCapabilities() []ProviderCapability {
 		CapabilityCodeExecution,
 		CapabilityFileSearch,
 		CapabilityMCP,
+		CapabilityToolSearch,
 		CapabilityComputerUse,
 	}
 }
@@ -288,6 +290,7 @@ func (c ProviderCapability) IsValid() bool {
 		CapabilityCodeExecution,
 		CapabilityFileSearch,
 		CapabilityMCP,
+		CapabilityToolSearch,
 		CapabilityComputerUse:
 		return true
 	}
@@ -519,6 +522,9 @@ type ToolUseBlock struct {
 	// Toolset is the provider's own mark of a call that belongs to its computer use, not to
 	// LlmRequest.Tools; nil for any other call.
 	Toolset *string
+	// Namespace is OpenAI's namespace of a call to a tool that tool search loaded, which OpenAI
+	// requires back with the call; nil for any other call.
+	Namespace *string
 }
 
 func (ToolUseBlock) isContentBlock()          {}
@@ -536,6 +542,7 @@ func (b ToolUseBlock) MarshalJSON() ([]byte, error) {
 		Input     map[string]any `json:"input"`
 		Toolset   *string        `json:"toolset,omitempty"`
 		Signature *string        `json:"signature,omitempty"`
+		Namespace *string        `json:"namespace,omitempty"`
 	}{
 		Kind:      "tool_use",
 		ID:        b.ID,
@@ -543,6 +550,7 @@ func (b ToolUseBlock) MarshalJSON() ([]byte, error) {
 		Input:     inp,
 		Toolset:   b.Toolset,
 		Signature: b.Signature,
+		Namespace: b.Namespace,
 	})
 }
 
@@ -715,7 +723,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return DocumentBlock{Source: source, Filename: filename}, nil
 	case "tool_use":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "toolset", "signature")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "toolset", "signature", "namespace")); err != nil {
 			return nil, err
 		}
 		idRaw, ok := raw["id"]
@@ -754,7 +762,11 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig, Toolset: toolset}, nil
+		namespace, err := decodeOptionalString(raw, "namespace")
+		if err != nil {
+			return nil, err
+		}
+		return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig, Toolset: toolset, Namespace: namespace}, nil
 	case "tool_result":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error", "media", "data")); err != nil {
 			return nil, err
@@ -965,24 +977,29 @@ type ToolDefinition struct {
 	// Strict says whether the provider must hold the arguments to the schema (spec §5.3); nil
 	// leaves the choice to the adapter.
 	Strict *bool
+	// DeferLoading set to true keeps the tool out of the model's context until a ToolSearchTool
+	// finds it (spec §2.4); only true is sent.
+	DeferLoading *bool
 }
 
 func (t ToolDefinition) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		InputSchema any    `json:"input_schema"`
-		Strict      *bool  `json:"strict,omitempty"`
+		Name         string `json:"name"`
+		Description  string `json:"description"`
+		InputSchema  any    `json:"input_schema"`
+		Strict       *bool  `json:"strict,omitempty"`
+		DeferLoading *bool  `json:"defer_loading,omitempty"`
 	}{
-		Name:        t.Name,
-		Description: t.Description,
-		InputSchema: t.InputSchema,
-		Strict:      t.Strict,
+		Name:         t.Name,
+		Description:  t.Description,
+		InputSchema:  t.InputSchema,
+		Strict:       t.Strict,
+		DeferLoading: t.DeferLoading,
 	})
 }
 
 func (t *ToolDefinition) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys("name", "description", "input_schema", "strict"))
+	raw, err := decodeStrictObject(data, allowedKeys("name", "description", "input_schema", "strict", "defer_loading"))
 	if err != nil {
 		return err
 	}
@@ -1016,10 +1033,17 @@ func (t *ToolDefinition) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("tool definition field \"strict\" must be a boolean: %w", err)
 		}
 	}
+	var deferLoading *bool
+	if deferRaw, ok := raw["defer_loading"]; ok {
+		if err := json.Unmarshal(deferRaw, &deferLoading); err != nil {
+			return fmt.Errorf("tool definition field \"defer_loading\" must be a boolean: %w", err)
+		}
+	}
 	t.Name = name
 	t.Description = desc
 	t.InputSchema = schema
 	t.Strict = strict
+	t.DeferLoading = deferLoading
 	return nil
 }
 
@@ -2094,6 +2118,9 @@ type ToolUseStartChunk struct {
 	Name string
 	// Toolset marks a call that belongs to the provider's computer use; nil for any other call.
 	Toolset *string
+	// Namespace is OpenAI's namespace of a call to a tool that tool search loaded; nil for any
+	// other call.
+	Namespace *string
 }
 type ToolUseDeltaChunk struct {
 	PartialArgs string
@@ -2195,11 +2222,12 @@ func (c RedactedThinkingChunk) MarshalJSON() ([]byte, error) {
 
 func (c ToolUseStartChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind    string  `json:"kind"`
-		ID      string  `json:"id"`
-		Name    string  `json:"name"`
-		Toolset *string `json:"toolset,omitempty"`
-	}{Kind: "tool_use_start", ID: c.ID, Name: c.Name, Toolset: c.Toolset})
+		Kind      string  `json:"kind"`
+		ID        string  `json:"id"`
+		Name      string  `json:"name"`
+		Toolset   *string `json:"toolset,omitempty"`
+		Namespace *string `json:"namespace,omitempty"`
+	}{Kind: "tool_use_start", ID: c.ID, Name: c.Name, Toolset: c.Toolset, Namespace: c.Namespace})
 }
 
 func (c ToolUseDeltaChunk) MarshalJSON() ([]byte, error) {
@@ -2339,7 +2367,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return RedactedThinkingChunk{Data: s}, nil
 	case "tool_use_start":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "toolset")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "toolset", "namespace")); err != nil {
 			return nil, err
 		}
 		idRaw, ok := raw["id"]
@@ -2362,7 +2390,11 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ToolUseStartChunk{ID: id, Name: name, Toolset: toolset}, nil
+		namespace, err := decodeOptionalString(raw, "namespace")
+		if err != nil {
+			return nil, err
+		}
+		return ToolUseStartChunk{ID: id, Name: name, Toolset: toolset, Namespace: namespace}, nil
 	case "tool_use_delta":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "partial_args")); err != nil {
 			return nil, err

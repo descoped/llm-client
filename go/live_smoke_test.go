@@ -1461,6 +1461,70 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "mcp", turn1.Usage, turn2.Usage)
 		}},
+		// tool_search: three deferred tools behind the provider's tool search; the model must find and
+		// call the weather tool, and the answer goes back whole with the result. OpenAI takes the call
+		// back only with its namespace.
+		{"tool_search", func(t *testing.T) {
+			if vendor.kind != ProviderKindAnthropic && vendor.kind != ProviderKindOpenAI {
+				return
+			}
+			deferred := true
+			other := func(name, description string) ToolDefinition {
+				return ToolDefinition{
+					Name:        name,
+					Description: description,
+					InputSchema: map[string]any{
+						"type":                 "object",
+						"properties":           map[string]any{"city": map[string]any{"type": "string"}},
+						"required":             []string{"city"},
+						"additionalProperties": false,
+					},
+					DeferLoading: &deferred,
+				}
+			}
+			weather := smokeWeatherTool()
+			weather.DeferLoading = &deferred
+			req := LlmRequest{
+				Model:     model,
+				Messages:  []Message{UserMessage("What is the weather in Oslo? Use your tools.")},
+				MaxTokens: 1024,
+				Tools: []ToolDefinition{
+					weather,
+					other("get_stock_price", "Return the price of a stock."),
+					other("send_email", "Send an email."),
+				},
+				ProviderTools: []ProviderTool{ToolSearchTool{}},
+			}
+			turn1, err := direct.Dispatch(ctx, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "tool_search", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/tool_search: turn 1 dispatch failed: %v", targetName, err)
+			}
+			if !smokeHasProviderTool(turn1) {
+				t.Fatalf("%s/tool_search: turn 1 has no provider_tool block", targetName)
+			}
+			calls := turn1.ToolUses()
+			callIndex := slices.IndexFunc(calls, func(call ToolUseBlock) bool { return call.Name == "get_weather" })
+			if callIndex < 0 {
+				t.Fatalf("%s/tool_search: turn 1 did not call get_weather", targetName)
+			}
+			result, err := ToolResultsMessage(ToolResultBlock{ToolUseID: calls[callIndex].ID, Output: "Sunny, 3 C"})
+			if err != nil {
+				t.Fatalf("%s/tool_search: %v", targetName, err)
+			}
+			req.Messages = append(req.Messages, turn1.ToAssistantMessage(), result)
+			turn2, err := direct.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/tool_search: turn 2 dispatch failed: %v", targetName, err)
+			}
+			if strings.TrimSpace(turn2.Text()) == "" {
+				t.Fatalf("%s/tool_search: turn 2 has no text", targetName)
+			}
+			logSmokeOK(t, targetName, model, "tool_search", turn1.Usage, turn2.Usage)
+		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
 		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
 		// the tool result; the vendor checks it. A model without reasoning refuses the level.

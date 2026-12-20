@@ -18,6 +18,7 @@ interface ToolUseInFlight {
   id: string;
   name: string;
   toolset: string | undefined;
+  namespace: string | undefined;
   args: string;
   signature: string | undefined;
 }
@@ -105,6 +106,7 @@ export class StreamAggregator {
           id: chunk.id,
           name: chunk.name,
           toolset: chunk.toolset,
+          namespace: chunk.namespace,
           args: "",
           signature: undefined,
         };
@@ -157,6 +159,7 @@ export class StreamAggregator {
           input,
           ...(inFlight.toolset !== undefined ? { toolset: inFlight.toolset } : {}),
           ...(inFlight.signature !== undefined ? { signature: inFlight.signature } : {}),
+          ...(inFlight.namespace !== undefined ? { namespace: inFlight.namespace } : {}),
         });
         this.#sawToolUse = true;
         break;

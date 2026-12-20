@@ -102,6 +102,7 @@ from descoped_llm_client.types import (
     ToolChoiceRequired,
     ToolChoiceTool,
     ToolResultBlock,
+    ToolSearch,
     ToolUseBlock,
     ToolUseDeltaChunk,
     ToolUseStartChunk,
@@ -130,6 +131,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.WEB_FETCH,
         ProviderCapability.CODE_EXECUTION,
         ProviderCapability.MCP,
+        ProviderCapability.TOOL_SEARCH,
         ProviderCapability.COMPUTER_USE,
     }
 )
@@ -465,6 +467,9 @@ def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:
             raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
         case Mcp(servers=servers):
             return [_mcp_toolset(server) for server in servers]
+        case ToolSearch():
+            # The BM25 variant takes a query in words, as OpenAI's search does (spec §7).
+            return [{"type": "tool_search_tool_bm25_20251119", "name": "tool_search_tool_bm25"}]
         case _:
             assert_never(tool)
 
@@ -472,8 +477,15 @@ def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:
 def _mcp_toolset(server: McpServer) -> dict[str, Any]:
     """The ``mcp_toolset`` of one server; its allowlist turns every other tool off (spec §7)."""
     toolset: dict[str, Any] = {"type": "mcp_toolset", "mcp_server_name": server.name}
+    default_config: dict[str, Any] = {}
     if server.allowed_tools is not None:
-        toolset["default_config"] = {"enabled": False}
+        default_config["enabled"] = False
+    # The tools of ``configs`` take the default's ``defer_loading`` (spec §7).
+    if server.defer_loading is True:
+        default_config["defer_loading"] = True
+    if default_config:
+        toolset["default_config"] = default_config
+    if server.allowed_tools is not None:
         toolset["configs"] = {name: {"enabled": True} for name in server.allowed_tools}
     return toolset
 
@@ -608,6 +620,7 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     "description": t.description,
                     "input_schema": t.input_schema,
                     **({} if t.strict is None else {"strict": t.strict}),
+                    **({"defer_loading": True} if t.defer_loading is True else {}),
                 }
                 for t in request.tools
             ),
@@ -722,6 +735,7 @@ _PROVIDER_TOOL_BLOCKS = (
     "mcp_tool_listing",
     "mcp_tool_use",
     "mcp_tool_result",
+    "tool_search_tool_result",
 )
 
 

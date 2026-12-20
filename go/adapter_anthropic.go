@@ -88,6 +88,7 @@ func NewAnthropicProvider(
 			CapabilityWebFetch,
 			CapabilityCodeExecution,
 			CapabilityMCP,
+			CapabilityToolSearch,
 			CapabilityComputerUse,
 		)
 	}
@@ -491,6 +492,9 @@ func anthropicProviderTool(tool ProviderTool, body map[string]any) ([]any, error
 		return nil, NewCapabilityUnsupportedError(CapabilityFileSearch)
 	case MCPTool:
 		return anthropicMCPToolsets(t, body)
+	case ToolSearchTool:
+		// The BM25 variant takes a query in words, as OpenAI's search does (spec §7).
+		wire["type"], wire["name"] = "tool_search_tool_bm25_20251119", "tool_search_tool_bm25"
 	}
 	setToolOptions(wire, tool, "blocked_domains")
 	return []any{wire}, nil
@@ -511,8 +515,18 @@ func anthropicMCPToolsets(tool MCPTool, body map[string]any) ([]any, error) {
 		}
 		servers = append(servers, wire)
 		toolset := map[string]any{"type": "mcp_toolset", "mcp_server_name": server.Name}
+		defaultConfig := map[string]any{}
 		if server.AllowedTools != nil {
-			toolset["default_config"] = map[string]any{"enabled": false}
+			defaultConfig["enabled"] = false
+		}
+		// The tools of configs take the default's defer_loading (spec §7).
+		if isTrue(server.DeferLoading) {
+			defaultConfig["defer_loading"] = true
+		}
+		if len(defaultConfig) > 0 {
+			toolset["default_config"] = defaultConfig
+		}
+		if server.AllowedTools != nil {
 			configs := make(map[string]any, len(server.AllowedTools))
 			for _, name := range server.AllowedTools {
 				configs[name] = map[string]any{"enabled": true}
@@ -698,6 +712,9 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 			if t.Strict != nil {
 				tool["strict"] = *t.Strict
 			}
+			if isTrue(t.DeferLoading) {
+				tool["defer_loading"] = true
+			}
 			tools = append(tools, tool)
 		}
 		for _, t := range req.ProviderTools {
@@ -818,7 +835,7 @@ func isAnthropicProviderTool(blockType string) bool {
 	switch blockType {
 	case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result",
 		"bash_code_execution_tool_result", "text_editor_code_execution_tool_result",
-		"mcp_tool_listing", "mcp_tool_use", "mcp_tool_result":
+		"mcp_tool_listing", "mcp_tool_use", "mcp_tool_result", "tool_search_tool_result":
 		return true
 	}
 	return false
