@@ -537,7 +537,7 @@ impl SpeechGenerator for Connection {
                 |client| self.post(client, &url, &body),
                 |resp| self.classify_error(resp, &request.model),
                 |content_type, raw_body| {
-                    speech::parse_audio(content_type, raw_body, request.format)
+                    speech::parse_audio(content_type, raw_body, &request, openrouter)
                 },
                 |response| response.usage.and_then(SpeechUsage::tokens),
             )

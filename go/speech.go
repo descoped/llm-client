@@ -277,10 +277,20 @@ func geminiSpeechBody(req SpeechRequest) (callBody, error) {
 }
 
 // readAudio reads an answer of OpenAI's dialect: the body is the audio, and its Content-Type says what it is.
-func readAudio(contentType string, raw []byte, format SpeechFormat) (*SpeechResponse, error) {
+// A body not stated as audio that is a JSON object with a top-level error object is the upstream
+// failure of spec §7, classified as on every other call of the dialect.
+func readAudio(contentType string, raw []byte, req SpeechRequest, isOpenRouter bool) (*SpeechResponse, error) {
+	format := req.Format
 	stated := strings.TrimSpace(contentType)
 	essence, _, _ := strings.Cut(stated, ";")
 	essence = strings.ToLower(strings.TrimSpace(essence))
+	if !strings.HasPrefix(essence, "audio/") {
+		if answer, err := readAnswer(raw, "speech"); err == nil {
+			if errObj, ok := jsonMap(answer, "error"); ok {
+				return nil, classifyChatStreamError(answer, errObj, req.Model, isOpenRouter)
+			}
+		}
+	}
 	var mediaType string
 	switch {
 	// RFC 9110 §8.3: what a recipient assumes without a type.

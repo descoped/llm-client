@@ -24,6 +24,7 @@ import {
   finishedGeminiCandidate,
   geminiTokenCounts,
   jsonAnswer,
+  strictBase64,
 } from "./shared.js";
 
 /** What the speech generator uses of its provider, which keeps the only copy of the secret and can be closed. */
@@ -168,14 +169,25 @@ function formatType(format: SpeechFormat): string {
   }
 }
 
-/** Reads an answer of OpenAI's dialect: the body is the audio, and its `Content-Type` says what it is. */
+/**
+ * Reads an answer of OpenAI's dialect: the body is the audio, and its `Content-Type` says what it is. A
+ * body not stated as audio that is a JSON object with a top-level `error` object is the upstream failure
+ * of spec §7, which `upstreamError` classifies as on every other call of the dialect.
+ */
 export function readAudio(
   raw: Uint8Array,
   contentType: string | null,
   format: SpeechFormat,
+  upstreamError: (error: Record<string, unknown>) => LlmClientError,
 ): SpeechResponse {
   const stated = contentType?.trim() || undefined;
   const essence = stated?.split(";")[0]?.trim().toLowerCase();
+  if (essence?.startsWith("audio/") !== true) {
+    const error = asRecord(jsonObjectOrUndefined(raw)?.["error"]);
+    if (error !== undefined) {
+      throw upstreamError(error);
+    }
+  }
   let mediaType: string;
   // RFC 9110 §8.3: what a recipient assumes without a type.
   if (essence === undefined || essence === "application/octet-stream") {
@@ -190,6 +202,15 @@ export function readAudio(
   }
   // A copy: the egress may hand out a view of memory that others share.
   return { audio: new Uint8Array(raw), media_type: mediaType };
+}
+
+/** The body as a JSON object, or `undefined` when it is not one. */
+function jsonObjectOrUndefined(raw: Uint8Array): Record<string, unknown> | undefined {
+  try {
+    return asRecord(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)) as unknown);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Reads an answer of Gemini; `finishReason` maps its reasons (spec §7). */
@@ -211,9 +232,8 @@ export function readGeminiSpeech(
     throw LlmClientError.parse("the answer does not say what type the audio is");
   }
   const data = file["data"];
-  const audio = typeof data === "string" ? Buffer.from(data, "base64") : undefined;
-  // `Buffer.from` skips what is not base64, so the bytes are written back to compare.
-  if (audio === undefined || audio.length === 0 || audio.toString("base64") !== data) {
+  const audio = typeof data === "string" ? strictBase64(data) : undefined;
+  if (audio === undefined) {
     throw LlmClientError.parse("the audio of the answer is missing, empty or not base64");
   }
   const [inputTokens, outputTokens] = geminiTokenCounts(root);

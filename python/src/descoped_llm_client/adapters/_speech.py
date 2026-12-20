@@ -3,6 +3,7 @@ request bodies and the answer."""
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -169,11 +170,22 @@ def gemini_speech_body(request: SpeechRequest) -> CallBody:
     return json_call_body(body, request.provider_options)
 
 
-def read_audio(content_type: str | None, raw: bytes, format: SpeechFormat) -> SpeechResponse:
+def read_audio(
+    content_type: str | None,
+    raw: bytes,
+    format: SpeechFormat,
+    upstream_error: Callable[[dict[str, Any]], LlmProviderError],
+) -> SpeechResponse:
     """Reads an answer of OpenAI's dialect: the body is the audio, and its ``Content-Type`` says
-    what it is."""
+    what it is. A body not stated as audio that is a JSON object with a top-level ``error``
+    object is the upstream failure of spec §7, which ``upstream_error`` classifies as on every
+    other call of the dialect."""
     stated = (content_type or "").strip()
     essence = stated.split(";", 1)[0].strip().lower()
+    if not essence.startswith("audio/"):
+        error = _json_object(raw).get("error")
+        if isinstance(error, dict):
+            raise upstream_error(error)
     # RFC 9110 §8.3: what a recipient assumes without a type.
     if essence in ("", "application/octet-stream"):
         media_type = _format_type(format)
@@ -184,6 +196,15 @@ def read_audio(content_type: str | None, raw: bytes, format: SpeechFormat) -> Sp
     if not raw:
         raise LlmProviderError.parse("the answer has no audio")
     return SpeechResponse(raw, media_type)
+
+
+def _json_object(raw: bytes) -> dict[str, Any]:
+    """The body as a JSON object, or an empty one when it is not one."""
+    try:
+        val = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return {}
+    return val if isinstance(val, dict) else {}
 
 
 def read_gemini_speech(

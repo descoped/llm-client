@@ -751,3 +751,10 @@ export function jsonAnswer(raw: Uint8Array, what: string): Record<string, unknow
   }
   return root;
 }
+
+/** The bytes, or `undefined` when there are none or the text is not base64 (RFC 4648). */
+export function strictBase64(data: string): Buffer | undefined {
+  const bytes = Buffer.from(data, "base64");
+  // `Buffer.from` skips what is not base64, so the bytes are written back to compare.
+  return bytes.length > 0 && bytes.toString("base64") === data ? bytes : undefined;
+}

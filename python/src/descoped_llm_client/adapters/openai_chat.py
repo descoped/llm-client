@@ -464,7 +464,15 @@ class OpenAiChatProvider(LlmProvider):
                 body=lambda request: openai_speech_body(request, preferences),
                 classify_error=self._classify_error,
                 read=lambda content_type, raw_body, request: read_audio(
-                    content_type, raw_body, request.format
+                    content_type,
+                    raw_body,
+                    request.format,
+                    lambda error: _classify_chat_error_object(
+                        error,
+                        raw_body.decode("utf-8", errors="replace"),
+                        model=request.model,
+                        is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
+                    ),
                 ),
             )
         )

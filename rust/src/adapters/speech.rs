@@ -3,6 +3,7 @@
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
 use crate::adapters::non_empty;
+use crate::adapters::openai_chat::classify_chat_error_body;
 use crate::adapters::provider_options::with_options;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -104,11 +105,15 @@ pub(crate) fn gemini_body(request: &SpeechRequest) -> Result<Value, LlmProviderE
 }
 
 /// Reads an answer of `OpenAI`'s dialect: the body is the audio, and its `Content-Type` says what it is.
+/// A body not stated as audio that is a JSON object with a top-level `error` object is the
+/// upstream failure of spec §7, classified as on every other call of the dialect.
 pub(crate) fn parse_audio(
     content_type: Option<&str>,
     body: &[u8],
-    format: SpeechFormat,
+    request: &SpeechRequest,
+    is_openrouter: bool,
 ) -> Result<SpeechResponse, LlmProviderError> {
+    let format = request.format;
     let content_type = content_type.map(str::trim).filter(|t| !t.is_empty());
     let essence = content_type.map(|t| {
         t.split(';')
@@ -117,6 +122,17 @@ pub(crate) fn parse_audio(
             .trim()
             .to_ascii_lowercase()
     });
+    if !essence.as_deref().is_some_and(|e| e.starts_with("audio/"))
+        && let Ok(answer) = serde_json::from_slice::<Value>(body)
+        && answer.get("error").is_some_and(Value::is_object)
+    {
+        return Err(classify_chat_error_body(
+            &answer,
+            body,
+            &request.model,
+            is_openrouter,
+        ));
+    }
     let media_type = match essence.as_deref() {
         // RFC 9110 §8.3: what a recipient assumes without a type.
         None | Some("application/octet-stream") => format.media_type().to_owned(),

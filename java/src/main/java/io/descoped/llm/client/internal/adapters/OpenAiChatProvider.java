@@ -572,7 +572,16 @@ public final class OpenAiChatProvider implements LlmProvider {
         @Override
         public SpeechResponse readSpeech(
                 @Nullable String contentType, byte[] body, SpeechRequest request) {
-            return HttpSpeechGenerator.readAudio(contentType, body, request.format());
+            return HttpSpeechGenerator.readAudio(
+                    contentType,
+                    body,
+                    request.format(),
+                    error ->
+                            classifyErrorObject(
+                                    error,
+                                    body,
+                                    request.model(),
+                                    dialect == ChatDialect.OPENROUTER));
         }
     }
 

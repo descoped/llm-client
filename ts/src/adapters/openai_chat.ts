@@ -191,7 +191,10 @@ export class OpenAiChatProvider implements LlmProvider {
           dialect === "openrouter" ? this.#egress.options.openrouterProviderPreferences : undefined,
         ),
       classifyError: (resp, model) => this.#classifyError(resp, model),
-      read: (raw, contentType, { format }) => readAudio(raw, contentType, format),
+      read: (raw, contentType, { format, model }) =>
+        readAudio(raw, contentType, format, (error) =>
+          classifyChatErrorObject(error, raw, model, dialect === "openrouter"),
+        ),
     });
   }
 

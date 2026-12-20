@@ -234,8 +234,8 @@
       }
     },
     {
-      "id": "wire/speech/err-compat-not-audio",
-      "description": "An answer that is not audio is parse",
+      "id": "wire/speech/err-compat-error-in-2xx",
+      "description": "A 2xx JSON body with an error object is the upstream failure of the dialect, as on every other call: a 5xx code is transient",
       "mode": "generate_speech",
       "profile": {
         "id": "local-speech",
@@ -264,6 +264,43 @@
                 "type": "server_error"
               }
             }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "message": "model is loading"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-compat-not-audio",
+      "description": "An answer that is not audio is parse",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "body_text": "<html><body>Speech</body></html>"
           }
         }
       ],
@@ -1116,6 +1153,304 @@
       }
     },
     {
+      "id": "wire/speech/err-gemini-safety",
+      "description": "A safety finish reason is filtered",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {},
+                  "finishReason": "SAFETY",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 4,
+                "totalTokenCount": 4
+              },
+              "modelVersion": "gemini-3.8-flash-lite-tts"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered",
+          "reason": {
+            "kind": "safety"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-blocked",
+      "description": "A text the provider blocks is filtered with its reason",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "promptFeedback": {
+                "blockReason": "PROHIBITED_CONTENT"
+              },
+              "usageMetadata": {
+                "promptTokenCount": 4,
+                "totalTokenCount": 4
+              },
+              "modelVersion": "gemini-3.8-flash-lite-tts"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered",
+          "reason": {
+            "kind": "prohibited_content"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-two-audio-parts",
+      "description": "An answer with two parts of audio is parse: which one is the speech is not known",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "finishReason": "STOP",
+                  "index": 0,
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "audio/wav",
+                          "data": "UklGRqQVAQBXQVZFZm10IBAAAAABAAEA"
+                        }
+                      },
+                      {
+                        "inlineData": {
+                          "mimeType": "audio/wav",
+                          "data": "UklGRqQVAQBXQVZFZm10IBAAAAABAAEA"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  }
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 4,
+                "totalTokenCount": 4
+              },
+              "modelVersion": "gemini-3.8-flash-lite-tts"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-empty-mime-type",
+      "description": "Audio without a stated type is parse",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "finishReason": "STOP",
+                  "index": 0,
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "",
+                          "data": "UklGRqQVAQBXQVZFZm10IBAAAAABAAEA"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  }
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 4,
+                "totalTokenCount": 4
+              },
+              "modelVersion": "gemini-3.8-flash-lite-tts"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-data-not-base64",
+      "description": "Audio data that is not base64 is parse (RFC 4648)",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "finishReason": "STOP",
+                  "index": 0,
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "audio/wav",
+                          "data": "UklGR!!!"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  }
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 4,
+                "totalTokenCount": 4
+              },
+              "modelVersion": "gemini-3.8-flash-lite-tts"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/speech/err-gemini-unknown-voice",
       "description": "Gemini's refusal of a voice it does not have",
       "mode": "generate_speech",
@@ -1452,7 +1787,7 @@
       },
       "request": {
         "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
-        "input": "",
+        "input": "Hello there.",
         "format": "wav"
       },
       "exchanges": [],

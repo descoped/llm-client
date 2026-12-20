@@ -12,12 +12,15 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.net.URI;
 import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
@@ -190,16 +193,27 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
 
     /**
      * Reads an answer of OpenAI's dialect: the body is the audio, and its {@code Content-Type} says
-     * what it is.
+     * what it is. A body not stated as audio that is a JSON object with a top-level {@code error}
+     * object is the upstream failure of spec §7, which {@code upstreamError} classifies as on every
+     * other call of the dialect.
      */
     static SpeechResponse readAudio(
-            @Nullable String contentType, byte[] body, SpeechFormat format) {
+            @Nullable String contentType,
+            byte[] body,
+            SpeechFormat format,
+            Function<JsonValue.JsonObject, LlmProviderError> upstreamError) {
         String stated = contentType == null ? "" : contentType.strip();
         int semicolon = stated.indexOf(';');
         String essence =
                 (semicolon < 0 ? stated : stated.substring(0, semicolon))
                         .strip()
                         .toLowerCase(Locale.ROOT);
+        if (!essence.startsWith("audio/")) {
+            var error = jsonObject(body).flatMap(o -> o.getObject("error"));
+            if (error.isPresent()) {
+                throw upstreamError.apply(error.get()).toException();
+            }
+        }
         String mediaType;
         // RFC 9110 §8.3: what a recipient assumes without a type.
         if (essence.isEmpty() || essence.equals("application/octet-stream")) {
@@ -213,6 +227,15 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             throw malformed("the answer has no audio");
         }
         return new SpeechResponse(body, mediaType, null, null);
+    }
+
+    /** The body as a JSON object, or empty when it is not one. */
+    private static Optional<JsonValue.JsonObject> jsonObject(byte[] body) {
+        try {
+            return JsonCodec.parse(new String(body, StandardCharsets.UTF_8)).asObject();
+        } catch (IllegalArgumentException notJson) {
+            return Optional.empty();
+        }
     }
 
     /**
