@@ -156,6 +156,7 @@ public final class Preflight {
         for (ProviderTool tool : request.providerTools()) {
             checkProviderTool(provider, request, tool);
         }
+        checkDeferred(request);
         if (provider.kind() == ProviderKind.GEMINI
                 && request.tools().stream().anyMatch(t -> Boolean.TRUE.equals(t.strict()))) {
             throw new LlmProviderError.Configuration(
@@ -285,7 +286,40 @@ public final class Preflight {
                         case OPENAI, GEMINI, ANTHROPIC -> true;
                         case OPENROUTER, OPENAI_COMPATIBLE -> false;
                     };
+            case ProviderTool.ToolSearch _ ->
+                    switch (kind) {
+                        case OPENAI, ANTHROPIC -> true;
+                        case GEMINI, OPENROUTER, OPENAI_COMPATIBLE -> false;
+                    };
         };
+    }
+
+    /**
+     * Refuses a deferred tool or MCP server without a tool search to load it (spec §2.5, step 10).
+     */
+    private static void checkDeferred(LlmRequest request) {
+        boolean deferredTool =
+                request.tools().stream().anyMatch(t -> Boolean.TRUE.equals(t.deferLoading()));
+        boolean deferredServer = false;
+        boolean searched = false;
+        for (ProviderTool tool : request.providerTools()) {
+            switch (tool) {
+                case ProviderTool.Mcp(var servers) ->
+                        deferredServer |=
+                                servers.stream()
+                                        .anyMatch(s -> Boolean.TRUE.equals(s.deferLoading()));
+                case ProviderTool.ToolSearch _ -> searched = true;
+                case ProviderTool.WebSearch _,
+                        ProviderTool.WebFetch _,
+                        ProviderTool.CodeExecution _,
+                        ProviderTool.FileSearch _ -> {}
+            }
+        }
+        if ((deferredTool || deferredServer) && !searched) {
+            throw new LlmProviderError.Configuration(
+                            "a tool or MCP server with defer_loading needs a tool_search provider tool to load it")
+                    .toException();
+        }
     }
 
     /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 10). */
@@ -329,6 +363,7 @@ public final class Preflight {
                 }
             }
             case ProviderTool.Mcp(var servers) -> checkMcp(provider, servers);
+            case ProviderTool.ToolSearch _ -> {}
         }
     }
 

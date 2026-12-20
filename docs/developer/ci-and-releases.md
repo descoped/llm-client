@@ -161,6 +161,7 @@ map (`openrouter` has no `prompt_cache`):
 | `code_execution` | The provider runs code the model writes and gives the sum it printed, streamed. The answer then goes back whole, in the same container, for a second run (`openrouter` has no such tool here). |
 | `computer_use` | The model asks for a screenshot through its provider's own tool, streamed. The call then goes back whole with the PNG as the answer, and the model names its color (`openrouter` has no such tool here). |
 | `mcp` | The provider lists the tools of a public MCP server (`https://developers.openai.com/mcp`, no token) and calls them; the answer has a `provider_tool` block and text, and goes back whole for a second turn (`openrouter` has no MCP servers). |
+| `tool_search` | Three deferred tools behind the provider's tool search: the model finds and calls the weather tool, and the answer goes back with the result for a second turn (`anthropic` and `openai` only). |
 | `thinking_replay` | Streamed reasoning (signed, encrypted on `openai` and `openrouter`, a signed tool call on `gemini`) replayed verbatim with a tool result. |
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
 | `embeddings` | Two texts with the same meaning get vectors that lie closer than a third's, with a token count, and a text that is too long fails as `context_exceeded` (`anthropic` has no embeddings). |

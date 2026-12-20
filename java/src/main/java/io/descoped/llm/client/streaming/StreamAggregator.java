@@ -97,13 +97,13 @@ public final class StreamAggregator {
                 flushThinking();
                 content.add(new ContentBlock.ProviderTool(provider, data));
             }
-            case StreamingChunk.ToolUseStart(var id, var name, var toolset) -> {
+            case StreamingChunk.ToolUseStart(var id, var name, var toolset, var namespace) -> {
                 flushText();
                 flushThinking();
                 if (toolUseBuf != null) {
                     throw new AggregatorError.OverlappingToolUseStart().toException();
                 }
-                toolUseBuf = new ToolUseInFlight(id, name, toolset);
+                toolUseBuf = new ToolUseInFlight(id, name, toolset, namespace);
             }
             case StreamingChunk.ToolUseDelta(var partialArgs) -> {
                 if (toolUseBuf == null) {
@@ -153,7 +153,8 @@ public final class StreamAggregator {
                                 inFlight.name,
                                 input,
                                 inFlight.signature == null ? null : inFlight.signature.toString(),
-                                inFlight.toolset));
+                                inFlight.toolset,
+                                inFlight.namespace));
                 sawToolUse = true;
             }
             case StreamingChunk.MessageDelta(var fr, var u) -> {
@@ -235,13 +236,16 @@ public final class StreamAggregator {
         final String id;
         final String name;
         final @Nullable String toolset;
+        final @Nullable String namespace;
         final StringBuilder args = new StringBuilder();
         StringBuilder signature;
 
-        ToolUseInFlight(String id, String name, @Nullable String toolset) {
+        ToolUseInFlight(
+                String id, String name, @Nullable String toolset, @Nullable String namespace) {
             this.id = id;
             this.name = name;
             this.toolset = toolset;
+            this.namespace = namespace;
         }
     }
 }

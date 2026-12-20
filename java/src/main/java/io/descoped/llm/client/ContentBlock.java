@@ -179,7 +179,7 @@ public sealed interface ContentBlock
                 }
                 yield b.build();
             }
-            case ToolUse(var id, var name, var input, var signature, var toolset) -> {
+            case ToolUse(var id, var name, var input, var signature, var toolset, var namespace) -> {
                 var b =
                         JsonValue.objectBuilder()
                                 .put("kind", "tool_use")
@@ -191,6 +191,9 @@ public sealed interface ContentBlock
                 }
                 if (signature != null) {
                     b.put("signature", signature);
+                }
+                if (namespace != null) {
+                    b.put("namespace", namespace);
                 }
                 yield b.build();
             }
@@ -287,7 +290,7 @@ public sealed interface ContentBlock
             case "tool_use" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", "id", "name", "input", "toolset", "signature"),
+                        Set.of("kind", "id", "name", "input", "toolset", "signature", "namespace"),
                         "ContentBlock.tool_use");
                 String id =
                         obj.getString("id")
@@ -312,7 +315,8 @@ public sealed interface ContentBlock
                                                         .toException());
                 String sig = optString(obj.get("signature"), "signature");
                 String toolset = optString(obj.get("toolset"), "toolset");
-                yield new ToolUse(id, name, input, sig, toolset);
+                String namespace = optString(obj.get("namespace"), "namespace");
+                yield new ToolUse(id, name, input, sig, toolset, namespace);
             }
             case "tool_result" -> {
                 rejectUnknownFields(
@@ -489,6 +493,8 @@ public sealed interface ContentBlock
      * @param signature optional opaque vendor signature (round-tripped verbatim)
      * @param toolset optional mark, in the provider's own word, of a call that belongs to its
      *     computer use and not to the request's tools
+     * @param namespace optional OpenAI namespace of a call to a tool that tool search loaded, which
+     *     OpenAI requires back with the call (round-tripped verbatim)
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     record ToolUse(
@@ -496,7 +502,8 @@ public sealed interface ContentBlock
             String name,
             JsonValue.JsonObject input,
             @Nullable String signature,
-            @Nullable String toolset)
+            @Nullable String toolset,
+            @Nullable String namespace)
             implements ContentBlock {
         /** Compact constructor checking required fields. */
         public ToolUse {
@@ -515,7 +522,26 @@ public sealed interface ContentBlock
          */
         public ToolUse(
                 String id, String name, JsonValue.JsonObject input, @Nullable String signature) {
-            this(id, name, input, signature, null);
+            this(id, name, input, signature, null, null);
+        }
+
+        /**
+         * Creates a call without a namespace, which only OpenAI's tool search gives.
+         *
+         * @param id tool call identifier
+         * @param name tool name
+         * @param input JSON object arguments
+         * @param signature optional opaque vendor signature (round-tripped verbatim)
+         * @param toolset optional mark, in the provider's own word, of a call that belongs to its
+         *     computer use and not to the request's tools
+         */
+        public ToolUse(
+                String id,
+                String name,
+                JsonValue.JsonObject input,
+                @Nullable String signature,
+                @Nullable String toolset) {
+            this(id, name, input, signature, toolset, null);
         }
     }
 

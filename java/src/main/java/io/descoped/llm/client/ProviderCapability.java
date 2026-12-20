@@ -28,6 +28,8 @@ public enum ProviderCapability {
     FILE_SEARCH("file_search"),
     /** Remote MCP servers whose tools the provider calls itself. */
     MCP("mcp"),
+    /** A search of the deferred tools and MCP servers, which loads the ones the model needs. */
+    TOOL_SEARCH("tool_search"),
     /** Actions on a screen, which the caller carries out. */
     COMPUTER_USE("computer_use");
 
@@ -67,6 +69,7 @@ public enum ProviderCapability {
             case "code_execution" -> CODE_EXECUTION;
             case "file_search" -> FILE_SEARCH;
             case "mcp" -> MCP;
+            case "tool_search" -> TOOL_SEARCH;
             case "computer_use" -> COMPUTER_USE;
             default ->
                     throw new IllegalArgumentException(

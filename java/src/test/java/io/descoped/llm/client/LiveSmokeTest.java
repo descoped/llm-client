@@ -971,6 +971,85 @@ final class LiveSmokeTest {
                 .build();
     }
 
+    /** The schema of the deferred tools beside the weather tool. */
+    private static final JsonValue CITY_SCHEMA =
+            JsonCodec.parse(
+                    """
+                    {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    }
+                    """);
+
+    /**
+     * Three deferred tools behind the provider's tool search; the model must find and call the
+     * weather tool, and the answer goes back whole with the result. OpenAI takes the call back only
+     * with its namespace.
+     */
+    private static void toolSearch(
+            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+        List<ToolDefinition> tools =
+                List.of(
+                        GET_WEATHER_TOOL.withDeferLoading(true),
+                        new ToolDefinition(
+                                        "get_stock_price",
+                                        "Return the price of a stock.",
+                                        CITY_SCHEMA)
+                                .withDeferLoading(true),
+                        new ToolDefinition("send_email", "Send an email.", CITY_SCHEMA)
+                                .withDeferLoading(true));
+        List<Message> messages = new ArrayList<>();
+        messages.add(Message.user("What is the weather in Oslo? Use your tools."));
+        LlmResponse turn1;
+        try {
+            turn1 = direct.dispatch(toolSearchRequest(model, messages, tools), cancel);
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "tool_search", "turn 1 dispatch failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "tool_search", e);
+            return;
+        }
+        if (!hasProviderTool(turn1)) {
+            throw edgeFailure(targetName, "tool_search", "turn 1 has no provider_tool block");
+        }
+        ContentBlock.ToolUse call =
+                turn1.toolUses().stream()
+                        .filter(tu -> "get_weather".equals(tu.name()))
+                        .findFirst()
+                        .orElseThrow(
+                                () ->
+                                        edgeFailure(
+                                                targetName,
+                                                "tool_search",
+                                                "turn 1 did not call get_weather"));
+        messages.add(turn1.toAssistantMessage());
+        messages.add(
+                Message.toolResults(List.of(ContentBlock.toolResult(call.id(), "Sunny, 3 C"))));
+        LlmResponse turn2;
+        try {
+            turn2 = direct.dispatch(toolSearchRequest(model, messages, tools), cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "tool_search", "turn 2 dispatch failed: " + e.getMessage(), e);
+        }
+        if (turn2.text().isBlank()) {
+            throw edgeFailure(targetName, "tool_search", "turn 2 has no text");
+        }
+        reportOk(targetName, model, "tool_search", turn1.usage(), turn2.usage());
+    }
+
+    private static LlmRequest toolSearchRequest(
+            String model, List<Message> messages, List<ToolDefinition> tools) {
+        return LlmRequest.builder(model, messages, 1024)
+                .tools(tools)
+                .providerTools(List.of(ProviderTool.toolSearch()))
+                .build();
+    }
+
     private static boolean hasProviderTool(LlmResponse resp) {
         return resp.content().stream().anyMatch(ContentBlock.ProviderTool.class::isInstance);
     }
@@ -1882,6 +1961,9 @@ final class LiveSmokeTest {
             codeExecution(vendor, direct, targetName, model, cancel);
             computerUse(vendor, direct, targetName, model, cancel);
             mcp(direct, targetName, model, cancel);
+        }
+        if (vendor.kind() == ProviderKind.ANTHROPIC || vendor.kind() == ProviderKind.OPENAI) {
+            toolSearch(direct, targetName, model, cancel);
         }
 
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content

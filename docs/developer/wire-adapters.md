@@ -67,7 +67,7 @@ implementations.
   and `multi_turn_reasoning`. `openai`, `gemini` and `anthropic` add `prompt_caching`; those three and `openrouter` add
   `web_search`; `gemini`, `anthropic` and `openrouter` add `web_fetch`; `openai`, `gemini` and `anthropic` add
   `code_execution`; `openai` and `gemini` add `file_search`; `openai`, `gemini` and `anthropic` add `mcp` and
-  `computer_use`.
+  `computer_use`; `openai` and `anthropic` add `tool_search`.
   Callers can replace defaults through `ClientOptions.capabilities_override`, but a provider tool or computer use
   without a form on the kind's wire stays refused.
 - **Capabilities are the adapter's, not a model's**: `capabilities()` says what the adapter can send, and
