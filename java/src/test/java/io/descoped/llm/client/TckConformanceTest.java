@@ -1951,6 +1951,68 @@ final class TckConformanceTest {
             return;
         }
 
+        if ("generate_speech_stream".equals(mode)) {
+            List<SpeechChunk> received = new ArrayList<>();
+            LlmProviderError speechErr = null;
+            boolean abandoned = false;
+            try (ProviderCredential _ = credential;
+                    LlmProvider provider =
+                            LlmProviders.create(profile, credential, optsBuilder.build())) {
+                SpeechGenerator generator =
+                        provider.speechGenerator()
+                                .orElseThrow(() -> new AssertionError("no speech generator"));
+                closeAfter(provider, closeAfterMs);
+                try (SpeechStream stream =
+                        generator.generateSpeechStream(
+                                SpeechRequest.fromJson(sc.get("request")), cancel)) {
+                    while (true) {
+                        if (abandonAfterChunks != null && received.size() >= abandonAfterChunks) {
+                            abandoned = true;
+                            break;
+                        }
+                        Optional<SpeechChunk> chunk = stream.next();
+                        if (chunk.isEmpty()) {
+                            break;
+                        }
+                        received.add(chunk.get());
+                    }
+                }
+            } catch (LlmProviderException ex) {
+                speechErr = ex.error();
+            } finally {
+                if (cancelThread != null) {
+                    cancelThread.interrupt();
+                }
+            }
+
+            JsonValue got = speechChunksJson(received);
+            JsonValue want = exp.get("speech_chunks");
+            if (!got.equals(want == null ? JsonValue.array(List.of()) : want)) {
+                throw new AssertionError("speech chunks\ngot: " + got + "\nexp: " + want);
+            }
+            if (abandoned != "abandoned".equals(outcome)) {
+                throw new AssertionError("expected outcome " + outcome + ", abandoned: " + abandoned);
+            }
+            switch (outcome) {
+                case "abandoned", "ok" -> {
+                    if (speechErr != null) {
+                        throw new AssertionError("expected " + outcome + ", got error: " + speechErr);
+                    }
+                }
+                case "error" -> {
+                    if (speechErr == null) {
+                        throw new AssertionError("expected error, got a stream that ended well");
+                    }
+                    verifyExpectedError(speechErr, exp.getObject("error").orElseThrow());
+                }
+                default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
+            }
+            verifyObserver(recorder, expObserver, secret);
+            verifyRetryParts(exp, scripted, recording);
+            verifyServerSession(controlHttp, serverUrl, sid);
+            return;
+        }
+
         if ("generate_speech".equals(mode)) {
             SpeechResponse spoken = null;
             LlmProviderError speechErr = null;
@@ -2412,6 +2474,57 @@ final class TckConformanceTest {
                                 : present(
                                         "input_tokens", usage.inputTokens(),
                                         "output_tokens", usage.outputTokens())));
+    }
+
+    /**
+     * The chunks of a speech stream as the cases write them: adjacent audio chunks of one media type
+     * joined, because the pieces a reader gets from a body depend on the transport (spec section
+     * 8.2).
+     */
+    private static JsonValue speechChunksJson(List<SpeechChunk> chunks) {
+        List<Object> out = new ArrayList<>();
+        java.io.ByteArrayOutputStream audio = new java.io.ByteArrayOutputStream();
+        String audioType = null;
+        for (SpeechChunk chunk : chunks) {
+            if (chunk instanceof SpeechChunk.Audio(var data, var mediaType)
+                    && mediaType.equals(audioType)) {
+                audio.writeBytes(data);
+                continue;
+            }
+            if (audioType != null) {
+                out.add(audioJson(audio.toByteArray(), audioType));
+                audio.reset();
+                audioType = null;
+            }
+            switch (chunk) {
+                case SpeechChunk.Audio(var data, var mediaType) -> {
+                    audio.writeBytes(data);
+                    audioType = mediaType;
+                }
+                case SpeechChunk.End(var model, var usage) ->
+                        out.add(
+                                present(
+                                        "type",
+                                        "end",
+                                        "model",
+                                        model,
+                                        "usage",
+                                        usage == null
+                                                ? null
+                                                : present(
+                                                        "input_tokens", usage.inputTokens(),
+                                                        "output_tokens", usage.outputTokens())));
+            }
+        }
+        if (audioType != null) {
+            out.add(audioJson(audio.toByteArray(), audioType));
+        }
+        return JsonValue.fromJava(out);
+    }
+
+    private static Map<String, Object> audioJson(byte[] data, String mediaType) {
+        return present(
+                "type", "audio", "data", Base64.getEncoder().encodeToString(data), "media_type", mediaType);
     }
 
     /** The answer as the cases write it. */

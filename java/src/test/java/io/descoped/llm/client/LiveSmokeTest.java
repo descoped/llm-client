@@ -1884,9 +1884,10 @@ final class LiveSmokeTest {
             image(recorded, vendor.imageModel(), targetName, model);
         }
 
-        // speech: a sentence read aloud as WAV.
+        // speech: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
         if (vendor.speechModel() != null) {
             speak(recorded, vendor.speechModel(), vendor.speechVoice(), targetName, model);
+            speakStream(recorded, vendor.speechModel(), vendor.speechVoice(), targetName, model);
         }
 
         // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
@@ -2033,6 +2034,7 @@ final class LiveSmokeTest {
         String speechModel = envOrNull("SMOKE_COMPAT_SPEECH_MODEL");
         if (speechModel != null) {
             speak(provider, speechModel, null, targetName, model);
+            speakStream(provider, speechModel, null, targetName, model);
         }
     }
 
@@ -2079,6 +2081,74 @@ final class LiveSmokeTest {
                 targetName,
                 model,
                 "speech",
+                new TokenUsage(
+                        usage == null ? 0 : Objects.requireNonNullElse(usage.inputTokens(), 0L),
+                        usage == null ? 0 : Objects.requireNonNullElse(usage.outputTokens(), 0L),
+                        0));
+    }
+
+    /**
+     * The {@code speech_stream} check: the same sentence streamed as PCM, which must come as audio
+     * chunks and then one end chunk.
+     */
+    private static void speakStream(
+            LlmProvider provider,
+            String speechModel,
+            @Nullable String voice,
+            String targetName,
+            String model) {
+        SpeechGenerator generator =
+                provider.speechGenerator()
+                        .orElseThrow(
+                                () ->
+                                        edgeFailure(
+                                                targetName,
+                                                "speech_stream",
+                                                "the provider gives out no speech generator"));
+        SpeechRequest.Builder request =
+                SpeechRequest.builder(
+                        speechModel,
+                        smokeMedia().getString("speech_input").orElseThrow(),
+                        SpeechFormat.PCM);
+        if (voice != null) {
+            request.voice(voice);
+        }
+        long audioBytes = 0;
+        SpeechChunk.End end = null;
+        try (SpeechStream stream = generator.generateSpeechStream(request.build())) {
+            for (Optional<SpeechChunk> next = stream.next();
+                    next.isPresent();
+                    next = stream.next()) {
+                switch (next.get()) {
+                    case SpeechChunk.Audio audio -> {
+                        if (end != null) {
+                            throw edgeFailure(
+                                    targetName, "speech_stream", "audio after the end chunk");
+                        }
+                        if (!audio.mediaType().toLowerCase(Locale.ROOT).startsWith("audio/")) {
+                            throw edgeFailure(
+                                    targetName, "speech_stream", "not audio: " + audio.mediaType());
+                        }
+                        audioBytes += audio.data().length;
+                    }
+                    case SpeechChunk.End last -> end = last;
+                }
+            }
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "speech_stream", "the speech stream failed: " + e.getMessage(), e);
+        }
+        if (end == null) {
+            throw edgeFailure(targetName, "speech_stream", "the stream has no end chunk");
+        }
+        if (audioBytes == 0) {
+            throw edgeFailure(targetName, "speech_stream", "the stream has no audio");
+        }
+        SpeechUsage usage = end.usage();
+        reportOk(
+                targetName,
+                model,
+                "speech_stream",
                 new TokenUsage(
                         usage == null ? 0 : Objects.requireNonNullElse(usage.inputTokens(), 0L),
                         usage == null ? 0 : Objects.requireNonNullElse(usage.outputTokens(), 0L),

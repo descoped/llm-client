@@ -399,7 +399,7 @@ final class SecurityAndRegressionTest {
             HttpEgress.RawByteStream raw = new HttpEgress.RawByteStream();
             ChunkStream stream =
                     egress.openSseStream(
-                            new HttpEgress.StreamHead(raw, HttpEgress.PermitGuard.none()),
+                            new HttpEgress.StreamHead(raw, HttpEgress.PermitGuard.none(), null),
                             List.of(
                                     new StreamingChunk.ModelId("m1"),
                                     new StreamingChunk.TextDelta("buffered-after-close")),
@@ -562,6 +562,11 @@ final class SecurityAndRegressionTest {
                             LlmProviderException.class,
                             () -> speechGenerator.generateSpeech(speech));
             assertEquals("configuration", closedAlso.error().kind());
+            LlmProviderException closedStream =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> speechGenerator.generateSpeechStream(speech));
+            assertEquals("configuration", closedStream.error().kind());
 
             // Round-trip cassette through JSON.
             LlmCassette reparsed = LlmCassette.fromJson(JsonCodec.parse(JsonCodec.stringify(cassette.toJson())));

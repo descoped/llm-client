@@ -4,6 +4,8 @@ import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.SpeechChunk;
+import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.egress.RetryContext;
 import io.descoped.llm.client.egress.RetryDecision;
@@ -40,6 +42,7 @@ import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +59,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
@@ -241,11 +245,22 @@ public final class HttpEgress implements AutoCloseable {
             return new CallSpec(Operation.GENERATE_SPEECH, model, System.nanoTime());
         }
 
+        /**
+         * A {@code generate_speech_stream} call.
+         *
+         * @param model the requested model
+         * @return the call
+         */
+        public static CallSpec generateSpeechStream(String model) {
+            return new CallSpec(Operation.GENERATE_SPEECH_STREAM, model, System.nanoTime());
+        }
+
         /** The most bytes a {@code 2xx} body of this call may have (spec section 6.1). */
         int bodyLimit() {
             return switch (operation) {
                 case DISPATCH, DISPATCH_STREAM, LIST_MODELS, TRANSCRIBE -> MAX_RESPONSE_BODY_BYTES;
-                case EMBED, GENERATE_IMAGE, GENERATE_SPEECH -> MAX_DATA_RESPONSE_BODY_BYTES;
+                case EMBED, GENERATE_IMAGE, GENERATE_SPEECH, GENERATE_SPEECH_STREAM ->
+                        MAX_DATA_RESPONSE_BODY_BYTES;
             };
         }
     }
@@ -284,8 +299,41 @@ public final class HttpEgress implements AutoCloseable {
      *
      * @param rawStream the open raw wire-byte stream
      * @param permit the attempt's permit
+     * @param contentType the {@code Content-Type} of the head, or {@code null} when it has none
      */
-    public record StreamHead(RawByteStream rawStream, PermitGuard permit) {}
+    public record StreamHead(
+            RawByteStream rawStream, PermitGuard permit, @Nullable String contentType) {}
+
+    /**
+     * Turns the bytes of a response body into chunks. Each method adds the chunks it reads to
+     * {@code out} as it reads them, so that the chunks before an error reach the caller before the
+     * error, which it throws as {@link LlmProviderException}.
+     *
+     * @param <C> the chunks of the stream
+     */
+    public interface StreamDecoder<C> {
+        /**
+         * Reads the next bytes of the body.
+         *
+         * @param bytes the bytes, never empty
+         * @param out the chunks the bytes complete, in order
+         */
+        void push(byte[] bytes, List<C> out);
+
+        /**
+         * Reads the end of the body.
+         *
+         * @param out the last chunks
+         */
+        void finish(List<C> out);
+
+        /**
+         * The usage of the stream, as the limiter gets it when the stream ended well.
+         *
+         * @return the usage, or {@code null} when the stream states none
+         */
+        @Nullable TokenUsage usage();
+    }
 
     /**
      * Runs a unary request through the attempt loop ({@code spec/v0.1.md} §6.2.1) within one {@code
@@ -357,7 +405,8 @@ public final class HttpEgress implements AutoCloseable {
                             cancel,
                             bounds.deadlineNanos(),
                             bounds.phase(),
-                            limit + 1);
+                            limit + 1,
+                            null);
             if (body.length > limit) {
                 throw new LlmProviderError.Parse(
                                 "response body exceeds " + limit + " bytes")
@@ -423,7 +472,8 @@ public final class HttpEgress implements AutoCloseable {
             resp.body().cancel();
             throw error.toException();
         }
-        return new StreamHead(resp.body(), head.permit());
+        return new StreamHead(
+                resp.body(), head.permit(), resp.headers().firstValue("content-type").orElse(null));
     }
 
     /**
@@ -447,13 +497,73 @@ public final class HttpEgress implements AutoCloseable {
         Objects.requireNonNull(initialChunks, "initialChunks");
         Objects.requireNonNull(cancel, "cancel");
         Objects.requireNonNull(translator, "translator");
-        return new SseChunkStream(
-                head.rawStream(),
-                head.permit(),
-                initialChunks,
-                cancel,
-                options.streamIdle(),
-                translator);
+        return new SseChunkStream(head, initialChunks, cancel, options.streamIdle(), translator);
+    }
+
+    /**
+     * Creates the pull-based {@link SpeechStream} of a head whose body {@code decoder} reads, with
+     * the raw-byte {@code streamIdle} liveness, cancellation and teardown of {@link #openSseStream}.
+     * The head's permit is released when the stream ends (with the decoder's usage), fails, or is
+     * closed early (as cancelled).
+     *
+     * @param head the open stream with its permit
+     * @param cancel cooperative cancellation token
+     * @param decoder reads the body
+     * @return closeable speech stream
+     */
+    public SpeechStream openSpeechStream(
+            StreamHead head, CancellationToken cancel, StreamDecoder<SpeechChunk> decoder) {
+        Objects.requireNonNull(head, "head");
+        Objects.requireNonNull(cancel, "cancel");
+        Objects.requireNonNull(decoder, "decoder");
+        return new DecodedSpeechStream(head, cancel, options.streamIdle(), decoder);
+    }
+
+    /**
+     * Ends a call whose stream's {@code 2xx} head it refuses: reads the whole body, within the
+     * call's body limit and {@code streamIdle} between its bytes, and releases the permit with the
+     * error {@code refuse} makes of it.
+     *
+     * @param cancel cooperative cancellation token
+     * @param call the call the stream belongs to
+     * @param head the refused head
+     * @param refuse turns the body into the call's error
+     * @return the call's error, to throw
+     */
+    public LlmProviderException refuseStream(
+            CancellationToken cancel,
+            CallSpec call,
+            StreamHead head,
+            Function<byte[], LlmProviderError> refuse) {
+        Objects.requireNonNull(cancel, "cancel");
+        Objects.requireNonNull(call, "call");
+        Objects.requireNonNull(head, "head");
+        Objects.requireNonNull(refuse, "refuse");
+        LlmProviderError error;
+        try {
+            int limit = call.bodyLimit();
+            Duration idle = options.streamIdle();
+            byte[] body =
+                    drainStream(
+                            head.rawStream(),
+                            cancel,
+                            System.nanoTime() + idle.toNanos(),
+                            UpstreamTimeoutPhase.STREAM_IDLE,
+                            limit + 1,
+                            idle);
+            error =
+                    body.length > limit
+                            ? new LlmProviderError.Parse("response body exceeds " + limit + " bytes")
+                            : refuse.apply(body);
+            head.permit().release(error, null, null);
+        } catch (LlmProviderException ex) {
+            error = ex.error();
+            head.permit().release(error, null, null);
+        } finally {
+            head.permit().releaseCancelled();
+            head.rawStream().cancel();
+        }
+        return error.toException();
     }
 
     /**
@@ -636,7 +746,12 @@ public final class HttpEgress implements AutoCloseable {
         try {
             byte[] body =
                     drainStream(
-                            resp.body(), cancel, bodyDeadline, bounds.phase(), MAX_ERROR_BODY_BYTES);
+                            resp.body(),
+                            cancel,
+                            bodyDeadline,
+                            bounds.phase(),
+                            MAX_ERROR_BODY_BYTES,
+                            null);
             // A header hint wins; a 429's body may give one (spec §6.2.4).
             if (retryAfter == null && status == 429) {
                 retryAfter = RetryPolicy.bodyDelayHint(kind, body, Instant.now()).orElse(null);
@@ -1000,12 +1115,17 @@ public final class HttpEgress implements AutoCloseable {
         }
     }
 
+    /**
+     * Reads a body whole, at most {@code maxBytes} of it, before {@code deadlineNanos}; with {@code
+     * idle}, every piece of the body moves the deadline that far ahead.
+     */
     private static byte[] drainStream(
             RawByteStream rawStream,
             CancellationToken cancel,
             long deadlineNanos,
             UpstreamTimeoutPhase timeoutPhase,
-            int maxBytes) {
+            int maxBytes,
+            @Nullable Duration idle) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
         while (true) {
             cancel.throwIfCancelled();
@@ -1019,6 +1139,9 @@ public final class HttpEgress implements AutoCloseable {
             }
             switch (item) {
                 case RawItem.Data(var bytes) -> {
+                    if (idle != null) {
+                        deadlineNanos = System.nanoTime() + idle.toNanos();
+                    }
                     int remaining = maxBytes - out.size();
                     if (remaining <= 0) {
                         return out.toByteArray();
@@ -1191,37 +1314,40 @@ public final class HttpEgress implements AutoCloseable {
         }
     }
 
-    private static final class SseChunkStream implements ChunkStream {
+    /**
+     * The consumer's side of a stream: pulls the raw body with {@code streamIdle} liveness, has
+     * {@link StreamDecoder} turn it into chunks, and owns the attempt's permit, so the release
+     * follows what the consumer saw: the end it read (with the decoder's usage), the error it read
+     * (after the chunks before it), or, when it closes the stream first, cancelled.
+     *
+     * @param <C> the chunks of the stream
+     */
+    private abstract static class DecodedStream<C> {
         private final RawByteStream rawStream;
         private final PermitGuard permit;
         private final CancellationToken cancel;
         private final Duration idleTimeout;
-        private final Function<SseEvent, List<StreamingChunk>> translator;
-        private final SseParser parser = new SseParser();
-        private final Deque<StreamingChunk> pending = new ArrayDeque<>();
-        /** The latest {@code message_delta} usage, reported to the limiter when the stream ends. */
-        private TokenUsage usage = TokenUsage.ZERO;
-        /** The error an event ended the stream with, thrown once the chunks before it are out. */
+        private final StreamDecoder<C> decoder;
+        private final Deque<C> pending = new ArrayDeque<>();
+        /** The error the body ended the stream with, thrown once the chunks before it are out. */
         private @Nullable LlmProviderError failure;
         private boolean finished;
 
-        SseChunkStream(
-                RawByteStream rawStream,
-                PermitGuard permit,
-                List<StreamingChunk> initialChunks,
+        DecodedStream(
+                StreamHead head,
+                List<C> initialChunks,
                 CancellationToken cancel,
                 Duration idleTimeout,
-                Function<SseEvent, List<StreamingChunk>> translator) {
-            this.rawStream = rawStream;
-            this.permit = permit;
+                StreamDecoder<C> decoder) {
+            this.rawStream = head.rawStream();
+            this.permit = head.permit();
             this.cancel = cancel;
             this.idleTimeout = idleTimeout;
-            this.translator = translator;
+            this.decoder = decoder;
             this.pending.addAll(initialChunks);
         }
 
-        @Override
-        public Optional<StreamingChunk> next() {
+        public Optional<C> next() {
             while (true) {
                 if (cancel.isCancelled()) {
                     close();
@@ -1242,26 +1368,12 @@ public final class HttpEgress implements AutoCloseable {
                     throw fail(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.STREAM_IDLE));
                 }
                 switch (item) {
-                    case RawItem.Data(var bytes) -> {
-                        List<SseEvent> events;
-                        try {
-                            events = parser.pushBytes(bytes);
-                        } catch (SseParseException ex) {
-                            throw fail(ex.toProviderException().error());
-                        }
-                        translateEvents(events);
-                    }
+                    case RawItem.Data(var bytes) -> decode(out -> decoder.push(bytes, out));
                     case RawItem.Eof _ -> {
-                        List<SseEvent> events;
-                        try {
-                            events = parser.finish();
-                        } catch (SseParseException ex) {
-                            throw fail(ex.toProviderException().error());
-                        }
-                        translateEvents(events);
+                        decode(decoder::finish);
                         if (failure == null) {
                             finished = true;
-                            permit.release(null, null, usage);
+                            permit.release(null, null, decoder.usage());
                         }
                     }
                     case RawItem.Cancelled _ -> {
@@ -1288,23 +1400,15 @@ public final class HttpEgress implements AutoCloseable {
             }
         }
 
-        private void translateEvents(List<SseEvent> events) {
-            for (SseEvent ev : events) {
-                List<StreamingChunk> chunks;
-                try {
-                    chunks = translator.apply(ev);
-                } catch (LlmProviderException ex) {
-                    failure = ex.error();
-                    return;
-                }
-                for (StreamingChunk chunk : chunks) {
-                    if (chunk instanceof StreamingChunk.MessageDelta(_, var delta)
-                            && delta != null) {
-                        usage = delta;
-                    }
-                    pending.addLast(chunk);
-                }
+        /** Queues the chunks one step of the decoder reads, and the error it ends with, if any. */
+        private void decode(Consumer<List<C>> step) {
+            List<C> out = new ArrayList<>();
+            try {
+                step.accept(out);
+            } catch (LlmProviderException ex) {
+                failure = ex.error();
             }
+            pending.addAll(out);
         }
 
         /**
@@ -1317,13 +1421,90 @@ public final class HttpEgress implements AutoCloseable {
             return error.toException();
         }
 
-        @Override
         public void close() {
             finished = true;
             failure = null;
             pending.clear();
             rawStream.cancel();
             permit.releaseCancelled();
+        }
+    }
+
+    /** The chunks of {@code dispatchStream}, read from {@code text/event-stream}. */
+    private static final class SseChunkStream extends DecodedStream<StreamingChunk>
+            implements ChunkStream {
+        SseChunkStream(
+                StreamHead head,
+                List<StreamingChunk> initialChunks,
+                CancellationToken cancel,
+                Duration idleTimeout,
+                Function<SseEvent, List<StreamingChunk>> translator) {
+            super(head, initialChunks, cancel, idleTimeout, new SseDecoder(translator));
+        }
+    }
+
+    /** The chunks of {@code generateSpeechStream}. */
+    private static final class DecodedSpeechStream extends DecodedStream<SpeechChunk>
+            implements SpeechStream {
+        DecodedSpeechStream(
+                StreamHead head,
+                CancellationToken cancel,
+                Duration idleTimeout,
+                StreamDecoder<SpeechChunk> decoder) {
+            super(head, List.of(), cancel, idleTimeout, decoder);
+        }
+    }
+
+    /**
+     * Reads {@code text/event-stream}, each event through the translator; the stream's usage is the
+     * latest of its {@code message_delta} chunks.
+     */
+    private static final class SseDecoder implements StreamDecoder<StreamingChunk> {
+        private final SseParser parser = new SseParser();
+        private final Function<SseEvent, List<StreamingChunk>> translator;
+        private TokenUsage usage = TokenUsage.ZERO;
+
+        SseDecoder(Function<SseEvent, List<StreamingChunk>> translator) {
+            this.translator = translator;
+        }
+
+        @Override
+        public void push(byte[] bytes, List<StreamingChunk> out) {
+            List<SseEvent> events;
+            try {
+                events = parser.pushBytes(bytes);
+            } catch (SseParseException ex) {
+                throw ex.toProviderException();
+            }
+            translate(events, out);
+        }
+
+        @Override
+        public void finish(List<StreamingChunk> out) {
+            List<SseEvent> events;
+            try {
+                events = parser.finish();
+            } catch (SseParseException ex) {
+                throw ex.toProviderException();
+            }
+            translate(events, out);
+        }
+
+        @Override
+        public TokenUsage usage() {
+            return usage;
+        }
+
+        private void translate(List<SseEvent> events, List<StreamingChunk> out) {
+            for (SseEvent ev : events) {
+                for (StreamingChunk chunk : translator.apply(ev)) {
+                    if (chunk instanceof StreamingChunk.MessageDelta(_, var delta)
+                            && delta != null) {
+                        usage = delta;
+                    }
+                    out.add(chunk);
+                }
+            }
         }
     }
 }
