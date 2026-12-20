@@ -284,6 +284,34 @@ if (speech) {
 audio/wav
 ```
 
+`generateSpeechStream` gives the same audio as it is made, as an `AsyncIterable<SpeechChunk>`. Leaving the loop early
+ends the call.
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { gemini } from "@descoped/llm-client";
+
+using provider = gemini(process.env.GEMINI_API_KEY!);
+const stream = await provider.speechGenerator?.generateSpeechStream({
+  model: "gemini-3.8-flash-lite-tts",
+  input: "Your order has shipped.",
+  format: "pcm",
+});
+const pieces: Uint8Array[] = [];
+for await (const chunk of stream ?? []) {
+  if (chunk.type === "audio") {
+    pieces.push(chunk.data);
+  } else {
+    console.log(`${pieces.reduce((n, p) => n + p.length, 0)} bytes`, chunk.usage);
+  }
+}
+await writeFile("shipped.pcm", Buffer.concat(pieces));
+```
+
+```text
+66720 bytes { input_tokens: 6, output_tokens: 35 }
+```
+
 ## Streaming
 
 See [Streaming](streaming.md) for chunk semantics and `StreamAggregator` invariants.
