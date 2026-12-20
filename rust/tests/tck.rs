@@ -23,9 +23,9 @@ use descoped_llm_client::schema::{
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
     ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest, ImageResponse,
-    LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec, ProviderCapability, ReasoningEffort,
-    ResponseFormat, SafetyCategory, SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk,
-    ToolChoice, TranscriptionRequest, TranscriptionResponse,
+    LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec, ProviderCapability, ProviderTool,
+    ReasoningEffort, ResponseFormat, SafetyCategory, SpeechChunk, SpeechRequest, SpeechResponse,
+    StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -123,6 +123,27 @@ impl Drop for TckServerGuard {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Gives the request's MCP servers the credentials the scenario names (`mcp_authorization`),
+/// which the JSON form of a request cannot hold.
+fn set_mcp_authorization(request: &mut LlmRequest, auth: Option<&Value>) -> Result<(), String> {
+    let Some(auth) = auth.and_then(Value::as_object) else {
+        return Ok(());
+    };
+    for (name, value) in auth {
+        let server = request
+            .provider_tools
+            .iter_mut()
+            .find_map(|tool| match tool {
+                ProviderTool::Mcp(mcp) => mcp.servers.iter_mut().find(|s| &s.name == name),
+                _ => None,
+            })
+            .ok_or_else(|| format!("mcp_authorization names no server '{name}'"))?;
+        server.authorization =
+            Some(parse_credential(value).map_err(|e| format!("mcp_authorization: {e}"))?);
+    }
+    Ok(())
 }
 
 fn parse_credential(val: &Value) -> Result<ProviderCredential, LlmProviderError> {
@@ -2048,8 +2069,9 @@ async fn execute_wire_scenario(
         return Ok(());
     }
 
-    let request: LlmRequest = serde_json::from_value(sc["request"].clone())
+    let mut request: LlmRequest = serde_json::from_value(sc["request"].clone())
         .map_err(|e| format!("parse LlmRequest: {e}"))?;
+    set_mcp_authorization(&mut request, sc.get("mcp_authorization"))?;
 
     let mut received: Vec<StreamingChunk> = Vec::new();
     let mut abandoned = false;

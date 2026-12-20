@@ -8,7 +8,7 @@ use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
     CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
-    FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest, LlmResponse, MediaSource,
+    FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest, LlmResponse, Mcp, MediaSource,
     Message, ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role,
     SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice, TranscriptionRequest,
     TranscriptionResponse, UserLocation,
@@ -345,7 +345,7 @@ pub fn preflight_check(
         }
     }
     for tool in &request.provider_tools {
-        check_provider_tool(provider.kind(), request, tool)?;
+        check_provider_tool(provider, request, tool)?;
     }
     if provider.kind() == ProviderKind::Gemini
         && request.tools.iter().any(|tool| tool.strict == Some(true))
@@ -477,15 +477,20 @@ fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
                 false
             }
         },
+        ProviderTool::Mcp(_) => match kind {
+            ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
+            ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => false,
+        },
     }
 }
 
 /// Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10).
 fn check_provider_tool(
-    kind: ProviderKind,
+    provider: &dyn LlmProvider,
     request: &LlmRequest,
     tool: &ProviderTool,
 ) -> Result<(), LlmProviderError> {
+    let kind = provider.kind();
     if kind == ProviderKind::Gemini && request.tool_choice == Some(ToolChoice::None) {
         return Err(LlmProviderError::configuration(
             "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
@@ -508,6 +513,7 @@ fn check_provider_tool(
         ),
         ProviderTool::CodeExecution(code) => return check_code_execution(kind, code),
         ProviderTool::FileSearch(search) => return check_file_search(kind, search),
+        ProviderTool::Mcp(mcp) => return check_mcp(provider, mcp),
     };
     if allowed.is_some() && blocked.is_some() {
         return Err(LlmProviderError::configuration(
@@ -586,6 +592,75 @@ fn check_file_search(kind: ProviderKind, search: &FileSearch) -> Result<(), LlmP
             Some(FileFilter::Expression(_) | FileFilter::Object(_)) | None,
         ) => Ok(()),
     }
+}
+
+fn check_mcp(provider: &dyn LlmProvider, mcp: &Mcp) -> Result<(), LlmProviderError> {
+    if mcp.servers.is_empty() {
+        return Err(LlmProviderError::configuration(
+            "mcp needs at least one server",
+        ));
+    }
+    if provider.kind() == ProviderKind::Gemini && provider.auth_mode() == ProviderAuthMode::GcpAdc {
+        return Err(LlmProviderError::configuration(
+            "Vertex AI has no MCP servers in generateContent",
+        ));
+    }
+    let mut names = HashSet::new();
+    for server in &mcp.servers {
+        if server.name.trim().is_empty() {
+            return Err(LlmProviderError::configuration(
+                "an MCP server's name must not be empty",
+            ));
+        }
+        if !names.insert(server.name.as_str()) {
+            return Err(LlmProviderError::configuration(format!(
+                "two MCP servers are named '{}'",
+                server.name
+            )));
+        }
+        if !is_https_url(&server.url) {
+            return Err(LlmProviderError::configuration(format!(
+                "MCP server '{}' needs an https:// URL with a host",
+                server.name
+            )));
+        }
+        if let Some(tools) = &server.allowed_tools {
+            let mut seen = HashSet::new();
+            if tools.is_empty() || tools.iter().any(|t| t.is_empty() || !seen.insert(t)) {
+                return Err(LlmProviderError::configuration(format!(
+                    "allowed_tools of MCP server '{}' must name each tool once, and at least one",
+                    server.name
+                )));
+            }
+            if provider.kind() == ProviderKind::Gemini {
+                return Err(LlmProviderError::configuration(
+                    "Gemini has no field for an MCP server's allowed tools",
+                ));
+            }
+        }
+        if let Some(credential) = &server.authorization
+            && credential.auth_mode() != ProviderAuthMode::OauthBearer
+        {
+            return Err(LlmProviderError::configuration(format!(
+                "the authorization of MCP server '{}' must be an oauth_bearer credential",
+                server.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// `https://` (the scheme in any case) and a non-empty authority, which ends at the first `/`,
+/// `?` or `#`, with no whitespace or control character anywhere (§2.5, step 10).
+fn is_https_url(url: &str) -> bool {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    scheme.eq_ignore_ascii_case("https") && !authority.is_empty()
 }
 
 /// Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9).

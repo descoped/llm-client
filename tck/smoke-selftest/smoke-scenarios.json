@@ -1520,6 +1520,196 @@
             "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Use the docs server to find what the Responses API is. Answer in one sentence."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "mcp",
+                  "server_label": "openai_docs",
+                  "server_url": "https://developers.openai.com/mcp",
+                  "require_approval": "never"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_mcp_1",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "id": "mcpl_smoke",
+                  "type": "mcp_list_tools",
+                  "server_label": "openai_docs",
+                  "tools": [
+                    {
+                      "name": "search_openai_docs",
+                      "input_schema": {
+                        "type": "object"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "mcp_smoke",
+                  "type": "mcp_call",
+                  "status": "completed",
+                  "name": "search_openai_docs",
+                  "arguments": "{\"query\":\"Responses API\"}",
+                  "output": "{\"hits\":[]}",
+                  "server_label": "openai_docs"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "The Responses API is OpenAI's interface for model responses."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 9000,
+                "output_tokens": 40
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Use the docs server to find what the Responses API is. Answer in one sentence."
+                    }
+                  ]
+                },
+                {
+                  "id": "mcpl_smoke",
+                  "type": "mcp_list_tools",
+                  "server_label": "openai_docs",
+                  "tools": [
+                    {
+                      "name": "search_openai_docs",
+                      "input_schema": {
+                        "type": "object"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "mcp_smoke",
+                  "type": "mcp_call",
+                  "status": "completed",
+                  "name": "search_openai_docs",
+                  "arguments": "{\"query\":\"Responses API\"}",
+                  "output": "{\"hits\":[]}",
+                  "server_label": "openai_docs"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant"
+                },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Now name one built-in tool of that API, in a few words."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "mcp",
+                  "server_label": "openai_docs",
+                  "server_url": "https://developers.openai.com/mcp",
+                  "require_approval": "never"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_mcp_2",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Web search."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 9100,
+                "output_tokens": 4
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -3471,6 +3661,178 @@
                 }
               ],
               "usageMetadata": { "promptTokenCount": 260, "candidatesTokenCount": 2 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "api-key"
+            ],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Use the docs server to find what the Responses API is. Answer in one sentence."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "mcpServers": [
+                    {
+                      "name": "openai_docs",
+                      "streamableHttpTransport": {
+                        "url": "https://developers.openai.com/mcp"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": {
+                "includeServerSideToolInvocations": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "toolCall": {
+                          "args": {
+                            "query": "Responses API"
+                          },
+                          "id": "call_smoke",
+                          "toolName": "openai_docs:search_openai_docs"
+                        },
+                        "thoughtSignature": "sig-mcp-c"
+                      },
+                      {
+                        "toolResponse": {
+                          "response": {
+                            "result": "{\"hits\":[]}"
+                          },
+                          "id": "call_smoke"
+                        },
+                        "thoughtSignature": "sig-mcp-r"
+                      },
+                      {
+                        "text": "The Responses API is OpenAI's interface for model responses."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 20,
+                "toolUsePromptTokenCount": 5000,
+                "candidatesTokenCount": 40
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "api-key"
+            ],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Use the docs server to find what the Responses API is. Answer in one sentence."
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "The Responses API is OpenAI's interface for model responses."
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Now name one built-in tool of that API, in a few words."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "mcpServers": [
+                    {
+                      "name": "openai_docs",
+                      "streamableHttpTransport": {
+                        "url": "https://developers.openai.com/mcp"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": {
+                "includeServerSideToolInvocations": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Web search."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 60,
+                "candidatesTokenCount": 4
+              }
             }
           }
         },
@@ -5687,6 +6049,228 @@
               "content": [{ "type": "text", "text": "Red." }],
               "stop_reason": "end_turn",
               "usage": { "input_tokens": 2500, "output_tokens": 4 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "anthropic-beta": "mcp-client-2026-11-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-goog-api-key"
+            ],
+            "body_absent_keys": [
+              "stream"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Use the docs server to find what the Responses API is. Answer in one sentence."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "openai_docs"
+                }
+              ],
+              "mcp_servers": [
+                {
+                  "type": "url",
+                  "url": "https://developers.openai.com/mcp",
+                  "name": "openai_docs"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_mcp_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "mcp_tool_listing",
+                  "mcp_server_name": "openai_docs",
+                  "tools": [
+                    {
+                      "name": "search_openai_docs",
+                      "input_schema": {
+                        "type": "object"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "mcp_tool_use",
+                  "id": "mcptoolu_smoke",
+                  "name": "search_openai_docs",
+                  "input": {
+                    "query": "Responses API"
+                  },
+                  "server_name": "openai_docs"
+                },
+                {
+                  "type": "mcp_tool_result",
+                  "tool_use_id": "mcptoolu_smoke",
+                  "is_error": false,
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "{\"hits\":[]}"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "The Responses API is OpenAI's interface for model responses."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 9000,
+                "output_tokens": 40
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "anthropic-beta": "mcp-client-2026-11-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-goog-api-key"
+            ],
+            "body_absent_keys": [
+              "stream"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Use the docs server to find what the Responses API is. Answer in one sentence."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "mcp_tool_listing",
+                      "mcp_server_name": "openai_docs",
+                      "tools": [
+                        {
+                          "name": "search_openai_docs",
+                          "input_schema": {
+                            "type": "object"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "type": "mcp_tool_use",
+                      "id": "mcptoolu_smoke",
+                      "name": "search_openai_docs",
+                      "input": {
+                        "query": "Responses API"
+                      },
+                      "server_name": "openai_docs"
+                    },
+                    {
+                      "type": "mcp_tool_result",
+                      "tool_use_id": "mcptoolu_smoke",
+                      "is_error": false,
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "{\"hits\":[]}"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": "The Responses API is OpenAI's interface for model responses."
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Now name one built-in tool of that API, in a few words."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "openai_docs"
+                }
+              ],
+              "mcp_servers": [
+                {
+                  "type": "url",
+                  "url": "https://developers.openai.com/mcp",
+                  "name": "openai_docs"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_mcp_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Web search."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 9100,
+                "output_tokens": 4
+              }
             }
           }
         },

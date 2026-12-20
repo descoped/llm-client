@@ -3,11 +3,12 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use descoped_llm_client::{
     AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, CodeExecution,
     ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, FinishReason, ImageFormat,
-    ImageRequest, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource,
-    Message, Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
-    ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource,
-    Role, Sampling, SpeechChunk, SpeechFormat, SpeechRequest, StreamAggregator, StreamingChunk,
-    TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest, create_provider,
+    ImageRequest, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, McpServer,
+    MediaSource, Message, Operation, ProviderCredential, ProviderKind, ProviderProfile,
+    ProviderProfileParams, ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry,
+    ResponseFormat, RetrySource, Role, Sampling, SpeechChunk, SpeechFormat, SpeechRequest,
+    StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest,
+    create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -776,6 +777,11 @@ fn report_refused(target_name: &str, model: &str, check: &str, err: &LlmProvider
         "[smoke] target={target_name} model={model} check={check} ok refused_by_model ({err})"
     );
 }
+
+/// A public MCP server that takes no token, which every provider with MCP servers can reach.
+const MCP_SERVER_URL: &str = "https://developers.openai.com/mcp";
+/// The server's name: Gemini takes no `-` in it.
+const MCP_SERVER_NAME: &str = "openai_docs";
 
 fn has_provider_tool(resp: &LlmResponse) -> bool {
     resp.content
@@ -1809,6 +1815,46 @@ async fn run_edges(
                     "computer_use",
                     &[&turn1.usage, &turn2.usage],
                 );
+            }
+        }
+    }
+
+    // mcp: the provider lists a public MCP server's tools and calls them itself; the answer then
+    // goes back whole for a second turn, which the vendor must take.
+    if vendor.kind != ProviderKind::Openrouter {
+        let mcp = || {
+            vec![ProviderTool::mcp(vec![McpServer::new(
+                MCP_SERVER_NAME,
+                MCP_SERVER_URL,
+            )])]
+        };
+        let mut messages = vec![Message::user(
+            "Use the docs server to find what the Responses API is. Answer in one sentence.",
+        )];
+        let turn1 = LlmRequest::new(model, messages.clone(), 4096).with_provider_tools(mcp());
+        match direct.dispatch(turn1, &cancel).await {
+            Err(e) if refused_by_model(&e) => report_refused(target_name, model, "mcp", &e),
+            Err(e) => return Err(fail("mcp", format!("turn 1 dispatch failed: {e}"))),
+            Ok(turn1) => {
+                if !has_provider_tool(&turn1) {
+                    return Err(fail("mcp", "turn 1 has no provider_tool block".into()));
+                }
+                if collect_text(&turn1.content).trim().is_empty() {
+                    return Err(fail("mcp", "turn 1 has no text".into()));
+                }
+                messages.push(turn1.to_assistant_message());
+                messages.push(Message::user(
+                    "Now name one built-in tool of that API, in a few words.",
+                ));
+                let turn2 = LlmRequest::new(model, messages, 4096).with_provider_tools(mcp());
+                let turn2 = direct
+                    .dispatch(turn2, &cancel)
+                    .await
+                    .map_err(|e| fail("mcp", format!("turn 2 dispatch failed: {e}")))?;
+                if collect_text(&turn2.content).trim().is_empty() {
+                    return Err(fail("mcp", "turn 2 has no text".into()));
+                }
+                report(target_name, model, "mcp", &[&turn1.usage, &turn2.usage]);
             }
         }
     }

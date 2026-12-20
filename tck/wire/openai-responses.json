@@ -9882,7 +9882,8 @@
                   "server_url": "https://tools.example.org/mcp",
                   "require_approval": "never"
                 }
-              ]
+              ],
+              "stream": false
             }
           },
           "response": {

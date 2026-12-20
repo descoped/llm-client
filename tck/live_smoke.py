@@ -173,6 +173,7 @@ EDGE_CHECKS = (
     "web_fetch",
     "code_execution",
     "computer_use",
+    "mcp",
     "thinking_replay",
     "cancel_stream",
     "embeddings",
@@ -192,6 +193,8 @@ NO_WEB_FETCH = ("openai",)
 NO_CODE_EXECUTION = ("openrouter",)
 # OpenRouter has no computer use the library sends.
 NO_COMPUTER_USE = ("openrouter",)
+# OpenRouter has no MCP servers.
+NO_MCP = ("openrouter",)
 
 # Anthropic has no embeddings.
 NO_EMBEDDINGS = ("anthropic",)
@@ -219,6 +222,7 @@ def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
         "web_fetch": vendor in NO_WEB_FETCH,
         "code_execution": vendor in NO_CODE_EXECUTION,
         "computer_use": vendor in NO_COMPUTER_USE,
+        "mcp": vendor in NO_MCP,
         "embeddings": vendor in NO_EMBEDDINGS,
         "transcription": vendor in NO_TRANSCRIPTION,
         "image": vendor in NO_IMAGE,
@@ -237,18 +241,19 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
     structured_reasoning, tool_choice_required, tool_choice_named, parallel_tools (two),
     stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
     web_fetch (not openai), code_execution (two, not openrouter), computer_use (two, not
-    openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
+    openrouter), mcp (two, not openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
     anthropic), transcription (not anthropic), image (two, not anthropic), speech and speech_stream
     (not anthropic or openai). A vendor bills each web search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
         return len(checks_for(vendor, values))
     return (
-        48
+        50
         - 2 * (vendor in NO_PROMPT_CACHE)
         - (vendor in NO_WEB_FETCH)
         - 2 * (vendor in NO_CODE_EXECUTION)
         - 2 * (vendor in NO_COMPUTER_USE)
+        - 2 * (vendor in NO_MCP)
         - (vendor in NO_EMBEDDINGS)
         - (vendor in NO_TRANSCRIPTION)
         - 2 * (vendor in NO_IMAGE)

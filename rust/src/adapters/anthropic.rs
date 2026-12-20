@@ -15,7 +15,7 @@ use crate::provider::{
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmRequest,
-    LlmResponse, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
+    LlmResponse, Mcp, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
@@ -26,6 +26,8 @@ use zeroize::Zeroizing;
 pub const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
+/// The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
+pub const ANTHROPIC_MCP_BETA: &str = "mcp-client-2026-11-21";
 
 pub struct AnthropicProvider {
     profile: ProviderProfile,
@@ -61,6 +63,7 @@ impl AnthropicProvider {
                 ProviderCapability::WebSearch,
                 ProviderCapability::WebFetch,
                 ProviderCapability::CodeExecution,
+                ProviderCapability::Mcp,
                 ProviderCapability::ComputerUse,
             ])
         });
@@ -121,14 +124,22 @@ impl AnthropicProvider {
     fn apply_auth_and_version_headers(
         &self,
         mut req: reqwest::RequestBuilder,
+        mcp: bool,
     ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
         let (header_name, header_val, send_oauth_beta) =
             Self::materialize_auth_header(&self.credential)?;
         req = req
             .header("anthropic-version", ANTHROPIC_VERSION)
             .header(header_name, header_val);
-        if send_oauth_beta {
-            req = req.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
+        let betas: Vec<&str> = [
+            send_oauth_beta.then_some(ANTHROPIC_OAUTH_BETA),
+            mcp.then_some(ANTHROPIC_MCP_BETA),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !betas.is_empty() {
+            req = req.header("anthropic-beta", betas.join(","));
         }
         Ok(req)
     }
@@ -137,9 +148,10 @@ impl AnthropicProvider {
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
+        mcp: bool,
     ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
         req = self
-            .apply_auth_and_version_headers(req)?
+            .apply_auth_and_version_headers(req, mcp)?
             .header("content-type", "application/json");
         if stream {
             req = req.header("accept", "text/event-stream");
@@ -178,13 +190,18 @@ impl LlmProvider for AnthropicProvider {
         preflight_check(self, &request, false, cancel)?;
         let body = build_anthropic_body(&request, false)?;
         let url = self.endpoint_url();
+        let mcp = has_mcp(&request);
 
         let model = request.model.as_str();
         self.egress
             .unary(
                 cancel,
                 &CallSpec::dispatch(model),
-                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |client| {
+                    Ok(self
+                        .apply_headers(client.post(&url), false, mcp)?
+                        .json(&body))
+                },
                 |resp| classify_anthropic_error(resp, model),
                 |raw_body| {
                     let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
@@ -205,13 +222,18 @@ impl LlmProvider for AnthropicProvider {
         preflight_check(self, &request, true, cancel)?;
         let body = build_anthropic_body(&request, true)?;
         let url = self.endpoint_url();
+        let mcp = has_mcp(&request);
 
         let head = self
             .egress
             .stream(
                 cancel,
                 &CallSpec::dispatch_stream(&request.model),
-                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |client| {
+                    Ok(self
+                        .apply_headers(client.post(&url), true, mcp)?
+                        .json(&body))
+                },
                 |resp| classify_anthropic_error(resp, &request.model),
             )
             .await?;
@@ -250,7 +272,7 @@ impl LlmProvider for AnthropicProvider {
                 .unary(
                     cancel,
                     &call,
-                    |client| self.apply_auth_and_version_headers(client.get(&url)),
+                    |client| self.apply_auth_and_version_headers(client.get(&url), false),
                     |resp| classify_anthropic_error(resp, ""),
                     |raw_body| {
                         serde_json::from_slice(raw_body).map_err(|e| {
@@ -401,11 +423,19 @@ fn is_message_block(data: &Map<String, Value>) -> bool {
     !data.contains_key("container")
 }
 
-/// One entry of `tools`; a container goes to the top of `body`.
+/// Whether the request has MCP servers, which take a beta header.
+fn has_mcp(request: &LlmRequest) -> bool {
+    request
+        .provider_tools
+        .iter()
+        .any(|tool| matches!(tool, ProviderTool::Mcp(_)))
+}
+
+/// The entries of `tools` for one provider tool; a container and MCP servers go to the top of `body`.
 fn provider_tool(
     tool: &ProviderTool,
     body: &mut Map<String, Value>,
-) -> Result<Value, LlmProviderError> {
+) -> Result<Vec<Value>, LlmProviderError> {
     let mut wire = Map::new();
     match tool {
         ProviderTool::WebSearch(search) => {
@@ -448,8 +478,42 @@ fn provider_tool(
                 capability: ProviderCapability::FileSearch,
             });
         }
+        ProviderTool::Mcp(mcp) => return mcp_toolsets(mcp, body),
     }
-    Ok(Value::Object(wire))
+    Ok(vec![Value::Object(wire)])
+}
+
+/// One `mcp_toolset` per server, and the servers in the top-level `mcp_servers`.
+fn mcp_toolsets(mcp: &Mcp, body: &mut Map<String, Value>) -> Result<Vec<Value>, LlmProviderError> {
+    let mut servers = Vec::with_capacity(mcp.servers.len());
+    let mut toolsets = Vec::with_capacity(mcp.servers.len());
+    for server in &mcp.servers {
+        let mut wire = Map::new();
+        wire.insert("type".into(), json!("url"));
+        wire.insert("url".into(), json!(server.url));
+        wire.insert("name".into(), json!(server.name));
+        if let Some(credential) = &server.authorization {
+            wire.insert(
+                "authorization_token".into(),
+                json!(super::mcp_token(credential)?),
+            );
+        }
+        servers.push(Value::Object(wire));
+        let mut toolset = Map::new();
+        toolset.insert("type".into(), json!("mcp_toolset"));
+        toolset.insert("mcp_server_name".into(), json!(server.name));
+        if let Some(allowed) = &server.allowed_tools {
+            toolset.insert("default_config".into(), json!({ "enabled": false }));
+            let configs: Map<String, Value> = allowed
+                .iter()
+                .map(|name| (name.clone(), json!({ "enabled": true })))
+                .collect();
+            toolset.insert("configs".into(), Value::Object(configs));
+        }
+        toolsets.push(Value::Object(toolset));
+    }
+    body.insert("mcp_servers".into(), Value::Array(servers));
+    Ok(toolsets)
 }
 
 /// Whether the toolset of a call is one of Anthropic's, and not another provider's mark.
@@ -619,7 +683,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             })
             .collect();
         for tool in &request.provider_tools {
-            tools.push(provider_tool(tool, &mut body)?);
+            tools.extend(provider_tool(tool, &mut body)?);
         }
         if let Some(computer_use) = &request.computer_use {
             tools.push(computer_use_tool(computer_use)?);
@@ -730,6 +794,9 @@ fn is_provider_tool_block(kind: &str) -> bool {
             | "web_fetch_tool_result"
             | "bash_code_execution_tool_result"
             | "text_editor_code_execution_tool_result"
+            | "mcp_tool_listing"
+            | "mcp_tool_use"
+            | "mcp_tool_result"
     )
 }
 
@@ -870,7 +937,10 @@ fn parse_anthropic_body(
         && match content.last() {
             Some(ContentBlock::ToolUse { .. }) => true,
             Some(ContentBlock::ProviderTool { data, .. }) => {
-                data.get("type").and_then(Value::as_str) == Some("server_tool_use")
+                matches!(
+                    data.get("type").and_then(Value::as_str),
+                    Some("server_tool_use" | "mcp_tool_use")
+                )
             }
             _ => false,
         }
@@ -1060,7 +1130,7 @@ impl AnthropicStreamTranslator {
                         let input: Map<String, Value> =
                             serde_json::from_str(&input).map_err(|_| {
                                 LlmProviderError::parse(
-                                    "Anthropic server_tool_use.input must be a JSON object",
+                                    "the input of an Anthropic server tool call must be a JSON object",
                                 )
                             })?;
                         data.insert("input".into(), Value::Object(input));
