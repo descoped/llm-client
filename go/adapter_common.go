@@ -3,6 +3,7 @@ package llmclient
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -927,4 +928,98 @@ func strictTool(t ToolDefinition) bool {
 		return *t.Strict
 	}
 	return IsStrictConformant(t.InputSchema)
+}
+
+// jsonObjects returns the objects of a list; another entry is a nil map, so what it lacks is refused.
+func jsonObjects(m map[string]any, key string) []map[string]any {
+	list, _ := jsonSlice(m, key)
+	objects := make([]map[string]any, 0, len(list))
+	for _, entry := range list {
+		object, _ := entry.(map[string]any)
+		objects = append(objects, object)
+	}
+	return objects
+}
+
+// tokenCountSum is the sum of the counts that are there, nil when none is.
+func tokenCountSum(usage map[string]any, keys ...string) *uint64 {
+	var sum *uint64
+	for _, key := range keys {
+		if n, ok := jsonTokenCount(usage, key); ok {
+			if sum != nil {
+				n = sumTokenCounts(*sum, n)
+			}
+			sum = &n
+		}
+	}
+	return sum
+}
+
+// countedTokens is the tokens as an event and a limiter get them, nil when the provider reports none.
+func countedTokens(inputTokens, outputTokens *uint64) *TokenUsage {
+	if inputTokens == nil && outputTokens == nil {
+		return nil
+	}
+	usage := &TokenUsage{}
+	if inputTokens != nil {
+		usage.InputTokens = *inputTokens
+	}
+	if outputTokens != nil {
+		usage.OutputTokens = *outputTokens
+	}
+	return usage
+}
+
+// decodeBase64 is the bytes, or false when there are none or the text is not base64.
+func decodeBase64(text string) ([]byte, bool) {
+	data, err := base64.StdEncoding.Strict().DecodeString(text)
+	// The decoder skips line breaks, which a base64 string has none of.
+	if err != nil || len(data) == 0 || strings.ContainsAny(text, "\r\n") {
+		return nil, false
+	}
+	return data, true
+}
+
+// readAnswer is the JSON object of an answer; what names the answer.
+func readAnswer(raw []byte, what string) (map[string]any, error) {
+	answer, err := decodeJSONMap(raw)
+	if err != nil {
+		return nil, NewParseError(fmt.Sprintf("decode the %s answer: %v", what, err))
+	}
+	return answer, nil
+}
+
+// geminiTokenCounts is the input and output tokens of a Gemini answer (spec §8), nil when it reports none.
+func geminiTokenCounts(answer map[string]any) (inputTokens, outputTokens *uint64) {
+	usage, _ := jsonMap(answer, "usageMetadata")
+	return tokenCountSum(usage, "promptTokenCount", "toolUsePromptTokenCount"),
+		tokenCountSum(usage, "candidatesTokenCount", "thoughtsTokenCount")
+}
+
+// finishedGeminiCandidate is the first candidate of a complete Gemini answer, or the error that says why there
+// is none. what names the answer.
+func finishedGeminiCandidate(answer map[string]any, what string) (map[string]any, error) {
+	candidates := jsonObjects(answer, "candidates")
+	var reason *string
+	if len(candidates) > 0 {
+		reason = nonEmptyString(candidates[0], "finishReason")
+	} else {
+		feedback, _ := jsonMap(answer, "promptFeedback")
+		reason = nonEmptyString(feedback, "blockReason")
+	}
+	finish := mapGeminiFinishReason("", false)
+	if reason != nil {
+		finish = mapGeminiFinishReason(*reason, true)
+	}
+	switch f := finish.(type) {
+	case FinishReasonFiltered:
+		return nil, NewFilteredError(f.Reason)
+	case FinishReasonMaxTokens:
+		return nil, NewParseError("the " + what + " answer is cut off at the model's output limit")
+	case FinishReasonEndTurn, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused:
+	}
+	if len(candidates) == 0 {
+		return nil, NewParseError("the " + what + " answer has no candidate")
+	}
+	return candidates[0], nil
 }

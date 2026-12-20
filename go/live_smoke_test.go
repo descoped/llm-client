@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,6 +95,8 @@ type smokeEdgeVendor struct {
 	// transcriptionModel is the model of the transcription check, empty where the provider has no
 	// speech to text (Anthropic).
 	transcriptionModel string
+	// imageModel is the model of the image check, empty where the provider makes no images (Anthropic).
+	imageModel string
 }
 
 // smokeThinkingProof is what a vendor returns with its reasoning that it checks again when the
@@ -149,6 +152,7 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	reasoningOptional:  true,
 	embeddingModel:     "text-embedding-3-small",
 	transcriptionModel: "gpt-transcribe",
+	imageModel:         "gpt-image-2.5-flare",
 }
 
 var smokeGeminiEdges = smokeEdgeVendor{
@@ -171,6 +175,7 @@ var smokeGeminiEdges = smokeEdgeVendor{
 	reasoningOptional:  false,
 	embeddingModel:     "gemini-embedding-2",
 	transcriptionModel: "gemini-transcribe-1",
+	imageModel:         "gemini-3.1-flash-lite-image",
 }
 
 var smokeOpenRouterEdges = smokeEdgeVendor{
@@ -193,6 +198,7 @@ var smokeOpenRouterEdges = smokeEdgeVendor{
 	reasoningOptional:  true,
 	embeddingModel:     "openai/text-embedding-3-small",
 	transcriptionModel: "elevenlabs/scribe-v2",
+	imageModel:         "openai/gpt-image-2.5-flare",
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -756,6 +762,8 @@ type smokeMediaDoc struct {
 		Term      string `json:"term"`
 		Says      string `json:"says"`
 	} `json:"recording"`
+	ImagePrompt        string         `json:"image_prompt"`
+	ImageEditPrompt    string         `json:"image_edit_prompt"`
 	AnswerContains     []string       `json:"answer_contains"`
 	ScreenQuestion     string         `json:"screen_question"`
 	ToolQuestion       string         `json:"tool_question"`
@@ -1592,6 +1600,42 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				tokens = *counted
 			}
 			logSmokeOK(t, targetName, model, "transcription", tokens)
+		}},
+		// image: one image from a text, and that image changed.
+		{"image", func(t *testing.T) {
+			if vendor.imageModel == "" {
+				return
+			}
+			generator, ok := recorded.ImageGenerator()
+			if !ok {
+				t.Fatalf("%s/image: the provider gives out no image generator", targetName)
+			}
+			media := readSmokeMedia(t)
+			req := ImageRequest{Model: vendor.imageModel, OutputFormat: new(ImageFormatJPEG)}
+			if recorded.Kind() != ProviderKindGemini {
+				req.Quality = new("low")
+			}
+			var usages []TokenUsage
+			for _, prompt := range []string{media.ImagePrompt, media.ImageEditPrompt} {
+				req.Prompt = prompt
+				resp, err := generator.GenerateImage(ctx, req)
+				if err != nil {
+					t.Fatalf("%s/image: %q failed: %v", targetName, prompt, err)
+				}
+				image := resp.Images[0]
+				if image.MediaType != "image/jpeg" || !bytes.HasPrefix(image.Data, []byte("\xff\xd8\xff")) {
+					t.Fatalf("%s/image: %q: not a JPEG: %v", targetName, prompt, image)
+				}
+				req.Images = []MediaSource{Base64Source{
+					MediaType: image.MediaType, Data: base64.StdEncoding.EncodeToString(image.Data),
+				}}
+				usage := imageCallUsage(resp)
+				if usage == nil {
+					t.Fatalf("%s/image: no usage", targetName)
+				}
+				usages = append(usages, *usage)
+			}
+			logSmokeOK(t, targetName, model, "image", usages...)
 		}},
 		// error_unknown_model and error_bad_key: vendor refusals surface as status errors.
 		{"error_unknown_model", func(t *testing.T) {

@@ -252,6 +252,8 @@ type LlmProvider interface {
 	Embedder() (Embedder, bool)
 	// Transcriber returns the provider's speech to text (spec §7.3), or false when it has none.
 	Transcriber() (Transcriber, bool)
+	// ImageGenerator returns the provider's image models (spec §7.4), or false when it has none.
+	ImageGenerator() (ImageGenerator, bool)
 }
 
 // PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call.

@@ -60,12 +60,8 @@ func (r *EmbeddingRequest) UnmarshalJSON(data []byte) error {
 	if out.Dimensions, err = decodeOptional[uint32](raw, "dimensions"); err != nil {
 		return err
 	}
-	if inputType, ok := raw["input_type"]; ok && !isJSONNull(inputType) {
-		text, err := decodeExactString(inputType)
-		if err != nil {
-			return err
-		}
-		out.InputType = &text
+	if out.InputType, err = decodeOptionalString(raw, "input_type"); err != nil {
+		return err
 	}
 	*r = out
 	return nil

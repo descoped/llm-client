@@ -32,6 +32,7 @@ const (
 	OperationListModels     Operation = "list_models"
 	OperationEmbed          Operation = "embed"
 	OperationTranscribe     Operation = "transcribe"
+	OperationGenerateImage  Operation = "generate_image"
 )
 
 // RetryWait is the wait the retry policy decided on after an attempt (spec §6.2).
@@ -84,7 +85,8 @@ type CallEndEvent struct {
 	// TTFTMs is streaming only: start of the call to the first output chunk.
 	TTFTMs *uint64 `json:"ttft_ms,omitempty"`
 	// Usage is the usage of the response the call produced; for embed, its input tokens. Present only when
-	// Outcome is ok, never for list_models, nor for an embed or a transcribe whose provider reports no tokens.
+	// Outcome is ok, never for list_models, nor for another call that is no chat when its provider reports no
+	// tokens.
 	Usage *TokenUsage `json:"usage,omitempty"`
 	// AudioSeconds is transcribe only: the length of the recording, nil when the provider does not report it.
 	AudioSeconds *float64             `json:"audio_seconds,omitempty"`
@@ -370,5 +372,30 @@ func (t *observedTranscriber) Transcribe(ctx context.Context, req TranscriptionR
 		event.AudioSeconds = resp.Usage.AudioSeconds
 	}
 	call.report(event, nil, nil)
+	return resp, nil
+}
+
+func (p *observedProvider) ImageGenerator() (ImageGenerator, bool) {
+	inner, ok := p.inner.ImageGenerator()
+	if !ok {
+		return nil, false
+	}
+	return &observedImageGenerator{inner: inner, provider: p}, true
+}
+
+// observedImageGenerator reports the calls of inner with the ids of its provider.
+type observedImageGenerator struct {
+	inner    ImageGenerator
+	provider *observedProvider
+}
+
+func (g *observedImageGenerator) GenerateImage(ctx context.Context, req ImageRequest) (*ImageResponse, error) {
+	ctx, call := g.provider.begin(ctx, OperationGenerateImage, req.Model)
+	resp, err := g.inner.GenerateImage(ctx, req)
+	if err != nil {
+		call.finishResult(err, nil)
+		return nil, err
+	}
+	call.finishResult(nil, imageCallUsage(resp))
 	return resp, nil
 }

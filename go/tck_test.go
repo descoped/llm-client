@@ -726,6 +726,8 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 			req = new(EmbeddingRequest)
 		case requestType == "transcription_request":
 			req = new(TranscriptionRequest)
+		case requestType == "image_request":
+			req = new(ImageRequest)
 		default:
 			t.Fatalf("%s: unknown type %q", id, requestType)
 		}
@@ -1215,6 +1217,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	// Taken before the provider is closed: closing must end it too.
 	embedder, hasEmbedder := provider.Embedder()
 	transcriber, hasTranscriber := provider.Transcriber()
+	generator, hasGenerator := provider.ImageGenerator()
 	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
 	if co, ok := jsonMap(sc, "client_options"); ok {
 		if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
@@ -1303,6 +1306,47 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			}
 			expErr, _ := jsonMap(exp, "error")
 			if err := verifyExpectedProviderError(transcribeErr, expErr); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unknown expected outcome %q", outcome)
+		}
+		if err := checkObserver(recorder, exp, secret); err != nil {
+			return err
+		}
+		if err := parts.check(exp); err != nil {
+			return err
+		}
+		return verifySession(httpClient, serverURL, sid)
+	}
+
+	if mode == "generate_image" {
+		if hasGenerator == (outcome == "absent") {
+			return fmt.Errorf("image generator there: %v, expected outcome %q", hasGenerator, outcome)
+		}
+		if !hasGenerator {
+			return nil
+		}
+		var req ImageRequest
+		reqBytes, _ := marshalJSONNoEscape(sc["request"])
+		if err := json.Unmarshal(reqBytes, &req); err != nil {
+			return fmt.Errorf("unmarshal ImageRequest: %w", err)
+		}
+		resp, imageErr := generator.GenerateImage(ctx, req)
+		switch outcome {
+		case "ok":
+			if imageErr != nil {
+				return fmt.Errorf("expected ok, got error: %v", imageErr)
+			}
+			if err := sameJSON(resp, exp["image_response"]); err != nil {
+				return fmt.Errorf("image response: %w", err)
+			}
+		case "error":
+			if imageErr == nil {
+				return fmt.Errorf("expected error, got %+v", resp)
+			}
+			expErr, _ := jsonMap(exp, "error")
+			if err := verifyExpectedProviderError(imageErr, expErr); err != nil {
 				return err
 			}
 		default:
@@ -1648,6 +1692,10 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 		}
 		if wantMessage, ok := jsonString(expErr, "message"); ok && pe.Kind == ErrKindStatus && pe.Message != wantMessage {
 			return fmt.Errorf("message mismatch: got %q, exp %q", pe.Message, wantMessage)
+		}
+	case ErrKindFiltered:
+		if err := sameJSON(pe.Reason, expErr["reason"]); err != nil {
+			return fmt.Errorf("reason: %w", err)
 		}
 	case ErrKindUpstreamTimeout:
 		if wantPhase, ok := jsonString(expErr, "phase"); ok && string(pe.Phase) != wantPhase {

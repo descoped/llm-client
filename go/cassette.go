@@ -439,6 +439,9 @@ func (p *RecordingProvider) Embedder() (Embedder, bool) { return p.inner.Embedde
 // Transcriber returns the inner provider's; its calls are not recorded.
 func (p *RecordingProvider) Transcriber() (Transcriber, bool) { return p.inner.Transcriber() }
 
+// ImageGenerator returns the inner provider's; its calls are not recorded.
+func (p *RecordingProvider) ImageGenerator() (ImageGenerator, bool) { return p.inner.ImageGenerator() }
+
 func (p *RecordingProvider) Close() error {
 	return p.inner.Close()
 }
