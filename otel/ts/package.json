@@ -1,0 +1,58 @@
+{
+  "name": "@descoped/llm-client-otel",
+  "version": "0.1.1",
+  "description": "OpenTelemetry traces and metrics for @descoped/llm-client",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/descoped/llm-client.git",
+    "directory": "otel/ts"
+  },
+  "homepage": "https://github.com/descoped/llm-client/tree/main/otel/ts#readme",
+  "bugs": {
+    "url": "https://github.com/descoped/llm-client/issues"
+  },
+  "keywords": [
+    "llm",
+    "opentelemetry",
+    "observability",
+    "tracing",
+    "metrics"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node -e \"import('node:fs').then(f=>f.rmSync('dist',{recursive:true,force:true}))\" && tsc -p tsconfig.build.json",
+    "prepack": "pnpm run build",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@descoped/llm-client": ">=0.1.1",
+    "@opentelemetry/api": "^1.9.0"
+  },
+  "devDependencies": {
+    "@descoped/llm-client": "link:../../ts",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.2.0",
+    "@opentelemetry/sdk-metrics": "^3.2.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

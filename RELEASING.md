@@ -48,9 +48,10 @@ before it builds anything, and refuses a package the line does not name. This ho
    - **Go** (`github.com/descoped/llm-client/go` via tag `go/v<version>`): `.github/workflows/publish-go.yml`
      (environment `go`)
 
-The OpenTelemetry package for Python (`otel/python`, `descoped-llm-client-otel`) has no publish workflow yet, so no
-release publishes it. Before its first release it needs one, a place in `check-release.sh`, its PyPI project, and a
-lower bound on `descoped-llm-client` that names the first version with `provider` on the attempt event.
+The OpenTelemetry packages in `otel/` have no publish workflow yet, so no release publishes them. Before its first
+release a package needs one, a place in `check-release.sh`, its project on the registry, and a lower bound on the client
+that names the first version with `provider` on the attempt event (in Go also the first with the context in the
+observer).
 
 ## Before a release
 

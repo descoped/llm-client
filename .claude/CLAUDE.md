@@ -136,7 +136,7 @@ just tck-java        # ./java/mvnw test javadoc:javadoc, then the -Psafe-buffers
 ./java/mvnw -B -f java/pom.xml test -Dtest=TckConformanceTest             # run single Java test
 just tck-go          # gofmt/vet/race test on go/ + 100% parity gate
 go -C go test -run TestTCKConformance100Percent ./...                     # run single Go test
-just otel-python     # lint, typecheck and test the OpenTelemetry package for Python
+just otel            # build and test the OpenTelemetry packages (also otel-rust, otel-ts, otel-python, otel-java, otel-go)
 just smoke           # live vendor smoke tests, local only (tck/live_smoke.py; keys from env or ~/.config/llm-client/secrets)
 ```
 

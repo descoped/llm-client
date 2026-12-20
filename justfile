@@ -1,7 +1,7 @@
 set shell := ["sh", "-eu", "-c"]
 
 # Run all conformance, TCK server, and implemented language checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python tck-java tck-go otel-python
+check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python tck-java tck-go otel
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json tck-report-ts.json tck-report-python.json tck-report-java.json tck-report-go.json
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
@@ -52,7 +52,28 @@ tck-python:
     uv --directory python run pytest
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-python.json
 
-# Lint, format-check, typecheck, and test the OpenTelemetry package for Python against otel/vectors.json.
+# Lint, build, and test every OpenTelemetry package against otel/vectors.json and the client beside it.
+otel: otel-rust otel-ts otel-python otel-java otel-go
+
+otel-rust:
+    cd otel/rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+
+otel-ts:
+    pnpm --dir ts install --frozen-lockfile
+    pnpm --dir ts run build
+    pnpm --dir otel/ts install --frozen-lockfile
+    pnpm --dir otel/ts run typecheck
+    pnpm --dir otel/ts run build
+    pnpm --dir otel/ts test
+
+otel-java:
+    ./otel/java/build.sh
+
+otel-go:
+    test -z "$(gofmt -l otel/go)"
+    go -C otel/go vet ./...
+    go -C otel/go test -race -count=1 ./...
+
 otel-python:
     uv --directory otel/python sync --frozen
     uv --directory otel/python run ruff check .

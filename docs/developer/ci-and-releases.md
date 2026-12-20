@@ -21,8 +21,9 @@ quickstart tests parse those README files directly). Changes limited to other Ma
 
 The `changes` job inspects the diff and enables only affected targets: a single-language code change (or an edit to
 `ts/README.md` or `python/README.md`) runs that language's matrix alone, while changes to `spec/schemas/**`, `tck/**`
-(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. The
-OpenTelemetry package in `otel/python` has a job of its own, which runs when `otel/**` or `python/**` changes. A pull
+(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. Each
+OpenTelemetry package in `otel/` has a job of its own, which runs when that package, its client, or the shared
+`otel/vectors.json` changes. A pull
 request diffs against its base. A push to `main` diffs from the head commit of the last successful `ci.yml` run on
 `main`, so the commits of a run that was cancelled (a newer push replaces a pending run) or that failed are tested
 again until a run covering them succeeds; when that commit cannot be found, every target runs. When

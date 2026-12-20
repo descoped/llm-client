@@ -40,10 +40,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
-- **Python:** `descoped-llm-client-otel`, an optional package that reports every call as an OpenTelemetry span and as
-  metrics: duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and the
-  wait for a limiter. It is an observer, so nothing changes in `descoped-llm-client`, which still depends on `httpx`
-  alone. Prompts, answers and headers are never reported.
+- **All five languages:** an optional OpenTelemetry package in `otel/` that reports every call as a span and as metrics:
+  duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and the wait for a
+  limiter. It is an observer in a package of its own, so the client gets no new dependency. Prompts, answers and headers
+  are never reported.
 - **All five languages:** an attempt event names its provider and model: `provider` (the profile `id`), `provider_kind`
   and `model`, as the call event already does. An observer shared by several providers could not tell whose rate limit
   it saw, because the call number starts again in each provider. Code that builds an `AttemptEndEvent` itself, such as a
