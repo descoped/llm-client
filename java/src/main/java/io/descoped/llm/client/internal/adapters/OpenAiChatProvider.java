@@ -9,6 +9,9 @@ import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.ImageGenerator;
+import io.descoped.llm.client.SpeechGenerator;
+import io.descoped.llm.client.SpeechRequest;
+import io.descoped.llm.client.SpeechResponse;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
@@ -414,6 +417,11 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     @Override
+    public Optional<SpeechGenerator> speechGenerator() {
+        return Optional.of(new HttpSpeechGenerator(new Calls()));
+    }
+
+    @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
             try {
@@ -424,11 +432,12 @@ public final class OpenAiChatProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder, its transcriber and its image generator see it. */
+    /** The provider as its embedder, transcriber, image generator and speech generator see it. */
     private final class Calls
             implements HttpEmbedder.Connection,
                     HttpTranscriber.Connection,
-                    HttpImageGenerator.Connection {
+                    HttpImageGenerator.Connection,
+                    HttpSpeechGenerator.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -538,6 +547,32 @@ public final class OpenAiChatProvider implements LlmProvider {
         @Override
         public ImageResponse readImages(byte[] body, String model) {
             return parseImages(body, model, dialect == ChatDialect.OPENROUTER);
+        }
+
+        @Override
+        public URI speechUri(SpeechRequest request) {
+            return endpointUri("audio/speech");
+        }
+
+        @Override
+        public CallBody speechBody(SpeechRequest request) {
+            return HttpSpeechGenerator.openAiBody(
+                    request,
+                    dialect == ChatDialect.OPENROUTER
+                            ? egress.options().openrouterProviderPreferences()
+                            : null);
+        }
+
+        @Override
+        public LlmProviderError classifySpeechError(
+                HttpEgress.ErrorResponse resp, String model) {
+            return classifyError(resp, model);
+        }
+
+        @Override
+        public SpeechResponse readSpeech(
+                @Nullable String contentType, byte[] body, SpeechRequest request) {
+            return HttpSpeechGenerator.readAudio(contentType, body, request.format());
         }
     }
 

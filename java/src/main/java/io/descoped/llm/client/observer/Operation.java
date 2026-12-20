@@ -13,7 +13,9 @@ public enum Operation {
     /** {@code transcribe}. */
     TRANSCRIBE("transcribe"),
     /** {@code generate_image}. */
-    GENERATE_IMAGE("generate_image");
+    GENERATE_IMAGE("generate_image"),
+    /** {@code generate_speech}. */
+    GENERATE_SPEECH("generate_speech");
 
     private final String wireValue;
 

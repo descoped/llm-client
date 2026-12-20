@@ -55,6 +55,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
@@ -230,11 +231,21 @@ public final class HttpEgress implements AutoCloseable {
             return new CallSpec(Operation.GENERATE_IMAGE, model, System.nanoTime());
         }
 
+        /**
+         * A {@code generate_speech} call.
+         *
+         * @param model the requested model
+         * @return the call
+         */
+        public static CallSpec generateSpeech(String model) {
+            return new CallSpec(Operation.GENERATE_SPEECH, model, System.nanoTime());
+        }
+
         /** The most bytes a {@code 2xx} body of this call may have (spec section 6.1). */
         int bodyLimit() {
             return switch (operation) {
                 case DISPATCH, DISPATCH_STREAM, LIST_MODELS, TRANSCRIBE -> MAX_RESPONSE_BODY_BYTES;
-                case EMBED, GENERATE_IMAGE -> MAX_DATA_RESPONSE_BODY_BYTES;
+                case EMBED, GENERATE_IMAGE, GENERATE_SPEECH -> MAX_DATA_RESPONSE_BODY_BYTES;
             };
         }
     }
@@ -298,6 +309,31 @@ public final class HttpEgress implements AutoCloseable {
             ErrorClassifier classify,
             Function<byte[], T> parse,
             Function<? super T, @Nullable TokenUsage> usage) {
+        Objects.requireNonNull(parse, "parse");
+        return unaryTyped(
+                cancel, call, requestFactory, classify, (type, body) -> parse.apply(body), usage);
+    }
+
+    /**
+     * As {@link #unary}, for an answer whose {@code Content-Type} says what its body is: {@code
+     * parse} gets the header, {@code null} when there is none.
+     *
+     * @param <T> the parsed result
+     * @param cancel cooperative cancellation token
+     * @param call the call the request belongs to
+     * @param requestFactory invoked on every attempt to build the outbound request
+     * @param classify turns a non-{@code 2xx} response into the call's error
+     * @param parse turns the {@code Content-Type} and the {@code 2xx} body into the result
+     * @param usage the result's token usage reported to the limiter, or {@code null}
+     * @return the parsed result
+     */
+    public <T> T unaryTyped(
+            CancellationToken cancel,
+            CallSpec call,
+            Supplier<HttpRequest> requestFactory,
+            ErrorClassifier classify,
+            BiFunction<@Nullable String, byte[], T> parse,
+            Function<? super T, @Nullable TokenUsage> usage) {
         Objects.requireNonNull(cancel, "cancel");
         Objects.requireNonNull(call, "call");
         Objects.requireNonNull(requestFactory, "requestFactory");
@@ -327,7 +363,10 @@ public final class HttpEgress implements AutoCloseable {
                                 "response body exceeds " + limit + " bytes")
                         .toException();
             }
-            T value = parse.apply(body);
+            T value =
+                    parse.apply(
+                            head.response().headers().firstValue("content-type").orElse(null),
+                            body);
             permit.release(null, null, usage.apply(value));
             return value;
         } catch (LlmProviderException ex) {

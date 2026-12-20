@@ -1209,6 +1209,7 @@ final class TckConformanceTest {
                     case "embedding_request" -> EmbeddingRequest.fromJson(c.get("request"));
                     case "transcription_request" -> TranscriptionRequest.fromJson(c.get("request"));
                     case "image_request" -> ImageRequest.fromJson(c.get("request"));
+                    case "speech_request" -> SpeechRequest.fromJson(c.get("request"));
                     case String other ->
                             throw new IllegalStateException(id + ": unknown type " + other);
                 }
@@ -1950,6 +1951,60 @@ final class TckConformanceTest {
             return;
         }
 
+        if ("generate_speech".equals(mode)) {
+            SpeechResponse spoken = null;
+            LlmProviderError speechErr = null;
+            try (ProviderCredential _ = credential;
+                    LlmProvider provider =
+                            LlmProviders.create(profile, credential, optsBuilder.build())) {
+                // Taken before the provider is closed: closing must end it too.
+                Optional<SpeechGenerator> generator = provider.speechGenerator();
+                if (generator.isEmpty() != "absent".equals(outcome)) {
+                    throw new AssertionError("speech generator: " + generator);
+                }
+                if (generator.isEmpty()) {
+                    return;
+                }
+                closeAfter(provider, closeAfterMs);
+                spoken =
+                        generator.get()
+                                .generateSpeech(SpeechRequest.fromJson(sc.get("request")), cancel);
+            } catch (LlmProviderException ex) {
+                speechErr = ex.error();
+            } finally {
+                if (cancelThread != null) {
+                    cancelThread.interrupt();
+                }
+            }
+
+            switch (outcome) {
+                case "ok" -> {
+                    if (speechErr != null) {
+                        throw new AssertionError("expected ok, got error: " + speechErr);
+                    }
+                    JsonValue got = speechJson(spoken);
+                    if (!got.equals(exp.get("speech_response"))) {
+                        throw new AssertionError(
+                                "speech response\ngot: "
+                                        + got
+                                        + "\nexp: "
+                                        + exp.get("speech_response"));
+                    }
+                }
+                case "error" -> {
+                    if (speechErr == null) {
+                        throw new AssertionError("expected error, got " + speechJson(spoken));
+                    }
+                    verifyExpectedError(speechErr, exp.getObject("error").orElseThrow());
+                }
+                default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
+            }
+            verifyObserver(recorder, expObserver, secret);
+            verifyRetryParts(exp, scripted, recording);
+            verifyServerSession(controlHttp, serverUrl, sid);
+            return;
+        }
+
         LlmRequest request = LlmRequest.fromJson(sc.get("request"));
         List<StreamingChunk> received = new ArrayList<>();
         LlmResponse actualResp = null;
@@ -2338,6 +2393,25 @@ final class TckConformanceTest {
             json.put("upstream_route", response.upstreamRoute().toJson());
         }
         return JsonValue.fromJava(json);
+    }
+
+    /** The answer as the cases write it. */
+    private static JsonValue speechJson(SpeechResponse response) {
+        SpeechUsage usage = response.usage();
+        return JsonValue.fromJava(
+                present(
+                        "audio",
+                        Base64.getEncoder().encodeToString(response.audio()),
+                        "media_type",
+                        response.mediaType(),
+                        "model",
+                        response.model(),
+                        "usage",
+                        usage == null
+                                ? null
+                                : present(
+                                        "input_tokens", usage.inputTokens(),
+                                        "output_tokens", usage.outputTokens())));
     }
 
     /** The answer as the cases write it. */

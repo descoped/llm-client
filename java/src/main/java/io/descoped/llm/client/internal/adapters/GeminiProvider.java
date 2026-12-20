@@ -10,6 +10,9 @@ import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.ImageGenerator;
+import io.descoped.llm.client.SpeechGenerator;
+import io.descoped.llm.client.SpeechRequest;
+import io.descoped.llm.client.SpeechResponse;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
@@ -408,6 +411,14 @@ public final class GeminiProvider implements LlmProvider {
                 : Optional.empty();
     }
 
+    /** {@inheritDoc} Empty when the credential is {@code gcp_adc}. */
+    @Override
+    public Optional<SpeechGenerator> speechGenerator() {
+        return vertexTarget == null
+                ? Optional.of(new HttpSpeechGenerator(new Calls()))
+                : Optional.empty();
+    }
+
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
@@ -419,11 +430,12 @@ public final class GeminiProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder, its transcriber and its image generator see it. */
+    /** The provider as its embedder, transcriber, image generator and speech generator see it. */
     private final class Calls
             implements HttpEmbedder.Connection,
                     HttpTranscriber.Connection,
-                    HttpImageGenerator.Connection {
+                    HttpImageGenerator.Connection,
+                    HttpSpeechGenerator.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -514,6 +526,28 @@ public final class GeminiProvider implements LlmProvider {
         @Override
         public ImageResponse readImages(byte[] body, String model) {
             return Images.readGemini(body, GeminiProvider::mapFinishReason);
+        }
+
+        @Override
+        public URI speechUri(SpeechRequest request) {
+            return endpointUri(request.model(), false);
+        }
+
+        @Override
+        public CallBody speechBody(SpeechRequest request) {
+            return HttpSpeechGenerator.geminiBody(request);
+        }
+
+        @Override
+        public LlmProviderError classifySpeechError(
+                HttpEgress.ErrorResponse resp, String model) {
+            return classifyError(resp, model);
+        }
+
+        @Override
+        public SpeechResponse readSpeech(
+                @Nullable String contentType, byte[] body, SpeechRequest request) {
+            return HttpSpeechGenerator.readGemini(body, GeminiProvider::mapFinishReason);
         }
     }
 

@@ -64,6 +64,13 @@ record JsonFields(JsonValue.JsonObject object, String context) {
                 "an integer from 0 to " + max);
     }
 
+    @Nullable Double optionalNumber(String key) {
+        return optional(
+                key,
+                value -> value.asNumber().map(JsonValue.JsonNumber::doubleValue),
+                "a number");
+    }
+
     @Nullable Integer optionalInt(String key) {
         Long count = optionalCount(key, Integer.MAX_VALUE);
         return count == null ? null : count.intValue();
