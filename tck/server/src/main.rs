@@ -31,7 +31,7 @@ struct ExpectRequest {
 #[derive(Debug, Clone)]
 struct StreamChunkSpec {
     delay_ms: u64,
-    data: String,
+    data: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -219,11 +219,24 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 let mut chunks = Vec::with_capacity(arr.len());
                 for c in arr {
                     let delay_ms = optional_u64(c, "delay_ms")?;
-                    let data = c
-                        .get("data")
-                        .and_then(JsonValue::as_str)
-                        .ok_or("stream_chunk missing data")?
-                        .to_string();
+                    let data = match (c.get("data"), c.get("data_base64")) {
+                        (Some(text), None) => text
+                            .as_str()
+                            .ok_or("stream_chunk data must be a string")?
+                            .as_bytes()
+                            .to_vec(),
+                        (None, Some(encoded)) => multipart::decode_base64(
+                            encoded
+                                .as_str()
+                                .ok_or("stream_chunk data_base64 must be a string")?,
+                        )
+                        .ok_or_else(|| format!("scenario {id}: data_base64 is not base64"))?,
+                        _ => {
+                            return Err(format!(
+                                "scenario {id}: a stream_chunk has data or data_base64"
+                            ));
+                        }
+                    };
                     // An empty chunk would frame as the HTTP last-chunk and end the body early.
                     if data.is_empty() {
                         return Err(format!(
@@ -807,7 +820,7 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
                 if chunk.delay_ms > 0 {
                     thread::sleep(Duration::from_millis(chunk.delay_ms));
                 }
-                let bytes = chunk.data.as_bytes();
+                let bytes = chunk.data.as_slice();
                 let frame = format!("{:x}\r\n", bytes.len());
                 if stream.write_all(frame.as_bytes()).is_err()
                     || stream.write_all(bytes).is_err()

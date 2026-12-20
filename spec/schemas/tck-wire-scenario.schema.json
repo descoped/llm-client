@@ -36,7 +36,7 @@
           "pattern": "^[a-z0-9][a-z0-9._/-]*$"
         },
         "description": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["unary", "stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech"] },
+        "mode": { "enum": ["unary", "stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
         "profile": {
           "type": "object",
           "additionalProperties": false,
@@ -144,6 +144,12 @@
             "transcription_response": { "$ref": "#/$defs/TranscriptionResponse" },
             "image_response": { "$ref": "#/$defs/ImageResponse" },
             "speech_response": { "$ref": "#/$defs/SpeechResponse" },
+            "speech_chunks": {
+              "type": "array",
+              "description": "Spec §7.5 and §8.2: the chunks of generate_speech_stream in order, before an error too, compared exactly after adjacent audio chunks of one media_type are joined. Left out when there are none.",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/SpeechChunk" }
+            },
             "models": {
               "type": "array",
               "items": {
@@ -245,7 +251,7 @@
                 "additionalProperties": false,
                 "required": ["operation", "provider", "provider_kind"],
                 "properties": {
-                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech"] },
+                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
                   "provider": { "type": "string" },
                   "provider_kind": { "type": "string" },
                   "model": { "type": "string" }
@@ -273,7 +279,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech"] },
+                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
                       "provider": { "type": "string" },
                       "provider_kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
                       "model": { "type": "string" },
@@ -297,7 +303,7 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech"] },
+                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
                     "provider": { "type": "string" },
                     "provider_kind": { "type": "string" },
                     "model": { "type": "string" },
@@ -407,6 +413,30 @@
           }
         }
       }
+    },
+    "SpeechChunk": {
+      "type": "object",
+      "description": "Spec §7.5: a chunk of generate_speech_stream, the audio as base64.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["type", "data", "media_type"],
+          "properties": {
+            "type": { "const": "audio" },
+            "data": { "type": "string", "minLength": 1 },
+            "media_type": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "end" },
+            "model": { "type": "string" },
+            "usage": { "$ref": "#/$defs/SpeechResponse/properties/usage" }
+          }
+        }
+      ]
     },
     "ImageResponse": {
       "type": "object",
@@ -520,10 +550,16 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["data"],
+                "oneOf": [{ "required": ["data"] }, { "required": ["data_base64"] }],
                 "properties": {
                   "delay_ms": { "type": "integer", "minimum": 0 },
-                  "data": { "type": "string", "minLength": 1 }
+                  "data": { "type": "string", "minLength": 1 },
+                  "data_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "contentEncoding": "base64",
+                    "description": "Spec §8.2: a piece of the body whose bytes are not text, such as audio"
+                  }
                 }
               }
             }
@@ -752,7 +788,8 @@
             "embed",
             "transcribe",
             "generate_image",
-            "generate_speech"
+            "generate_speech",
+            "generate_speech_stream"
           ]
         },
         "provider": {
@@ -826,7 +863,8 @@
                 "embed",
                 "transcribe",
                 "generate_image",
-                "generate_speech"
+                "generate_speech",
+                "generate_speech_stream"
               ]
             },
             "provider": {
