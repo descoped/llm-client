@@ -23,10 +23,16 @@ export type MediaSource =
 
 /** One source of a `text` block in a response (`spec/v0.1.md` §2.4). */
 export interface Citation {
-  readonly url: string;
+  readonly url?: string;
+  /** The provider's id of the file that is the source, or of a file the model made. */
+  readonly file_id?: string;
+  /** The container that holds the file, when it is there. */
+  readonly container_id?: string;
   readonly title?: string;
   /** Text of the source. */
   readonly cited_text?: string;
+  /** Page of the source, as the provider counts it. */
+  readonly page?: number;
   /**
    * Where the cited part of the block's text begins, counted in Unicode code points: in
    * `[...text]`, not in `text`, whose indices are UTF-16 code units.
@@ -200,9 +206,10 @@ export interface UserLocation {
 }
 
 /**
- * A tool the provider runs itself (`spec/v0.1.md` §2.4): a search of the web, or reading pages by
- * their address. A provider refuses an option it has no field for. A tool takes `allowed_domains`
- * or `blocked_domains`, not both.
+ * A tool the provider runs itself (`spec/v0.1.md` §2.4): a search of the web, reading pages by
+ * their address, running code the model writes, or a search of files the caller has given the
+ * provider. A provider refuses an option it has no field for. A tool takes `allowed_domains` or
+ * `blocked_domains`, not both.
  */
 export type ProviderTool =
   | {
@@ -219,6 +226,19 @@ export type ProviderTool =
       readonly blocked_domains?: readonly string[];
       /** Most tokens of a page the model gets to read. */
       readonly max_content_tokens?: number;
+    }
+  | {
+      readonly kind: "code_execution";
+      /** The id of an earlier container, whose files are still there: `responseContainerId`. */
+      readonly container?: string;
+    }
+  | {
+      readonly kind: "file_search";
+      /** The provider's ids or names of the places that hold the files. */
+      readonly stores: readonly string[];
+      readonly max_results?: number;
+      /** Limits the files, in the provider's own form: an object on `openai`, a string on `gemini`. */
+      readonly filter?: string | JsonObject;
     };
 
 export type ToolChoice =
@@ -411,6 +431,38 @@ export function responseToolUses(
   return out;
 }
 
+/**
+ * The id of the container the provider ran code in, from the last block that names one. Send it as
+ * the `container` of `code_execution` to go on with the same files.
+ */
+export function responseContainerId(resp: LlmResponse): string | undefined {
+  return resp.content.map(blockContainerId).findLast((id) => id !== undefined);
+}
+
+function blockContainerId(block: ContentBlock): string | undefined {
+  if (block.kind !== "provider_tool") {
+    return undefined;
+  }
+  let id: JsonValue | undefined;
+  switch (block.provider) {
+    case "anthropic": {
+      const container = block.data["container"];
+      id = isPlainObject(container) ? (container as JsonObject)["id"] : undefined;
+      break;
+    }
+    case "openai":
+      id = block.data["container_id"];
+      break;
+    case "gemini":
+    case "openrouter":
+    case "openai_compatible":
+      return undefined;
+    default:
+      return assertNever(block.provider, "unhandled ProviderKind");
+  }
+  return typeof id === "string" ? id : undefined;
+}
+
 /** Projects an `LlmResponse` into a verbatim `assistant` `Message` preserving signatures/encrypted payloads. */
 export function toAssistantMessage(resp: LlmResponse): Message {
   return {
@@ -524,7 +576,9 @@ export type ProviderCapability =
   | "multi_turn_reasoning"
   | "prompt_caching"
   | "web_search"
-  | "web_fetch";
+  | "web_fetch"
+  | "code_execution"
+  | "file_search";
 
 export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "basic_completion",
@@ -535,6 +589,8 @@ export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "prompt_caching",
   "web_search",
   "web_fetch",
+  "code_execution",
+  "file_search",
 ] as const;
 
 export interface ModelSpec {
@@ -570,6 +626,8 @@ export interface ModelInfo {
   readonly structured_outputs?: boolean;
   /** Whether the model takes the `web_search` provider tool. */
   readonly web_search?: boolean;
+  /** Whether the model takes the `code_execution` provider tool. */
+  readonly code_execution?: boolean;
 }
 
 export type StreamingChunk =
@@ -780,7 +838,17 @@ export function parseProviderCapability(value: unknown): ProviderCapability {
 
 const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations"]);
 const CONTENT_PROVIDER_TOOL_KEYS = new Set(["kind", "provider", "data"]);
-const CITATION_KEYS = new Set(["url", "title", "cited_text", "start", "end", "encrypted"]);
+const CITATION_KEYS = new Set([
+  "url",
+  "file_id",
+  "container_id",
+  "title",
+  "cited_text",
+  "page",
+  "start",
+  "end",
+  "encrypted",
+]);
 const CONTENT_IMAGE_KEYS = new Set(["kind", "source"]);
 const CONTENT_DOCUMENT_KEYS = new Set(["kind", "source", "filename"]);
 const SOURCE_BASE64_KEYS = new Set(["kind", "media_type", "data"]);
@@ -819,15 +887,22 @@ function parseProviderKind(value: unknown): ProviderKind {
 export function parseCitation(value: unknown): Citation {
   const obj = assertObject(value, "Citation");
   rejectUnknownKeys(obj, CITATION_KEYS, "Citation");
+  const url = optionalString(obj, "url", "Citation");
+  const file_id = optionalString(obj, "file_id", "Citation");
+  const container_id = optionalString(obj, "container_id", "Citation");
   const title = optionalString(obj, "title", "Citation");
   const cited_text = optionalString(obj, "cited_text", "Citation");
+  const page = optionalNonNegInt(obj, "page", "Citation");
   const start = optionalNonNegInt(obj, "start", "Citation");
   const end = optionalNonNegInt(obj, "end", "Citation");
   const encrypted = optionalString(obj, "encrypted", "Citation");
   return {
-    url: requireString(obj, "url", "Citation"),
+    ...(url !== undefined ? { url } : {}),
+    ...(file_id !== undefined ? { file_id } : {}),
+    ...(container_id !== undefined ? { container_id } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(cited_text !== undefined ? { cited_text } : {}),
+    ...(page !== undefined ? { page } : {}),
     ...(start !== undefined ? { start } : {}),
     ...(end !== undefined ? { end } : {}),
     ...(encrypted !== undefined ? { encrypted } : {}),
@@ -939,6 +1014,8 @@ export function parseToolDefinition(value: unknown): ToolDefinition {
   };
 }
 
+const CODE_EXECUTION_KEYS = new Set(["kind", "container"]);
+const FILE_SEARCH_KEYS = new Set(["kind", "stores", "max_results", "filter"]);
 const WEB_SEARCH_KEYS = new Set([
   "kind",
   "max_uses",
@@ -970,7 +1047,7 @@ function parseUserLocation(value: unknown): UserLocation {
   };
 }
 
-function parseDomains(
+function parseStrings(
   obj: Record<string, unknown>,
   field: string,
   label: string,
@@ -983,14 +1060,21 @@ function parseDomains(
   });
 }
 
+function parseFileFilter(value: unknown): string | JsonObject | undefined {
+  if (value === undefined || value === null || typeof value === "string") {
+    return value ?? undefined;
+  }
+  return requireJsonObject({ filter: value }, "filter", "ProviderTool.file_search");
+}
+
 export function parseProviderTool(value: unknown): ProviderTool {
   const obj = assertObject(value, "ProviderTool");
   const kind = requireString(obj, "kind", "ProviderTool");
   const label = `ProviderTool.${kind}`;
   const common = (): Omit<Extract<ProviderTool, { kind: "web_search" }>, "kind"> => {
     const max_uses = optionalNonNegInt(obj, "max_uses", label);
-    const allowed_domains = parseDomains(obj, "allowed_domains", label);
-    const blocked_domains = parseDomains(obj, "blocked_domains", label);
+    const allowed_domains = parseStrings(obj, "allowed_domains", label);
+    const blocked_domains = parseStrings(obj, "blocked_domains", label);
     return {
       ...(max_uses !== undefined ? { max_uses } : {}),
       ...(allowed_domains !== undefined ? { allowed_domains } : {}),
@@ -1016,6 +1100,26 @@ export function parseProviderTool(value: unknown): ProviderTool {
         kind,
         ...common(),
         ...(max_content_tokens !== undefined ? { max_content_tokens } : {}),
+      };
+    }
+    case "code_execution": {
+      rejectUnknownKeys(obj, CODE_EXECUTION_KEYS, label);
+      const container = optionalString(obj, "container", label);
+      return { kind, ...(container !== undefined ? { container } : {}) };
+    }
+    case "file_search": {
+      rejectUnknownKeys(obj, FILE_SEARCH_KEYS, label);
+      const stores = parseStrings(obj, "stores", label);
+      if (stores === undefined) {
+        throw LlmClientError.configuration(`${label}.stores is required`);
+      }
+      const max_results = optionalNonNegInt(obj, "max_results", label);
+      const filter = parseFileFilter(obj["filter"]);
+      return {
+        kind,
+        stores,
+        ...(max_results !== undefined ? { max_results } : {}),
+        ...(filter !== undefined ? { filter } : {}),
       };
     }
     default:

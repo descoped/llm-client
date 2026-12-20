@@ -25,7 +25,8 @@
         "vectors/cassette/err-negative-usage",
         "vectors/cassette/err-unknown-capability",
         "vectors/cassette/jcs-provider-tools-request",
-        "vectors/cassette/jcs-tool-result-media-request"
+        "vectors/cassette/jcs-tool-result-media-request",
+        "vectors/cassette/jcs-code-execution-and-file-search-request"
       ]
     },
     {
@@ -192,6 +193,11 @@
         "vectors/request/ok-tool-result-media",
         "vectors/request/err-text-in-tool-result-media",
         "vectors/request/ok-null-optional-fields",
+        "vectors/request/ok-code-execution-and-file-search",
+        "vectors/request/ok-file-search-string-filter",
+        "vectors/request/err-file-search-number-filter",
+        "vectors/request/err-file-search-missing-stores",
+        "vectors/request/err-unknown-key-on-code-execution",
         "vectors/request/ok-provider-tools-and-replayed-search",
         "vectors/request/err-unknown-key-on-provider-tool",
         "vectors/request/ok-tool-strict-null",
@@ -205,6 +211,9 @@
       "cases": [
         "vectors/response-helpers/text-and-thinking-concat",
         "vectors/response-helpers/empty-content-projections",
+        "vectors/response-helpers/container-id-openai",
+        "vectors/response-helpers/container-id-anthropic",
+        "vectors/response-helpers/container-id-absent",
         "vectors/response-helpers/to-assistant-message-verbatim",
         "vectors/response-helpers/parse-json-valid-object",
         "vectors/response-helpers/parse-json-valid-array",
@@ -490,6 +499,10 @@
         "wire/anthropic/web-search-replayed",
         "wire/anthropic/web-search-beside-own-tool",
         "wire/anthropic/pause-turn-continued",
+        "wire/anthropic/code-execution-unary",
+        "wire/anthropic/code-execution-stream",
+        "wire/anthropic/code-execution-continued",
+        "wire/anthropic/code-execution-cut-off-unary",
         "wire/anthropic/web-fetch-failed-page",
         "wire/anthropic/web-search-cut-off-unary",
         "wire/anthropic/web-search-cut-off-stream"
@@ -562,7 +575,11 @@
         "wire/gemini/web-fetch-unary",
         "wire/gemini/web-search-beside-own-tool",
         "wire/gemini/web-search-beside-own-tool-stream",
-        "wire/gemini/web-search-replayed"
+        "wire/gemini/web-search-replayed",
+        "wire/gemini/code-execution-unary",
+        "wire/gemini/code-execution-stream",
+        "wire/gemini/code-execution-replayed",
+        "wire/gemini/file-search-unary"
       ]
     },
     {
@@ -732,7 +749,12 @@
         "wire/openai-responses/tool-result-with-media",
         "wire/openai-responses/web-search-unary",
         "wire/openai-responses/web-search-stream",
-        "wire/openai-responses/web-search-replayed"
+        "wire/openai-responses/web-search-replayed",
+        "wire/openai-responses/code-execution-unary",
+        "wire/openai-responses/code-execution-stream",
+        "wire/openai-responses/file-search-unary",
+        "wire/openai-responses/file-search-stream",
+        "wire/openai-responses/code-execution-replayed"
       ]
     },
     {
@@ -828,6 +850,17 @@
         "wire/preflight/err-gemini-provider-tool-option",
         "wire/preflight/err-gemini-provider-tool-with-tool-choice-none",
         "wire/preflight/err-web-fetch-without-wire-form-despite-override",
+        "wire/preflight/err-capability-unsupported-code-execution",
+        "wire/preflight/err-capability-unsupported-file-search",
+        "wire/preflight/err-code-execution-without-wire-form-despite-override",
+        "wire/preflight/err-file-search-without-wire-form-despite-override",
+        "wire/preflight/err-code-execution-empty-container",
+        "wire/preflight/err-gemini-code-execution-container",
+        "wire/preflight/err-file-search-without-stores",
+        "wire/preflight/err-file-search-empty-store",
+        "wire/preflight/err-openai-file-search-string-filter",
+        "wire/preflight/err-gemini-file-search-object-filter",
+        "wire/preflight/err-openai-max-uses-beside-other-provider-tool",
         "wire/preflight/err-gemini-strict-tool"
       ]
     }

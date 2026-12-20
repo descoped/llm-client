@@ -6,6 +6,7 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -104,6 +105,30 @@ public record LlmResponse(
             }
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * Returns the id of the container the provider ran code in, from the last block that names one.
+     * Give it to {@link ProviderTool.CodeExecution#withContainer} to go on with the same files.
+     *
+     * @return container id, or {@code null} when no block names one
+     */
+    public @Nullable String containerId() {
+        return content.reversed().stream()
+                .flatMap(block -> containerId(block).stream())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static Optional<String> containerId(ContentBlock block) {
+        if (!(block instanceof ContentBlock.ProviderTool(var provider, var data))) {
+            return Optional.empty();
+        }
+        return switch (provider) {
+            case ANTHROPIC -> data.getObject("container").flatMap(c -> c.getString("id"));
+            case OPENAI -> data.getString("container_id");
+            case GEMINI, OPENROUTER, OPENAI_COMPATIBLE -> Optional.empty();
+        };
     }
 
     /**

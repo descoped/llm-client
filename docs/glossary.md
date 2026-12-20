@@ -29,9 +29,9 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 ## Capability
 
 A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
-`multi_turn_reasoning`, `prompt_caching`, `web_search`, or `web_fetch`) advertised by a provider. Preflight
-rejects requests that need an unadvertised capability with `capability_unsupported` before any network call. See
-[Providers](guide/providers.md).
+`multi_turn_reasoning`, `prompt_caching`, `web_search`, `web_fetch`, `code_execution`, or `file_search`)
+advertised by a provider. Preflight rejects requests that need an unadvertised capability with `capability_unsupported`
+before any network call. See [Providers](guide/providers.md).
 
 ## Cassette
 
@@ -47,8 +47,8 @@ capabilities. `resolve_model_route` matches requests against the catalog, and `r
 
 ## Citation
 
-A source the provider gives for a `text` block of its answer: a `url`, and where reported a title, cited text and the
-part of the text it belongs to. See [Web search and fetch](guide/web-search.md#sources).
+A source the provider gives for a `text` block of its answer: a page by its `url` or a file by its name or id, and where
+reported the cited text and the part of the text it belongs to. See [Provider tools](guide/provider-tools.md#sources).
 
 ## Credential
 
@@ -127,8 +127,9 @@ credentials. See [Providers](guide/providers.md).
 
 ## Provider tool
 
-A tool the provider runs on its own servers during a call (`ProviderTool`: `web_search` or `web_fetch`), as opposed to a
-`ToolDefinition`, which your code runs. See [Web search and fetch](guide/web-search.md).
+A tool the provider runs on its own servers during a call (`ProviderTool`: `web_search`, `web_fetch`,
+`code_execution` or `file_search`), as opposed to a `ToolDefinition`, which your code runs. See
+[Provider tools](guide/provider-tools.md).
 
 ## Reasoning signature
 

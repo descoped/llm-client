@@ -1,10 +1,10 @@
 use descoped_llm_client::{
-    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, ContentBlock,
-    FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource,
-    Message, Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
-    ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource,
-    Role, Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
-    create_provider,
+    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, CodeExecution,
+    ContentBlock, FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest,
+    LlmResponse, MediaSource, Message, Operation, ProviderCredential, ProviderKind,
+    ProviderProfile, ProviderProfileParams, ProviderTool, ReasoningEffort, RecordingProvider,
+    ResilientRetry, ResponseFormat, RetrySource, Role, Sampling, StreamAggregator, StreamingChunk,
+    TokenUsage, ToolChoice, ToolDefinition, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -758,7 +758,11 @@ fn check_citations(resp: &LlmResponse) -> Result<bool, String> {
             for citation in citations {
                 cited = true;
                 let length = text.chars().count() as u64;
-                if !citation.url.starts_with("http") || citation.end.is_some_and(|end| end > length)
+                if !citation
+                    .url
+                    .as_deref()
+                    .is_some_and(|url| url.starts_with("http"))
+                    || citation.end.is_some_and(|end| end > length)
                 {
                     return Err(format!("{citation:?} does not fit a text of {length}"));
                 }
@@ -1467,6 +1471,61 @@ async fn run_edges(
                     return Err(fail("web_fetch", "no provider_tool block".into()));
                 }
                 report(target_name, model, "web_fetch", &[&resp.usage]);
+            }
+        }
+    }
+
+    // code_execution: the provider runs code the model writes; the streamed answer then goes back
+    // whole, with its container where the provider names one.
+    if vendor.kind != ProviderKind::Openrouter {
+        let mut messages = vec![Message::user(
+            "Use code execution to add up the first 20 prime numbers. Reply with only the number.",
+        )];
+        let code_request = |messages: &[Message], container: Option<String>| {
+            LlmRequest::new(model, messages.to_vec(), 4096).with_provider_tools(vec![
+                ProviderTool::CodeExecution(CodeExecution { container }),
+            ])
+        };
+        match stream_collect(direct, code_request(&messages, None), &cancel).await {
+            Err(e) if refused_by_model(&e) => {
+                report_refused(target_name, model, "code_execution", &e);
+            }
+            Err(e) => {
+                return Err(fail("code_execution", format!("turn 1 stream failed: {e}")));
+            }
+            Ok((turn1, _)) => {
+                let text = collect_text(&turn1.content);
+                if !text.contains("639") || !has_provider_tool(&turn1) {
+                    return Err(fail(
+                        "code_execution",
+                        format!("expected 639 and a provider_tool block, got {text:?}"),
+                    ));
+                }
+                let container = turn1.container_id().map(str::to_owned);
+                if container.is_none() && vendor.kind != ProviderKind::Gemini {
+                    return Err(fail("code_execution", "no container id".into()));
+                }
+                messages.push(turn1.to_assistant_message());
+                messages.push(Message::user(
+                    "Now use code execution to subtract 39 from it. Reply with only the number.",
+                ));
+                let turn2 = direct
+                    .dispatch(code_request(&messages, container), &cancel)
+                    .await
+                    .map_err(|e| fail("code_execution", format!("turn 2 dispatch failed: {e}")))?;
+                let text = collect_text(&turn2.content);
+                if !text.contains("600") {
+                    return Err(fail(
+                        "code_execution",
+                        format!("expected 600, got {text:?}"),
+                    ));
+                }
+                report(
+                    target_name,
+                    model,
+                    "code_execution",
+                    &[&turn1.usage, &turn2.usage],
+                );
             }
         }
     }

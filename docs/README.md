@@ -30,7 +30,8 @@ assistants that work with them.
 - [Requests](guide/requests.md): `LlmRequest`, messages, content blocks, sampling, and preflight checks.
 - [Responses](guide/responses.md): `LlmResponse`, projections, per-vendor token accounting, and finish reasons.
 - [Tool use](guide/tool-use.md): tool definitions, tool choice, multi-turn loops, and signature replay.
-- [Web search and fetch](guide/web-search.md): the provider's own web tools, their options, sources, and paused answers.
+- [Provider tools](guide/provider-tools.md): web search and fetch, code execution and file search on the provider's own
+  servers, with their options, sources, and paused answers.
 - [Reasoning](guide/reasoning.md): reasoning effort per dialect and verbatim thinking round trips.
 - [Structured output](guide/structured-output.md): strict JSON Schema dialect validation, `parse_json`, and opt-in
   tool coercion.

@@ -88,6 +88,8 @@ func NewGeminiProvider(
 			CapabilityPromptCaching,
 			CapabilityWebSearch,
 			CapabilityWebFetch,
+			CapabilityCodeExecution,
+			CapabilityFileSearch,
 		)
 	}
 
@@ -600,11 +602,22 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 		}
 	}
 	for _, t := range req.ProviderTools {
-		switch t.(type) {
+		switch tool := t.(type) {
 		case WebSearchTool:
 			tools = append(tools, map[string]any{"googleSearch": map[string]any{}})
 		case WebFetchTool:
 			tools = append(tools, map[string]any{"urlContext": map[string]any{}})
+		case CodeExecutionTool:
+			tools = append(tools, map[string]any{"codeExecution": map[string]any{}})
+		case FileSearchTool:
+			search := map[string]any{"fileSearchStoreNames": tool.Stores}
+			if tool.MaxResults != nil {
+				search["topK"] = *tool.MaxResults
+			}
+			if tool.Filter != nil {
+				search["metadataFilter"] = tool.Filter
+			}
+			tools = append(tools, map[string]any{"fileSearch": search})
 		}
 	}
 	if len(tools) > 0 {
@@ -670,12 +683,15 @@ func parseGeminiUsage(usageVal map[string]any) TokenUsage {
 	}
 }
 
-// isGeminiProviderToolPart reports whether Gemini tells in part of a call of its own tools, or of
-// the answer to one.
+// isGeminiProviderToolPart reports whether Gemini tells in part of a call of its own tools, of the
+// answer to one, or of a file one made.
 func isGeminiProviderToolPart(part map[string]any) bool {
-	_, isCall := part["toolCall"]
-	_, isResponse := part["toolResponse"]
-	return isCall || isResponse
+	for _, name := range []string{"toolCall", "toolResponse", "executableCode", "codeExecutionResult", "inlineData"} {
+		if _, ok := part[name]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {

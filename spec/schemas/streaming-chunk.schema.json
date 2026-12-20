@@ -145,11 +145,14 @@
     "Citation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["url"],
+      "minProperties": 1,
       "properties": {
         "url": { "type": "string", "minLength": 1 },
+        "file_id": { "type": "string", "minLength": 1 },
+        "container_id": { "type": "string", "minLength": 1 },
         "title": { "type": "string" },
         "cited_text": { "type": "string" },
+        "page": { "type": "integer", "minimum": 0 },
         "start": { "type": "integer", "minimum": 0 },
         "end": { "type": "integer", "minimum": 1 },
         "encrypted": { "type": "string" }

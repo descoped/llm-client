@@ -1,5 +1,6 @@
 use crate::adapters::{
-    encode_path_segment, encode_query_value, extract_single_system_text, non_empty, token_count,
+    encode_path_segment, encode_query_value, extract_single_system_text, non_empty, put,
+    token_count,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -58,6 +59,8 @@ impl GeminiProvider {
                 ProviderCapability::PromptCaching,
                 ProviderCapability::WebSearch,
                 ProviderCapability::WebFetch,
+                ProviderCapability::CodeExecution,
+                ProviderCapability::FileSearch,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -554,6 +557,14 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
         tools.push(match tool {
             ProviderTool::WebSearch(_) => json!({ "googleSearch": {} }),
             ProviderTool::WebFetch(_) => json!({ "urlContext": {} }),
+            ProviderTool::CodeExecution(_) => json!({ "codeExecution": {} }),
+            ProviderTool::FileSearch(search) => {
+                let mut wire = Map::new();
+                wire.insert("fileSearchStoreNames".into(), json!(search.stores));
+                put(&mut wire, "topK", search.max_results.as_ref());
+                put(&mut wire, "metadataFilter", search.filter.as_ref());
+                json!({ "fileSearch": wire })
+            }
         });
     }
     if !tools.is_empty() {
@@ -642,9 +653,37 @@ fn parse_gemini_usage(usage_val: Option<&Value>) -> TokenUsage {
     }
 }
 
-/// A part in which Gemini reports a call of its own tools, or the answer to one.
+/// A part in which Gemini reports a call of its own tools, the answer to one, or a file one made.
 fn is_provider_tool_part(part: &Map<String, Value>) -> bool {
-    part.contains_key("toolCall") || part.contains_key("toolResponse")
+    [
+        "toolCall",
+        "toolResponse",
+        "executableCode",
+        "codeExecutionResult",
+        "inlineData",
+    ]
+    .into_iter()
+    .any(|name| part.contains_key(name))
+}
+
+/// The source a grounding chunk names: a web page, or text of a stored file.
+fn chunk_source(chunk: &Value) -> Option<Citation> {
+    if let Some(web) = chunk.get("web") {
+        return Some(Citation {
+            url: Some(non_empty(web, "uri")?),
+            title: non_empty(web, "title"),
+            ..Citation::default()
+        });
+    }
+    let retrieved = chunk.get("retrievedContext")?;
+    let (url, title) = (non_empty(retrieved, "uri"), non_empty(retrieved, "title"));
+    (url.is_some() || title.is_some()).then(|| Citation {
+        url,
+        title,
+        cited_text: non_empty(retrieved, "text"),
+        page: retrieved.get("pageNumber").and_then(token_count),
+        ..Citation::default()
+    })
 }
 
 /// What a candidate says about its sources (spec §7), collected over the events of a stream, and
@@ -708,23 +747,16 @@ impl Grounding {
                 .get("groundingChunkIndices")
                 .and_then(Value::as_array);
             for index in indices.into_iter().flatten() {
-                let web = index
+                let source = index
                     .as_u64()
                     .and_then(|i| usize::try_from(i).ok())
                     .and_then(|i| chunks.get(i))
-                    .and_then(|chunk| chunk.get("web"));
-                if let Some(web) = web
-                    && let Some(url) = non_empty(web, "uri")
-                {
-                    citations.push(Citation {
-                        url,
-                        title: non_empty(web, "title"),
-                        cited_text: None,
-                        start: span.map(|(start, _)| start),
-                        end: span.map(|(_, end)| end),
-                        encrypted: None,
-                    });
-                }
+                    .and_then(chunk_source);
+                citations.extend(source.map(|source| Citation {
+                    start: span.map(|(start, _)| start),
+                    end: span.map(|(_, end)| end),
+                    ..source
+                }));
             }
         }
         citations

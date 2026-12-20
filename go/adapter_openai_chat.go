@@ -576,12 +576,15 @@ func chatFilePart(b DocumentBlock, dialect chatDialect) (map[string]any, error) 
 // openRouterTool is a tool OpenRouter runs; no other Chat Completions provider advertises one
 // (spec §7). OpenRouter ignores a parameter it does not know, and names the blocked domains of its
 // search differently.
-func openRouterTool(tool ProviderTool) map[string]any {
+func openRouterTool(tool ProviderTool) (map[string]any, error) {
 	blockedName := "blocked_domains"
 	switch tool.(type) {
 	case WebSearchTool:
 		blockedName = "excluded_domains"
 	case WebFetchTool:
+	case CodeExecutionTool, FileSearchTool:
+		// Refused pre-flight (spec §2.5 step 5): OpenRouter has neither here.
+		return nil, NewCapabilityUnsupportedError(providerToolCapability(tool))
 	}
 	parameters := map[string]any{}
 	setToolOptions(parameters, tool, blockedName)
@@ -589,7 +592,7 @@ func openRouterTool(tool ProviderTool) map[string]any {
 	if len(parameters) > 0 {
 		wire["parameters"] = parameters
 	}
-	return wire
+	return wire, nil
 }
 
 // parseChatAnnotation reads one of the annotations of a message or a delta.
@@ -772,7 +775,11 @@ func buildChatBody(
 			})
 		}
 		for _, t := range req.ProviderTools {
-			tools = append(tools, openRouterTool(t))
+			wire, err := openRouterTool(t)
+			if err != nil {
+				return nil, err
+			}
+			tools = append(tools, wire)
 		}
 		body["tools"] = tools
 	}

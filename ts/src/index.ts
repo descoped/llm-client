@@ -198,6 +198,7 @@ export {
   responseToolUses,
   systemMessage,
   textBlock,
+  responseContainerId,
   toAssistantMessage,
   toolErrorMessage,
   toolResultBlock,

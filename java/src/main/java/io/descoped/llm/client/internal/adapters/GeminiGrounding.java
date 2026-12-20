@@ -100,25 +100,39 @@ final class GeminiGrounding {
                         .flatMap(JsonValue.JsonNumber::exactLong)
                         .filter(at -> at >= 0 && at < sources.size())
                         .flatMap(at -> sources.get(at.intValue()).asObject())
-                        .flatMap(source -> source.getObject("web"))
-                        .flatMap(web -> citation(web, span))
+                        .flatMap(source -> citation(source, span))
                         .ifPresent(found::add);
             }
         }
         return found;
     }
 
-    private static Optional<Citation> citation(JsonValue.JsonObject web, Optional<Span> span) {
-        return AdapterSupport.nonEmpty(web, "uri")
-                .map(
-                        url ->
-                                new Citation(
-                                        url,
-                                        AdapterSupport.nonEmpty(web, "title").orElse(null),
-                                        null,
-                                        span.map(Span::start).orElse(null),
-                                        span.map(Span::end).orElse(null),
-                                        null));
+    /** The source a grounding chunk names: a web page, or text of a stored file (spec §7). */
+    private static Optional<Citation> citation(JsonValue.JsonObject chunk, Optional<Span> span) {
+        Optional<JsonValue.JsonObject> web = chunk.getObject("web");
+        JsonValue.JsonObject source =
+                web.or(() -> chunk.getObject("retrievedContext"))
+                        .orElse(JsonValue.JsonObject.EMPTY);
+        String url = AdapterSupport.nonEmpty(source, "uri").orElse(null);
+        String title = AdapterSupport.nonEmpty(source, "title").orElse(null);
+        if (url == null && (title == null || web.isPresent())) {
+            return Optional.empty();
+        }
+        return Optional.of(
+                new Citation(
+                        url,
+                        null,
+                        null,
+                        title,
+                        web.isPresent()
+                                ? null
+                                : AdapterSupport.nonEmpty(source, "text").orElse(null),
+                        web.isPresent()
+                                ? null
+                                : AdapterSupport.tokenCount(source, "pageNumber").orElse(null),
+                        span.map(Span::start).orElse(null),
+                        span.map(Span::end).orElse(null),
+                        null));
     }
 
     /** A segment's bytes of the answer as code points of the last text block. */

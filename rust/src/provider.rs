@@ -7,8 +7,9 @@ use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
-    ContentBlock, LlmRequest, LlmResponse, MediaSource, ModelInfo, ProviderCapability,
-    ProviderTool, ReasoningEffort, ResponseFormat, Role, StreamingChunk, ToolChoice, UserLocation,
+    CodeExecution, ContentBlock, FileFilter, FileSearch, LlmRequest, LlmResponse, MediaSource,
+    ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role,
+    StreamingChunk, ToolChoice, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -250,7 +251,7 @@ pub fn preflight_check(
         }
     }
     for tool in &request.provider_tools {
-        check_provider_tool(provider.kind(), request.tool_choice.as_ref(), tool)?;
+        check_provider_tool(provider.kind(), request, tool)?;
     }
     if provider.kind() == ProviderKind::Gemini
         && request.tools.iter().any(|tool| tool.strict == Some(true))
@@ -276,15 +277,30 @@ fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
             ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::Openrouter => true,
             ProviderKind::Openai | ProviderKind::OpenaiCompatible => false,
         },
+        ProviderTool::CodeExecution(_) => match kind {
+            ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
+            ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => false,
+        },
+        ProviderTool::FileSearch(_) => match kind {
+            ProviderKind::Openai | ProviderKind::Gemini => true,
+            ProviderKind::Anthropic | ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => {
+                false
+            }
+        },
     }
 }
 
 /// Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10).
 fn check_provider_tool(
     kind: ProviderKind,
-    tool_choice: Option<&ToolChoice>,
+    request: &LlmRequest,
     tool: &ProviderTool,
 ) -> Result<(), LlmProviderError> {
+    if kind == ProviderKind::Gemini && request.tool_choice == Some(ToolChoice::None) {
+        return Err(LlmProviderError::configuration(
+            "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
+        ));
+    }
     let (max_uses, allowed, blocked, location, max_content_tokens) = match tool {
         ProviderTool::WebSearch(s) => (
             s.max_uses,
@@ -300,6 +316,8 @@ fn check_provider_tool(
             None,
             f.max_content_tokens,
         ),
+        ProviderTool::CodeExecution(code) => return check_code_execution(kind, code),
+        ProviderTool::FileSearch(search) => return check_file_search(kind, search),
     };
     if allowed.is_some() && blocked.is_some() {
         return Err(LlmProviderError::configuration(
@@ -331,18 +349,53 @@ fn check_provider_tool(
                     "Gemini's web search and fetch take no options",
                 ));
             }
-            if tool_choice == Some(&ToolChoice::None) {
+        }
+        ProviderKind::Openai => {
+            if max_uses.is_some() && request.provider_tools.len() > 1 {
                 return Err(LlmProviderError::configuration(
-                    "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
+                    "OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool",
                 ));
             }
         }
-        ProviderKind::Openai
-        | ProviderKind::OpenaiCompatible
-        | ProviderKind::Openrouter
-        | ProviderKind::Anthropic => {}
+        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter | ProviderKind::Anthropic => {}
     }
     Ok(())
+}
+
+fn check_code_execution(kind: ProviderKind, code: &CodeExecution) -> Result<(), LlmProviderError> {
+    match &code.container {
+        Some(id) if id.is_empty() => Err(LlmProviderError::configuration(
+            "code_execution.container must not be empty",
+        )),
+        Some(_) if kind == ProviderKind::Gemini => Err(LlmProviderError::configuration(
+            "Gemini's code execution takes no container",
+        )),
+        Some(_) | None => Ok(()),
+    }
+}
+
+fn check_file_search(kind: ProviderKind, search: &FileSearch) -> Result<(), LlmProviderError> {
+    if search.stores.is_empty() || search.stores.iter().any(String::is_empty) {
+        return Err(LlmProviderError::configuration(
+            "file_search needs at least one store, and none may be empty",
+        ));
+    }
+    match (kind, &search.filter) {
+        (ProviderKind::Openai, Some(FileFilter::Expression(_))) => Err(
+            LlmProviderError::configuration("OpenAI's file_search.filter is a JSON object"),
+        ),
+        (ProviderKind::Gemini, Some(FileFilter::Object(_))) => Err(
+            LlmProviderError::configuration("Gemini's file_search.filter is a string"),
+        ),
+        (
+            ProviderKind::Openai
+            | ProviderKind::Gemini
+            | ProviderKind::Anthropic
+            | ProviderKind::Openrouter
+            | ProviderKind::OpenaiCompatible,
+            Some(FileFilter::Expression(_) | FileFilter::Object(_)) | None,
+        ) => Ok(()),
+    }
 }
 
 /// Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9).

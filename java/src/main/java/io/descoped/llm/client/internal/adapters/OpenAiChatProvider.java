@@ -500,15 +500,20 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     /** A tool OpenRouter runs; no other Chat Completions provider advertises one (spec §7). */
     private static JsonValue.JsonObject openRouterTool(ProviderTool tool) {
-        // OpenRouter ignores a parameter it does not know, and names the blocked domains of its
-        // search differently.
-        String blockedName =
-                switch (tool) {
-                    case ProviderTool.WebSearch _ -> "excluded_domains";
-                    case ProviderTool.WebFetch _ -> "blocked_domains";
-                };
+        JsonValue.JsonObject.Builder options = JsonValue.objectBuilder();
         JsonValue.JsonObject parameters =
-                AdapterSupport.putOptions(JsonValue.objectBuilder(), tool, blockedName).build();
+                switch (tool) {
+                    // OpenRouter ignores a parameter it does not know, and names the blocked domains
+                    // of its search differently.
+                    case ProviderTool.WebSearch search ->
+                            AdapterSupport.putOptions(options, search, "excluded_domains").build();
+                    case ProviderTool.WebFetch fetch ->
+                            AdapterSupport.putOptions(options, fetch, "blocked_domains").build();
+                    // Refused pre-flight (spec §2.5 step 5): OpenRouter has neither here.
+                    case ProviderTool.CodeExecution _, ProviderTool.FileSearch _ ->
+                            throw new LlmProviderError.CapabilityUnsupported(tool.capability())
+                                    .toException();
+                };
         JsonValue.JsonObject.Builder wire =
                 JsonValue.objectBuilder()
                         .put("type", "openrouter:" + tool.capability().wireValue());

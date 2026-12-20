@@ -475,7 +475,7 @@ fn classify_openrouter_error(
 }
 
 /// A tool OpenRouter runs; no other Chat Completions provider advertises one (spec §7).
-fn openrouter_tool(tool: &ProviderTool) -> Value {
+fn openrouter_tool(tool: &ProviderTool) -> Result<Value, LlmProviderError> {
     let mut parameters = Map::new();
     let name = match tool {
         ProviderTool::WebSearch(search) => {
@@ -497,12 +497,18 @@ fn openrouter_tool(tool: &ProviderTool) -> Value {
             put(&mut parameters, "max_content_tokens", limit);
             "openrouter:web_fetch"
         }
+        // Refused pre-flight (spec §2.5 step 5): OpenRouter has neither here.
+        ProviderTool::CodeExecution(_) | ProviderTool::FileSearch(_) => {
+            return Err(LlmProviderError::CapabilityUnsupported {
+                capability: tool.capability(),
+            });
+        }
     };
     let mut wire = json!({ "type": name });
     if !parameters.is_empty() {
         wire["parameters"] = Value::Object(parameters);
     }
-    wire
+    Ok(wire)
 }
 
 /// The URL citations in a message's or a delta's `annotations`.
@@ -712,7 +718,7 @@ fn build_chat_body(
     }
 
     if !request.tools.is_empty() || !request.provider_tools.is_empty() {
-        let tools: Vec<Value> = request
+        let mut tools: Vec<Value> = request
             .tools
             .iter()
             .map(|t| {
@@ -726,8 +732,10 @@ fn build_chat_body(
                     }
                 })
             })
-            .chain(request.provider_tools.iter().map(openrouter_tool))
             .collect();
+        for tool in &request.provider_tools {
+            tools.push(openrouter_tool(tool)?);
+        }
         body.insert("tools".into(), Value::Array(tools));
     }
     if let Some(ref tc) = request.tool_choice {

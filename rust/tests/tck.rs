@@ -1659,6 +1659,7 @@ async fn execute_wire_scenario(
                         ("tool_use", json!(actual.tool_use)),
                         ("structured_outputs", json!(actual.structured_outputs)),
                         ("web_search", json!(actual.web_search)),
+                        ("code_execution", json!(actual.code_execution)),
                     ];
                     for (field, got) in facts {
                         let exp = expected.get(field).cloned().unwrap_or(Value::Null);
@@ -1994,6 +1995,11 @@ fn run_response_helper_vectors(root: &Path, passed: &mut Vec<String>, failed: &m
             if &actual != exp_tools {
                 ok = false;
             }
+        }
+        if let Some(exp_id) = exp.get("container_id")
+            && resp.container_id() != exp_id.as_str()
+        {
+            ok = false;
         }
         if let Some(exp_msg_val) = exp.get("assistant_message") {
             let exp_msg: Message = serde_json::from_value(exp_msg_val.clone()).unwrap();

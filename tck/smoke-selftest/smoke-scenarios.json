@@ -1313,6 +1313,114 @@
             "body_contains": {
               "model": "gpt-6-luna",
               "max_output_tokens": 4096,
+              "stream": true,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Use code execution to add up the first 20 prime numbers. Reply with only the number."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "code_interpreter", "container": { "type": "auto" } }],
+              "include": ["code_interpreter_call.outputs"]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_edge_code\", \"model\": \"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\": \"response.output_item.added\", \"output_index\": 0, \"item\": {\"id\": \"ci_smoke\", \"type\": \"code_interpreter_call\", \"status\": \"in_progress\", \"code\": \"\", \"container_id\": \"cntr_smoke\", \"outputs\": null}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\": \"response.output_item.done\", \"output_index\": 0, \"item\": {\"id\": \"ci_smoke\", \"type\": \"code_interpreter_call\", \"status\": \"completed\", \"code\": \"print(639)\", \"container_id\": \"cntr_smoke\", \"outputs\": [{\"type\": \"logs\", \"logs\": \"639\\n\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\": \"response.output_text.delta\", \"output_index\": 1, \"content_index\": 0, \"delta\": \"639\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"id\": \"resp_edge_code\", \"model\": \"gpt-6-luna\", \"status\": \"completed\", \"usage\": {\"input_tokens\": 700, \"output_tokens\": 60}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": { "authorization": "Bearer sk-smoke-openai", "content-type": "application/json" },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Use code execution to add up the first 20 prime numbers. Reply with only the number."
+                    }
+                  ]
+                },
+                {
+                  "id": "ci_smoke",
+                  "type": "code_interpreter_call",
+                  "status": "completed",
+                  "code": "print(639)",
+                  "container_id": "cntr_smoke",
+                  "outputs": [{ "type": "logs", "logs": "639\n" }]
+                },
+                { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "639" }] },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Now use code execution to subtract 39 from it. Reply with only the number."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "code_interpreter", "container": "cntr_smoke" }],
+              "include": ["code_interpreter_call.outputs"]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_code_2",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [{ "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "600" }] }],
+              "usage": { "input_tokens": 800, "output_tokens": 30 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
               "tool_choice": "auto",
               "reasoning": { "effort": "high" },
               "stream": true
@@ -2972,6 +3080,81 @@
                 }
               ],
               "usageMetadata": { "promptTokenCount": 900, "candidatesTokenCount": 12 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [{ "text": "Use code execution to add up the first 20 prime numbers. Reply with only the number." }]
+                }
+              ],
+              "tools": [{ "codeExecution": {} }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\": \"gemini-3.5-flash-lite\", \"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"executableCode\": {\"language\": \"PYTHON\", \"code\": \"print(639)\", \"id\": \"gem_code\"}, \"thoughtSignature\": \"smoke-gemini-sig-code\"}, {\"codeExecutionResult\": {\"outcome\": \"OUTCOME_OK\", \"output\": \"639\\n\", \"id\": \"gem_code\"}}]}}]}\n\n"
+              },
+              {
+                "data": "data: {\"modelVersion\": \"gemini-3.5-flash-lite\", \"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"639\"}]}, \"finishReason\": \"STOP\"}], \"usageMetadata\": {\"promptTokenCount\": 200, \"candidatesTokenCount\": 40, \"toolUsePromptTokenCount\": 300}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": { "x-goog-api-key": "AIza-smoke-gemini", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [{ "text": "Use code execution to add up the first 20 prime numbers. Reply with only the number." }]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "executableCode": { "language": "PYTHON", "code": "print(639)", "id": "gem_code" },
+                      "thoughtSignature": "smoke-gemini-sig-code"
+                    },
+                    { "codeExecutionResult": { "outcome": "OUTCOME_OK", "output": "639\n", "id": "gem_code" } },
+                    { "text": "639" }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [{ "text": "Now use code execution to subtract 39 from it. Reply with only the number." }]
+                }
+              ],
+              "tools": [{ "codeExecution": {} }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [{ "content": { "role": "model", "parts": [{ "text": "600" }] }, "finishReason": "STOP" }],
+              "usageMetadata": { "promptTokenCount": 260, "candidatesTokenCount": 20 }
             }
           }
         },
@@ -4793,6 +4976,139 @@
               ],
               "stop_reason": "end_turn",
               "usage": { "input_tokens": 1500, "output_tokens": 30 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "stream": true,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Use code execution to add up the first 20 prime numbers. Reply with only the number."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "code_execution_20250825", "name": "code_execution" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_edge_code\", \"model\": \"claude-sonnet-4-6\", \"usage\": {\"input_tokens\": 2300, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"server_tool_use\", \"id\": \"srvtoolu_smoke_c\", \"name\": \"bash_code_execution\", \"input\": {}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"command\\\": \\\"python3 -c 'print(639)'\\\"}\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n" },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"bash_code_execution_tool_result\", \"tool_use_id\": \"srvtoolu_smoke_c\", \"content\": {\"type\": \"bash_code_execution_result\", \"stdout\": \"639\\n\", \"stderr\": \"\", \"return_code\": 0, \"content\": []}}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 1}\n\n" },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 2, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 2, \"delta\": {\"type\": \"text_delta\", \"text\": \"639\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 2}\n\n" },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\", \"container\": {\"id\": \"container_smoke\", \"expires_at\": \"2026-12-20T05:08:39.993328Z\"}}, \"usage\": {\"output_tokens\": 90}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n" }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": { "x-api-key": "sk-ant-smoke", "anthropic-version": "2023-06-01", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "container": "container_smoke",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Use code execution to add up the first 20 prime numbers. Reply with only the number."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "server_tool_use",
+                      "id": "srvtoolu_smoke_c",
+                      "name": "bash_code_execution",
+                      "input": { "command": "python3 -c 'print(639)'" }
+                    },
+                    {
+                      "type": "bash_code_execution_tool_result",
+                      "tool_use_id": "srvtoolu_smoke_c",
+                      "content": {
+                        "type": "bash_code_execution_result",
+                        "stdout": "639\n",
+                        "stderr": "",
+                        "return_code": 0,
+                        "content": []
+                      }
+                    },
+                    { "type": "text", "text": "639" }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Now use code execution to subtract 39 from it. Reply with only the number."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "code_execution_20250825", "name": "code_execution" }]
+            },
+            "body_absent_keys": ["stream"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_edge_code_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [{ "type": "text", "text": "600" }],
+              "container": { "id": "container_smoke", "expires_at": "2026-12-20T05:08:39.993328Z" },
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 2500, "output_tokens": 40 }
             }
           }
         },

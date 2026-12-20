@@ -889,7 +889,8 @@ final class LiveSmokeTest {
             for (Citation citation : citations) {
                 cited = true;
                 Long end = citation.end();
-                if (!citation.url().startsWith("http") || (end != null && end > length)) {
+                String url = citation.url();
+                if (url == null || !url.startsWith("http") || (end != null && end > length)) {
                     throw edgeFailure(
                             targetName,
                             "web_search",
@@ -1002,6 +1003,78 @@ final class LiveSmokeTest {
             throw edgeFailure(targetName, "web_fetch", "no provider_tool block");
         }
         reportOk(targetName, model, "web_fetch", resp.usage());
+    }
+
+    /**
+     * The provider runs code the model writes; the streamed answer then goes back whole, with its
+     * container where the provider names one.
+     */
+    private static void codeExecution(
+            EdgeVendor vendor,
+            LlmProvider direct,
+            String targetName,
+            String model,
+            CancellationToken cancel) {
+        Message question =
+                Message.user(
+                        "Use code execution to add up the first 20 prime numbers. Reply with only"
+                                + " the number.");
+        LlmResponse turn1;
+        try {
+            turn1 =
+                    streamCollect(
+                                    direct,
+                                    codeRequest(
+                                            model,
+                                            List.of(question),
+                                            ProviderTool.codeExecution()),
+                                    cancel)
+                            .response();
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "code_execution", "turn 1 stream failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "code_execution", e);
+            return;
+        }
+        if (!turn1.text().contains("639") || !hasProviderTool(turn1)) {
+            throw edgeFailure(
+                    targetName,
+                    "code_execution",
+                    "expected 639 and a provider_tool block, got " + turn1.text());
+        }
+        String container = turn1.containerId();
+        if (container == null && vendor.kind() != ProviderKind.GEMINI) {
+            throw edgeFailure(targetName, "code_execution", "no container id");
+        }
+        List<Message> again =
+                List.of(
+                        question,
+                        turn1.toAssistantMessage(),
+                        Message.user(
+                                "Now use code execution to subtract 39 from it. Reply with only the"
+                                        + " number."));
+        LlmResponse turn2;
+        try {
+            turn2 =
+                    direct.dispatch(
+                            codeRequest(model, again, new ProviderTool.CodeExecution(container)),
+                            cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "code_execution", "turn 2 dispatch failed: " + e.getMessage(), e);
+        }
+        if (!turn2.text().contains("600")) {
+            throw edgeFailure(
+                    targetName, "code_execution", "expected 600, got " + turn2.text());
+        }
+        reportOk(targetName, model, "code_execution", turn1.usage(), turn2.usage());
+    }
+
+    private static LlmRequest codeRequest(
+            String model, List<Message> messages, ProviderTool.CodeExecution tool) {
+        return LlmRequest.builder(model, messages, 4096).providerTools(List.of(tool)).build();
     }
 
     private static List<JsonValue.JsonObject> objects(JsonValue.JsonObject doc, String key) {
@@ -1633,6 +1706,9 @@ final class LiveSmokeTest {
         webSearch(vendor, direct, targetName, model, cancel);
         if (vendor.webFetch()) {
             webFetch(vendor, direct, targetName, model, cancel);
+        }
+        if (vendor.kind() != ProviderKind.OPENROUTER) {
+            codeExecution(vendor, direct, targetName, model, cancel);
         }
 
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content

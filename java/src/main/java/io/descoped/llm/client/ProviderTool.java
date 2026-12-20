@@ -11,7 +11,8 @@ import org.jspecify.annotations.Nullable;
  * it has no field for before anything is sent. Give allowed or blocked domains, not both.
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderTool.WebFetch {
+public sealed interface ProviderTool
+        permits ProviderTool.WebTool, ProviderTool.CodeExecution, ProviderTool.FileSearch {
 
     /**
      * Web search without options.
@@ -32,25 +33,23 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
     }
 
     /**
-     * Returns the most times the model may use the tool in one request.
+     * Code execution in a new container.
      *
-     * @return limit, or {@code null} for the provider's own
+     * @return code execution tool
      */
-    @Nullable Integer maxUses();
+    static CodeExecution codeExecution() {
+        return new CodeExecution(null);
+    }
 
     /**
-     * Returns the only domains the tool may read.
+     * File search without options.
      *
-     * @return domains, or {@code null} for no such limit
+     * @param stores the provider's ids or names of the places that hold the files
+     * @return file search tool
      */
-    @Nullable List<String> allowedDomains();
-
-    /**
-     * Returns the domains the tool may not read.
-     *
-     * @return domains, or {@code null} for no such limit
-     */
-    @Nullable List<String> blockedDomains();
+    static FileSearch fileSearch(List<String> stores) {
+        return new FileSearch(stores, null, null);
+    }
 
     /**
      * Returns the capability a provider must have for this tool.
@@ -61,6 +60,8 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
         return switch (this) {
             case WebSearch _ -> ProviderCapability.WEB_SEARCH;
             case WebFetch _ -> ProviderCapability.WEB_FETCH;
+            case CodeExecution _ -> ProviderCapability.CODE_EXECUTION;
+            case FileSearch _ -> ProviderCapability.FILE_SEARCH;
         };
     }
 
@@ -72,17 +73,19 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
     default JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b =
                 JsonValue.objectBuilder().put("kind", capability().wireValue());
-        Integer uses = maxUses();
-        if (uses != null) {
-            b.put("max_uses", uses.longValue());
-        }
-        List<String> allowed = allowedDomains();
-        if (allowed != null) {
-            b.put("allowed_domains", JsonValue.fromJava(allowed));
-        }
-        List<String> blocked = blockedDomains();
-        if (blocked != null) {
-            b.put("blocked_domains", JsonValue.fromJava(blocked));
+        if (this instanceof WebTool web) {
+            Integer uses = web.maxUses();
+            if (uses != null) {
+                b.put("max_uses", uses.longValue());
+            }
+            List<String> allowed = web.allowedDomains();
+            if (allowed != null) {
+                b.put("allowed_domains", JsonValue.fromJava(allowed));
+            }
+            List<String> blocked = web.blockedDomains();
+            if (blocked != null) {
+                b.put("blocked_domains", JsonValue.fromJava(blocked));
+            }
         }
         switch (this) {
             case WebSearch(_, _, _, var userLocation) -> {
@@ -93,6 +96,20 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
             case WebFetch(_, _, _, var maxContentTokens) -> {
                 if (maxContentTokens != null) {
                     b.put("max_content_tokens", maxContentTokens.longValue());
+                }
+            }
+            case CodeExecution(var container) -> {
+                if (container != null) {
+                    b.put("container", container);
+                }
+            }
+            case FileSearch(var stores, var maxResults, var filter) -> {
+                b.put("stores", JsonValue.fromJava(stores));
+                if (maxResults != null) {
+                    b.put("max_results", maxResults.longValue());
+                }
+                if (filter != null) {
+                    b.put("filter", filter);
                 }
             }
         }
@@ -145,11 +162,62 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
                         fields.optionalStrings("blocked_domains"),
                         fields.optionalInt("max_content_tokens"));
             }
+            case "code_execution" ->
+                    new CodeExecution(
+                            JsonFields.of(
+                                            value,
+                                            "ProviderTool.code_execution",
+                                            Set.of("kind", "container"))
+                                    .optionalString("container"));
+            case "file_search" -> {
+                JsonFields fields =
+                        JsonFields.of(
+                                value,
+                                "ProviderTool.file_search",
+                                Set.of("kind", "stores", "max_results", "filter"));
+                List<String> stores = fields.optionalStrings("stores");
+                if (stores == null) {
+                    throw new LlmProviderError.Configuration(
+                                    "ProviderTool.file_search.stores is required")
+                            .toException();
+                }
+                JsonValue filter = fields.object().get("filter");
+                yield new FileSearch(
+                        stores,
+                        fields.optionalInt("max_results"),
+                        filter == null || filter.isNull() ? null : filter);
+            }
             default ->
                     throw new LlmProviderError.Configuration(
                                     "unknown ProviderTool kind '" + kind + "'")
                             .toException();
         };
+    }
+
+    /** A tool that reads the web: a search, or pages by their address. */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    sealed interface WebTool extends ProviderTool permits WebSearch, WebFetch {
+
+        /**
+         * Returns the most times the model may use the tool in one request.
+         *
+         * @return limit, or {@code null} for the provider's own
+         */
+        @Nullable Integer maxUses();
+
+        /**
+         * Returns the only domains the tool may read.
+         *
+         * @return domains, or {@code null} for no such limit
+         */
+        @Nullable List<String> allowedDomains();
+
+        /**
+         * Returns the domains the tool may not read.
+         *
+         * @return domains, or {@code null} for no such limit
+         */
+        @Nullable List<String> blockedDomains();
     }
 
     /**
@@ -166,7 +234,7 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
             @Nullable List<String> allowedDomains,
             @Nullable List<String> blockedDomains,
             @Nullable UserLocation userLocation)
-            implements ProviderTool {
+            implements WebTool {
         /** Compact constructor copying the lists defensively. */
         public WebSearch {
             allowedDomains = allowedDomains == null ? null : List.copyOf(allowedDomains);
@@ -228,7 +296,7 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
             @Nullable List<String> allowedDomains,
             @Nullable List<String> blockedDomains,
             @Nullable Integer maxContentTokens)
-            implements ProviderTool {
+            implements WebTool {
         /** Compact constructor copying the lists defensively. */
         public WebFetch {
             allowedDomains = allowedDomains == null ? null : List.copyOf(allowedDomains);
@@ -273,6 +341,81 @@ public sealed interface ProviderTool permits ProviderTool.WebSearch, ProviderToo
          */
         public WebFetch withMaxContentTokens(int maxContentTokens) {
             return new WebFetch(maxUses, allowedDomains, blockedDomains, maxContentTokens);
+        }
+    }
+
+    /**
+     * The provider runs code the model writes.
+     *
+     * @param container id of an earlier container, whose files are still there ({@link
+     *     LlmResponse#containerId()}); {@code null} for a new one
+     */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record CodeExecution(@Nullable String container) implements ProviderTool {
+
+        /**
+         * Returns a copy with {@link #container()} set.
+         *
+         * @param container id of an earlier container
+         * @return copy
+         */
+        public CodeExecution withContainer(String container) {
+            return new CodeExecution(container);
+        }
+    }
+
+    /**
+     * The provider searches files the caller has given it.
+     *
+     * @param stores the provider's ids or names of the places that hold the files
+     * @param maxResults most results of one search
+     * @param filter limits the files, in the provider's own form: a JSON object on {@code openai}, a
+     *     string on {@code gemini}; anything else is refused
+     */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record FileSearch(
+            List<String> stores, @Nullable Integer maxResults, @Nullable JsonValue filter)
+            implements ProviderTool {
+        /** Compact constructor copying the list defensively and checking the form of the filter. */
+        public FileSearch {
+            stores = List.copyOf(stores);
+            if (filter != null
+                    && !(filter instanceof JsonValue.JsonString)
+                    && !(filter instanceof JsonValue.JsonObject)) {
+                throw new LlmProviderError.Configuration(
+                                "ProviderTool.file_search.filter must be a string or an object")
+                        .toException();
+            }
+        }
+
+        /**
+         * Returns a copy with {@link #maxResults()} set.
+         *
+         * @param maxResults most results of one search
+         * @return copy
+         */
+        public FileSearch withMaxResults(int maxResults) {
+            return new FileSearch(stores, maxResults, filter);
+        }
+
+        /**
+         * Returns a copy with {@link #filter()} set to an expression, as {@code gemini} takes it.
+         *
+         * @param filter filter expression
+         * @return copy
+         */
+        public FileSearch withFilter(String filter) {
+            return new FileSearch(stores, maxResults, JsonValue.of(filter));
+        }
+
+        /**
+         * Returns a copy with {@link #filter()} set to an object, as {@code openai} takes it.
+         *
+         * @param filter filter object
+         * @return copy
+         */
+        public FileSearch withFilter(JsonValue.JsonObject filter) {
+            return new FileSearch(stores, maxResults, filter);
         }
     }
 }

@@ -2153,7 +2153,8 @@
             "input_modalities": ["text", "image", "document"],
             "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"],
             "structured_outputs": true,
-            "web_search": true
+            "web_search": true,
+            "code_execution": true
           },
           {
             "id": "claude-fable-5-2",

@@ -55,8 +55,10 @@ from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     Citation,
     CitationChunk,
+    CodeExecution,
     ContentBlock,
     DocumentBlock,
+    FileSearch,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
@@ -528,6 +530,11 @@ def _openrouter_tool(tool: ProviderTool) -> dict[str, Any]:
                 blocked_domains=wire_domains(tool.blocked_domains),
                 max_content_tokens=tool.max_content_tokens,
             )
+        case CodeExecution():
+            # Refused pre-flight (spec §2.5 step 5), as file search is: OpenRouter has neither here.
+            raise LlmProviderError.capability_unsupported(ProviderCapability.CODE_EXECUTION)
+        case FileSearch():
+            raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
         case _:
             assert_never(tool)
     return set_options(type=f"openrouter:{tool.kind}", parameters=parameters or None)

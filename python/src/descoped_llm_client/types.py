@@ -69,6 +69,8 @@ class ProviderCapability(StrEnum):
     PROMPT_CACHING = "prompt_caching"
     WEB_SEARCH = "web_search"
     WEB_FETCH = "web_fetch"
+    CODE_EXECUTION = "code_execution"
+    FILE_SEARCH = "file_search"
 
 
 def _config_error(message: str) -> Exception:
@@ -468,14 +470,19 @@ def _media_source_from_dict(value: Any) -> MediaSource:
 class Citation:
     """One source of a ``TextBlock`` in a response (spec/v0.1.md §2.4).
 
-    ``cited_text`` is text of the source. ``start`` and ``end`` (exclusive) are indices into the
-    block's ``text``, and None when the provider names no part of it. ``encrypted`` is Anthropic's
-    opaque reference to the source, sent back with the block.
+    ``file_id`` is the provider's id of the file that is the source, or of a file the model made;
+    ``container_id`` names the container that holds it, when it is there. ``cited_text`` is text of
+    the source and ``page`` its page, as the provider counts it. ``start`` and ``end`` (exclusive)
+    are indices into the block's ``text``, and None when the provider names no part of it.
+    ``encrypted`` is Anthropic's opaque reference to the source, sent back with the block.
     """
 
-    url: str
+    url: str | None = None
+    file_id: str | None = None
+    container_id: str | None = None
     title: str | None = None
     cited_text: str | None = None
+    page: int | None = None
     start: int | None = None
     end: int | None = None
     encrypted: str | None = None
@@ -483,8 +490,11 @@ class Citation:
     def to_dict(self) -> dict[str, Any]:
         return _present(
             url=self.url,
+            file_id=self.file_id,
+            container_id=self.container_id,
             title=self.title,
             cited_text=self.cited_text,
+            page=self.page,
             start=self.start,
             end=self.end,
             encrypted=self.encrypted,
@@ -495,13 +505,28 @@ class Citation:
         data = _require_mapping(value, "Citation")
         _check_unknown_keys(
             data,
-            frozenset({"url", "title", "cited_text", "start", "end", "encrypted"}),
+            frozenset(
+                {
+                    "url",
+                    "file_id",
+                    "container_id",
+                    "title",
+                    "cited_text",
+                    "page",
+                    "start",
+                    "end",
+                    "encrypted",
+                }
+            ),
             "Citation",
         )
         return cls(
-            url=_require_str(data, "url", "Citation"),
+            url=_optional_str(data, "url", "Citation"),
+            file_id=_optional_str(data, "file_id", "Citation"),
+            container_id=_optional_str(data, "container_id", "Citation"),
             title=_optional_str(data, "title", "Citation"),
             cited_text=_optional_str(data, "cited_text", "Citation"),
+            page=_optional_nonneg_int(data, "page", "Citation"),
             start=_optional_nonneg_int(data, "start", "Citation"),
             end=_optional_nonneg_int(data, "end", "Citation"),
             encrypted=_optional_str(data, "encrypted", "Citation"),
@@ -914,10 +939,54 @@ class WebFetch:
     kind: Literal["web_fetch"] = "web_fetch"
 
 
-ProviderTool: TypeAlias = WebSearch | WebFetch
+@dataclass(frozen=True, slots=True)
+class CodeExecution:
+    """The provider runs code the model writes (spec/v0.1.md §2.4).
+
+    ``container`` is the id of an earlier container, whose files are still there:
+    ``LlmResponse.container_id``.
+    """
+
+    container: str | None = None
+    kind: Literal["code_execution"] = "code_execution"
+
+
+@dataclass(frozen=True, slots=True)
+class FileSearch:
+    """The provider searches files the caller has given it (spec/v0.1.md §2.4).
+
+    ``stores`` holds the provider's ids or names of the places that hold the files. ``filter``
+    limits the files, in the provider's own form: a JSON object on ``openai``, a string on
+    ``gemini``.
+    """
+
+    stores: Sequence[str]
+    max_results: int | None = None
+    filter: str | dict[str, Any] | None = None
+    kind: Literal["file_search"] = "file_search"
+
+
+ProviderTool: TypeAlias = WebSearch | WebFetch | CodeExecution | FileSearch
 
 
 def provider_tool_to_dict(tool: ProviderTool) -> dict[str, Any]:
+    match tool:
+        case WebSearch() | WebFetch():
+            return _web_tool_to_dict(tool)
+        case CodeExecution():
+            return _present(kind=tool.kind, container=tool.container)
+        case FileSearch():
+            return _present(
+                kind=tool.kind,
+                stores=list(tool.stores),
+                max_results=tool.max_results,
+                filter=tool.filter,
+            )
+        case _:
+            assert_never(tool)
+
+
+def _web_tool_to_dict(tool: WebSearch | WebFetch) -> dict[str, Any]:
     out = _present(
         kind=tool.kind,
         max_uses=tool.max_uses,
@@ -936,13 +1005,19 @@ def provider_tool_to_dict(tool: ProviderTool) -> dict[str, Any]:
     return out
 
 
-def _domains(data: Mapping[str, Any], key: str) -> tuple[str, ...] | None:
-    domains = _optional_list(data, key, "ProviderTool")
-    if domains is None:
+def _strings(data: Mapping[str, Any], key: str) -> tuple[str, ...] | None:
+    items = _optional_list(data, key, "ProviderTool")
+    if items is None:
         return None
-    if not all(isinstance(domain, str) for domain in domains):
+    if not all(isinstance(item, str) for item in items):
         raise _config_error(f"ProviderTool.{key} entries must be strings")
-    return tuple(domains)
+    return tuple(items)
+
+
+def _file_filter(value: Any) -> str | dict[str, Any] | None:
+    if value is None or isinstance(value, str):
+        return value
+    return dict(_require_mapping(value, "ProviderTool.filter"))
 
 
 def provider_tool_from_dict(value: Any) -> ProviderTool:
@@ -955,8 +1030,8 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
             raw_location = data.get("user_location")
             return WebSearch(
                 max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
-                allowed_domains=_domains(data, "allowed_domains"),
-                blocked_domains=_domains(data, "blocked_domains"),
+                allowed_domains=_strings(data, "allowed_domains"),
+                blocked_domains=_strings(data, "blocked_domains"),
                 user_location=(
                     None if raw_location is None else UserLocation.from_dict(raw_location)
                 ),
@@ -965,9 +1040,24 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
             _check_unknown_keys(data, common | {"max_content_tokens"}, "ProviderTool")
             return WebFetch(
                 max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
-                allowed_domains=_domains(data, "allowed_domains"),
-                blocked_domains=_domains(data, "blocked_domains"),
+                allowed_domains=_strings(data, "allowed_domains"),
+                blocked_domains=_strings(data, "blocked_domains"),
                 max_content_tokens=_optional_nonneg_int(data, "max_content_tokens", "ProviderTool"),
+            )
+        case "code_execution":
+            _check_unknown_keys(data, frozenset({"kind", "container"}), "ProviderTool")
+            return CodeExecution(container=_optional_str(data, "container", "ProviderTool"))
+        case "file_search":
+            _check_unknown_keys(
+                data, frozenset({"kind", "stores", "max_results", "filter"}), "ProviderTool"
+            )
+            stores = _strings(data, "stores")
+            if stores is None:
+                raise _config_error("ProviderTool.stores is required")
+            return FileSearch(
+                stores=stores,
+                max_results=_optional_nonneg_int(data, "max_results", "ProviderTool"),
+                filter=_file_filter(data.get("filter")),
             )
         case _:
             raise _config_error(f"unknown ProviderTool kind '{kind}'")
@@ -1295,6 +1385,22 @@ class UpstreamRoute:
         )
 
 
+def _block_container_id(block: ContentBlock) -> str | None:
+    if not isinstance(block, ProviderToolBlock):
+        return None
+    match block.provider:
+        case ProviderKind.ANTHROPIC:
+            container = block.data.get("container")
+            found = container.get("id") if isinstance(container, dict) else None
+        case ProviderKind.OPENAI:
+            found = block.data.get("container_id")
+        case ProviderKind.GEMINI | ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+            return None
+        case _:
+            assert_never(block.provider)
+    return found if isinstance(found, str) else None
+
+
 @dataclass(frozen=True, slots=True)
 class LlmResponse:
     content: tuple[ContentBlock, ...]
@@ -1368,6 +1474,15 @@ class LlmResponse:
                 case _:
                     assert_never(block)
         return tuple(found)
+
+    @property
+    def container_id(self) -> str | None:
+        """The container the provider ran code in, from the last block that names one.
+
+        Give it to ``CodeExecution.container`` to go on with the same files.
+        """
+        ids = (_block_container_id(block) for block in reversed(self.content))
+        return next((found for found in ids if found is not None), None)
 
     def to_assistant_message(self) -> Message:
         """Wrap response content verbatim as an assistant Message for multi-turn replay."""
@@ -1521,6 +1636,7 @@ class ModelInfo:
     tool_use: bool | None = None
     structured_outputs: bool | None = None
     web_search: bool | None = None
+    code_execution: bool | None = None
 
 
 # --- StreamingChunk (closed 15-variant union) ---

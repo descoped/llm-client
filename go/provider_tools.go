@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// ProviderTool is a tool the provider runs itself: a closed sum type (WebSearchTool, WebFetchTool)
-// sealed by an unexported marker method.
+// ProviderTool is a tool the provider runs itself: a closed sum type (WebSearchTool, WebFetchTool,
+// CodeExecutionTool, FileSearchTool) sealed by an unexported marker method.
 type ProviderTool interface {
 	isProviderTool()
 	ProviderToolKind() string
@@ -34,11 +34,48 @@ type WebFetchTool struct {
 	MaxContentTokens *uint32
 }
 
-func (WebSearchTool) isProviderTool() {}
-func (WebFetchTool) isProviderTool()  {}
+// CodeExecutionTool lets the provider run code the model writes.
+type CodeExecutionTool struct {
+	// Container is the id of an earlier container, whose files are still there (LlmResponse.ContainerID);
+	// nil for a new one.
+	Container *string
+}
 
-func (WebSearchTool) ProviderToolKind() string { return "web_search" }
-func (WebFetchTool) ProviderToolKind() string  { return "web_fetch" }
+// FileSearchTool lets the provider search files the caller has given it. A nil field is not sent.
+type FileSearchTool struct {
+	// Stores are the provider's ids or names of the places that hold the files.
+	Stores []string
+	// MaxResults is the most results of one search.
+	MaxResults *uint32
+	// Filter limits the files, in the provider's own form: a FileFilterObject on openai, a
+	// FileFilterExpression on gemini.
+	Filter FileFilter
+}
+
+// FileFilter is what limits the files of a FileSearchTool: a closed sum type (FileFilterExpression,
+// FileFilterObject) sealed by an unexported marker method.
+type FileFilter interface {
+	isFileFilter()
+}
+
+// FileFilterExpression is a filter as a string, the form gemini takes.
+type FileFilterExpression string
+
+// FileFilterObject is a filter as a JSON object, the form openai takes.
+type FileFilterObject map[string]any
+
+func (FileFilterExpression) isFileFilter() {}
+func (FileFilterObject) isFileFilter()     {}
+
+func (WebSearchTool) isProviderTool()     {}
+func (WebFetchTool) isProviderTool()      {}
+func (CodeExecutionTool) isProviderTool() {}
+func (FileSearchTool) isProviderTool()    {}
+
+func (WebSearchTool) ProviderToolKind() string     { return "web_search" }
+func (WebFetchTool) ProviderToolKind() string      { return "web_fetch" }
+func (CodeExecutionTool) ProviderToolKind() string { return "code_execution" }
+func (FileSearchTool) ProviderToolKind() string    { return "file_search" }
 
 func (t WebSearchTool) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
@@ -58,6 +95,26 @@ func (t WebFetchTool) MarshalJSON() ([]byte, error) {
 		BlockedDomains   []string `json:"blocked_domains,omitzero"`
 		MaxContentTokens *uint32  `json:"max_content_tokens,omitempty"`
 	}{"web_fetch", t.MaxUses, t.AllowedDomains, t.BlockedDomains, t.MaxContentTokens})
+}
+
+func (t CodeExecutionTool) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind      string  `json:"kind"`
+		Container *string `json:"container,omitempty"`
+	}{"code_execution", t.Container})
+}
+
+func (t FileSearchTool) MarshalJSON() ([]byte, error) {
+	stores := t.Stores
+	if stores == nil {
+		stores = []string{}
+	}
+	return json.Marshal(struct {
+		Kind       string     `json:"kind"`
+		Stores     []string   `json:"stores"`
+		MaxResults *uint32    `json:"max_results,omitempty"`
+		Filter     FileFilter `json:"filter,omitempty"`
+	}{"file_search", stores, t.MaxResults, t.Filter})
 }
 
 // UnmarshalProviderTool strictly decodes a tagged ProviderTool JSON object.
@@ -103,9 +160,51 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 			return nil, err
 		}
 		return t, nil
+	case "code_execution":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "container")); err != nil {
+			return nil, err
+		}
+		var t CodeExecutionTool
+		if t.Container, err = decodeOptional[string](raw, "container"); err != nil {
+			return nil, err
+		}
+		return t, nil
+	case "file_search":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "stores", "max_results", "filter")); err != nil {
+			return nil, err
+		}
+		var t FileSearchTool
+		if t.Stores, err = decodeOptionalStrings(raw, "stores"); err != nil {
+			return nil, err
+		}
+		if t.Stores == nil {
+			return nil, fmt.Errorf("file_search missing required field \"stores\"")
+		}
+		if t.MaxResults, err = decodeOptional[uint32](raw, "max_results"); err != nil {
+			return nil, err
+		}
+		if t.Filter, err = decodeFileFilter(raw["filter"]); err != nil {
+			return nil, err
+		}
+		return t, nil
 	default:
 		return nil, fmt.Errorf("unknown provider tool kind %q", kind)
 	}
+}
+
+// decodeFileFilter decodes a string or an object, nil when the field is absent or null.
+func decodeFileFilter(raw json.RawMessage) (FileFilter, error) {
+	if len(raw) == 0 || isJSONNull(raw) {
+		return nil, nil
+	}
+	if text, err := decodeExactString(raw); err == nil {
+		return FileFilterExpression(text), nil
+	}
+	object, err := decodeJSONObjectMap(raw)
+	if err != nil {
+		return nil, fmt.Errorf("field \"filter\" must be a string or an object: %w", err)
+	}
+	return FileFilterObject(object), nil
 }
 
 // UserLocation is the approximate place a search is made from. A nil field is not sent.
@@ -142,10 +241,16 @@ func (l *UserLocation) UnmarshalJSON(data []byte) error {
 
 // Citation is a source the provider gives for a TextBlock. A nil field was not given.
 type Citation struct {
-	URL   string  `json:"url"`
-	Title *string `json:"title,omitempty"`
+	URL *string `json:"url,omitempty"`
+	// FileID is the provider's id of the file that is the source, or of a file the model made.
+	FileID *string `json:"file_id,omitempty"`
+	// ContainerID names the container that holds the file, when it is there.
+	ContainerID *string `json:"container_id,omitempty"`
+	Title       *string `json:"title,omitempty"`
 	// CitedText is text of the source.
 	CitedText *string `json:"cited_text,omitempty"`
+	// Page is the page of the source, as the provider counts it.
+	Page *uint64 `json:"page,omitempty"`
 	// Start and End bound the part of the block's text that the source belongs to, in Unicode code
 	// points (runes, not bytes), End exclusive. Both are nil when the provider names no part.
 	Start *uint64 `json:"start,omitempty"`
@@ -155,22 +260,27 @@ type Citation struct {
 }
 
 func (c *Citation) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys("url", "title", "cited_text", "start", "end", "encrypted"))
+	raw, err := decodeStrictObject(data, allowedKeys("url", "file_id", "container_id", "title", "cited_text", "page", "start", "end", "encrypted"))
 	if err != nil {
 		return err
 	}
-	urlRaw, ok := raw["url"]
-	if !ok {
-		return fmt.Errorf("citation missing required field \"url\"")
-	}
 	var out Citation
-	if out.URL, err = decodeExactString(urlRaw); err != nil {
+	if out.URL, err = decodeOptional[string](raw, "url"); err != nil {
+		return err
+	}
+	if out.FileID, err = decodeOptional[string](raw, "file_id"); err != nil {
+		return err
+	}
+	if out.ContainerID, err = decodeOptional[string](raw, "container_id"); err != nil {
 		return err
 	}
 	if out.Title, err = decodeOptional[string](raw, "title"); err != nil {
 		return err
 	}
 	if out.CitedText, err = decodeOptional[string](raw, "cited_text"); err != nil {
+		return err
+	}
+	if out.Page, err = decodeOptional[uint64](raw, "page"); err != nil {
 		return err
 	}
 	if out.Start, err = decodeOptional[uint64](raw, "start"); err != nil {

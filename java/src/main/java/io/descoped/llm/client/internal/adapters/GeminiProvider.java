@@ -69,7 +69,9 @@ public final class GeminiProvider implements LlmProvider {
                             ProviderCapability.MULTI_TURN_REASONING,
                             ProviderCapability.PROMPT_CACHING,
                             ProviderCapability.WEB_SEARCH,
-                            ProviderCapability.WEB_FETCH));
+                            ProviderCapability.WEB_FETCH,
+                            ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.FILE_SEARCH));
 
     /** Optional Vertex AI coordinates when using {@code gcp_adc}. */
     public record VertexTarget(String project, String location) {
@@ -327,6 +329,7 @@ public final class GeminiProvider implements LlmProvider {
                                 displayName,
                                 AdapterSupport.publishedLimit(obj, "inputTokenLimit"),
                                 AdapterSupport.publishedLimit(obj, "outputTokenLimit"),
+                                null,
                                 null,
                                 null,
                                 null,
@@ -643,12 +646,7 @@ public final class GeminiProvider implements LlmProvider {
             }
         }
         for (ProviderTool tool : request.providerTools()) {
-            String name =
-                    switch (tool) {
-                        case ProviderTool.WebSearch _ -> "googleSearch";
-                        case ProviderTool.WebFetch _ -> "urlContext";
-                    };
-            tools.add(JsonValue.objectBuilder().put(name, JsonValue.emptyObject()).build());
+            tools.add(wireProviderTool(tool));
         }
         if (!tools.isEmpty()) {
             body.put("tools", JsonValue.array(tools));
@@ -712,9 +710,40 @@ public final class GeminiProvider implements LlmProvider {
         return new TokenUsage(inputTokens, outputTokens, cachedTokens);
     }
 
-    /** A part in which Gemini reports a call of its own tools, or the answer to one. */
+    private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {
+        JsonValue.JsonObject.Builder options = JsonValue.objectBuilder();
+        String name =
+                switch (tool) {
+                    case ProviderTool.WebSearch _ -> "googleSearch";
+                    case ProviderTool.WebFetch _ -> "urlContext";
+                    case ProviderTool.CodeExecution _ -> "codeExecution";
+                    case ProviderTool.FileSearch(var stores, var maxResults, var filter) -> {
+                        options.put("fileSearchStoreNames", JsonValue.fromJava(stores));
+                        if (maxResults != null) {
+                            options.put("topK", maxResults.longValue());
+                        }
+                        if (filter != null) {
+                            options.put("metadataFilter", filter);
+                        }
+                        yield "fileSearch";
+                    }
+                };
+        return JsonValue.objectBuilder().put(name, options.build()).build();
+    }
+
+    private static final List<String> PROVIDER_TOOL_PARTS =
+            List.of(
+                    "toolCall",
+                    "toolResponse",
+                    "executableCode",
+                    "codeExecutionResult",
+                    "inlineData");
+
+    /**
+     * A part in which Gemini reports a call of its own tools, the answer to one, or a file one made.
+     */
     private static boolean isProviderToolPart(JsonValue.JsonObject part) {
-        return part.containsKey("toolCall") || part.containsKey("toolResponse");
+        return PROVIDER_TOOL_PARTS.stream().anyMatch(part::containsKey);
     }
 
     private static LlmResponse parseBody(JsonValue val, String fallbackModel) {

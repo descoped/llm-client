@@ -1,7 +1,7 @@
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, TextBlocks, extract_single_system_text, is_openai_quota_code, media_url,
-    parse_openai_error, parse_openai_models_list, put, tool_result_output, url_citation,
-    wire_location,
+    DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, extract_single_system_text,
+    is_openai_quota_code, media_url, non_empty, parse_openai_error, parse_openai_models_list, put,
+    tool_result_output, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -56,6 +56,8 @@ impl OpenAiResponsesProvider {
                 ProviderCapability::MultiTurnReasoning,
                 ProviderCapability::PromptCaching,
                 ProviderCapability::WebSearch,
+                ProviderCapability::CodeExecution,
+                ProviderCapability::FileSearch,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -247,7 +249,7 @@ fn provider_tool(
             }
             let location = search.user_location.as_ref().map(wire_location);
             put(&mut wire, "user_location", location.as_ref());
-            // OpenAI limits the calls of all its tools together, and search is the only one sent.
+            // OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
             put(body, "max_tool_calls", search.max_uses.as_ref());
             Ok(Value::Object(wire))
         }
@@ -255,6 +257,30 @@ fn provider_tool(
         ProviderTool::WebFetch(_) => Err(LlmProviderError::CapabilityUnsupported {
             capability: ProviderCapability::WebFetch,
         }),
+        ProviderTool::CodeExecution(code) => {
+            let container = code
+                .container
+                .as_ref()
+                .map_or_else(|| json!({ "type": "auto" }), |id| json!(id));
+            Ok(json!({ "type": "code_interpreter", "container": container }))
+        }
+        ProviderTool::FileSearch(search) => {
+            let mut wire = Map::new();
+            wire.insert("type".into(), json!("file_search"));
+            wire.insert("vector_store_ids".into(), json!(search.stores));
+            put(&mut wire, "max_num_results", search.max_results.as_ref());
+            put(&mut wire, "filters", search.filter.as_ref());
+            Ok(Value::Object(wire))
+        }
+    }
+}
+
+/// What OpenAI adds to its answer only when asked: what the tool found.
+fn include_of(tool: &ProviderTool) -> Option<&'static str> {
+    match tool {
+        ProviderTool::CodeExecution(_) => Some("code_interpreter_call.outputs"),
+        ProviderTool::FileSearch(_) => Some("file_search_call.results"),
+        ProviderTool::WebSearch(_) | ProviderTool::WebFetch(_) => None,
     }
 }
 
@@ -413,6 +439,14 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             tools.push(provider_tool(tool, &mut body)?);
         }
         body.insert("tools".into(), Value::Array(tools));
+        let include: Vec<_> = request
+            .provider_tools
+            .iter()
+            .filter_map(include_of)
+            .collect();
+        if !include.is_empty() {
+            body.insert("include".into(), json!(include));
+        }
     }
     if let Some(ref tc) = request.tool_choice {
         let wire_tc = match tc {
@@ -479,8 +513,37 @@ fn parse_responses_usage(usage_val: Option<&Value>) -> TokenUsage {
 }
 
 fn parse_annotation(annotation: &Value) -> Option<Citation> {
-    (annotation.get("type").and_then(Value::as_str) == Some("url_citation"))
-        .then(|| url_citation(annotation))?
+    match annotation.get("type").and_then(Value::as_str)? {
+        "url_citation" => url_citation(annotation),
+        "file_citation" => file_citation(annotation),
+        "container_file_citation" => {
+            let span = citation_span(annotation);
+            Some(Citation {
+                container_id: non_empty(annotation, "container_id"),
+                start: span.map(|(start, _)| start),
+                end: span.map(|(_, end)| end),
+                ..file_citation(annotation)?
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A file OpenAI names by its id, `None` without one.
+fn file_citation(annotation: &Value) -> Option<Citation> {
+    Some(Citation {
+        file_id: Some(non_empty(annotation, "file_id")?),
+        title: non_empty(annotation, "filename"),
+        ..Citation::default()
+    })
+}
+
+/// Output items of the tools OpenAI runs itself, kept whole.
+fn is_provider_tool_item(kind: &str) -> bool {
+    matches!(
+        kind,
+        "web_search_call" | "code_interpreter_call" | "file_search_call"
+    )
 }
 
 fn parse_responses_body(
@@ -598,7 +661,7 @@ fn parse_responses_body(
                         signature: None,
                     });
                 }
-                "web_search_call" => {
+                kind if is_provider_tool_item(kind) => {
                     if let Some(data) = item.as_object() {
                         content.push(ContentBlock::ProviderTool {
                             provider: ProviderKind::Openai,
@@ -867,7 +930,7 @@ impl ResponsesStreamTranslator {
                         chunks.push(StreamingChunk::ThinkingEncrypted {
                             encrypted: enc.to_string(),
                         });
-                    } else if ty == "web_search_call"
+                    } else if is_provider_tool_item(&ty)
                         && let Some(data) = val.get("item").and_then(Value::as_object)
                     {
                         chunks.push(StreamingChunk::ProviderTool {

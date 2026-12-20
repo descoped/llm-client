@@ -1945,3 +1945,12 @@ func TestErrorObjectMessageIsReplacedOnlyWhenMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestPointerFileFilterIsRefused(t *testing.T) {
+	filter := FileFilterExpression("a = 1")
+	err := checkFileSearch(ProviderKindGemini, FileSearchTool{Stores: []string{"s"}, Filter: &filter})
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("want a configuration error, got %v", err)
+	}
+}

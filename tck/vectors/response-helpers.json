@@ -44,6 +44,169 @@
       }
     },
     {
+      "id": "vectors/response-helpers/container-id-openai",
+      "description": "container_id() is the container of the last call that names one",
+      "response": {
+        "content": [
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "ci_1",
+              "type": "code_interpreter_call",
+              "status": "completed",
+              "code": "print(12586269025)",
+              "container_id": "cntr_1",
+              "outputs": [
+                {
+                  "type": "logs",
+                  "logs": "12586269025\n"
+                }
+              ]
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "ci_2",
+              "type": "code_interpreter_call",
+              "status": "completed",
+              "code": "print(12586269025)",
+              "container_id": "cntr_2",
+              "outputs": [
+                {
+                  "type": "logs",
+                  "logs": "12586269025\n"
+                }
+              ]
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "ws_1",
+              "type": "web_search_call",
+              "status": "completed"
+            }
+          },
+          {
+            "kind": "text",
+            "text": "Done."
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 1,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "text": "Done.",
+        "container_id": "cntr_2"
+      }
+    },
+    {
+      "id": "vectors/response-helpers/container-id-anthropic",
+      "description": "container_id() reads the container that follows Anthropic's answer",
+      "response": {
+        "content": [
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "server_tool_use",
+              "id": "srvtoolu_01",
+              "name": "bash_code_execution",
+              "input": {
+                "command": "python3 fib.py"
+              },
+              "caller": {
+                "type": "direct"
+              }
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "bash_code_execution_tool_result",
+              "tool_use_id": "srvtoolu_01",
+              "content": {
+                "type": "bash_code_execution_result",
+                "stdout": "12586269025\n",
+                "stderr": "",
+                "return_code": 0,
+                "content": [
+                  {
+                    "type": "bash_code_execution_output",
+                    "file_id": "file_01"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "kind": "text",
+            "text": "Done."
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "container": {
+                "id": "container_01",
+                "expires_at": "2026-12-20T05:08:39.993328Z"
+              }
+            }
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 1,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "text": "Done.",
+        "container_id": "container_01"
+      }
+    },
+    {
+      "id": "vectors/response-helpers/container-id-absent",
+      "description": "An answer without a container has no container_id()",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "Hello"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 1,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "text": "Hello",
+        "container_id": null
+      }
+    },
+    {
       "id": "vectors/response-helpers/to-assistant-message-verbatim",
       "description": "to_assistant_message() preserves thinking signatures, encrypted payloads, empty-text signed thinking, redacted_thinking, and tool_use signatures verbatim",
       "response": {

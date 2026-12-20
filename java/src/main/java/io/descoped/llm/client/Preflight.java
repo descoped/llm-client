@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.DialectViolation;
 import io.descoped.llm.client.schema.SchemaValidator;
 import java.util.EnumSet;
@@ -150,7 +151,7 @@ public final class Preflight {
             }
         }
         for (ProviderTool tool : request.providerTools()) {
-            checkProviderTool(provider.kind(), request.toolChoice(), tool);
+            checkProviderTool(provider.kind(), request, tool);
         }
         if (provider.kind() == ProviderKind.GEMINI
                 && request.tools().stream().anyMatch(t -> Boolean.TRUE.equals(t.strict()))) {
@@ -176,12 +177,63 @@ public final class Preflight {
                         case GEMINI, ANTHROPIC, OPENROUTER -> true;
                         case OPENAI, OPENAI_COMPATIBLE -> false;
                     };
+            case ProviderTool.CodeExecution _ ->
+                    switch (kind) {
+                        case OPENAI, GEMINI, ANTHROPIC -> true;
+                        case OPENROUTER, OPENAI_COMPATIBLE -> false;
+                    };
+            case ProviderTool.FileSearch _ ->
+                    switch (kind) {
+                        case OPENAI, GEMINI -> true;
+                        case ANTHROPIC, OPENROUTER, OPENAI_COMPATIBLE -> false;
+                    };
         };
     }
 
     /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 10). */
     private static void checkProviderTool(
-            ProviderKind kind, @Nullable ToolChoice toolChoice, ProviderTool tool) {
+            ProviderKind kind, LlmRequest request, ProviderTool tool) {
+        if (kind == ProviderKind.GEMINI && request.toolChoice() instanceof ToolChoice.None) {
+            throw new LlmProviderError.Configuration(
+                            "Gemini uses a provider tool even when tool_choice is none; leave the tool out")
+                    .toException();
+        }
+        switch (tool) {
+            case ProviderTool.WebTool web -> checkWebTool(kind, request, web);
+            case ProviderTool.CodeExecution(var container) -> {
+                if (container != null && container.isEmpty()) {
+                    throw new LlmProviderError.Configuration(
+                                    "code_execution.container must not be empty")
+                            .toException();
+                }
+                if (container != null && kind == ProviderKind.GEMINI) {
+                    throw new LlmProviderError.Configuration(
+                                    "Gemini's code execution takes no container")
+                            .toException();
+                }
+            }
+            case ProviderTool.FileSearch(var stores, _, var filter) -> {
+                if (stores.isEmpty() || stores.contains("")) {
+                    throw new LlmProviderError.Configuration(
+                                    "file_search needs at least one store, and none may be empty")
+                            .toException();
+                }
+                if (kind == ProviderKind.OPENAI && filter instanceof JsonValue.JsonString) {
+                    throw new LlmProviderError.Configuration(
+                                    "OpenAI's file_search.filter is a JSON object")
+                            .toException();
+                }
+                if (kind == ProviderKind.GEMINI && filter instanceof JsonValue.JsonObject) {
+                    throw new LlmProviderError.Configuration(
+                                    "Gemini's file_search.filter is a string")
+                            .toException();
+                }
+            }
+        }
+    }
+
+    private static void checkWebTool(
+            ProviderKind kind, LlmRequest request, ProviderTool.WebTool tool) {
         List<String> allowed = tool.allowedDomains();
         List<String> blocked = tool.blockedDomains();
         if (allowed != null && blocked != null) {
@@ -207,13 +259,15 @@ public final class Preflight {
                                     "Gemini's web search and fetch take no options")
                             .toException();
                 }
-                if (toolChoice instanceof ToolChoice.None) {
+            }
+            case OPENAI -> {
+                if (tool.maxUses() != null && request.providerTools().size() > 1) {
                     throw new LlmProviderError.Configuration(
-                                    "Gemini uses a provider tool even when tool_choice is none; leave the tool out")
+                                    "OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool")
                             .toException();
                 }
             }
-            case OPENAI, OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC -> {}
+            case OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC -> {}
         }
     }
 

@@ -10,6 +10,7 @@ import {
   ProviderProfile,
   RecordingProvider,
   ResilientRetry,
+  responseContainerId,
   responseToolUses,
   StreamAggregator,
   documentBlock,
@@ -657,7 +658,7 @@ function checkCitations(resp: LlmResponse): { cited: boolean; misfit: string | u
     const length = Array.from(block.text).length;
     for (const citation of block.citations ?? []) {
       cited = true;
-      if (!citation.url.startsWith("http") || (citation.end ?? 0) > length) {
+      if (!citation.url?.startsWith("http") || (citation.end ?? 0) > length) {
         return { cited, misfit: `${JSON.stringify(citation)} does not fit a text of ${length}` };
       }
     }
@@ -1191,6 +1192,57 @@ export async function runEdges(
         throw fail("web_fetch", "no provider_tool block");
       }
       report(targetName, model, "web_fetch", [resp.usage]);
+    }
+  }
+
+  // code_execution: the provider runs code the model writes; the streamed answer then goes back
+  // whole, with its container where the provider names one.
+  if (vendor.kind !== "openrouter") {
+    const question = userMessage(
+      "Use code execution to add up the first 20 prime numbers. Reply with only the number.",
+    );
+    const codeRequest = (messages: readonly Message[], container?: string): LlmRequest =>
+      createRequest({
+        model,
+        messages,
+        max_tokens: 4096,
+        provider_tools: [
+          { kind: "code_execution", ...(container !== undefined ? { container } : {}) },
+        ],
+      });
+    let turn1: LlmResponse | undefined;
+    try {
+      turn1 = (await streamCollect(direct, codeRequest([question]))).resp;
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("code_execution", `turn 1 stream failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "code_execution", e);
+    }
+    if (turn1 !== undefined) {
+      const text = concatText(turn1.content);
+      if (!text.includes("639") || !hasProviderTool(turn1)) {
+        throw fail("code_execution", `expected 639 and a provider_tool block, got ${text}`);
+      }
+      const container = responseContainerId(turn1);
+      if (container === undefined && vendor.kind !== "gemini") {
+        throw fail("code_execution", "no container id");
+      }
+      const again = [
+        question,
+        toAssistantMessage(turn1),
+        userMessage("Now use code execution to subtract 39 from it. Reply with only the number."),
+      ];
+      let turn2: LlmResponse;
+      try {
+        turn2 = await direct.dispatch(codeRequest(again, container));
+      } catch (e) {
+        throw fail("code_execution", `turn 2 dispatch failed: ${errorText(e)}`);
+      }
+      if (!concatText(turn2.content).includes("600")) {
+        throw fail("code_execution", `expected 600, got ${concatText(turn2.content)}`);
+      }
+      report(targetName, model, "code_execution", [turn1.usage, turn2.usage]);
     }
   }
 

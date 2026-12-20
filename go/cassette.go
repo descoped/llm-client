@@ -583,12 +583,15 @@ func cloneCitations(citations []Citation) []Citation {
 	out := slices.Clone(citations)
 	for i, c := range out {
 		out[i] = Citation{
-			URL:       c.URL,
-			Title:     cloneString(c.Title),
-			CitedText: cloneString(c.CitedText),
-			Start:     clonePointer(c.Start),
-			End:       clonePointer(c.End),
-			Encrypted: cloneString(c.Encrypted),
+			URL:         cloneString(c.URL),
+			FileID:      cloneString(c.FileID),
+			ContainerID: cloneString(c.ContainerID),
+			Title:       cloneString(c.Title),
+			CitedText:   cloneString(c.CitedText),
+			Page:        clonePointer(c.Page),
+			Start:       clonePointer(c.Start),
+			End:         clonePointer(c.End),
+			Encrypted:   cloneString(c.Encrypted),
 		}
 	}
 	return out

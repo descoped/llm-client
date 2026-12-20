@@ -59,6 +59,7 @@ impl AnthropicProvider {
                 ProviderCapability::PromptCaching,
                 ProviderCapability::WebSearch,
                 ProviderCapability::WebFetch,
+                ProviderCapability::CodeExecution,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -288,6 +289,7 @@ impl LlmProvider for AnthropicProvider {
                     tool_use: None,
                     structured_outputs: supported(item, "structured_outputs"),
                     web_search: supported(item, "server_tools/web_search"),
+                    code_execution: supported(item, "server_tools/code_execution"),
                 });
             }
 
@@ -366,10 +368,8 @@ fn continues_paused_answer(message: &Message) -> bool {
         && message.content.iter().any(|block| {
             matches!(
                 block,
-                ContentBlock::ProviderTool {
-                    provider: ProviderKind::Anthropic,
-                    ..
-                }
+                ContentBlock::ProviderTool { provider: ProviderKind::Anthropic, data }
+                    if is_message_block(data)
             )
         })
 }
@@ -394,7 +394,16 @@ fn wire_citations(citations: &[Citation]) -> Vec<Value> {
         .collect()
 }
 
-fn provider_tool(tool: &ProviderTool) -> Value {
+/// The `container` of an answer is no block of its message, so it is not sent back as one (spec §7).
+fn is_message_block(data: &Map<String, Value>) -> bool {
+    !data.contains_key("container")
+}
+
+/// One entry of `tools`; a container goes to the top of `body`.
+fn provider_tool(
+    tool: &ProviderTool,
+    body: &mut Map<String, Value>,
+) -> Result<Value, LlmProviderError> {
     let mut wire = Map::new();
     match tool {
         ProviderTool::WebSearch(search) => {
@@ -426,8 +435,19 @@ fn provider_tool(tool: &ProviderTool) -> Value {
                 fetch.max_content_tokens.as_ref(),
             );
         }
+        ProviderTool::CodeExecution(code) => {
+            wire.insert("type".into(), json!("code_execution_20250825"));
+            wire.insert("name".into(), json!("code_execution"));
+            put(body, "container", code.container.as_ref());
+        }
+        // Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
+        ProviderTool::FileSearch(_) => {
+            return Err(LlmProviderError::CapabilityUnsupported {
+                capability: ProviderCapability::FileSearch,
+            });
+        }
     }
-    Value::Object(wire)
+    Ok(Value::Object(wire))
 }
 
 fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
@@ -465,7 +485,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     blocks.push(wire);
                 }
                 ContentBlock::ProviderTool { provider, data } => {
-                    if *provider == ProviderKind::Anthropic {
+                    if *provider == ProviderKind::Anthropic && is_message_block(data) {
                         blocks.push(Value::Object(data.clone()));
                     }
                 }
@@ -541,7 +561,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         body.insert("cache_control".into(), json!({ "type": "ephemeral" }));
     }
     if !request.tools.is_empty() || !request.provider_tools.is_empty() {
-        let tools: Vec<Value> = request
+        let mut tools: Vec<Value> = request
             .tools
             .iter()
             .map(|t| {
@@ -552,8 +572,10 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                 put(&mut wire, "strict", t.strict.as_ref());
                 Value::Object(wire)
             })
-            .chain(request.provider_tools.iter().map(provider_tool))
             .collect();
+        for tool in &request.provider_tools {
+            tools.push(provider_tool(tool, &mut body)?);
+        }
         body.insert("tools".into(), Value::Array(tools));
     }
     if let Some(ref tc) = request.tool_choice {
@@ -643,12 +665,11 @@ fn parse_citation(citation: &Value) -> Option<Citation> {
         return None;
     }
     Some(Citation {
-        url: non_empty(citation, "url")?,
+        url: Some(non_empty(citation, "url")?),
         title: non_empty(citation, "title"),
         cited_text: non_empty(citation, "cited_text"),
-        start: None,
-        end: None,
         encrypted: non_empty(citation, "encrypted_index"),
+        ..Citation::default()
     })
 }
 
@@ -656,8 +677,18 @@ fn parse_citation(citation: &Value) -> Option<Citation> {
 fn is_provider_tool_block(kind: &str) -> bool {
     matches!(
         kind,
-        "server_tool_use" | "web_search_tool_result" | "web_fetch_tool_result"
+        "server_tool_use"
+            | "web_search_tool_result"
+            | "web_fetch_tool_result"
+            | "bash_code_execution_tool_result"
+            | "text_editor_code_execution_tool_result"
     )
+}
+
+/// The `container` of an answer or of a stream's last event, as the data of a block.
+fn container_data(obj: Option<&Value>) -> Option<Map<String, Value>> {
+    let container = obj?.get("container").filter(|c| c.is_object())?;
+    Some(Map::from_iter([("container".into(), container.clone())]))
 }
 
 fn map_anthropic_stop_reason(
@@ -796,6 +827,12 @@ fn parse_anthropic_body(
         }
     {
         content.pop();
+    }
+    if let Some(data) = container_data(Some(val)) {
+        content.push(ContentBlock::ProviderTool {
+            provider: ProviderKind::Anthropic,
+            data,
+        });
     }
     let model_id = val
         .get("model")
@@ -983,6 +1020,12 @@ impl AnthropicStreamTranslator {
             }
             "message_delta" => {
                 let delta = val.get("delta");
+                if let Some(data) = container_data(delta) {
+                    chunks.push(StreamingChunk::ProviderTool {
+                        provider: ProviderKind::Anthropic,
+                        data,
+                    });
+                }
                 let stop_reason = delta
                     .and_then(|d| d.get("stop_reason"))
                     .and_then(Value::as_str);

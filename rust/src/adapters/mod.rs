@@ -405,19 +405,24 @@ pub(crate) fn non_empty(obj: &Value, name: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// `start_index` and `end_index`, kept only together and in order (spec §7).
+pub(crate) fn citation_span(obj: &Value) -> Option<(u64, u64)> {
+    let place = |name| obj.get(name).and_then(token_count);
+    place("start_index")
+        .zip(place("end_index"))
+        .filter(|(start, end)| start < end)
+}
+
 /// A `url_citation` object of the OpenAI wires, `None` without a URL (spec §7).
 pub(crate) fn url_citation(obj: &Value) -> Option<Citation> {
-    let place = |name| obj.get(name).and_then(token_count);
-    let span = place("start_index")
-        .zip(place("end_index"))
-        .filter(|(start, end)| start < end);
+    let span = citation_span(obj);
     Some(Citation {
-        url: non_empty(obj, "url")?,
+        url: Some(non_empty(obj, "url")?),
         title: non_empty(obj, "title"),
         cited_text: non_empty(obj, "content"),
         start: span.map(|(start, _)| start),
         end: span.map(|(_, end)| end),
-        encrypted: None,
+        ..Citation::default()
     })
 }
 

@@ -398,15 +398,21 @@ def non_empty_str(val: Any) -> str | None:
     return val if isinstance(val, str) and val else None
 
 
+def citation_span(obj: Mapping[str, Any]) -> tuple[int, int] | tuple[None, None]:
+    """The part of the text an OpenAI annotation is about, when it names one (spec §7)."""
+    start = as_token_count_or_none(obj.get("start_index"))
+    end = as_token_count_or_none(obj.get("end_index"))
+    if start is None or end is None or start >= end:
+        return None, None
+    return start, end
+
+
 def url_citation(obj: Mapping[str, Any]) -> Citation | None:
     """A ``url_citation`` object of the OpenAI wires, None without a URL (spec §7)."""
     url = non_empty_str(obj.get("url"))
     if url is None:
         return None
-    start = as_token_count_or_none(obj.get("start_index"))
-    end = as_token_count_or_none(obj.get("end_index"))
-    if start is None or end is None or start >= end:
-        start = end = None
+    start, end = citation_span(obj)
     return Citation(
         url=url,
         title=non_empty_str(obj.get("title")),

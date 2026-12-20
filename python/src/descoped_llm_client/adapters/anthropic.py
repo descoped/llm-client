@@ -45,8 +45,10 @@ from descoped_llm_client.types import (
     Base64Source,
     Citation,
     CitationChunk,
+    CodeExecution,
     ContentBlock,
     DocumentBlock,
+    FileSearch,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
@@ -116,6 +118,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.PROMPT_CACHING,
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.WEB_FETCH,
+        ProviderCapability.CODE_EXECUTION,
     }
 )
 
@@ -325,6 +328,7 @@ class AnthropicProvider(LlmProvider):
                         reasoning_efforts=_published_efforts(item),
                         structured_outputs=_supported(item, "structured_outputs"),
                         web_search=_supported(item, "server_tools", "web_search"),
+                        code_execution=_supported(item, "server_tools", "code_execution"),
                     )
                 )
 
@@ -383,9 +387,16 @@ def _media_source(source: MediaSource) -> dict[str, Any]:
 def _continues_paused_answer(message: Message) -> bool:
     """An answer with a provider tool can be the last message: Anthropic goes on with it (§7)."""
     return message.role is Role.ASSISTANT and any(
-        isinstance(block, ProviderToolBlock) and block.provider is ProviderKind.ANTHROPIC
+        isinstance(block, ProviderToolBlock)
+        and block.provider is ProviderKind.ANTHROPIC
+        and _is_message_block(block.data)
         for block in message.content
     )
+
+
+def _is_message_block(data: Mapping[str, Any]) -> bool:
+    """The ``container`` of an answer is no block of its message, so it is not sent back (§7)."""
+    return "container" not in data
 
 
 def _wire_citations(citations: tuple[Citation, ...]) -> list[dict[str, Any]]:
@@ -423,6 +434,11 @@ def _wire_provider_tool(tool: ProviderTool) -> dict[str, Any]:
                 blocked_domains=wire_domains(tool.blocked_domains),
                 max_content_tokens=tool.max_content_tokens,
             )
+        case CodeExecution():
+            return {"type": "code_execution_20250825", "name": "code_execution"}
+        case FileSearch():
+            # Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
+            raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
         case _:
             assert_never(tool)
 
@@ -458,7 +474,7 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                         text_block["citations"] = wire_citations
                     blocks.append(text_block)
                 case ProviderToolBlock(provider=provider, data=tool_data):
-                    if provider is ProviderKind.ANTHROPIC:
+                    if provider is ProviderKind.ANTHROPIC and _is_message_block(tool_data):
                         blocks.append(tool_data)
                 case ImageBlock() | DocumentBlock():
                     blocks.append(_media_block(block))
@@ -526,6 +542,9 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             ),
             *(_wire_provider_tool(t) for t in request.provider_tools),
         ]
+    for provider_tool in request.provider_tools:
+        if isinstance(provider_tool, CodeExecution) and provider_tool.container is not None:
+            body["container"] = provider_tool.container
     if request.tool_choice is not None:
         tc = request.tool_choice
         match tc:
@@ -620,7 +639,19 @@ def _parse_citation(location: dict[str, Any]) -> Citation | None:
 
 
 # Blocks of the tools Anthropic runs itself, kept whole.
-_PROVIDER_TOOL_BLOCKS = ("server_tool_use", "web_search_tool_result", "web_fetch_tool_result")
+_PROVIDER_TOOL_BLOCKS = (
+    "server_tool_use",
+    "web_search_tool_result",
+    "web_fetch_tool_result",
+    "bash_code_execution_tool_result",
+    "text_editor_code_execution_tool_result",
+)
+
+
+def _container_data(obj: Any) -> dict[str, Any] | None:
+    """The container that ran code, which Anthropic names beside the blocks (spec §7)."""
+    container = obj.get("container") if isinstance(obj, dict) else None
+    return {"container": container} if isinstance(container, dict) else None
 
 
 def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishReason:
@@ -705,6 +736,8 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
             isinstance(last, ProviderToolBlock) and last.data.get("type") == "server_tool_use"
         ):
             content.pop()
+    if (container := _container_data(val)) is not None:
+        content.append(ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=container))
     raw_model = val.get("model")
     model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model
 
@@ -851,6 +884,8 @@ class _AnthropicStreamTranslator:
             if isinstance(usage_val, dict):
                 self._add_usage(usage_val)
                 usage = _parse_anthropic_usage(self._usage)
+            if (container := _container_data(delta)) is not None:
+                chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=container))
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
         elif ty == "error":
             err_obj = val.get("error")

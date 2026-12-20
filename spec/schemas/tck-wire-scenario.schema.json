@@ -159,7 +159,8 @@
                   },
                   "tool_use": { "type": "boolean" },
                   "structured_outputs": { "type": "boolean" },
-                  "web_search": { "type": "boolean" }
+                  "web_search": { "type": "boolean" },
+                  "code_execution": { "type": "boolean" }
                 }
               }
             },

@@ -53,6 +53,7 @@ import {
   sumTokenCounts,
   citation,
   citationsIn,
+  setOptions,
   providerToolBlock,
 } from "./shared.js";
 
@@ -69,6 +70,8 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
   "prompt_caching",
   "web_search",
   "web_fetch",
+  "code_execution",
+  "file_search",
 ];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -620,14 +623,54 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
       return { googleSearch: {} };
     case "web_fetch":
       return { urlContext: {} };
+    case "code_execution":
+      return { codeExecution: {} };
+    case "file_search":
+      return {
+        fileSearch: setOptions({
+          fileSearchStoreNames: tool.stores,
+          topK: tool.max_results,
+          metadataFilter: tool.filter,
+        }),
+      };
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
 }
 
-/** A part in which Gemini reports a call of its own tools, or the answer to one. */
+const PROVIDER_TOOL_PARTS = [
+  "toolCall",
+  "toolResponse",
+  "executableCode",
+  "codeExecutionResult",
+  "inlineData",
+];
+
+/** A part in which Gemini reports a call of its own tools, the answer to one, or a file one made. */
 function isProviderToolPart(part: object): boolean {
-  return "toolCall" in part || "toolResponse" in part;
+  return PROVIDER_TOOL_PARTS.some((name) => name in part);
+}
+
+/** The source a grounding chunk names, a web page or text of a stored file, at `span`. */
+function chunkSource(
+  chunk: Record<string, unknown>,
+  span: { start: number; end: number } | undefined,
+): Citation | undefined {
+  const web = asRecord(chunk["web"]);
+  if (web !== undefined) {
+    const url = asNonEmptyString(web["uri"]);
+    return url === undefined
+      ? undefined
+      : citation({ url, title: asNonEmptyString(web["title"]), ...span });
+  }
+  const retrieved = asRecord(chunk["retrievedContext"]);
+  return citation({
+    url: asNonEmptyString(retrieved?.["uri"]),
+    title: asNonEmptyString(retrieved?.["title"]),
+    cited_text: asNonEmptyString(retrieved?.["text"]),
+    page: nonNegIntField(retrieved, "pageNumber"),
+    ...span,
+  });
 }
 
 const byteDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -705,17 +748,7 @@ class Grounding {
       const segment = asRecord(support?.["segment"]);
       const span = segment && segmentSpan(segment, answer, blockStart);
       const sources = indices.map((i) => (typeof i === "number" ? chunks[i] : undefined));
-      return citationsIn(sources, (chunk) => {
-        const web = asRecord(chunk["web"]);
-        return citation({
-          url: asNonEmptyString(web?.["uri"]),
-          title: asNonEmptyString(web?.["title"]),
-          cited_text: undefined,
-          start: span?.start,
-          end: span?.end,
-          encrypted: undefined,
-        });
-      });
+      return citationsIn(sources, (chunk) => chunkSource(chunk, span));
     });
   }
 }

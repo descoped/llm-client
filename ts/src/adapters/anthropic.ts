@@ -74,6 +74,7 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ProviderCapability[] = [
   "prompt_caching",
   "web_search",
   "web_fetch",
+  "code_execution",
 ];
 
 export class AnthropicProvider implements LlmProvider {
@@ -382,9 +383,17 @@ function continuesPausedAnswer(message: Message): boolean {
   return (
     message.role === "assistant" &&
     message.content.some(
-      (block) => block.kind === "provider_tool" && block.provider === "anthropic",
+      (block) =>
+        block.kind === "provider_tool" &&
+        block.provider === "anthropic" &&
+        isMessageBlock(block.data),
     )
   );
+}
+
+/** The `container` of an answer is no block of its message, so it is not sent back as one (spec §7). */
+function isMessageBlock(data: JsonObject): boolean {
+  return !("container" in data);
 }
 
 /** The citations Anthropic gave, which it wants back with their text. */
@@ -420,6 +429,11 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
         blocked_domains: tool.blocked_domains,
         max_content_tokens: tool.max_content_tokens,
       });
+    case "code_execution":
+      return { type: "code_execution_20250825", name: "code_execution" };
+    case "file_search":
+      // Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
+      throw LlmClientError.capabilityUnsupported("file_search");
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
@@ -464,7 +478,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
           break;
         }
         case "provider_tool":
-          if (block.provider === "anthropic") {
+          if (block.provider === "anthropic" && isMessageBlock(block.data)) {
             blocks.push(block.data);
           }
           break;
@@ -539,6 +553,11 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   ];
   if (tools.length > 0) {
     body["tools"] = tools;
+  }
+  for (const tool of request.provider_tools ?? []) {
+    if (tool.kind === "code_execution" && tool.container !== undefined) {
+      body["container"] = tool.container;
+    }
   }
   if (request.tool_choice !== undefined) {
     const tc = request.tool_choice;
@@ -659,13 +678,12 @@ function tokenUsage(counts: AnthropicCounts): TokenUsage {
 
 /** A search result that backs a text; other kinds of location have no URL. */
 function parseCitation(location: Record<string, unknown>): Citation | undefined {
-  return location["type"] === "web_search_result_location"
+  const url = asNonEmptyString(location["url"]);
+  return location["type"] === "web_search_result_location" && url !== undefined
     ? citation({
-        url: asNonEmptyString(location["url"]),
+        url,
         title: asNonEmptyString(location["title"]),
         cited_text: asNonEmptyString(location["cited_text"]),
-        start: undefined,
-        end: undefined,
         encrypted: asNonEmptyString(location["encrypted_index"]),
       })
     : undefined;
@@ -676,6 +694,8 @@ const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
   "server_tool_use",
   "web_search_tool_result",
   "web_fetch_tool_result",
+  "bash_code_execution_tool_result",
+  "text_editor_code_execution_tool_result",
 ]);
 
 function mapAnthropicStopReason(
@@ -789,6 +809,10 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
       (last?.kind === "provider_tool" && last.data["type"] === "server_tool_use"))
   ) {
     content.pop();
+  }
+  const container = asRecord(root["container"]);
+  if (container !== undefined) {
+    content.push(providerToolBlock("anthropic", { container }));
   }
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
 
@@ -940,6 +964,10 @@ class AnthropicStreamTranslator {
       }
       case "message_delta": {
         const delta = asRecord(root["delta"]);
+        const container = asRecord(delta?.["container"]);
+        if (container !== undefined) {
+          chunks.push(providerToolBlock("anthropic", { container }));
+        }
         const stopReason = asString(delta?.["stop_reason"]);
         const stopDetails = delta?.["stop_details"];
         const finishReason =
@@ -1032,8 +1060,9 @@ function capabilityFacts(
   capabilities: Record<string, unknown> | undefined,
 ): Pick<
   { [K in keyof ModelInfo]: ModelInfo[K] | undefined },
-  "input_modalities" | "reasoning_efforts" | "structured_outputs" | "web_search"
+  "input_modalities" | "reasoning_efforts" | "structured_outputs" | "web_search" | "code_execution"
 > {
+  const serverTools = asRecord(capabilities?.["server_tools"]);
   const image = isSupported(capabilities?.["image_input"]);
   const document = isSupported(capabilities?.["pdf_input"]);
   const effort = asRecord(capabilities?.["effort"]);
@@ -1053,6 +1082,7 @@ function capabilityFacts(
             ...levels.filter((level) => adaptive && isSupported(effort[level]) === true),
           ],
     structured_outputs: isSupported(capabilities?.["structured_outputs"]),
-    web_search: isSupported(asRecord(capabilities?.["server_tools"])?.["web_search"]),
+    web_search: isSupported(serverTools?.["web_search"]),
+    code_execution: isSupported(serverTools?.["code_execution"]),
   };
 }

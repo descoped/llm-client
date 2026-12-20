@@ -82,6 +82,7 @@ func NewAnthropicProvider(
 			CapabilityPromptCaching,
 			CapabilityWebSearch,
 			CapabilityWebFetch,
+			CapabilityCodeExecution,
 		)
 	}
 
@@ -355,6 +356,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 				ReasoningEfforts:  publishedEfforts(capabilities),
 				StructuredOutputs: capabilitySupported(capabilities, "structured_outputs"),
 				WebSearch:         capabilitySupported(serverTools, "web_search"),
+				CodeExecution:     capabilitySupported(serverTools, "code_execution"),
 			})
 		}
 
@@ -422,8 +424,15 @@ func anthropicMediaSource(source MediaSource) (map[string]any, error) {
 func continuesPausedAnswer(msg Message) bool {
 	return msg.Role == RoleAssistant && slices.ContainsFunc(msg.Content, func(block ContentBlock) bool {
 		tool, ok := block.(ProviderToolBlock)
-		return ok && tool.Provider == ProviderKindAnthropic
+		return ok && tool.Provider == ProviderKindAnthropic && isAnthropicMessageBlock(tool.Data)
 	})
+}
+
+// isAnthropicMessageBlock tells a block of a message from the container of an answer, which is none
+// and so is not sent back (spec §7).
+func isAnthropicMessageBlock(data map[string]any) bool {
+	_, isContainer := data["container"]
+	return !isContainer
 }
 
 // anthropicCitations gives back the citations Anthropic gave, which it wants with their text.
@@ -448,16 +457,21 @@ func anthropicCitations(citations []Citation) []any {
 	return wire
 }
 
-func anthropicProviderTool(tool ProviderTool) map[string]any {
+func anthropicProviderTool(tool ProviderTool) (map[string]any, error) {
 	wire := map[string]any{}
 	switch tool.(type) {
 	case WebSearchTool:
 		wire["type"], wire["name"] = "web_search_20250305", "web_search"
 	case WebFetchTool:
 		wire["type"], wire["name"] = "web_fetch_20250910", "web_fetch"
+	case CodeExecutionTool:
+		wire["type"], wire["name"] = "code_execution_20250825", "code_execution"
+	case FileSearchTool:
+		// Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
+		return nil, NewCapabilityUnsupportedError(CapabilityFileSearch)
 	}
 	setToolOptions(wire, tool, "blocked_domains")
-	return wire
+	return wire, nil
 }
 
 func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
@@ -492,7 +506,7 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 				}
 				blocks = append(blocks, wire)
 			case ProviderToolBlock:
-				if b.Provider == ProviderKindAnthropic {
+				if b.Provider == ProviderKindAnthropic && isAnthropicMessageBlock(b.Data) {
 					blocks = append(blocks, b.Data)
 				}
 			case ImageBlock, DocumentBlock:
@@ -570,7 +584,14 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 			tools = append(tools, tool)
 		}
 		for _, t := range req.ProviderTools {
-			tools = append(tools, anthropicProviderTool(t))
+			wire, err := anthropicProviderTool(t)
+			if err != nil {
+				return nil, err
+			}
+			tools = append(tools, wire)
+			if code, ok := t.(CodeExecutionTool); ok && code.Container != nil {
+				body["container"] = *code.Container
+			}
 		}
 		body["tools"] = tools
 	}
@@ -663,7 +684,7 @@ func parseAnthropicCitation(location map[string]any) (Citation, bool) {
 		return Citation{}, false
 	}
 	return Citation{
-		URL:       *url,
+		URL:       url,
 		Title:     nonEmptyString(location, "title"),
 		CitedText: nonEmptyString(location, "cited_text"),
 		Encrypted: nonEmptyString(location, "encrypted_index"),
@@ -674,7 +695,8 @@ func parseAnthropicCitation(location map[string]any) (Citation, bool) {
 // whole.
 func isAnthropicProviderTool(blockType string) bool {
 	switch blockType {
-	case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result":
+	case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result",
+		"bash_code_execution_tool_result", "text_editor_code_execution_tool_result":
 		return true
 	}
 	return false
@@ -784,6 +806,11 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 		if tool, ok := last.(ProviderToolBlock); ownCall || ok && tool.Data["type"] == "server_tool_use" {
 			content = content[:len(content)-1]
 		}
+	}
+	if container, ok := jsonMap(val, "container"); ok {
+		content = append(content, ProviderToolBlock{
+			Provider: ProviderKindAnthropic, Data: map[string]any{"container": container},
+		})
 	}
 
 	modelID, ok := jsonString(val, "model")
@@ -942,6 +969,11 @@ func (t *anthropicStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 		return t.closeProviderTool(chunks)
 	case "message_delta":
 		delta, _ := jsonMap(val, "delta")
+		if container, ok := jsonMap(delta, "container"); ok {
+			chunks = append(chunks, ProviderToolChunk{
+				Provider: ProviderKindAnthropic, Data: map[string]any{"container": container},
+			})
+		}
 		var finishReason FinishReason
 		if sr, ok := jsonString(delta, "stop_reason"); ok && sr != "" {
 			stopDetails, _ := jsonMap(delta, "stop_details")

@@ -9,6 +9,7 @@ from descoped_llm_client.adapters._common import (
     TextBlocks,
     as_nonneg_int,
     as_token_count,
+    citation_span,
     citations_in,
     classify_generic_status,
     extract_single_system_text,
@@ -17,6 +18,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     media_url,
+    non_empty_str,
     parse_openai_error,
     parse_openai_models_list,
     set_options,
@@ -47,8 +49,10 @@ from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     Citation,
     CitationChunk,
+    CodeExecution,
     ContentBlock,
     DocumentBlock,
+    FileSearch,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
@@ -106,6 +110,8 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.MULTI_TURN_REASONING,
         ProviderCapability.PROMPT_CACHING,
         ProviderCapability.WEB_SEARCH,
+        ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.FILE_SEARCH,
     }
 )
 
@@ -289,12 +295,56 @@ def _wire_provider_tool(tool: ProviderTool) -> dict[str, Any]:
         case WebFetch():
             # Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
             raise LlmProviderError.capability_unsupported(ProviderCapability.WEB_FETCH)
+        case CodeExecution(container=container):
+            return {
+                "type": "code_interpreter",
+                "container": {"type": "auto"} if container is None else container,
+            }
+        case FileSearch():
+            return set_options(
+                type="file_search",
+                vector_store_ids=list(tool.stores),
+                max_num_results=tool.max_results,
+                filters=tool.filter,
+            )
+        case _:
+            assert_never(tool)
+
+
+def _include_of(tool: ProviderTool) -> tuple[str, ...]:
+    """What OpenAI adds to its answer only when asked: what the tool found."""
+    match tool:
+        case CodeExecution():
+            return ("code_interpreter_call.outputs",)
+        case FileSearch():
+            return ("file_search_call.results",)
+        case WebSearch() | WebFetch():
+            return ()
         case _:
             assert_never(tool)
 
 
 def _parse_annotation(annotation: dict[str, Any]) -> Citation | None:
-    return url_citation(annotation) if annotation.get("type") == "url_citation" else None
+    kind = annotation.get("type")
+    if kind == "url_citation":
+        return url_citation(annotation)
+    file_id = non_empty_str(annotation.get("file_id"))
+    if file_id is None:
+        return None
+    title = non_empty_str(annotation.get("filename"))
+    if kind == "file_citation":
+        return Citation(file_id=file_id, title=title)
+    if kind == "container_file_citation":
+        start, end = citation_span(annotation)
+        container_id = non_empty_str(annotation.get("container_id"))
+        return Citation(
+            file_id=file_id, container_id=container_id, title=title, start=start, end=end
+        )
+    return None
+
+
+# Output items of the tools OpenAI runs itself, kept whole.
+_PROVIDER_TOOL_ITEMS = ("web_search_call", "code_interpreter_call", "file_search_call")
 
 
 def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
@@ -424,9 +474,11 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             *(_wire_provider_tool(t) for t in request.provider_tools),
         ]
     for provider_tool in request.provider_tools:
-        # OpenAI limits the calls of all its tools together, and search is the only one sent.
-        if provider_tool.max_uses is not None:
+        # OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
+        if isinstance(provider_tool, WebSearch) and provider_tool.max_uses is not None:
             body["max_tool_calls"] = provider_tool.max_uses
+    if include := [name for tool in request.provider_tools for name in _include_of(tool)]:
+        body["include"] = include
     if request.tool_choice is not None:
         tc = request.tool_choice
         match tc:
@@ -603,7 +655,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                     continue
                 saw_tool_call = True
                 content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=None))
-            elif ty == "web_search_call":
+            elif ty in _PROVIDER_TOOL_ITEMS:
                 content.append(ProviderToolBlock(provider=ProviderKind.OPENAI, data=item))
             elif ty == "refusal":
                 saw_refusal = True
@@ -743,7 +795,7 @@ class _ResponsesStreamTranslator:
                 enc = item.get("encrypted_content")
                 if isinstance(enc, str) and enc:
                     chunks.append(ThinkingEncryptedChunk(encrypted=enc))
-            elif isinstance(item, dict) and item.get("type") == "web_search_call":
+            elif isinstance(item, dict) and item.get("type") in _PROVIDER_TOOL_ITEMS:
                 chunks.append(ProviderToolChunk(provider=ProviderKind.OPENAI, data=item))
         elif event_name == "response.output_text.delta":
             delta = val.get("delta")

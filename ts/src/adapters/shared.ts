@@ -259,18 +259,21 @@ export function wireLocation(
       });
 }
 
-/** The citation with the fields that have a value, or `undefined` without a URL (spec §7). */
+/** The citation with the fields that have a value, or `undefined` without a source (spec §7). */
 export function citation(
-  fields: { [K in keyof Citation]-?: Citation[K] | undefined },
+  fields: { readonly [K in keyof Citation]?: Citation[K] | undefined },
 ): Citation | undefined {
-  const { url, title, cited_text, start, end, encrypted } = fields;
-  if (url === undefined) {
+  const { url, file_id, container_id, title, cited_text, page, start, end, encrypted } = fields;
+  if (url === undefined && file_id === undefined && title === undefined) {
     return undefined;
   }
   return {
-    url,
+    ...(url !== undefined ? { url } : {}),
+    ...(file_id !== undefined ? { file_id } : {}),
+    ...(container_id !== undefined ? { container_id } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(cited_text !== undefined ? { cited_text } : {}),
+    ...(page !== undefined ? { page } : {}),
     ...(start !== undefined && end !== undefined && start < end ? { start, end } : {}),
     ...(encrypted !== undefined ? { encrypted } : {}),
   };
@@ -278,13 +281,16 @@ export function citation(
 
 /** A `url_citation` object of the OpenAI wires (spec §7). */
 export function urlCitation(obj: Record<string, unknown>): Citation | undefined {
+  const url = asNonEmptyString(obj["url"]);
+  if (url === undefined) {
+    return undefined;
+  }
   return citation({
-    url: asNonEmptyString(obj["url"]),
+    url,
     title: asNonEmptyString(obj["title"]),
     cited_text: asNonEmptyString(obj["content"]),
     start: nonNegIntField(obj, "start_index"),
     end: nonNegIntField(obj, "end_index"),
-    encrypted: undefined,
   });
 }
 

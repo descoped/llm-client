@@ -59,6 +59,7 @@ import {
   resolveModelRoute,
   responseParseJson,
   responseText,
+  responseContainerId,
   responseThinking,
   responseToolUses,
   SchemaDialectError,
@@ -1212,7 +1213,8 @@ function runResponseHelperVectors(passed: string[], failed: string[]): void {
         text?: string;
         thinking?: string;
         tool_uses?: unknown[];
-        assistant_message?: unknown;
+        container_id?: string | null;
+      assistant_message?: unknown;
         parse_json?: {
           outcome: string;
           value?: unknown;
@@ -1228,6 +1230,13 @@ function runResponseHelperVectors(passed: string[], failed: string[]): void {
 
     if (c.expected.text !== undefined && responseText(resp) !== c.expected.text) {
       console.error(c.id, "text mismatch:", responseText(resp), c.expected.text);
+      ok = false;
+    }
+    if (
+      c.expected.container_id !== undefined &&
+      (responseContainerId(resp) ?? null) !== c.expected.container_id
+    ) {
+      console.error(c.id, "container_id mismatch:", responseContainerId(resp));
       ok = false;
     }
     if (c.expected.thinking !== undefined && responseThinking(resp) !== c.expected.thinking) {
@@ -1824,6 +1833,7 @@ async function executeWireScenario(
           "tool_use",
           "structured_outputs",
           "web_search",
+          "code_execution",
         ] as const) {
           if (!deepEqual(actual[field], expected[field])) {
             throw new Error(
@@ -2392,6 +2402,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "prompt_caching":
         case "web_search":
         case "web_fetch":
+        case "code_execution":
+        case "file_search":
           break;
         default:
           assertNever(cap);
