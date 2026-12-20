@@ -12,6 +12,7 @@ on:
       - 'python/**'
       - 'java/**'
       - 'go/**'
+      - 'otel/**'
       - '.github/workflows/ci.yml'
       - '!**/*.md'
       - 'ts/README.md'
@@ -27,6 +28,7 @@ on:
       - 'python/**'
       - 'java/**'
       - 'go/**'
+      - 'otel/**'
       - '.github/workflows/ci.yml'
       - '!**/*.md'
       - 'ts/README.md'
@@ -55,6 +57,7 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       java: ${{ steps.filter.outputs.java }}
       go: ${{ steps.filter.outputs.go }}
+      otel_python: ${{ steps.filter.outputs.otel_python }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -77,9 +80,10 @@ jobs:
           python=false
           java=false
           go=false
+          otel_python=false
 
           run_all() {
-            tck=true; rust=true; ts=true; python=true; java=true; go=true
+            tck=true; rust=true; ts=true; python=true; java=true; go=true; otel_python=true
           }
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
@@ -121,9 +125,11 @@ jobs:
                 spec/schemas/*|tck/*|.github/workflows/ci.yml) run_all ;;
                 rust/*) rust=true ;;
                 ts/*) ts=true ;;
-                python/*) python=true ;;
+                # The OpenTelemetry package is tested against the client in this repository.
+                python/*) python=true; otel_python=true ;;
                 java/*) java=true ;;
                 go/*) go=true ;;
+                otel/*) otel_python=true ;;
               esac
             done <<< "$files"
           fi
@@ -135,8 +141,9 @@ jobs:
             echo "python=$python"
             echo "java=$java"
             echo "go=$go"
+            echo "otel_python=$otel_python"
           } >> "$GITHUB_OUTPUT"
-          echo "Targets: tck=$tck rust=$rust ts=$ts python=$python java=$java go=$go"
+          echo "Targets: tck=$tck rust=$rust ts=$ts python=$python java=$java go=$go otel_python=$otel_python"
 
   tck:
     name: Spec & Conformance TCK
@@ -293,6 +300,40 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/tck-venv"
           "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
           "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-python.json
+
+  otel-python:
+    name: OpenTelemetry, Python ${{ matrix.python-version }}
+    needs: changes
+    if: needs.changes.outputs.otel_python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the latest Python the package supports.
+        python-version: ["3.11", "3.15"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: otel/python/uv.lock
+          cache-suffix: otel-${{ matrix.python-version }}
+
+      - name: Sync, lint, typecheck, and test
+        working-directory: otel/python
+        run: |
+          uv sync --frozen
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run ty check
+          uv run pytest
 
   java:
     name: Java ${{ matrix.java-version }} (100% TCK)

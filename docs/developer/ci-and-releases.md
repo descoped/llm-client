@@ -14,14 +14,15 @@ across all five implementations, see [Changing behaviour](changing-behaviour.md)
 ## Continuous integration
 
 The main workflow in `.github/workflows/ci.yml` runs on manual dispatch, and on pushes or pull requests targeting `main`
-that touch `spec/schemas/**`, `tck/**`, `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`, or
-`.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `ts/README.md` and `python/README.md` (whose
+that touch `spec/schemas/**`, `tck/**`, `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`,
+`otel/**`, or `.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `ts/README.md` and `python/README.md` (whose
 quickstart tests parse those README files directly). Changes limited to other Markdown files, `docs/**`, `site/**`,
 `.github/renovate.json`, or `justfile` skip `ci.yml` completely.
 
 The `changes` job inspects the diff and enables only affected targets: a single-language code change (or an edit to
 `ts/README.md` or `python/README.md`) runs that language's matrix alone, while changes to `spec/schemas/**`, `tck/**`
-(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. A pull
+(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. The
+OpenTelemetry package in `otel/python` has a job of its own, which runs when `otel/**` or `python/**` changes. A pull
 request diffs against its base. A push to `main` diffs from the head commit of the last successful `ci.yml` run on
 `main`, so the commits of a run that was cancelled (a newer push replaces a pending run) or that failed are tested
 again until a run covering them succeeds; when that commit cannot be found, every target runs. When

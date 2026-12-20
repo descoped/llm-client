@@ -102,12 +102,19 @@ Callbacks run inline on the caller's task or thread and must not block. Share an
 when it is safe for concurrent access.
 
 A callback sees the caller's own context, so it can place an event under the active trace span or log a request id:
-`AsyncLocalStorage` in TypeScript, `contextvars` in Python, thread-locals in Java, and thread-locals set while the call's
-future is polled in Rust. Go passes the call's `context.Context` to both methods.
+`AsyncLocalStorage` in TypeScript, `contextvars` in Python, thread-locals in Java, and thread-locals set while the
+call's future is polled in Rust. Go passes the call's `context.Context` to both methods.
 
 Any exception, panic, or rejected promise is swallowed so it never changes the call outcome, masks an error, or leaks a
 stream. Python catches `Exception` so `asyncio.CancelledError` still propagates, and Java rethrows
 `VirtualMachineError`.
+
+## OpenTelemetry
+
+The package `descoped-llm-client-otel` is an observer for Python that reports every call as an OpenTelemetry span and as
+metrics, in the names of the OpenTelemetry conventions for generative AI. Your application chooses where the data goes.
+One observer passed to every provider covers the whole application. It is built from this repository and not yet on
+PyPI; see [`otel/`](../../otel/README.md) for what it reports and how to set it up.
 
 ## Example
 

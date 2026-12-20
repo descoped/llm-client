@@ -28,6 +28,7 @@ rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
 ts/       @descoped/llm-client (npm)       # Node >=24 (CI runs 24 and 26), pnpm, Vitest, strict ESM TS, zero runtime deps
 python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
 java/     io.descoped.llm:llm-client       # Java 25 (CI runs 25 and 27), ./mvnw, JPMS, JUnit 6, optional safe-buffers (Maven Central)
+otel/     OpenTelemetry observers           # optional packages beside the core: otel/README.md is the contract, vectors.json its cases
 go/       github.com/descoped/llm-client/go # Go 1.26 (CI runs 1.26 and the latest), stdlib-only (zero external runtime deps)
 ```
 
@@ -135,6 +136,7 @@ just tck-java        # ./java/mvnw test javadoc:javadoc, then the -Psafe-buffers
 ./java/mvnw -B -f java/pom.xml test -Dtest=TckConformanceTest             # run single Java test
 just tck-go          # gofmt/vet/race test on go/ + 100% parity gate
 go -C go test -run TestTCKConformance100Percent ./...                     # run single Go test
+just otel-python     # lint, typecheck and test the OpenTelemetry package for Python
 just smoke           # live vendor smoke tests, local only (tck/live_smoke.py; keys from env or ~/.config/llm-client/secrets)
 ```
 
