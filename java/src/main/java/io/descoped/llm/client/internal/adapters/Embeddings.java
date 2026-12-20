@@ -90,7 +90,7 @@ final class Embeddings {
     /**
      * A text too long for the model, refused in OpenAI's dialect. {@code type} is absent (OpenRouter)
      * or names only a bad request, and {@code code} is absent or the number of the status
-     * (OpenRouter, vLLM), so the message decides.
+     * (OpenRouter), so the message decides.
      */
     static Optional<LlmProviderError> openAiTextTooLong(
             HttpEgress.ErrorResponse resp, String model) {
