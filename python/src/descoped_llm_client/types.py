@@ -1210,7 +1210,7 @@ class LlmRequest:
             raise _config_error("LlmRequest.reasoning must be a string or null")
 
         prompt_caching = False
-        if "prompt_caching" in data:
+        if data.get("prompt_caching") is not None:
             prompt_caching = _require_bool(data, "prompt_caching", "LlmRequest")
 
         return cls(

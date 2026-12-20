@@ -171,6 +171,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Rust and Python:** a request read from JSON may hold `null` for any optional field, which counts as absent, as in the
+  other languages. Rust refused it for lists, `response_format`, `sampling` and `prompt_caching`, and Python for
+  `prompt_caching`.
 - **All five languages:** `dispatch` on `anthropic` leaves out a tool call that `max_tokens` cut off, as a stream
   already did. Anthropic sends such a call with the fields it had finished and no sign that the others are missing, so
   a caller could run a tool with half its input.

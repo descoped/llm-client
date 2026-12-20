@@ -123,7 +123,11 @@ pub enum ContentBlock {
     Text {
         text: String,
         /// The sources a provider gives for this text.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "null_as_default"
+        )]
         citations: Vec<Citation>,
     },
     /// An image for the model to read, in a `user` message or a tool result.
@@ -174,8 +178,17 @@ pub enum ContentBlock {
     },
 }
 
+/// An optional field that is `null` counts as absent (spec §1.5).
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::deserialize(d)?.unwrap_or_default())
+}
+
 fn deserialize_media<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ContentBlock>, D::Error> {
-    let media = Vec::<ContentBlock>::deserialize(d)?;
+    let media: Vec<ContentBlock> = null_as_default(d)?;
     for block in &media {
         match block {
             ContentBlock::Image { .. } | ContentBlock::Document { .. } => {}
@@ -476,21 +489,29 @@ pub struct LlmRequest {
     pub model: String,
     pub messages: Vec<Message>,
     pub max_tokens: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub tools: Vec<ToolDefinition>,
     /// Tools the provider runs itself; omitted from the JSON form when empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "null_as_default"
+    )]
     pub provider_tools: Vec<ProviderTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub response_format: ResponseFormat,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub sampling: Sampling,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningEffort>,
     /// Ask the provider to cache the prompt (`spec/v0.1.md` §7); omitted from the JSON form when `false`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "null_as_default"
+    )]
     pub prompt_caching: bool,
 }
 

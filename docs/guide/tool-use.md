@@ -77,8 +77,8 @@ Rust has `ContentBlock::tool_result_with_media(id, output, media)`, TypeScript t
 | `openai_compatible` | refused | refused |
 
 Preflight refuses the rest with `configuration`, because the API would refuse it or, worse, accept the file without
-showing it to the model. Send such a file in a `user` message after the results. Gemini reads media in a tool result
-from its third model generation on; an older model answers with an [error](errors.md).
+showing it to the model. Send such a file in a `user` message after the results. Google offers files
+in a tool result for its Gemini 3 models; what another model does with one is Google's decision.
 
 ## Wire and replay guarantees
 

@@ -191,6 +191,7 @@
         "vectors/request/err-unknown-key-on-source-url",
         "vectors/request/ok-tool-result-media",
         "vectors/request/err-text-in-tool-result-media",
+        "vectors/request/ok-null-optional-fields",
         "vectors/request/ok-provider-tools-and-replayed-search",
         "vectors/request/err-unknown-key-on-provider-tool",
         "vectors/request/ok-tool-strict-null",
