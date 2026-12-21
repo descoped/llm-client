@@ -108,9 +108,7 @@ fn write_jcs_f64(val: f64, out: &mut String) -> Result<(), LlmProviderError> {
                 let int_len = (exp + 1) as usize;
                 if int_len >= digits.len() {
                     out.push_str(&digits);
-                    for _ in 0..(int_len - digits.len()) {
-                        out.push('0');
-                    }
+                    out.extend(std::iter::repeat_n('0', int_len - digits.len()));
                 } else {
                     out.push_str(&digits[..int_len]);
                     out.push('.');
@@ -118,20 +116,15 @@ fn write_jcs_f64(val: f64, out: &mut String) -> Result<(), LlmProviderError> {
                 }
             } else {
                 out.push_str("0.");
-                for _ in 0..((-exp - 1) as usize) {
-                    out.push('0');
-                }
+                out.extend(std::iter::repeat_n('0', (-exp - 1) as usize));
                 out.push_str(&digits);
             }
         } else {
             let trimmed_mant = mant.strip_suffix(".0").unwrap_or(mant);
             out.push_str(sign);
             out.push_str(trimmed_mant);
-            if exp >= 0 {
-                out.push_str(&format!("e+{exp}"));
-            } else {
-                out.push_str(&format!("e{exp}"));
-            }
+            // ECMAScript writes the exponent's sign either way: e+21, e-7.
+            out.push_str(&format!("e{exp:+}"));
         }
     } else {
         out.push_str(sign);

@@ -22,10 +22,9 @@ use descoped_llm_client::schema::{
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest, ImageResponse,
-    LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec, ProviderCapability, ProviderTool,
-    ReasoningEffort, ResponseFormat, SafetyCategory, SpeechChunk, SpeechRequest, SpeechResponse,
-    StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse,
+    ContentBlock, EmbeddingRequest, FinishReason, ImageRequest, LlmRequest, LlmResponse, Message,
+    ModelInfo, ModelSpec, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat,
+    SafetyCategory, SpeechChunk, SpeechRequest, StreamingChunk, ToolChoice, TranscriptionRequest,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -404,28 +403,7 @@ fn run_sse_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Strin
         let mut parser = SseParser::new();
         // A generated case is fed in fixed pushes; an expected error must come from a push, so
         // `finish` runs only when the case expects success (spec §8.1).
-        let pushes: Vec<Vec<u8>> = match case.get("generated") {
-            Some(generated) => generated_sse_input(generated)
-                .chunks(SSE_GENERATED_PUSH_BYTES)
-                .map(<[u8]>::to_vec)
-                .collect(),
-            None => {
-                let chunks: Vec<Vec<u8>> = case["chunks"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|ch| ch.as_str().unwrap().as_bytes().to_vec())
-                    .collect();
-                match case.get("push_bytes") {
-                    Some(size) => chunks
-                        .concat()
-                        .chunks(size.as_u64().unwrap() as usize)
-                        .map(<[u8]>::to_vec)
-                        .collect(),
-                    None => chunks,
-                }
-            }
-        };
+        let pushes = sse_pushes(case);
         let mut outcome: Result<Vec<SseEvent>, SseParseError> = Ok(Vec::new());
         for bytes in &pushes {
             match parser.push_bytes(bytes) {
@@ -449,42 +427,35 @@ fn run_sse_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Strin
             });
         }
 
-        let ok = if expect_ok {
-            match outcome {
-                Ok(evs) => match exp.get("event_data_bytes") {
-                    Some(lengths) => {
-                        let want: Vec<u64> = lengths
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|n| n.as_u64().unwrap())
-                            .collect();
-                        let got: Vec<u64> = evs.iter().map(|ev| ev.data.len() as u64).collect();
-                        got == want
-                    }
-                    None => {
-                        let expected_evs: Vec<SseEvent> = exp["events"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|e| SseEvent {
-                                event: e["event"].as_str().map(ToOwned::to_owned),
-                                data: e["data"].as_str().unwrap().to_string(),
-                            })
-                            .collect();
-                        evs == expected_evs
-                    }
-                },
-                Err(_) => false,
-            }
-        } else {
-            match outcome {
-                Err(e) => {
-                    let pe: LlmProviderError = e.into();
-                    pe.kind_str() == exp["error_kind"].as_str().unwrap()
+        let ok = match (expect_ok, outcome) {
+            (true, Ok(evs)) => match exp.get("event_data_bytes") {
+                Some(lengths) => {
+                    let want: Vec<u64> = lengths
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|n| n.as_u64().unwrap())
+                        .collect();
+                    let got: Vec<u64> = evs.iter().map(|ev| ev.data.len() as u64).collect();
+                    got == want
                 }
-                Ok(_) => false,
+                None => {
+                    let expected_evs: Vec<SseEvent> = exp["events"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|e| SseEvent {
+                            event: e["event"].as_str().map(ToOwned::to_owned),
+                            data: e["data"].as_str().unwrap().to_string(),
+                        })
+                        .collect();
+                    evs == expected_evs
+                }
+            },
+            (false, Err(e)) => {
+                LlmProviderError::from(e).kind_str() == exp["error_kind"].as_str().unwrap()
             }
+            (true, Err(_)) | (false, Ok(_)) => false,
         };
         if ok {
             passed.push(id);
@@ -492,6 +463,31 @@ fn run_sse_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Strin
             eprintln!("FAIL {id}");
             failed.push(id);
         }
+    }
+}
+
+/// The input of an SSE case in the pushes it is fed in: a generated case in fixed pushes, otherwise
+/// its chunks, joined and cut again when it names `push_bytes` (spec §8.1).
+fn sse_pushes(case: &Value) -> Vec<Vec<u8>> {
+    if let Some(generated) = case.get("generated") {
+        return generated_sse_input(generated)
+            .chunks(SSE_GENERATED_PUSH_BYTES)
+            .map(<[u8]>::to_vec)
+            .collect();
+    }
+    let chunks: Vec<Vec<u8>> = case["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|ch| ch.as_str().unwrap().as_bytes().to_vec())
+        .collect();
+    match case.get("push_bytes") {
+        Some(size) => chunks
+            .concat()
+            .chunks(size.as_u64().unwrap() as usize)
+            .map(<[u8]>::to_vec)
+            .collect(),
+        None => chunks,
     }
 }
 
@@ -646,19 +642,14 @@ fn run_retry_vectors(
         let ok = match case["operation"].as_str().unwrap() {
             "parse_delay_hint" => {
                 let mut headers = reqwest::header::HeaderMap::new();
-                let mut refused = false;
                 for (name, value) in case["headers"].as_object().unwrap() {
                     let name = reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap();
-                    match reqwest::header::HeaderValue::from_bytes(
+                    let value = reqwest::header::HeaderValue::from_bytes(
                         value.as_str().unwrap().as_bytes(),
-                    ) {
-                        Ok(v) => {
-                            headers.append(name, v);
-                        }
-                        Err(_) => refused = true,
-                    }
+                    )
+                    .unwrap_or_else(|_| panic!("{id}: header value refused by HeaderValue"));
+                    headers.append(name, value);
                 }
-                assert!(!refused, "{id}: header value refused by HeaderValue");
                 let now = UNIX_EPOCH + Duration::from_secs(case["now_epoch_s"].as_u64().unwrap());
                 let cap = case["cap_ms"].as_u64().unwrap();
                 let got = parse_delay_hint(&headers, now)
@@ -686,25 +677,7 @@ fn run_retry_vectors(
                 let context = retry_context_from(&case["context"]);
                 decision_matches(policy.decide(&context), &case["expected"])
             }
-            "decide_sequence" => {
-                let policy = build_shipped_policy(&case["policy"]).expect("valid policy");
-                let mut ok = true;
-                for (n, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-                    let repeat = step.get("repeat").and_then(Value::as_u64).unwrap_or(1);
-                    for _ in 0..repeat {
-                        if let Some(info) = step.get("success") {
-                            policy.on_success(&call_info_from(info));
-                        } else {
-                            let context = retry_context_from(&step["decide"]);
-                            if !decision_matches(policy.decide(&context), &step["expected"]) {
-                                eprintln!("{id}: step {n} decided otherwise");
-                                ok = false;
-                            }
-                        }
-                    }
-                }
-                ok
-            }
+            "decide_sequence" => decide_sequence_matches(&id, case),
             "construct_policy" => {
                 // The budget parameters are `u32`: a negative one cannot be written.
                 let params = [
@@ -735,6 +708,28 @@ fn run_retry_vectors(
             failed.push(id);
         }
     }
+}
+
+/// A `decide_sequence` case: one policy through its steps, each a success it is told of or a
+/// decision that must match, repeated `repeat` times.
+fn decide_sequence_matches(id: &str, case: &Value) -> bool {
+    let policy = build_shipped_policy(&case["policy"]).expect("valid policy");
+    let mut ok = true;
+    for (n, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+        let repeat = step.get("repeat").and_then(Value::as_u64).unwrap_or(1);
+        for _ in 0..repeat {
+            if let Some(info) = step.get("success") {
+                policy.on_success(&call_info_from(info));
+            } else {
+                let context = retry_context_from(&step["decide"]);
+                if !decision_matches(policy.decide(&context), &step["expected"]) {
+                    eprintln!("{id}: step {n} decided otherwise");
+                    ok = false;
+                }
+            }
+        }
+    }
+    ok
 }
 
 fn duration_ms(params: &Value, name: &str) -> Option<Duration> {
@@ -1288,7 +1283,7 @@ async fn run_wire_suites(
     let mut wire_files: Vec<PathBuf> = std::fs::read_dir(root.join("tck/wire"))
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter(|p| p.extension().and_then(std::ffi::OsStr::to_str) == Some("json"))
         .collect();
     wire_files.sort();
 
@@ -1529,37 +1524,101 @@ fn check_observer(
     Ok(())
 }
 
-async fn execute_wire_scenario(
-    http: &reqwest::Client,
-    server_url: &str,
-    sc: &Value,
-) -> Result<(), String> {
-    let id = sc["id"].as_str().unwrap();
-    let begin: Value = http
-        .post(format!("{server_url}/__tck/session"))
-        .json(&json!({ "scenario_id": id }))
-        .send()
-        .await
-        .map_err(|e| format!("begin session HTTP error: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("begin session JSON error: {e}"))?;
-    let sid = begin["session_id"]
-        .as_str()
-        .ok_or_else(|| format!("missing session_id in {begin}"))?;
-    let mut base_url = begin["base_url"]
-        .as_str()
-        .ok_or_else(|| format!("missing base_url in {begin}"))?
-        .to_string();
+/// What a scenario's `capabilities_override` and `client_options` set up: the options, and the
+/// parts the runner drives or checks afterwards.
+#[derive(Default)]
+struct ScenarioClient {
+    options: ClientOptions,
+    cancel_after_ms: Option<u64>,
+    scripted_policy: Option<Arc<ScriptedPolicy>>,
+    limiter_events: Option<Arc<Mutex<Vec<Value>>>>,
+}
 
-    let prof_v = &sc["profile"];
+impl ScenarioClient {
+    fn from_scenario(sc: &Value) -> Result<Self, String> {
+        let mut client = Self::default();
+        if let Some(caps) = sc["profile"].get("capabilities_override") {
+            let set: BTreeSet<ProviderCapability> =
+                serde_json::from_value(caps.clone()).map_err(|e| format!("caps: {e}"))?;
+            client.options.capabilities_override = Some(set);
+        }
+        let Some(co) = sc.get("client_options").and_then(Value::as_object) else {
+            return Ok(client);
+        };
+        let opts = &mut client.options;
+        for (key, duration) in [
+            ("unary_deadline_ms", &mut opts.unary_deadline),
+            ("awaiting_response_ms", &mut opts.awaiting_response),
+            ("stream_idle_ms", &mut opts.stream_idle),
+        ] {
+            if let Some(ms) = co.get(key).and_then(Value::as_u64) {
+                *duration = Duration::from_millis(ms);
+            }
+        }
+        let text = |key: &str| co.get(key).and_then(Value::as_str).map(str::to_owned);
+        opts.openrouter_referer = text("openrouter_referer");
+        opts.openrouter_title = text("openrouter_title");
+        opts.openrouter_provider_preferences = co.get("openrouter_provider_preferences").cloned();
+        if let Some(policy) = co.get("retry_policy") {
+            client.set_retry_policy(policy)?;
+        }
+        if let Some(limiter) = co.get("limiter") {
+            client.set_limiter(limiter)?;
+        }
+        client.cancel_after_ms = co.get("cancel_after_ms").and_then(Value::as_u64);
+        Ok(client)
+    }
+
+    /// Sets the scenario's `retry_policy`, and keeps a scripted one: the runner checks what it saw.
+    fn set_retry_policy(&mut self, policy: &Value) -> Result<(), String> {
+        if policy["kind"].as_str().unwrap() != "scripted" {
+            self.options.retry_policy =
+                build_shipped_policy(policy).map_err(|e| format!("retry_policy: {e}"))?;
+            return Ok(());
+        }
+        let scripted = Arc::new(ScriptedPolicy {
+            decisions: Mutex::new(
+                policy["decisions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(decision_from)
+                    .collect(),
+            ),
+            contexts: Mutex::new(Vec::new()),
+            successes: Mutex::new(Vec::new()),
+        });
+        self.options.retry_policy = scripted.clone();
+        self.scripted_policy = Some(scripted);
+        Ok(())
+    }
+
+    /// Sets the scenario's `limiter`, and keeps a recording one's events: the runner checks them.
+    fn set_limiter(&mut self, limiter: &Value) -> Result<(), String> {
+        let limiter: Arc<dyn Limiter> = match limiter["kind"].as_str().unwrap() {
+            "recording" => {
+                let recording = Arc::new(RecordingLimiter::default());
+                self.limiter_events = Some(Arc::clone(&recording.events));
+                recording
+            }
+            "aimd" => Arc::new(
+                AimdLimiter::new(aimd_params_from(limiter)).map_err(|e| format!("limiter: {e}"))?,
+            ),
+            other => return Err(format!("unknown limiter kind {other}")),
+        };
+        self.options.limiter = Some(limiter);
+        Ok(())
+    }
+}
+
+/// The scenario's profile, served at the session's `base_url` and the profile's `base_url_suffix`.
+fn scenario_profile(prof_v: &Value, mut base_url: String) -> Result<ProviderProfile, String> {
     if let Some(suffix) = prof_v.get("base_url_suffix").and_then(Value::as_str) {
         base_url.push_str(suffix);
     }
-
     let kind: ProviderKind = serde_json::from_value(prof_v["kind"].clone())
         .map_err(|e| format!("invalid profile.kind: {e}"))?;
-    let profile = ProviderProfile::new(ProviderProfileParams {
+    ProviderProfile::new(ProviderProfileParams {
         id: prof_v["id"].as_str().unwrap().to_string(),
         kind,
         base_url: Some(base_url),
@@ -1580,645 +1639,35 @@ async fn execute_wire_scenario(
         default_model: None,
         default_reasoning: None,
     })
-    .map_err(|e| format!("ProviderProfile::new failed: {e}"))?;
+    .map_err(|e| format!("ProviderProfile::new failed: {e}"))
+}
 
-    let credential = match sc.get("credential") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(parse_credential(v).map_err(|e| format!("parse_credential: {e}"))?),
-    };
+/// Opens the server's session for a scenario: its id and its base URL.
+async fn begin_session(
+    http: &reqwest::Client,
+    server_url: &str,
+    id: &str,
+) -> Result<(String, String), String> {
+    let begin: Value = http
+        .post(format!("{server_url}/__tck/session"))
+        .json(&json!({ "scenario_id": id }))
+        .send()
+        .await
+        .map_err(|e| format!("begin session HTTP error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("begin session JSON error: {e}"))?;
+    let sid = begin["session_id"]
+        .as_str()
+        .ok_or_else(|| format!("missing session_id in {begin}"))?;
+    let base_url = begin["base_url"]
+        .as_str()
+        .ok_or_else(|| format!("missing base_url in {begin}"))?;
+    Ok((sid.to_string(), base_url.to_string()))
+}
 
-    let mut opts = ClientOptions::default();
-    if let Some(caps) = prof_v.get("capabilities_override") {
-        let set: BTreeSet<ProviderCapability> =
-            serde_json::from_value(caps.clone()).map_err(|e| format!("caps: {e}"))?;
-        opts.capabilities_override = Some(set);
-    }
-    let mut cancel_after_ms: Option<u64> = None;
-    let mut scripted_policy: Option<Arc<ScriptedPolicy>> = None;
-    let mut limiter_events: Option<Arc<Mutex<Vec<Value>>>> = None;
-    if let Some(co) = sc.get("client_options").and_then(Value::as_object) {
-        if let Some(v) = co.get("unary_deadline_ms").and_then(Value::as_u64) {
-            opts.unary_deadline = Duration::from_millis(v);
-        }
-        if let Some(v) = co.get("awaiting_response_ms").and_then(Value::as_u64) {
-            opts.awaiting_response = Duration::from_millis(v);
-        }
-        if let Some(v) = co.get("stream_idle_ms").and_then(Value::as_u64) {
-            opts.stream_idle = Duration::from_millis(v);
-        }
-        if let Some(policy) = co.get("retry_policy") {
-            opts.retry_policy = match policy["kind"].as_str().unwrap() {
-                "scripted" => {
-                    let scripted = Arc::new(ScriptedPolicy {
-                        decisions: Mutex::new(
-                            policy["decisions"]
-                                .as_array()
-                                .unwrap()
-                                .iter()
-                                .map(decision_from)
-                                .collect(),
-                        ),
-                        contexts: Mutex::new(Vec::new()),
-                        successes: Mutex::new(Vec::new()),
-                    });
-                    scripted_policy = Some(Arc::clone(&scripted));
-                    scripted
-                }
-                _ => build_shipped_policy(policy).map_err(|e| format!("retry_policy: {e}"))?,
-            };
-        }
-        if let Some(limiter) = co.get("limiter") {
-            opts.limiter = Some(match limiter["kind"].as_str().unwrap() {
-                "recording" => {
-                    let recording = Arc::new(RecordingLimiter::default());
-                    limiter_events = Some(Arc::clone(&recording.events));
-                    recording
-                }
-                "aimd" => Arc::new(
-                    AimdLimiter::new(aimd_params_from(limiter))
-                        .map_err(|e| format!("limiter: {e}"))?,
-                ),
-                other => return Err(format!("unknown limiter kind {other}")),
-            });
-        }
-        if let Some(v) = co.get("cancel_after_ms").and_then(Value::as_u64) {
-            cancel_after_ms = Some(v);
-        }
-        if let Some(v) = co.get("openrouter_referer").and_then(Value::as_str) {
-            opts.openrouter_referer = Some(v.to_string());
-        }
-        if let Some(v) = co.get("openrouter_title").and_then(Value::as_str) {
-            opts.openrouter_title = Some(v.to_string());
-        }
-        if let Some(v) = co.get("openrouter_provider_preferences") {
-            opts.openrouter_provider_preferences = Some(v.clone());
-        }
-    }
-
-    let recorder = Arc::new(Recorder::default());
-    if sc.get("faulty_observer").and_then(Value::as_bool) == Some(true) {
-        opts.observer = Some(Arc::new(FaultyObserver));
-    } else if sc["expected"].get("observer").is_some() {
-        opts.observer = Some(recorder.clone());
-    }
-    let secret = sc
-        .get("credential")
-        .and_then(|c| c.get("key"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
-    let provider = create_provider(profile, credential, opts)
-        .map_err(|e| format!("create_provider failed: {e}"))?;
-
-    let cancel = CancellationToken::new();
-    if let Some(ms) = cancel_after_ms {
-        if ms == 0 {
-            cancel.cancel();
-        } else {
-            let tok = cancel.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(ms)).await;
-                tok.cancel();
-            });
-        }
-    }
-
-    let mode = sc["mode"].as_str().unwrap();
-    let exp = &sc["expected"];
-
-    if mode == "embed" {
-        let embedder = match (provider.embedder(), exp["outcome"] == "absent") {
-            (Some(embedder), false) => embedder,
-            (None, true) => return Ok(()),
-            (found, _) => {
-                return Err(format!(
-                    "embedder there: {}, expected {exp}",
-                    found.is_some()
-                ));
-            }
-        };
-        let request: EmbeddingRequest = serde_json::from_value(sc["request"].clone())
-            .map_err(|e| format!("parse EmbeddingRequest: {e}"))?;
-        let outcome = embedder.embed(request, &cancel).await;
-        match exp["outcome"].as_str().unwrap() {
-            "ok" => {
-                let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-                let got = serde_json::to_value(&response).unwrap();
-                let want =
-                    serde_json::from_value::<EmbeddingResponse>(exp["embedding_response"].clone())
-                        .map_err(|e| format!("parse expected EmbeddingResponse: {e}"))?;
-                if response != want {
-                    return Err(format!(
-                        "embedding response mismatch\ngot: {got}\nexp: {}",
-                        exp["embedding_response"]
-                    ));
-                }
-            }
-            "error" => {
-                let err = outcome
-                    .err()
-                    .ok_or_else(|| "expected error, got ok embeddings".to_string())?;
-                verify_expected_error(&err, &exp["error"])?;
-            }
-            other => return Err(format!("unknown expected outcome {other}")),
-        }
-        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
-        check_retry_parts(
-            &sc["expected"],
-            scripted_policy.as_deref(),
-            limiter_events.as_deref(),
-        )?;
-
-        let verify: Value = http
-            .post(format!("{server_url}/__tck/session/{sid}/verify"))
-            .send()
-            .await
-            .map_err(|e| format!("verify HTTP error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("verify JSON error: {e}"))?;
-        if verify["ok"].as_bool() != Some(true) {
-            return Err(format!("tck/server wire verification failed: {verify}"));
-        }
-        return Ok(());
-    }
-    if mode == "transcribe" {
-        let transcriber = match (provider.transcriber(), exp["outcome"] == "absent") {
-            (Some(transcriber), false) => transcriber,
-            (None, true) => return Ok(()),
-            (found, _) => {
-                return Err(format!(
-                    "transcriber there: {}, expected {exp}",
-                    found.is_some()
-                ));
-            }
-        };
-        let request: TranscriptionRequest = serde_json::from_value(sc["request"].clone())
-            .map_err(|e| format!("parse TranscriptionRequest: {e}"))?;
-        let outcome = transcriber.transcribe(request, &cancel).await;
-        match exp["outcome"].as_str().unwrap() {
-            "ok" => {
-                let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-                let got = serde_json::to_value(&response).unwrap();
-                let want = serde_json::from_value::<TranscriptionResponse>(
-                    exp["transcription_response"].clone(),
-                )
-                .map_err(|e| format!("parse expected TranscriptionResponse: {e}"))?;
-                if response != want {
-                    return Err(format!(
-                        "transcription response mismatch\ngot: {got}\nexp: {}",
-                        exp["transcription_response"]
-                    ));
-                }
-            }
-            "error" => {
-                let err = outcome
-                    .err()
-                    .ok_or_else(|| "expected error, got ok transcript".to_string())?;
-                verify_expected_error(&err, &exp["error"])?;
-            }
-            other => return Err(format!("unknown expected outcome {other}")),
-        }
-        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
-        check_retry_parts(
-            &sc["expected"],
-            scripted_policy.as_deref(),
-            limiter_events.as_deref(),
-        )?;
-
-        let verify: Value = http
-            .post(format!("{server_url}/__tck/session/{sid}/verify"))
-            .send()
-            .await
-            .map_err(|e| format!("verify HTTP error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("verify JSON error: {e}"))?;
-        if verify["ok"].as_bool() != Some(true) {
-            return Err(format!("tck/server wire verification failed: {verify}"));
-        }
-        return Ok(());
-    }
-
-    if mode == "generate_image" {
-        let generator = match (provider.image_generator(), exp["outcome"] == "absent") {
-            (Some(generator), false) => generator,
-            (None, true) => return Ok(()),
-            (found, _) => {
-                return Err(format!(
-                    "generator there: {}, expected {exp}",
-                    found.is_some()
-                ));
-            }
-        };
-        let request: ImageRequest = serde_json::from_value(sc["request"].clone())
-            .map_err(|e| format!("parse ImageRequest: {e}"))?;
-        let outcome = generator.generate_image(request, &cancel).await;
-        match exp["outcome"].as_str().unwrap() {
-            "ok" => {
-                let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-                let got = serde_json::to_value(&response).unwrap();
-                let want = serde_json::from_value::<ImageResponse>(exp["image_response"].clone())
-                    .map_err(|e| format!("parse expected ImageResponse: {e}"))?;
-                if response != want {
-                    return Err(format!(
-                        "image response mismatch\ngot: {got}\nexp: {}",
-                        exp["image_response"]
-                    ));
-                }
-            }
-            "error" => {
-                let err = outcome
-                    .err()
-                    .ok_or_else(|| "expected error, got ok images".to_string())?;
-                verify_expected_error(&err, &exp["error"])?;
-            }
-            other => return Err(format!("unknown expected outcome {other}")),
-        }
-        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
-        check_retry_parts(
-            &sc["expected"],
-            scripted_policy.as_deref(),
-            limiter_events.as_deref(),
-        )?;
-
-        let verify: Value = http
-            .post(format!("{server_url}/__tck/session/{sid}/verify"))
-            .send()
-            .await
-            .map_err(|e| format!("verify HTTP error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("verify JSON error: {e}"))?;
-        if verify["ok"].as_bool() != Some(true) {
-            return Err(format!("tck/server wire verification failed: {verify}"));
-        }
-        return Ok(());
-    }
-
-    if mode == "generate_speech_stream" {
-        let generator = provider
-            .speech_generator()
-            .ok_or_else(|| "no speech generator".to_string())?;
-        let request: SpeechRequest = serde_json::from_value(sc["request"].clone())
-            .map_err(|e| format!("parse SpeechRequest: {e}"))?;
-        let abandon_after = sc.get("abandon_after_chunks").and_then(Value::as_u64);
-        let mut received: Vec<SpeechChunk> = Vec::new();
-        let mut abandoned = false;
-        let outcome = match generator.generate_speech_stream(request, &cancel).await {
-            Err(e) => Err(e),
-            Ok(mut stream) => loop {
-                if abandon_after.is_some_and(|n| received.len() as u64 >= n) {
-                    drop(stream);
-                    abandoned = true;
-                    break Ok(());
-                }
-                match stream.next().await {
-                    Some(Ok(chunk)) => received.push(chunk),
-                    Some(Err(e)) => break Err(e),
-                    None => break Ok(()),
-                }
-            },
-        };
-        // The pieces a reader gets from a body depend on the transport (spec §8.2).
-        let mut joined: Vec<SpeechChunk> = Vec::new();
-        for chunk in received {
-            if let (
-                Some(SpeechChunk::Audio {
-                    data: last,
-                    media_type: last_type,
-                }),
-                SpeechChunk::Audio { data, media_type },
-            ) = (joined.last_mut(), &chunk)
-                && last_type == media_type
-            {
-                last.extend_from_slice(data);
-                continue;
-            }
-            joined.push(chunk);
-        }
-        let want: Vec<SpeechChunk> = match exp.get("speech_chunks") {
-            Some(v) => serde_json::from_value(v.clone())
-                .map_err(|e| format!("parse expected speech_chunks: {e}"))?,
-            None => Vec::new(),
-        };
-        if joined != want {
-            return Err(format!(
-                "speech chunks mismatch\ngot: {}\nexp: {}",
-                serde_json::to_string(&joined).unwrap(),
-                serde_json::to_string(&want).unwrap()
-            ));
-        }
-        let expected_outcome = exp["outcome"].as_str().unwrap();
-        if abandoned != (expected_outcome == "abandoned") {
-            return Err(format!(
-                "expected outcome {expected_outcome}, abandoned: {abandoned}"
-            ));
-        }
-        match expected_outcome {
-            "abandoned" => {}
-            "ok" => outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?,
-            "error" => {
-                let err = outcome
-                    .err()
-                    .ok_or_else(|| "expected error, got a stream that ended well".to_string())?;
-                verify_expected_error(&err, &exp["error"])?;
-            }
-            other => return Err(format!("unknown expected outcome {other}")),
-        }
-        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
-        check_retry_parts(
-            &sc["expected"],
-            scripted_policy.as_deref(),
-            limiter_events.as_deref(),
-        )?;
-
-        let verify: Value = http
-            .post(format!("{server_url}/__tck/session/{sid}/verify"))
-            .send()
-            .await
-            .map_err(|e| format!("verify HTTP error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("verify JSON error: {e}"))?;
-        if verify["ok"].as_bool() != Some(true) {
-            return Err(format!("tck/server wire verification failed: {verify}"));
-        }
-        return Ok(());
-    }
-
-    if mode == "generate_speech" {
-        let generator = match (provider.speech_generator(), exp["outcome"] == "absent") {
-            (Some(generator), false) => generator,
-            (None, true) => return Ok(()),
-            (found, _) => {
-                return Err(format!(
-                    "generator there: {}, expected {exp}",
-                    found.is_some()
-                ));
-            }
-        };
-        let request: SpeechRequest = serde_json::from_value(sc["request"].clone())
-            .map_err(|e| format!("parse SpeechRequest: {e}"))?;
-        let outcome = generator.generate_speech(request, &cancel).await;
-        match exp["outcome"].as_str().unwrap() {
-            "ok" => {
-                let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-                let got = serde_json::to_value(&response).unwrap();
-                let want = serde_json::from_value::<SpeechResponse>(exp["speech_response"].clone())
-                    .map_err(|e| format!("parse expected SpeechResponse: {e}"))?;
-                if response != want {
-                    return Err(format!(
-                        "speech response mismatch\ngot: {got}\nexp: {}",
-                        exp["speech_response"]
-                    ));
-                }
-            }
-            "error" => {
-                let err = outcome
-                    .err()
-                    .ok_or_else(|| "expected error, got ok audio".to_string())?;
-                verify_expected_error(&err, &exp["error"])?;
-            }
-            other => return Err(format!("unknown expected outcome {other}")),
-        }
-        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
-        check_retry_parts(
-            &sc["expected"],
-            scripted_policy.as_deref(),
-            limiter_events.as_deref(),
-        )?;
-
-        let verify: Value = http
-            .post(format!("{server_url}/__tck/session/{sid}/verify"))
-            .send()
-            .await
-            .map_err(|e| format!("verify HTTP error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("verify JSON error: {e}"))?;
-        if verify["ok"].as_bool() != Some(true) {
-            return Err(format!("tck/server wire verification failed: {verify}"));
-        }
-        return Ok(());
-    }
-
-    if mode == "list_models" {
-        let list_outcome = provider.list_models(&cancel).await;
-        match exp["outcome"].as_str().unwrap() {
-            "ok" => {
-                let models = list_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-                let exp_models = exp["models"]
-                    .as_array()
-                    .ok_or_else(|| "expected.models must be an array".to_string())?;
-                if models.len() != exp_models.len() {
-                    return Err(format!(
-                        "model count mismatch: got {}, exp {}",
-                        models.len(),
-                        exp_models.len()
-                    ));
-                }
-                for (i, (actual, expected)) in models.iter().zip(exp_models.iter()).enumerate() {
-                    let exp_id = expected["id"].as_str().unwrap();
-                    if actual.id != exp_id {
-                        return Err(format!(
-                            "models[{i}].id mismatch: got '{}', exp '{exp_id}'",
-                            actual.id
-                        ));
-                    }
-                    let exp_dn = expected
-                        .get("display_name")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned);
-                    if actual.display_name != exp_dn {
-                        return Err(format!(
-                            "models[{i}].display_name mismatch: got {:?}, exp {exp_dn:?}",
-                            actual.display_name
-                        ));
-                    }
-                    let exp_cw = expected.get("context_window").and_then(Value::as_u64);
-                    if actual.context_window != exp_cw {
-                        return Err(format!(
-                            "models[{i}].context_window mismatch: got {:?}, exp {exp_cw:?}",
-                            actual.context_window
-                        ));
-                    }
-                    let exp_mo = expected.get("max_output").and_then(Value::as_u64);
-                    if actual.max_output != exp_mo {
-                        return Err(format!(
-                            "models[{i}].max_output mismatch: got {:?}, exp {exp_mo:?}",
-                            actual.max_output
-                        ));
-                    }
-                    let facts = [
-                        ("input_modalities", json!(actual.input_modalities)),
-                        ("output_modalities", json!(actual.output_modalities)),
-                        ("reasoning_efforts", json!(actual.reasoning_efforts)),
-                        ("tool_use", json!(actual.tool_use)),
-                        ("structured_outputs", json!(actual.structured_outputs)),
-                        ("web_search", json!(actual.web_search)),
-                        ("code_execution", json!(actual.code_execution)),
-                    ];
-                    for (field, got) in facts {
-                        let exp = expected.get(field).cloned().unwrap_or(Value::Null);
-                        if got != exp {
-                            return Err(format!(
-                                "models[{i}].{field} mismatch: got {got}, exp {exp}"
-                            ));
-                        }
-                    }
-                }
-            }
-            "error" => {
-                let err = list_outcome
-                    .err()
-                    .ok_or_else(|| "expected error, got ok model list".to_string())?;
-                verify_expected_error(&err, &exp["error"])?;
-            }
-            other => return Err(format!("unknown expected outcome {other}")),
-        }
-
-        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
-        check_retry_parts(
-            &sc["expected"],
-            scripted_policy.as_deref(),
-            limiter_events.as_deref(),
-        )?;
-
-        let verify: Value = http
-            .post(format!("{server_url}/__tck/session/{sid}/verify"))
-            .send()
-            .await
-            .map_err(|e| format!("verify HTTP error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("verify JSON error: {e}"))?;
-        if verify["ok"].as_bool() != Some(true) {
-            return Err(format!("tck/server wire verification failed: {verify}"));
-        }
-        return Ok(());
-    }
-
-    let mut request: LlmRequest = serde_json::from_value(sc["request"].clone())
-        .map_err(|e| format!("parse LlmRequest: {e}"))?;
-    set_mcp_authorization(&mut request, sc.get("mcp_authorization"))?;
-
-    let mut received: Vec<StreamingChunk> = Vec::new();
-    let mut abandoned = false;
-    // drop_after_ms: the call's future is dropped, Rust's native task cancellation; the runner
-    // records the abandoned call as cancelled.
-    let drop_after = sc
-        .get("drop_after_ms")
-        .and_then(Value::as_u64)
-        .map(Duration::from_millis);
-    let call_outcome: Result<LlmResponse, LlmProviderError> = match mode {
-        "unary" => match drop_after {
-            Some(after) => tokio::time::timeout(after, provider.dispatch(request, &cancel))
-                .await
-                .unwrap_or(Err(LlmProviderError::Cancelled)),
-            None => provider.dispatch(request, &cancel).await,
-        },
-        "stream" => match match drop_after {
-            Some(after) => tokio::time::timeout(after, provider.dispatch_stream(request, &cancel))
-                .await
-                .unwrap_or(Err(LlmProviderError::Cancelled)),
-            None => provider.dispatch_stream(request, &cancel).await,
-        } {
-            Err(e) => Err(e),
-            Ok(mut stream) => {
-                if let Some(n) = sc.get("abandon_after_chunks").and_then(Value::as_u64) {
-                    for _ in 0..n {
-                        match stream.next().await {
-                            Some(Ok(chunk)) => received.push(chunk),
-                            other => {
-                                return Err(format!("stream ended before {n} chunks: {other:?}"));
-                            }
-                        }
-                    }
-                    drop(stream);
-                    abandoned = true;
-                    Err(LlmProviderError::Cancelled)
-                } else {
-                    // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
-                    let stream: ChunkStream =
-                        match sc.get("pause_after_first_chunk_ms").and_then(Value::as_u64) {
-                            Some(ms) => {
-                                let mut first = true;
-                                Box::pin(stream.then(move |item| {
-                                    let pause = std::mem::take(&mut first);
-                                    async move {
-                                        if pause {
-                                            tokio::time::sleep(Duration::from_millis(ms)).await;
-                                        }
-                                        item
-                                    }
-                                }))
-                            }
-                            None => stream,
-                        };
-                    collect_stream(stream, |chunk| received.push(chunk.clone())).await
-                }
-            }
-        },
-        other => return Err(format!("unknown mode {other}")),
-    };
-
-    // Exactly the chunks the caller received, before an error too; a case without any says so by
-    // leaving `expected.chunks` out.
-    let exp_chunks: Vec<StreamingChunk> = match exp.get("chunks") {
-        Some(v) => {
-            serde_json::from_value(v.clone()).map_err(|e| format!("parse expected chunks: {e}"))?
-        }
-        None => Vec::new(),
-    };
-    if received != exp_chunks {
-        return Err(format!(
-            "chunks mismatch\ngot: {}\nexp: {}",
-            serde_json::to_string(&received).unwrap(),
-            serde_json::to_string(&exp_chunks).unwrap()
-        ));
-    }
-
-    let outcome = exp["outcome"].as_str().unwrap();
-    if abandoned != (outcome == "abandoned") {
-        return Err(format!(
-            "expected outcome {outcome}, abandoned: {abandoned}"
-        ));
-    }
-    match outcome {
-        "abandoned" => {}
-        "ok" => {
-            let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-            // `expected.response` is optional: a case may pin only the outcome and its events.
-            if let Some(exp_value) = exp.get("response") {
-                let exp_resp: LlmResponse = serde_json::from_value(exp_value.clone())
-                    .map_err(|e| format!("parse expected response: {e}"))?;
-                if resp != exp_resp {
-                    return Err(format!(
-                        "response mismatch\ngot: {}\nexp: {}",
-                        serde_json::to_string_pretty(&resp).unwrap(),
-                        serde_json::to_string_pretty(&exp_resp).unwrap()
-                    ));
-                }
-            }
-        }
-        "error" => {
-            let err = call_outcome
-                .err()
-                .ok_or_else(|| "expected error, got ok response".to_string())?;
-            verify_expected_error(&err, &exp["error"])?;
-        }
-        other => return Err(format!("unknown expected outcome {other}")),
-    }
-
-    // Verify server-side outbound wire expectations (headers, query, body, exchange count).
-    check_observer(&recorder, &sc["expected"], secret.as_deref())?;
-    check_retry_parts(
-        &sc["expected"],
-        scripted_policy.as_deref(),
-        limiter_events.as_deref(),
-    )?;
-
+/// The server's check of what the session received: headers, query, body and exchange count.
+async fn verify_session(http: &reqwest::Client, server_url: &str, sid: &str) -> Result<(), String> {
     let verify: Value = http
         .post(format!("{server_url}/__tck/session/{sid}/verify"))
         .send()
@@ -2231,6 +1680,382 @@ async fn execute_wire_scenario(
         return Err(format!("tck/server wire verification failed: {verify}"));
     }
     Ok(())
+}
+
+/// The call's token: cancelled at once for `cancel_after_ms: 0`, after that many milliseconds
+/// otherwise.
+fn scenario_cancel(cancel_after_ms: Option<u64>) -> CancellationToken {
+    let cancel = CancellationToken::new();
+    match cancel_after_ms {
+        Some(0) => cancel.cancel(),
+        Some(ms) => {
+            let tok = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                tok.cancel();
+            });
+        }
+        None => {}
+    }
+    cancel
+}
+
+/// The scenario's `request` as `T`; `what` names the type in the error.
+fn scenario_request<T: serde::de::DeserializeOwned>(sc: &Value, what: &str) -> Result<T, String> {
+    serde_json::from_value(sc["request"].clone()).map_err(|e| format!("parse {what}: {e}"))
+}
+
+/// The part of a provider a case calls, or `None` when the case expects it absent and it is.
+fn expected_part<T>(found: Option<T>, exp: &Value, what: &str) -> Result<Option<T>, String> {
+    match (found, exp["outcome"] == "absent") {
+        (Some(part), false) => Ok(Some(part)),
+        (None, true) => Ok(None),
+        (found, _) => Err(format!("{what} there: {}, expected {exp}", found.is_some())),
+    }
+}
+
+/// Checks a call's outcome against the case's: `ok` with `check` on the value, `error` with the
+/// error the case gives.
+fn check_outcome<T>(
+    outcome: Result<T, LlmProviderError>,
+    exp: &Value,
+    check: impl FnOnce(T) -> Result<(), String>,
+) -> Result<(), String> {
+    match exp["outcome"].as_str().unwrap() {
+        "ok" => check(outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?),
+        "error" => {
+            let err = outcome
+                .err()
+                .ok_or_else(|| "expected error, got ok".to_string())?;
+            verify_expected_error(&err, &exp["error"])
+        }
+        other => Err(format!("unknown expected outcome {other}")),
+    }
+}
+
+/// Checks that a stream was abandoned exactly when the case expects it, then a stream that was
+/// not as `check_outcome` does.
+fn check_stream_outcome<T>(
+    outcome: Result<T, LlmProviderError>,
+    abandoned: bool,
+    exp: &Value,
+    check: impl FnOnce(T) -> Result<(), String>,
+) -> Result<(), String> {
+    let expected = exp["outcome"].as_str().unwrap();
+    if abandoned != (expected == "abandoned") {
+        return Err(format!(
+            "expected outcome {expected}, abandoned: {abandoned}"
+        ));
+    }
+    if abandoned {
+        return Ok(());
+    }
+    check_outcome(outcome, exp, check)
+}
+
+/// Checks a response against the case's `expected.<field>`.
+fn check_response<T>(response: &T, exp: &Value, field: &str) -> Result<(), String>
+where
+    T: PartialEq + serde::Serialize + serde::de::DeserializeOwned,
+{
+    let want: T = serde_json::from_value(exp[field].clone())
+        .map_err(|e| format!("parse expected {field}: {e}"))?;
+    if *response != want {
+        return Err(format!(
+            "{field} mismatch\ngot: {}\nexp: {}",
+            serde_json::to_value(response).unwrap(),
+            exp[field]
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the chunks a caller received against the case's `expected.<field>`: exactly those,
+/// before an error too, and none when the case leaves the field out.
+fn check_chunks<T>(received: &[T], exp: &Value, field: &str) -> Result<(), String>
+where
+    T: PartialEq + serde::Serialize + serde::de::DeserializeOwned,
+{
+    let want: Vec<T> = match exp.get(field) {
+        Some(v) => {
+            serde_json::from_value(v.clone()).map_err(|e| format!("parse expected {field}: {e}"))?
+        }
+        None => Vec::new(),
+    };
+    if received != want.as_slice() {
+        return Err(format!(
+            "{field} mismatch\ngot: {}\nexp: {}",
+            serde_json::to_string(received).unwrap(),
+            serde_json::to_string(&want).unwrap()
+        ));
+    }
+    Ok(())
+}
+
+/// Checks a model list against the case's `expected.models`: the same count, and each model's
+/// fields as the case gives them, an absent one as not published.
+fn check_models(models: &[ModelInfo], exp_models: &Value) -> Result<(), String> {
+    let exp_models = exp_models
+        .as_array()
+        .ok_or_else(|| "expected.models must be an array".to_string())?;
+    if models.len() != exp_models.len() {
+        return Err(format!(
+            "model count mismatch: got {}, exp {}",
+            models.len(),
+            exp_models.len()
+        ));
+    }
+    for (i, (actual, expected)) in models.iter().zip(exp_models).enumerate() {
+        let fields = [
+            ("id", json!(actual.id)),
+            ("display_name", json!(actual.display_name)),
+            ("context_window", json!(actual.context_window)),
+            ("max_output", json!(actual.max_output)),
+            ("input_modalities", json!(actual.input_modalities)),
+            ("output_modalities", json!(actual.output_modalities)),
+            ("reasoning_efforts", json!(actual.reasoning_efforts)),
+            ("tool_use", json!(actual.tool_use)),
+            ("structured_outputs", json!(actual.structured_outputs)),
+            ("web_search", json!(actual.web_search)),
+            ("code_execution", json!(actual.code_execution)),
+        ];
+        for (field, got) in fields {
+            let exp = expected.get(field).cloned().unwrap_or(Value::Null);
+            if got != exp {
+                return Err(format!(
+                    "models[{i}].{field} mismatch: got {got}, exp {exp}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The outcome of a call, or `cancelled` when `drop_after` passes first: the call's future is
+/// dropped, Rust's native task cancellation, and the runner records the abandoned call as cancelled.
+async fn within<T>(
+    drop_after: Option<Duration>,
+    call: impl std::future::Future<Output = Result<T, LlmProviderError>>,
+) -> Result<T, LlmProviderError> {
+    match drop_after {
+        Some(after) => tokio::time::timeout(after, call)
+            .await
+            .unwrap_or(Err(LlmProviderError::Cancelled)),
+        None => call.await,
+    }
+}
+
+/// Reads a chat stream as the case says, into `received`: `abandon_after_chunks` drops it after
+/// that many chunks, and `pause_after_first_chunk_ms` stops pulling for that long after the
+/// first. Returns the call's outcome and whether the stream was abandoned.
+async fn read_chat_stream(
+    sc: &Value,
+    mut stream: ChunkStream,
+    received: &mut Vec<StreamingChunk>,
+) -> Result<(Result<LlmResponse, LlmProviderError>, bool), String> {
+    if let Some(n) = sc.get("abandon_after_chunks").and_then(Value::as_u64) {
+        for _ in 0..n {
+            match stream.next().await {
+                Some(Ok(chunk)) => received.push(chunk),
+                other => return Err(format!("stream ended before {n} chunks: {other:?}")),
+            }
+        }
+        drop(stream);
+        return Ok((Err(LlmProviderError::Cancelled), true));
+    }
+    let stream: ChunkStream = match sc.get("pause_after_first_chunk_ms").and_then(Value::as_u64) {
+        Some(ms) => {
+            let mut first = true;
+            Box::pin(stream.then(move |item| {
+                let pause = std::mem::take(&mut first);
+                async move {
+                    if pause {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                    }
+                    item
+                }
+            }))
+        }
+        None => stream,
+    };
+    let outcome = collect_stream(stream, |chunk| received.push(chunk.clone())).await;
+    Ok((outcome, false))
+}
+
+/// A `unary` or `stream` case: the call, the chunks the caller received, and the outcome, with the
+/// response when the case gives one (`expected.response` is optional: a case may pin only the
+/// outcome and its events).
+async fn run_call(
+    provider: &dyn LlmProvider,
+    sc: &Value,
+    mode: &str,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    let mut request: LlmRequest = scenario_request(sc, "LlmRequest")?;
+    set_mcp_authorization(&mut request, sc.get("mcp_authorization"))?;
+    let drop_after = sc
+        .get("drop_after_ms")
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis);
+    let mut received: Vec<StreamingChunk> = Vec::new();
+    let (outcome, abandoned) = match mode {
+        "unary" => (
+            within(drop_after, provider.dispatch(request, cancel)).await,
+            false,
+        ),
+        "stream" => match within(drop_after, provider.dispatch_stream(request, cancel)).await {
+            Err(e) => (Err(e), false),
+            Ok(stream) => read_chat_stream(sc, stream, &mut received).await?,
+        },
+        other => return Err(format!("unknown mode {other}")),
+    };
+    let exp = &sc["expected"];
+    check_chunks(&received, exp, "chunks")?;
+    check_stream_outcome(outcome, abandoned, exp, |resp| match exp.get("response") {
+        Some(_) => check_response(&resp, exp, "response"),
+        None => Ok(()),
+    })
+}
+
+/// Joins neighbouring audio pieces of one media type: the pieces a reader gets from a body depend
+/// on the transport (spec §8.2).
+fn join_audio(received: Vec<SpeechChunk>) -> Vec<SpeechChunk> {
+    let mut joined: Vec<SpeechChunk> = Vec::new();
+    for chunk in received {
+        if let (
+            Some(SpeechChunk::Audio {
+                data: last,
+                media_type: last_type,
+            }),
+            SpeechChunk::Audio { data, media_type },
+        ) = (joined.last_mut(), &chunk)
+            && last_type == media_type
+        {
+            last.extend_from_slice(data);
+            continue;
+        }
+        joined.push(chunk);
+    }
+    joined
+}
+
+/// A `generate_speech_stream` case: the audio, dropped after `abandon_after_chunks` pieces when
+/// the case says so, and the outcome.
+async fn run_speech_stream(
+    provider: &dyn LlmProvider,
+    sc: &Value,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    let generator = provider
+        .speech_generator()
+        .ok_or_else(|| "no speech generator".to_string())?;
+    let request: SpeechRequest = scenario_request(sc, "SpeechRequest")?;
+    let abandon_after = sc.get("abandon_after_chunks").and_then(Value::as_u64);
+    let mut received: Vec<SpeechChunk> = Vec::new();
+    let mut abandoned = false;
+    let outcome = match generator.generate_speech_stream(request, cancel).await {
+        Err(e) => Err(e),
+        Ok(mut stream) => loop {
+            if abandon_after.is_some_and(|n| received.len() as u64 >= n) {
+                drop(stream);
+                abandoned = true;
+                break Ok(());
+            }
+            match stream.next().await {
+                Some(Ok(chunk)) => received.push(chunk),
+                Some(Err(e)) => break Err(e),
+                None => break Ok(()),
+            }
+        },
+    };
+    let exp = &sc["expected"];
+    check_chunks(&join_audio(received), exp, "speech_chunks")?;
+    check_stream_outcome(outcome, abandoned, exp, |()| Ok(()))
+}
+
+async fn execute_wire_scenario(
+    http: &reqwest::Client,
+    server_url: &str,
+    sc: &Value,
+) -> Result<(), String> {
+    let (sid, base_url) = begin_session(http, server_url, sc["id"].as_str().unwrap()).await?;
+    let profile = scenario_profile(&sc["profile"], base_url)?;
+    let credential = match sc.get("credential") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(parse_credential(v).map_err(|e| format!("parse_credential: {e}"))?),
+    };
+    let mut client = ScenarioClient::from_scenario(sc)?;
+    let exp = &sc["expected"];
+    let recorder = Arc::new(Recorder::default());
+    if sc.get("faulty_observer").and_then(Value::as_bool) == Some(true) {
+        client.options.observer = Some(Arc::new(FaultyObserver));
+    } else if exp.get("observer").is_some() {
+        client.options.observer = Some(recorder.clone());
+    }
+    let secret = sc
+        .get("credential")
+        .and_then(|c| c.get("key"))
+        .and_then(Value::as_str);
+    let provider = create_provider(profile, credential, client.options)
+        .map_err(|e| format!("create_provider failed: {e}"))?;
+    let provider = provider.as_ref();
+    let cancel = scenario_cancel(client.cancel_after_ms);
+
+    match sc["mode"].as_str().unwrap() {
+        "embed" => {
+            let Some(embedder) = expected_part(provider.embedder(), exp, "embedder")? else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "EmbeddingRequest")?;
+            let outcome = embedder.embed(request, &cancel).await;
+            check_outcome(outcome, exp, |r| {
+                check_response(&r, exp, "embedding_response")
+            })?;
+        }
+        "transcribe" => {
+            let Some(transcriber) = expected_part(provider.transcriber(), exp, "transcriber")?
+            else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "TranscriptionRequest")?;
+            let outcome = transcriber.transcribe(request, &cancel).await;
+            check_outcome(outcome, exp, |r| {
+                check_response(&r, exp, "transcription_response")
+            })?;
+        }
+        "generate_image" => {
+            let Some(generator) = expected_part(provider.image_generator(), exp, "generator")?
+            else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "ImageRequest")?;
+            let outcome = generator.generate_image(request, &cancel).await;
+            check_outcome(outcome, exp, |r| check_response(&r, exp, "image_response"))?;
+        }
+        "generate_speech" => {
+            let Some(generator) = expected_part(provider.speech_generator(), exp, "generator")?
+            else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "SpeechRequest")?;
+            let outcome = generator.generate_speech(request, &cancel).await;
+            check_outcome(outcome, exp, |r| check_response(&r, exp, "speech_response"))?;
+        }
+        "generate_speech_stream" => run_speech_stream(provider, sc, &cancel).await?,
+        "list_models" => {
+            let outcome = provider.list_models(&cancel).await;
+            check_outcome(outcome, exp, |models| check_models(&models, &exp["models"]))?;
+        }
+        mode => run_call(provider, sc, mode, &cancel).await?,
+    }
+
+    check_observer(&recorder, exp, secret)?;
+    check_retry_parts(
+        exp,
+        client.scripted_policy.as_deref(),
+        client.limiter_events.as_deref(),
+    )?;
+    verify_session(http, server_url, &sid).await
 }
 
 /// `expected.policy_contexts` and `expected.limiter_events` (spec §8.2), each compared exactly.
@@ -2370,72 +2195,62 @@ fn run_response_helper_vectors(root: &Path, passed: &mut Vec<String>, failed: &m
         let id = case["id"].as_str().unwrap().to_string();
         let resp: LlmResponse = serde_json::from_value(case["response"].clone()).unwrap();
         let exp = &case["expected"];
-        let mut ok = true;
-
-        if let Some(exp_text) = exp.get("text").and_then(Value::as_str)
-            && resp.text() != exp_text
-        {
-            ok = false;
-        }
-        if let Some(exp_thinking) = exp.get("thinking").and_then(Value::as_str)
-            && resp.thinking() != exp_thinking
-        {
-            ok = false;
-        }
-        if let Some(exp_tools) = exp.get("tool_uses").and_then(Value::as_array) {
-            let actual: Vec<Value> = resp
-                .tool_uses()
-                .into_iter()
-                .map(|t| {
-                    let mut m = serde_json::Map::new();
-                    m.insert("kind".into(), json!("tool_use"));
-                    m.insert("id".into(), json!(t.id));
-                    m.insert("name".into(), json!(t.name));
-                    m.insert("input".into(), Value::Object(t.input.clone()));
-                    if let Some(sig) = t.signature {
-                        m.insert("signature".into(), json!(sig));
-                    }
-                    Value::Object(m)
-                })
-                .collect();
-            if &actual != exp_tools {
-                ok = false;
-            }
-        }
-        if let Some(exp_id) = exp.get("container_id")
-            && resp.container_id() != exp_id.as_str()
-        {
-            ok = false;
-        }
-        if let Some(exp_msg_val) = exp.get("assistant_message") {
-            let exp_msg: Message = serde_json::from_value(exp_msg_val.clone()).unwrap();
-            if resp.to_assistant_message() != exp_msg {
-                ok = false;
-            }
-        }
-        if let Some(pj) = exp.get("parse_json") {
-            match pj["outcome"].as_str().unwrap() {
-                "ok" => {
-                    if resp.parse_json().ok().as_ref() != Some(&pj["value"]) {
-                        ok = false;
-                    }
-                }
-                "error" => {
-                    let exp_kind = pj["error_kind"].as_str().unwrap();
-                    match resp.parse_json() {
-                        Err(e) if e.kind_str() == exp_kind => {}
-                        _ => ok = false,
-                    }
-                }
-                _ => ok = false,
-            }
-        }
+        // Each projection the case names must give what it expects.
+        let checks = [
+            exp.get("text")
+                .and_then(Value::as_str)
+                .map(|text| resp.text() == text),
+            exp.get("thinking")
+                .and_then(Value::as_str)
+                .map(|thinking| resp.thinking() == thinking),
+            exp.get("tool_uses")
+                .and_then(Value::as_array)
+                .map(|tools| &tool_uses_json(&resp) == tools),
+            exp.get("container_id")
+                .map(|container_id| resp.container_id() == container_id.as_str()),
+            exp.get("assistant_message").map(|message| {
+                resp.to_assistant_message() == serde_json::from_value(message.clone()).unwrap()
+            }),
+            exp.get("parse_json")
+                .map(|pj| parse_json_matches(&resp, pj)),
+        ];
+        let ok = checks.into_iter().flatten().all(|matched| matched);
 
         if ok {
             passed.push(id);
         } else {
             failed.push(id);
         }
+    }
+}
+
+/// The tool uses of a response in the vectors' JSON form.
+fn tool_uses_json(resp: &LlmResponse) -> Vec<Value> {
+    resp.tool_uses()
+        .into_iter()
+        .map(|t| {
+            let mut m = serde_json::Map::new();
+            m.insert("kind".into(), json!("tool_use"));
+            m.insert("id".into(), json!(t.id));
+            m.insert("name".into(), json!(t.name));
+            m.insert("input".into(), Value::Object(t.input.clone()));
+            if let Some(sig) = t.signature {
+                m.insert("signature".into(), json!(sig));
+            }
+            Value::Object(m)
+        })
+        .collect()
+}
+
+/// Whether `parse_json` gives the value, or fails with the kind, that the case expects.
+fn parse_json_matches(resp: &LlmResponse, pj: &Value) -> bool {
+    match pj["outcome"].as_str().unwrap() {
+        "ok" => resp.parse_json().ok().as_ref() == Some(&pj["value"]),
+        "error" => {
+            let exp_kind = pj["error_kind"].as_str().unwrap();
+            resp.parse_json().is_err_and(|e| e.kind_str() == exp_kind)
+        }
+        _ => false,
     }
 }
 
@@ -2555,7 +2370,7 @@ async fn tck_conformance_100_percent() {
     );
 
     // Run the canonical parity verifier against tck/manifest.json.
-    let parity = Command::new("python3")
+    let parity = tokio::process::Command::new("python3")
         .arg(root.join("tck/verify_parity.py"))
         .args(["--manifest"])
         .arg(root.join("tck/manifest.json"))
@@ -2564,6 +2379,7 @@ async fn tck_conformance_100_percent() {
         .args(["--reports"])
         .arg(&report_path)
         .output()
+        .await
         .expect("run tck/verify_parity.py");
     assert!(
         parity.status.success(),

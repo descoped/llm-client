@@ -570,130 +570,132 @@ fn media_part(source: &MediaSource, url_type: Option<&str>) -> Value {
     }
 }
 
+/// The Gemini part of one content block, `None` for a block that has none: redacted thinking, or
+/// another vendor's provider tool block.
+fn wire_part(
+    block: &ContentBlock,
+    id_to_name: &HashMap<&str, &str>,
+) -> Result<Option<Value>, LlmProviderError> {
+    Ok(match block {
+        ContentBlock::Text { text, .. } => Some(json!({ "text": text })),
+        ContentBlock::Image { .. } | ContentBlock::Document { .. } => block_media(block),
+        ContentBlock::Thinking {
+            text, signature, ..
+        } => {
+            let mut p = Map::new();
+            p.insert("thought".into(), json!(true));
+            p.insert("text".into(), json!(text));
+            if let Some(sig) = signature
+                && !sig.is_empty()
+            {
+                p.insert("thoughtSignature".into(), json!(sig));
+            }
+            Some(Value::Object(p))
+        }
+        ContentBlock::ToolUse {
+            id,
+            name,
+            input,
+            signature,
+            ..
+        } => {
+            let mut fc = Map::new();
+            if let Some(real_id) = outbound_call_id(id) {
+                fc.insert("id".into(), json!(real_id));
+            }
+            fc.insert("name".into(), json!(name));
+            fc.insert("args".into(), Value::Object(input.clone()));
+            let mut p = Map::new();
+            p.insert("functionCall".into(), Value::Object(fc));
+            if let Some(sig) = signature
+                && !sig.is_empty()
+            {
+                p.insert("thoughtSignature".into(), json!(sig));
+            }
+            Some(Value::Object(p))
+        }
+        ContentBlock::ToolResult {
+            tool_use_id,
+            output,
+            is_error,
+            media,
+            data,
+        } => {
+            let name = id_to_name
+                .get(tool_use_id.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    LlmProviderError::internal(format!(
+                        "unknown tool_use_id '{tool_use_id}' in tool_result"
+                    ))
+                })?;
+            let mut fr = Map::new();
+            if let Some(real_id) = outbound_call_id(tool_use_id) {
+                fr.insert("id".into(), json!(real_id));
+            }
+            fr.insert("name".into(), json!(name));
+            let mut response = data.clone().unwrap_or_default();
+            response.insert("name".into(), json!(name));
+            let key = if *is_error { "error" } else { "content" };
+            response.insert(key.into(), json!(output));
+            fr.insert("response".into(), Value::Object(response));
+            if !media.is_empty() {
+                let files: Vec<Value> = media.iter().filter_map(block_media).collect();
+                fr.insert("parts".into(), Value::Array(files));
+            }
+            Some(json!({ "functionResponse": Value::Object(fr) }))
+        }
+        ContentBlock::RedactedThinking { .. } => None,
+        ContentBlock::ProviderTool { provider, data } => {
+            // The metadata of an answer is not a part, and Gemini refuses an MCP call back
+            // (spec §7), so neither is sent.
+            (*provider == ProviderKind::Gemini
+                && is_provider_tool_part(data)
+                && !is_untyped_tool_part(data))
+            .then(|| Value::Object(data.clone()))
+        }
+    })
+}
+
 fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     let system_text = extract_single_system_text(&request.messages)?;
 
-    let mut id_to_name: HashMap<&str, &str> = HashMap::new();
-    for msg in &request.messages {
-        for block in &msg.content {
-            if let ContentBlock::ToolUse { id, name, .. } = block {
-                id_to_name.insert(id.as_str(), name.as_str());
-            }
-        }
-    }
+    let id_to_name: HashMap<&str, &str> = request
+        .messages
+        .iter()
+        .flat_map(|msg| &msg.content)
+        .filter_map(|block| {
+            let ContentBlock::ToolUse { id, name, .. } = block else {
+                return None;
+            };
+            Some((id.as_str(), name.as_str()))
+        })
+        .collect();
 
     let mut contents: Vec<Value> = Vec::new();
     for msg in &request.messages {
-        if msg.role == Role::System {
-            continue;
-        }
+        // The system message goes as `systemInstruction`.
         let role = match msg.role {
+            Role::System => continue,
             Role::User => "user",
             Role::Assistant => "model",
-            Role::System => unreachable!(),
         };
         let mut parts: Vec<Value> = Vec::new();
         for block in &msg.content {
-            match block {
-                ContentBlock::Text { text, .. } => {
-                    parts.push(json!({ "text": text }));
-                }
-                ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
-                    parts.extend(block_media(block));
-                }
-                ContentBlock::Thinking {
-                    text, signature, ..
-                } => {
-                    let mut p = Map::new();
-                    p.insert("thought".into(), json!(true));
-                    p.insert("text".into(), json!(text));
-                    if let Some(sig) = signature
-                        && !sig.is_empty()
-                    {
-                        p.insert("thoughtSignature".into(), json!(sig));
-                    }
-                    parts.push(Value::Object(p));
-                }
-                ContentBlock::ToolUse {
-                    id,
-                    name,
-                    input,
-                    signature,
-                    ..
-                } => {
-                    let mut fc = Map::new();
-                    if let Some(real_id) = outbound_call_id(id) {
-                        fc.insert("id".into(), json!(real_id));
-                    }
-                    fc.insert("name".into(), json!(name));
-                    fc.insert("args".into(), Value::Object(input.clone()));
-                    let mut p = Map::new();
-                    p.insert("functionCall".into(), Value::Object(fc));
-                    if let Some(sig) = signature
-                        && !sig.is_empty()
-                    {
-                        p.insert("thoughtSignature".into(), json!(sig));
-                    }
-                    parts.push(Value::Object(p));
-                }
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    output,
-                    is_error,
-                    media,
-                    data,
-                } => {
-                    let name = id_to_name
-                        .get(tool_use_id.as_str())
-                        .copied()
-                        .ok_or_else(|| {
-                            LlmProviderError::internal(format!(
-                                "unknown tool_use_id '{tool_use_id}' in tool_result"
-                            ))
-                        })?;
-                    let mut fr = Map::new();
-                    if let Some(real_id) = outbound_call_id(tool_use_id) {
-                        fr.insert("id".into(), json!(real_id));
-                    }
-                    fr.insert("name".into(), json!(name));
-                    let mut response = data.clone().unwrap_or_default();
-                    response.insert("name".into(), json!(name));
-                    let key = if *is_error { "error" } else { "content" };
-                    response.insert(key.into(), json!(output));
-                    fr.insert("response".into(), Value::Object(response));
-                    if !media.is_empty() {
-                        let files: Vec<Value> = media.iter().filter_map(block_media).collect();
-                        fr.insert("parts".into(), Value::Array(files));
-                    }
-                    parts.push(json!({ "functionResponse": Value::Object(fr) }));
-                }
-                ContentBlock::RedactedThinking { .. } => {}
-                ContentBlock::ProviderTool { provider, data } => {
-                    // The metadata of an answer is not a part, and Gemini refuses an MCP call back
-                    // (spec §7), so neither is sent.
-                    if *provider == ProviderKind::Gemini
-                        && is_provider_tool_part(data)
-                        && !is_untyped_tool_part(data)
-                    {
-                        parts.push(Value::Object(data.clone()));
-                    }
-                }
-            }
+            parts.extend(wire_part(block, &id_to_name)?);
         }
         contents.push(json!({ "role": role, "parts": parts }));
     }
 
     let mut gen_cfg = Map::new();
     gen_cfg.insert("maxOutputTokens".into(), json!(request.max_tokens));
-    if let Some(t) = request.sampling.temperature {
-        gen_cfg.insert("temperature".into(), json!(t));
-    }
-    if let Some(tp) = request.sampling.top_p {
-        gen_cfg.insert("topP".into(), json!(tp));
-    }
-    if let Some(tk) = request.sampling.top_k {
-        gen_cfg.insert("topK".into(), json!(tk));
-    }
+    put(
+        &mut gen_cfg,
+        "temperature",
+        request.sampling.temperature.as_ref(),
+    );
+    put(&mut gen_cfg, "topP", request.sampling.top_p.as_ref());
+    put(&mut gen_cfg, "topK", request.sampling.top_k.as_ref());
     if let Some(effort) = request.reasoning {
         let tc = match effort {
             // Refused pre-flight (spec §2.5 step 8): Gemini has no level that turns thinking off.
@@ -748,25 +750,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
         tools.push(json!({ "functionDeclarations": decls }));
     }
     for tool in &request.provider_tools {
-        tools.push(match tool {
-            ProviderTool::WebSearch(_) => json!({ "googleSearch": {} }),
-            ProviderTool::WebFetch(_) => json!({ "urlContext": {} }),
-            ProviderTool::CodeExecution(_) => json!({ "codeExecution": {} }),
-            ProviderTool::FileSearch(search) => {
-                let mut wire = Map::new();
-                wire.insert("fileSearchStoreNames".into(), json!(search.stores));
-                put(&mut wire, "topK", search.max_results.as_ref());
-                put(&mut wire, "metadataFilter", search.filter.as_ref());
-                json!({ "fileSearch": wire })
-            }
-            ProviderTool::Mcp(mcp) => mcp_servers(mcp)?,
-            // Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
-            ProviderTool::ToolSearch(_) => {
-                return Err(LlmProviderError::CapabilityUnsupported {
-                    capability: tool.capability(),
-                });
-            }
-        });
+        tools.push(provider_tool(tool)?);
     }
     if let Some(computer_use) = &request.computer_use {
         let environment = match computer_use.environment {
@@ -810,6 +794,29 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     }
 
     with_options(Value::Object(body), &request.provider_options)
+}
+
+/// The `tools` entry of one provider tool.
+fn provider_tool(tool: &ProviderTool) -> Result<Value, LlmProviderError> {
+    Ok(match tool {
+        ProviderTool::WebSearch(_) => json!({ "googleSearch": {} }),
+        ProviderTool::WebFetch(_) => json!({ "urlContext": {} }),
+        ProviderTool::CodeExecution(_) => json!({ "codeExecution": {} }),
+        ProviderTool::FileSearch(search) => {
+            let mut wire = Map::new();
+            wire.insert("fileSearchStoreNames".into(), json!(search.stores));
+            put(&mut wire, "topK", search.max_results.as_ref());
+            put(&mut wire, "metadataFilter", search.filter.as_ref());
+            json!({ "fileSearch": wire })
+        }
+        ProviderTool::Mcp(mcp) => mcp_servers(mcp)?,
+        // Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
+        ProviderTool::ToolSearch(_) => {
+            return Err(LlmProviderError::CapabilityUnsupported {
+                capability: tool.capability(),
+            });
+        }
+    })
 }
 
 /// One `tools` entry with every MCP server, the token as a bearer header (spec §7).
@@ -1227,6 +1234,83 @@ struct GeminiStreamTranslator {
 }
 
 impl GeminiStreamTranslator {
+    /// One part of a candidate's content: thought, function call, text or a provider tool's part.
+    fn part(
+        &mut self,
+        p: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
+        let sig = p
+            .get("thoughtSignature")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if p.get("thought").and_then(Value::as_bool) == Some(true) {
+            if let Some(t) = p.get("text").and_then(Value::as_str)
+                && !t.is_empty()
+            {
+                self.grounding.close_text();
+                chunks.push(StreamingChunk::ThinkingDelta {
+                    text: t.to_string(),
+                });
+            }
+            if let Some(s) = sig {
+                self.grounding.close_text();
+                chunks.push(StreamingChunk::ThinkingSignature {
+                    signature: s.to_string(),
+                });
+            }
+        } else if let Some(fc) = p.get("functionCall").and_then(Value::as_object) {
+            let name = fc
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let id = fc
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
+            let args_str = match fc.get("args") {
+                None | Some(Value::Null) => "{}".to_string(),
+                Some(v) => serde_json::to_string(v)
+                    .map_err(|e| LlmProviderError::parse(format!("serialize Gemini args: {e}")))?,
+            };
+            self.grounding.close_text();
+            chunks.push(StreamingChunk::ToolUseStart {
+                id,
+                name,
+                toolset: None,
+                namespace: None,
+            });
+            chunks.push(StreamingChunk::ToolUseDelta {
+                partial_args: args_str,
+            });
+            if let Some(s) = sig {
+                chunks.push(StreamingChunk::ToolUseSignature {
+                    signature: s.to_string(),
+                });
+            }
+            chunks.push(StreamingChunk::ToolUseStop);
+        } else if let Some(text) = p.get("text").and_then(Value::as_str)
+            && !text.is_empty()
+        {
+            self.grounding.add_text(text);
+            chunks.push(StreamingChunk::TextDelta {
+                text: text.to_string(),
+            });
+        } else if let Some(part) = p.as_object()
+            && is_provider_tool_part(part)
+        {
+            self.grounding.close_text();
+            chunks.push(StreamingChunk::ProviderTool {
+                provider: ProviderKind::Gemini,
+                data: part.clone(),
+            });
+        }
+        Ok(())
+    }
+
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
         if data.is_empty() {
@@ -1262,75 +1346,7 @@ impl GeminiStreamTranslator {
                 .and_then(Value::as_array)
             {
                 for p in parts {
-                    let sig = p
-                        .get("thoughtSignature")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty());
-                    if p.get("thought").and_then(Value::as_bool) == Some(true) {
-                        if let Some(t) = p.get("text").and_then(Value::as_str)
-                            && !t.is_empty()
-                        {
-                            self.grounding.close_text();
-                            chunks.push(StreamingChunk::ThinkingDelta {
-                                text: t.to_string(),
-                            });
-                        }
-                        if let Some(s) = sig {
-                            self.grounding.close_text();
-                            chunks.push(StreamingChunk::ThinkingSignature {
-                                signature: s.to_string(),
-                            });
-                        }
-                    } else if let Some(fc) = p.get("functionCall").and_then(Value::as_object) {
-                        let name = fc
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let id = fc
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .map(ToOwned::to_owned)
-                            .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
-                        let args_str = match fc.get("args") {
-                            None | Some(Value::Null) => "{}".to_string(),
-                            Some(v) => serde_json::to_string(v).map_err(|e| {
-                                LlmProviderError::parse(format!("serialize Gemini args: {e}"))
-                            })?,
-                        };
-                        self.grounding.close_text();
-                        chunks.push(StreamingChunk::ToolUseStart {
-                            id,
-                            name,
-                            toolset: None,
-                            namespace: None,
-                        });
-                        chunks.push(StreamingChunk::ToolUseDelta {
-                            partial_args: args_str,
-                        });
-                        if let Some(s) = sig {
-                            chunks.push(StreamingChunk::ToolUseSignature {
-                                signature: s.to_string(),
-                            });
-                        }
-                        chunks.push(StreamingChunk::ToolUseStop);
-                    } else if let Some(text) = p.get("text").and_then(Value::as_str)
-                        && !text.is_empty()
-                    {
-                        self.grounding.add_text(text);
-                        chunks.push(StreamingChunk::TextDelta {
-                            text: text.to_string(),
-                        });
-                    } else if let Some(part) = p.as_object()
-                        && is_provider_tool_part(part)
-                    {
-                        self.grounding.close_text();
-                        chunks.push(StreamingChunk::ProviderTool {
-                            provider: ProviderKind::Gemini,
-                            data: part.clone(),
-                        });
-                    }
+                    self.part(p, &mut chunks)?;
                 }
             }
             self.grounding.add(cand);
