@@ -318,4 +318,5 @@ async def test_an_admitted_attempt_fails_as_configuration_and_sends_nothing(
         assert received == [0]
     assert len(limiter.released) == 1
     released = limiter.released[0].error
-    assert released is not None and released.kind == "configuration"
+    assert released is not None
+    assert released.kind == "configuration"
