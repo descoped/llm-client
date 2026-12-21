@@ -78,7 +78,7 @@ TypeScript, `ContentBlock.toolResult(id, output, media)` in Java, and the `Media
 
 Preflight rejects unsupported combinations with `configuration` before any network call, preventing silent drops on
 upstream APIs that ignore tool-result media. For unsupported providers, send the file in a subsequent `user` message.
-Google supports tool-result files on Gemini 3 models; behavior on other Gemini models is vendor-defined.
+Google supports tool-result files on Gemini 3 models; behaviour on other Gemini models is vendor-defined.
 
 Tool results can also carry `data`, a provider-specific JSON object required by [computer use](computer-use.md).
 `openai`, `gemini`, and `anthropic` accept `data`; `openai_compatible` and `openrouter` reject it with `configuration`.

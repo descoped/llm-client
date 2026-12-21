@@ -69,7 +69,7 @@ Direct factories (`openai`, `anthropic`, `gemini`, and others) wrap raw keys in 
 
 A single provider dispatches any model accepted by its endpoint, so callers do not need one credential per model. See
 [Models and routing](models-and-routing.md) for multi-model routing, and [Secrets](secrets.md) for closing and wiping
-behavior.
+behaviour.
 
 ## Example
 

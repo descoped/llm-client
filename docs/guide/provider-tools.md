@@ -14,7 +14,7 @@ Providers offer server-side tools that execute on vendor infrastructure during g
 trips, unlike client-side functions in [Tool use](tool-use.md). Both tool types can appear in one request. For
 client-executed screen actions, see [Computer use](computer-use.md).
 
-| `ProviderTool` kind | Behavior | Provider kinds |
+| `ProviderTool` kind | Behaviour | Provider kinds |
 |---|---|---|
 | `web_search` | Searches the web | `anthropic`, `openai`, `gemini`, `openrouter` |
 | `web_fetch` | Fetches a URL referenced in the conversation | `anthropic`, `gemini`, `openrouter` |

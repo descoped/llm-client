@@ -92,7 +92,7 @@ Completions adapter maps a server's `reasoning_content` or `reasoning` text to `
 Ollama, LM Studio, and llama.cpp's `llama-server` expose loopback Chat Completions endpoints reachable via
 `openai_compatible` with only `base_url` (omit `/v1`, e.g., `http://localhost:11434` for Ollama). Text generation,
 streaming, JSON schemas, tool calls, and cancellation work across all three, with the following server-specific
-behaviors:
+behaviours:
 
 - **`tool_choice`.** Only `llama-server` enforces `tool_choice`. Ollama ignores it (tools may fire under `none` or
   ignore named selection). LM Studio rejects named tools with HTTP `400` and does not enforce `required`. Inspect

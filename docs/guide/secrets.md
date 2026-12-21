@@ -49,7 +49,7 @@ Every language's HTTP client disables automatic `3xx` redirects. Any redirect re
 `ProviderCredential` right after building a provider without affecting that provider. Closing or dropping the provider
 wipes its owned buffer.
 
-| Language | At-rest secret buffer | Wiping trigger | Post-close call behavior |
+| Language | At-rest secret buffer | Wiping trigger | Post-close call behaviour |
 | --- | --- | --- | --- |
 | Rust | `zeroize::Zeroizing<String>` (outbound headers marked sensitive) | Automatic on `Drop` | Prevented at compile time by ownership |
 | TypeScript | Private `Uint8Array` | `close()` or `[Symbol.dispose]()` | Fails closed with `configuration` |

@@ -41,7 +41,7 @@ alike.
   reasons, preserving opaque reasoning signatures and hosted tool state across turns.
 - **Pre-flight validation and secret safety.** Unknown fields, incompatible credentials, duplicate tool names,
   unadvertised capabilities and non-loopback `http://` URLs fail closed before any network call. Secrets are redacted
-  everywhere and wiped on close.
+  everywhere, and each provider owns an isolated copy of the secret bytes and wipes it on close.
 - **Pluggable egress and observability.** Per-phase timeouts, replaceable retry policies (default `429` rate-limit
   retries honouring vendor delay hints, opt-in `ResilientRetry` with a shared retry budget), optional `AimdLimiter`,
   native cancellation, `LlmObserver` and optional OpenTelemetry packages with a Grafana dashboard.

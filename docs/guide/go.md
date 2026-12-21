@@ -768,7 +768,7 @@ if errors.As(err, &pe) {
 
 ## Retries and limiters
 
-See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for policy behavior and
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for policy behaviour and
 `AimdLimiter` admission control.
 
 Configure `ClientOptions.RetryPolicy` with `NewRateLimitRetry(params)`, `NewResilientRetry(params, maxElapsed, budget)`,

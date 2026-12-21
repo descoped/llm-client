@@ -123,8 +123,8 @@ The budget refills only on success, never by elapsed time. Set `budget_retry_cos
 budget parameters must be non-negative integers.
 
 `random` defaults to the runtime's standard PRNG and is injectable for deterministic tests; values outside `[0, 1)` or
-`NaN` clamp to `0`. Durations must be non-negative, `backoff_ceiling >= backoff_base`, and `max_retries` a non-negative
-integer.
+`NaN` are taken as `r = 0`. Durations must be non-negative, `backoff_ceiling >= backoff_base`, and `max_retries` a
+non-negative integer.
 
 **Custom retry policies.** Implement `decide`, and optionally `on_success` for stateful policies; `on_success` receives
 `CallInfo` (operation, profile ID, provider kind, model) on every `2xx` response head and defaults to a no-op. Both

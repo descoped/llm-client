@@ -223,8 +223,9 @@ time. Slow stream consumers never trigger false idle timeouts while buffered byt
 ### Configurable retry policies and limiters
 
 Default `RateLimitRetry` retries only `429` rate limits using vendor delay hints and stops immediately on spent quota
-or long waits. Opt into `ResilientRetry` for `5xx` and transport retries bounded by a shared retry budget, attach
-`AimdLimiter` for adaptive `429` concurrency control, or plug in `NoRetry` and your own `RetryPolicy` or `Limiter`.
+or long waits. Opt into `ResilientRetry` for `5xx` and transport retries bounded by a shared retry budget when
+re-sending an ambiguous failed request is acceptable, attach `AimdLimiter` for adaptive `429` concurrency control, or
+plug in `NoRetry` and your own `RetryPolicy` or `Limiter`.
 
 [Retry policies](/docs/guide/retries-and-timeouts/#retry-policies) and [limiters](/docs/guide/limiters/)
 

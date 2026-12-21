@@ -146,8 +146,10 @@ validation`, `Pluggable retry policies`, `Local diffusion servers`, `Custom prov
 - **Introduce library-specific words cleanly.** Standard engineering terminology needs no euphemism; library-specific
   terms (`profile`, `aggregator`, `preflight`, `TCK`, `cassette`) are explained once and linked to the glossary.
 - **Be concrete and factual.** Say what a thing does, not what it is "designed to" do. No empty adjectives or marketing
-  hype ("seamless", "powerful", "robust", "leverage", "enterprise-grade"), no rhetorical questions, no filler adverbs
-  ("simply", "just"), and no claims of speed or safety without the mechanism or a measurement.
+  hype ("seamless", "powerful", "robust", "leverage", "enterprise-grade"), no generated-sounding devices (a colon that
+  reveals the point, "not X but Y", asides between dashes, rhetorical questions), no filler adverbs ("simply", "just"),
+  and no claims of speed or safety without the mechanism or a measurement. Use British English (`behaviour`, `honours`)
+  consistently across the repository.
 - **Formatting.** A list of unlike things is a table. A list of steps is numbered. Lines are at most 120 characters,
   except a table row.
 

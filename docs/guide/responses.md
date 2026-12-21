@@ -26,7 +26,7 @@ model ID, and optional routing metadata.
 Projection helpers extract common views from `content` without losing the underlying blocks. Language-specific property,
 method, and free-function names are listed in [Names across languages](names.md#responses-and-projections).
 
-| Projection | Behavior |
+| Projection | Behaviour |
 | --- | --- |
 | `text` | Concatenates all `text` blocks in wire order (`""` when none exist) |
 | `thinking` | Concatenates all `thinking` blocks' text in wire order (`""` when none exist; excludes `redacted_thinking`) |

@@ -99,8 +99,10 @@ it, backed only by what the code does.
   (`profile`, `aggregator`, `preflight`, `TCK`, `cassette`) are explained once in context and linked to the glossary.
 - **Short, concrete sentences.** One idea per sentence (about 25 words max), at most three sentences per paragraph.
 - **Zero marketing hype or generated filler.** No stock buzzwords ("seamless", "powerful", "robust", "leverage",
-  "enterprise-grade", "battle-tested"), no rhetorical questions, no unmeasured claims of speed or scale, and no
-  counting library parts (the only count on the landing page is the six languages).
+  "enterprise-grade", "battle-tested"), no generated-sounding rhetorical devices (a colon that reveals the point,
+  "not X but Y", asides between dashes, rhetorical questions), no unmeasured claims of speed or scale, and no counting
+  library parts (the only count on the landing page is the six languages). Use British English (`behaviour`, `honours`)
+  consistently with the rest of the repository.
 - A list item is a bold lead on its own line, then its words; neither ends with a full stop.
 
 ### The layout

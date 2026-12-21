@@ -152,7 +152,7 @@ and are not aligned to audio frames.
 
 ## Providers
 
-| Provider | Observed behavior |
+| Provider | Observed behaviour |
 |---|---|
 | `gemini` | Supports `wav`, `pcm`, and `mp3`. `voice` is optional; unknown voices return HTTP `400`. |
 | `openrouter` (Google models) | Supports `wav` and `pcm` only (`mp3` returns HTTP `400`). `voice` is required; omitting it returns HTTP `400`. |

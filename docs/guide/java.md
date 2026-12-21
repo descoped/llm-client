@@ -240,7 +240,7 @@ Oslo is currently 14 C and clear.
 
 ## Provider tools
 
-See [Provider tools](provider-tools.md) for tool behavior, provider support, and options.
+See [Provider tools](provider-tools.md) for tool behaviour, provider support, and options.
 
 `ProviderTool` is sealed, with a static factory per tool kind: `webSearch()`, `webFetch()`, `codeExecution()`,
 `fileSearch(stores)`, `mcp(servers)`, and `toolSearch()`. Configure options with immutable `with*` methods such as
@@ -668,7 +668,7 @@ try {
 
 ## Retries and limiters
 
-See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for policy behavior and
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for policy behaviour and
 admission control.
 
 Retry policies live in `io.descoped.llm.client.egress` and limiters in `io.descoped.llm.client.limiter`. Attach them via
