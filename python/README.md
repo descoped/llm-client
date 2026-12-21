@@ -10,14 +10,14 @@ Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as th
 - **`openai_compatible(...)` / `azure_openai(...)` / `ProviderKind.OPENAI_COMPATIBLE`** — Chat Completions (automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`), Azure OpenAI deployments (`api_version` + `deployment`, live `GET /openai/models`), and authless local loopback endpoints (`http://localhost`, `http://127.0.0.1`, `http://[::1]`)
 - **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`** — Google Gemini Developer API (paginated `GET /v1beta/models`) and Vertex AI (`gemini_vertex(project, location, access_token)` takes a bearer token you obtain yourself; `list_models()` is refused for Vertex with `configuration`)
 - **`anthropic(...)` / `ProviderKind.ANTHROPIC`** — Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or `OauthBearerCredential`, paginated `GET /v1/models`)
-- **`openrouter(...)` / `ProviderKind.OPENROUTER`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, live `GET /models`)
+- **`openrouter(...)` / `ProviderKind.OPENROUTER`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, live `GET /models`) and its decision route (`/api/v1/decisions`) through `decider()`
 - **`system_one(...)` / `ProviderKind.SYSTEM_ONE`** — TypeSafe's System One decision protocol (`POST /v1/systemone`, live `GET /v1/models`) at `https://api.typesafe.ai`, or a server that speaks it (`base_url`; keyless on loopback only). It answers typed questions with probabilities through `decider()` and has no chat
 
 > **Note (`openai_compatible`):** Pass the server origin/prefix as `base_url` (for example `http://127.0.0.1:11434` or `https://gateway.example.com`). The adapter automatically appends `/v1/chat/completions`, so do not include `/v1/chat/completions` in `base_url`.
 
 ## Providers and call interfaces
 
-A provider is the connection to one provider instance: its profile, its credential and the HTTP client. Each kind of call goes through a call interface it gives out: `provider.chat()` (a `Chat`, with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`), `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` (a `Decider`, with `capabilities()` and `decide`), each `None` when the provider does not offer that kind of call. Every adapter but `system_one` gives out a chat, and only `system_one` gives out a decider; `list_models()` is on the provider itself.
+A provider is the connection to one provider instance: its profile, its credential and the HTTP client. Each kind of call goes through a call interface it gives out: `provider.chat()` (a `Chat`, with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`), `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` (a `Decider`, with `capabilities()` and `decide`), each `None` when the provider does not offer that kind of call. Every adapter but `system_one` gives out a chat, and only `system_one` and `openrouter` give out a decider; `list_models()` is on the provider itself.
 
 ## Credentials and cleanup
 
@@ -322,9 +322,9 @@ async def multi_provider_routing_example() -> tuple[str, str]:
 
 To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
 
-### Decisions (`system_one`)
+### Decisions (`system_one`, `openrouter`)
 
-A decider asks every question of a `DecisionRequest` about one state (`TextState`, or `JsonState` for a JSON object or array) in one call: `YesNoQuestion` (with `true_means` / `false_means` where the line is fine), `ChoiceQuestion` (its `options` in the order given) and `ScoreQuestion` (`levels`, lowest first). The request is checked before any network call (`check_decision_request`), and each answer is a `YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer` or `RefusedAnswer` holding exactly what the provider sent; `vendor` keeps the fields it sent that no field names. A cassette does not record decisions.
+A decider asks every question of a `DecisionRequest` about one state (`TextState`, or `JsonState` for a JSON object or array) in one call: `YesNoQuestion` (with `true_means` / `false_means` where the line is fine), `ChoiceQuestion` (its `options` in the order given) and `ScoreQuestion` (`levels`, lowest first). The request is checked before any network call (`check_decision_request`), and each answer is a `YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer` or `RefusedAnswer` holding exactly what the provider sent; `vendor` keeps the fields it sent that no field names. An `openrouter` provider gives out a decider too, over OpenRouter's `/decisions` route, with its cost and receipt in `upstream_route`. A cassette does not record decisions.
 
 ```python
 from descoped_llm_client import (

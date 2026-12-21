@@ -14,6 +14,7 @@ from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import _is_blank
 from descoped_llm_client.types import (
     TokenUsage,
+    UpstreamRoute,
     _check_unknown_keys,
     _config_error,
     _optional_list,
@@ -365,6 +366,9 @@ class DecisionResponse:
     model: str | None = None
     #: None when the provider reports no ``input_tokens``.
     usage: DecisionUsage | None = None
+    #: OpenRouter's settled cost and receipt, read as on its chat; only the `openrouter` decider
+    #: fills it.
+    upstream_route: UpstreamRoute | None = None
     #: The fields of the answer's body that no field here names, as received.
     vendor: dict[str, Any] = field(default_factory=dict)
 
@@ -389,6 +393,7 @@ class DecisionResponse:
             model=self.model,
             answers=[answer_to_dict(answer) for answer in self.answers],
             usage=usage,
+            upstream_route=None if self.upstream_route is None else self.upstream_route.to_dict(),
             vendor=self.vendor or None,
         )
 

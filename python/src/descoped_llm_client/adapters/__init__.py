@@ -13,6 +13,7 @@ from descoped_llm_client.adapters.gemini import GEMINI_DEFAULT_BASE_URL, GeminiP
 from descoped_llm_client.adapters.openai_chat import (
     OPENROUTER_DEFAULT_BASE_URL,
     OpenAiChatProvider,
+    parse_decision_answer,
 )
 from descoped_llm_client.adapters.openai_responses import (
     OPENAI_DEFAULT_BASE_URL,
@@ -81,12 +82,13 @@ def parse_decision(kind: ProviderKind, request: DecisionRequest, body: bytes) ->
     match kind:
         case ProviderKind.SYSTEM_ONE:
             return parse_answer(request, body)
+        case ProviderKind.OPENROUTER:
+            return parse_decision_answer(request, body)
         case (
             ProviderKind.OPENAI
             | ProviderKind.OPENAI_COMPATIBLE
             | ProviderKind.GEMINI
             | ProviderKind.ANTHROPIC
-            | ProviderKind.OPENROUTER
         ):
             raise LlmProviderError.configuration(
                 f"a {kind.catalog_provider()} provider has no decider"
