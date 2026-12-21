@@ -587,13 +587,9 @@ async def run_smoke_target(
         response_format=_STRUCTURED_FORMAT,
     )
     structured_resp = await provider.dispatch(structured_req)
-    try:
-        parsed = structured_resp.parse_json()
-    except LlmProviderError as exc:
-        pytest.fail(
-            f"{target_name}: structured_output response was not valid JSON "
-            f"({exc}): {structured_resp.text!r}"
-        )
+    # pytest shows this only when the test fails, next to the parse error.
+    print(f"{target_name}: structured_output text: {structured_resp.text!r}")
+    parsed = structured_resp.parse_json()
     assert isinstance(parsed, dict), (
         f"{target_name}: structured_output expected JSON object, got {type(parsed).__name__}"
     )
