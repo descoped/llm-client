@@ -486,6 +486,9 @@ type DecisionUsage struct {
 	InputTokens       uint64  `json:"input_tokens"`
 	OutputTokens      *uint64 `json:"output_tokens,omitempty"`
 	CachedInputTokens *uint64 `json:"cached_input_tokens,omitempty"`
+	// Vendor holds the fields of the provider's usage that no count here names, as received (a cost, for one);
+	// numbers keep their digits. Empty when there are none.
+	Vendor map[string]any `json:"vendor,omitempty"`
 }
 
 // decideCallUsage is the usage of a Decide call as an event and a limiter get it (spec §6.5): a count the
