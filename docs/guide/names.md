@@ -152,6 +152,7 @@ Java streaming types live in `io.descoped.llm.client.streaming`. Java renames `S
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Chunk stream | `ChunkStream` | `ChunkStream` | `ChunkStream` | `ChunkStream` | `*ChunkStream` |
+| A chunk stream of your own | `Box::pin` of any `Stream` | Any `AsyncIterable`, such as an `async function*` | Any `AsyncIterator`, such as an async generator | A class that implements `ChunkStream` | `NewChunkStream(ctx, chunks)` |
 | Streaming chunk union | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` |
 | Stream aggregator | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` |
 | Feed one chunk | `agg.push(chunk)` | `agg.push(chunk)` | `agg.push(chunk)` | `agg.push(chunk)` | `agg.Push(chunk)` |
@@ -181,8 +182,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 
 ## Embeddings
 
-Go's `LlmProvider` interface has the methods `Embedder`, `Transcriber` and `ImageGenerator`. Embed the struct `ChatOnly`
-in a provider of your own that has none of them; in the other languages the default is none.
+Go's `LlmProvider` interface has the methods `Embedder`, `Transcriber`, `ImageGenerator` and `SpeechGenerator`. Embed
+the struct `ChatOnly` in a provider of your own for those it does not have; in the other languages the default is none.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -233,6 +234,7 @@ in a provider of your own that has none of them; in the other languages the defa
 | Counts | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `*SpeechUsage` |
 | Streaming call | `generate_speech_stream` | `generateSpeechStream` | `generate_speech_stream` | `generateSpeechStream` | `GenerateSpeechStream` |
 | Stream | `SpeechStream` | `SpeechStream` | `SpeechStream` | `SpeechStream` | `*SpeechStream` |
+| A stream of your own | `Box::pin` of any `Stream` | Any `AsyncIterable`, such as an `async function*` | A subclass of `SpeechStream` | A class that implements `SpeechStream` | `NewSpeechStream(ctx, chunks)` |
 | Chunk | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` |
 | Audio chunk | `SpeechChunk::Audio` | `{ type: "audio" }` | `SpeechAudioChunk` | `SpeechChunk.Audio` | `SpeechAudioChunk` |
 | End chunk | `SpeechChunk::End` | `{ type: "end" }` | `SpeechEndChunk` | `SpeechChunk.End` | `SpeechEndChunk` |

@@ -202,15 +202,9 @@ fmt.Printf("vectors: %d of %d numbers\n", len(reply.Embeddings), len(reply.Embed
 vectors: 3 of 1536 numbers
 ```
 
-`Embedder` is a method of the `LlmProvider` interface, and so are `Transcriber` and `ImageGenerator` below. A provider
-you write yourself that has none of them embeds the struct `llmclient.ChatOnly`, which has all three methods:
-
-```go
-type myProvider struct {
-    llmclient.ChatOnly
-    // your fields
-}
-```
+`Embedder` is a method of the `LlmProvider` interface, and so are `Transcriber`, `ImageGenerator` and `SpeechGenerator`
+below. A provider you write yourself embeds `llmclient.ChatOnly` for those it does not have (see
+[A provider you write yourself](#a-provider-you-write-yourself)).
 
 ## Transcription
 
@@ -426,6 +420,58 @@ for {
         fmt.Print(td.Text)
     }
 }
+```
+
+## A provider you write yourself
+
+A provider of your own, such as a test double, implements `LlmProvider`. The struct `llmclient.ChatOnly` has the
+methods `Embedder`, `Transcriber`, `ImageGenerator` and `SpeechGenerator`, and each reports none: embed it for the kinds
+of call your provider does not have.
+
+Its `DispatchStream` returns `NewChunkStream(ctx, chunks)`, where `chunks` is an `iter.Seq2[StreamingChunk, error]`. The
+stream reads it as it reads the library's own: one chunk at a time, `cancelled` once `ctx` is done, and `Close` returns
+when `chunks` has. A provider that wraps another passes the other stream's `All()`, with its chunks changed.
+`NewSpeechStream` does the same for a `SpeechGenerator` of your own. A `ChunkStream{}` or `SpeechStream{}` made without
+them fails every call with `configuration`.
+
+```go
+type scripted struct {
+    llmclient.ChatOnly
+    chunks []llmclient.StreamingChunk
+}
+
+func (p *scripted) DispatchStream(ctx context.Context, _ llmclient.LlmRequest) (*llmclient.ChunkStream, error) {
+    return llmclient.NewChunkStream(ctx, func(yield func(llmclient.StreamingChunk, error) bool) {
+        for _, chunk := range p.chunks {
+            if !yield(chunk, nil) {
+                return
+            }
+        }
+    }), nil
+}
+
+// Close, Name, Kind, AuthMode, Capabilities, MinOutputTokens, Dispatch and ListModels complete LlmProvider.
+
+func run(ctx context.Context) error {
+    var provider llmclient.LlmProvider = &scripted{chunks: []llmclient.StreamingChunk{
+        llmclient.TextDeltaChunk{Text: "PONG"},
+        llmclient.MessageDeltaChunk{FinishReason: llmclient.FinishReasonEndTurn{}},
+    }}
+    stream, err := provider.DispatchStream(ctx, llmclient.LlmRequest{Model: "m", MaxTokens: 16})
+    if err != nil {
+        return err
+    }
+    reply, err := llmclient.CollectStream(stream, nil)
+    if err != nil {
+        return err
+    }
+    fmt.Println(reply.Text())
+    return nil
+}
+```
+
+```text
+PONG
 ```
 
 ## Errors

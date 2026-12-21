@@ -171,6 +171,10 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		return nil
 	case MessageDeltaChunk:
 		if c.FinishReason != nil {
+			// A pointer to a variant would pass Finalize's value switch and drop an open tool call.
+			if !isFinishReasonValue(c.FinishReason) {
+				return fmt.Errorf("unsupported finish reason %T", c.FinishReason)
+			}
 			a.finishReason = c.FinishReason
 		}
 		if c.Usage != nil {
@@ -191,6 +195,16 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	// *TextDeltaChunk satisfies StreamingChunk but matches no case above). The caller's stream is
 	// wrong, not the library's invariant, so it is a parse error, never a panic.
 	return fmt.Errorf("unsupported streaming chunk %T", chunk)
+}
+
+// isFinishReasonValue reports whether reason is one of the closed set of values, not a pointer to one.
+func isFinishReasonValue(reason FinishReason) bool {
+	switch reason.(type) {
+	case FinishReasonEndTurn, FinishReasonMaxTokens, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused,
+		FinishReasonFiltered:
+		return true
+	}
+	return false
 }
 
 // Finalize completes aggregation in the exact normative spec §4.2 check order.

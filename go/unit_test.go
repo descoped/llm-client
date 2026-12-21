@@ -1430,6 +1430,11 @@ func TestClosedProviderOrderAcrossAllProviders(t *testing.T) {
 	}
 }
 
+// channelStream is a ChunkStream of the items on ch, whose Close calls closeFn: a test sees that it was closed.
+func channelStream(ch <-chan chunkItem[StreamingChunk], closeFn func()) *ChunkStream {
+	return &ChunkStream{r: newChunkReader(context.Background(), ch, closeFn, chatChunks)}
+}
+
 func TestCollectStreamContract(t *testing.T) {
 	// 1. Nil stream fails closed with configuration error.
 	if _, err := CollectStream(nil, nil); err == nil {
@@ -1443,13 +1448,13 @@ func TestCollectStreamContract(t *testing.T) {
 
 	// 2. Normal collection with nil callback closes stream and returns finalized response.
 	var closed atomic.Bool
-	ch1 := make(chan streamItem, 4)
-	ch1 <- streamItem{chunk: ModelIDChunk{Model: "gpt-6-luna"}}
-	ch1 <- streamItem{chunk: TextDeltaChunk{Text: "Hello "}}
-	ch1 <- streamItem{chunk: TextDeltaChunk{Text: "world"}}
-	ch1 <- streamItem{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}, Usage: &TokenUsage{InputTokens: 2, OutputTokens: 3}}}
+	ch1 := make(chan chunkItem[StreamingChunk], 4)
+	ch1 <- chunkItem[StreamingChunk]{chunk: ModelIDChunk{Model: "gpt-6-luna"}}
+	ch1 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "Hello "}}
+	ch1 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "world"}}
+	ch1 <- chunkItem[StreamingChunk]{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}, Usage: &TokenUsage{InputTokens: 2, OutputTokens: 3}}}
 	close(ch1)
-	s1 := newChunkStream(context.Background(), ch1, func() { closed.Store(true) })
+	s1 := channelStream(ch1, func() { closed.Store(true) })
 
 	resp, err := CollectStream(s1, nil)
 	if err != nil {
@@ -1464,12 +1469,12 @@ func TestCollectStreamContract(t *testing.T) {
 
 	// 3. Push-before-callback: invalid chunk returns ErrKindParse, does NOT invoke onChunk for the bad chunk, and closes stream.
 	closed.Store(false)
-	ch2 := make(chan streamItem, 3)
-	ch2 <- streamItem{chunk: TextDeltaChunk{Text: "ok"}}
-	ch2 <- streamItem{chunk: ToolUseDeltaChunk{PartialArgs: "{}"}} // unstarted_tool_use_delta
-	ch2 <- streamItem{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}}}
+	ch2 := make(chan chunkItem[StreamingChunk], 3)
+	ch2 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "ok"}}
+	ch2 <- chunkItem[StreamingChunk]{chunk: ToolUseDeltaChunk{PartialArgs: "{}"}} // unstarted_tool_use_delta
+	ch2 <- chunkItem[StreamingChunk]{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}}}
 	close(ch2)
-	s2 := newChunkStream(context.Background(), ch2, func() { closed.Store(true) })
+	s2 := channelStream(ch2, func() { closed.Store(true) })
 
 	var seenKinds []string
 	_, err = CollectStream(s2, func(c StreamingChunk) {
@@ -1488,10 +1493,10 @@ func TestCollectStreamContract(t *testing.T) {
 
 	// 4. Finalize error (missing_finish_reason) maps to ErrKindParse and closes stream.
 	closed.Store(false)
-	ch3 := make(chan streamItem, 1)
-	ch3 <- streamItem{chunk: TextDeltaChunk{Text: "no finish"}}
+	ch3 := make(chan chunkItem[StreamingChunk], 1)
+	ch3 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "no finish"}}
 	close(ch3)
-	s3 := newChunkStream(context.Background(), ch3, func() { closed.Store(true) })
+	s3 := channelStream(ch3, func() { closed.Store(true) })
 	_, err = CollectStream(s3, nil)
 	if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
 		t.Fatalf("expected ErrKindParse on missing finish reason, got %v", err)
@@ -1502,10 +1507,10 @@ func TestCollectStreamContract(t *testing.T) {
 
 	// 5. Stream error propagates and closes stream.
 	closed.Store(false)
-	ch4 := make(chan streamItem, 1)
-	ch4 <- streamItem{err: NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)}
+	ch4 := make(chan chunkItem[StreamingChunk], 1)
+	ch4 <- chunkItem[StreamingChunk]{err: NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)}
 	close(ch4)
-	s4 := newChunkStream(context.Background(), ch4, func() { closed.Store(true) })
+	s4 := channelStream(ch4, func() { closed.Store(true) })
 	_, err = CollectStream(s4, nil)
 	if !errors.As(err, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != TimeoutPhaseStreamIdle {
 		t.Fatalf("expected stream_idle timeout, got %v", err)
@@ -1516,10 +1521,10 @@ func TestCollectStreamContract(t *testing.T) {
 
 	// 6. Panic inside onChunk still guarantees stream.Close().
 	closed.Store(false)
-	ch5 := make(chan streamItem, 2)
-	ch5 <- streamItem{chunk: TextDeltaChunk{Text: "boom"}}
+	ch5 := make(chan chunkItem[StreamingChunk], 2)
+	ch5 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "boom"}}
 	close(ch5)
-	s5 := newChunkStream(context.Background(), ch5, func() { closed.Store(true) })
+	s5 := channelStream(ch5, func() { closed.Store(true) })
 	var recovered any
 	func() {
 		defer func() { recovered = recover() }()
@@ -1827,10 +1832,10 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 		}
 	}
 	// Through CollectStream the same stream surfaces as a parse error.
-	items := make(chan streamItem, 1)
-	items <- streamItem{chunk: &TextDeltaChunk{Text: "x"}}
+	items := make(chan chunkItem[StreamingChunk], 1)
+	items <- chunkItem[StreamingChunk]{chunk: &TextDeltaChunk{Text: "x"}}
 	close(items)
-	stream := newChunkStream(context.Background(), items, func() {})
+	stream := channelStream(items, func() {})
 	if _, err := CollectStream(stream, nil); err == nil {
 		t.Error("CollectStream: expected an error for a pointer chunk")
 	} else {
@@ -1838,6 +1843,45 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 		if !errors.As(err, &pe) || pe.KindStr() != "parse" {
 			t.Errorf("CollectStream: expected a parse error, got %v", err)
 		}
+	}
+}
+
+// A finish reason in a message_delta chunk is held to the same rule as the chunk: a pointer to a variant would pass
+// Finalize's value switch, so an open tool call would be dropped and the answer reported ok, where spec §4.2 says
+// unterminated_tool_use.
+func TestPointerFinishReasonFailsClosed(t *testing.T) {
+	for name, reason := range map[string]FinishReason{
+		"pointer":       &FinishReasonEndTurn{},
+		"nil pointer":   (*FinishReasonEndTurn)(nil),
+		"pointer other": &FinishReasonFiltered{},
+	} {
+		agg := NewStreamAggregator()
+		if err := agg.Push(ToolUseStartChunk{ID: "c1", Name: "lookup"}); err != nil {
+			t.Fatalf("%s: tool_use_start: %v", name, err)
+		}
+		if err := agg.Push(MessageDeltaChunk{FinishReason: reason}); err == nil {
+			resp, finalizeErr := agg.Finalize()
+			t.Errorf("%s: Push accepted %T; Finalize gave %v, %v", name, reason, resp, finalizeErr)
+		}
+	}
+
+	// A value is accepted, and a delta without a finish reason only states usage.
+	agg := NewStreamAggregator()
+	for _, chunk := range []StreamingChunk{
+		TextDeltaChunk{Text: "hi"},
+		MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}},
+		MessageDeltaChunk{Usage: &TokenUsage{InputTokens: 1, OutputTokens: 1}},
+	} {
+		if err := agg.Push(chunk); err != nil {
+			t.Fatalf("Push(%T): %v", chunk, err)
+		}
+	}
+	resp, err := agg.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	if _, ok := resp.FinishReason.(FinishReasonEndTurn); !ok || resp.Text() != "hi" {
+		t.Errorf("unexpected response: %+v", resp)
 	}
 }
 

@@ -21,8 +21,7 @@ type SpeechGenerator interface {
 	GenerateSpeechStream(ctx context.Context, req SpeechRequest) (*SpeechStream, error)
 }
 
-// SpeechGenerator reports that the provider has none. Only this library's providers make a SpeechStream, so a
-// provider of your own has no SpeechGenerator.
+// SpeechGenerator reports that the provider has none.
 func (ChatOnly) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
 
 // SpeechChunk is a chunk of SpeechGenerator.GenerateSpeechStream (spec §7.5), a closed sum type (2 variants)
@@ -101,20 +100,48 @@ var speechChunks = chunkKind[SpeechChunk]{
 }
 
 // SpeechStream is the audio of SpeechGenerator.GenerateSpeechStream as it is made, with Close() and
-// range-over-func support, as ChunkStream. An error ends it after the chunks before it.
+// range-over-func support, as ChunkStream. An error ends it after the chunks before it. A SpeechGenerator of your
+// own makes it with NewSpeechStream; one that was not made, such as the zero value, fails every call with
+// configuration.
 type SpeechStream struct {
 	r *chunkReader[SpeechChunk]
 }
 
+// NewSpeechStream makes the SpeechStream of a SpeechGenerator of your own from chunks, read as NewChunkStream reads
+// its chunks: one at a time in a goroutine of its own, ended by an error, cancelled when ctx is done, and stopped by
+// Close, which waits for chunks to return; a panic in chunks is raised again in the consumer. A nil chunks gives a
+// stream that fails every call with configuration.
+func NewSpeechStream(ctx context.Context, chunks iter.Seq2[SpeechChunk, error]) *SpeechStream {
+	if chunks == nil {
+		return &SpeechStream{}
+	}
+	return &SpeechStream{r: sequenceReader(ctx, chunks, speechChunks)}
+}
+
 // Next pulls the next SpeechChunk from the stream.
 // Returns (nil, false, nil) after the end chunk, or (nil, false, err) on stream error.
-func (s *SpeechStream) Next() (SpeechChunk, bool, error) { return s.r.next() }
+func (s *SpeechStream) Next() (SpeechChunk, bool, error) {
+	if s == nil || s.r == nil {
+		return nil, false, noStream("SpeechStream")
+	}
+	return s.r.next()
+}
 
 // All returns an iter.Seq2[SpeechChunk, error] suitable for Go range-over-func iteration.
-func (s *SpeechStream) All() iter.Seq2[SpeechChunk, error] { return s.r.all() }
+func (s *SpeechStream) All() iter.Seq2[SpeechChunk, error] {
+	if s == nil || s.r == nil {
+		return failedSeq[SpeechChunk](noStream("SpeechStream"))
+	}
+	return s.r.all()
+}
 
 // Close promptly terminates the underlying stream and releases resources.
-func (s *SpeechStream) Close() error { return s.r.close() }
+func (s *SpeechStream) Close() error {
+	if s == nil || s.r == nil {
+		return noStream("SpeechStream")
+	}
+	return s.r.close()
+}
 
 // SpeechFormat is the audio format of a speech request.
 type SpeechFormat string
