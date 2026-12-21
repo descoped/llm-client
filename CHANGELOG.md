@@ -2,6 +2,25 @@
 
 All notable changes to `descoped/llm-client` are documented here.
 
+## Unreleased
+
+### Changed
+
+- **Breaking, all five languages:** the provider is the connection, and chat is one of the calls it gives out, as
+  embeddings, transcription, images and speech already were
+  ([the specification](spec/v0.1.md#25-provider-chat-and-chatcapability)).
+  - `LlmProvider` is now `Provider`: its name, kind, authentication mode, `list_models`, closing, and the optional
+    call interfaces `chat()`, `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()`.
+  - `Chat` holds `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`. A chat call is
+    `provider.chat()` and then `dispatch`; every adapter gives out a chat.
+  - `ProviderCapability` is now `ChatCapability`, without `basic_completion`: having a `chat()` is what it said.
+  - `ClientOptions.capabilities_override` is now `chat_capabilities_override`. An empty set is a chat that advertises
+    nothing, not an unset override.
+  - The pre-flight check takes the chat, the provider kind and the authentication mode. Its `max_tokens` message no
+    longer names the provider.
+  - Go's `ChatOnly`, embedded by a provider of your own, is now `NoCalls`, which has none of the call interfaces; the
+    provider defines the ones it has. Java's one-argument `dispatch` and `dispatchStream` overloads are on `Chat`.
+
 ## 0.2.0 - 2026-12-21
 
 Published: Rust, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry
