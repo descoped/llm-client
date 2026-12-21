@@ -38,7 +38,7 @@ void main() {
                 LlmProviders.openaiCompatible(System.getenv("LLM_BASE_URL"), options)) {
             var request =
                     LlmRequest.builder("llama3.2:1b", List.of(Message.user("Ping")), 32).build();
-            IO.println(provider.dispatch(request).text());
+            IO.println(provider.chat().orElseThrow().dispatch(request).text());
         }
     }
 }

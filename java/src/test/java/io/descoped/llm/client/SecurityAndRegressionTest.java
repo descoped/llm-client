@@ -253,7 +253,7 @@ final class SecurityAndRegressionTest {
                                     .baseUrl(baseUrl)
                                     .build());
             ProviderCredential.ApiKey callerCred = ProviderCredential.apiKey("sk-ant-tck");
-            LlmProvider provider = LlmProviders.create(profile, callerCred);
+            Provider provider = LlmProviders.create(profile, callerCred);
 
             // Caller immediately closes and wipes its own credential.
             callerCred.close();
@@ -269,14 +269,14 @@ final class SecurityAndRegressionTest {
                             .build();
 
             // Provider still succeeds using its own guarded native Secret copy.
-            LlmResponse resp = provider.dispatch(req, CancellationToken.none());
+            LlmResponse resp = provider.chat().orElseThrow().dispatch(req, CancellationToken.none());
             assertEquals("claude-sonnet-4-5-202610", resp.modelId());
 
             // Closing the provider wipes its owned Secret; subsequent dispatch fails closed.
             provider.close();
             CancellationToken none = CancellationToken.none();
             LlmProviderException afterProviderClose =
-                    assertThrows(LlmProviderException.class, () -> provider.dispatch(req, none));
+                    assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(req, none));
             assertInstanceOf(LlmProviderError.Configuration.class, afterProviderClose.error());
             assertFalse(afterProviderClose.getMessage().contains("sk-ant-tck"));
         }
@@ -368,7 +368,7 @@ final class SecurityAndRegressionTest {
                             credential instanceof ProviderCredential.GcpAdc
                                     ? field(credential, "accessTokenSecret")
                                     : field(field(credential, "secret"), "secret"));
-            LlmProvider provider = LlmProviders.create(c.profile(), credential);
+            Provider provider = LlmProviders.create(c.profile(), credential);
             credential.close();
             if (!allZero(credentialBytes)) {
                 failures.add(c.name() + ": credential close must zero its bytes");
@@ -567,7 +567,7 @@ final class SecurityAndRegressionTest {
                 transcriber = recorder.transcriber().orElseThrow();
                 imageGenerator = recorder.imageGenerator().orElseThrow();
                 speechGenerator = recorder.speechGenerator().orElseThrow();
-                liveResp = recorder.dispatch(req, cancel);
+                liveResp = recorder.chat().orElseThrow().dispatch(req, cancel);
                 cassette = recorder.toCassette("local-echo");
             }
 
@@ -605,13 +605,13 @@ final class SecurityAndRegressionTest {
 
             try (ReplayProvider replayer =
                     ReplayProvider.fromCassette(ProviderKind.OPENAI_COMPATIBLE, reparsed)) {
-                LlmResponse replayResp = replayer.dispatch(req, cancel);
+                LlmResponse replayResp = replayer.chat().orElseThrow().dispatch(req, cancel);
                 assertEquals(liveResp, replayResp);
 
                 // Exhausted FIFO queue fails closed with internal error.
                 LlmProviderException miss =
                         assertThrows(
-                                LlmProviderException.class, () -> replayer.dispatch(req, cancel));
+                                LlmProviderException.class, () -> replayer.chat().orElseThrow().dispatch(req, cancel));
                 assertEquals("internal", miss.error().kind());
             }
         }
@@ -697,7 +697,7 @@ final class SecurityAndRegressionTest {
                                           "display_name": "One",
                                           "context_window": 128000,
                                           "max_output": 4096,
-                                          "capabilities": ["basic_completion"]
+                                          "capabilities": ["streaming"]
                                         }
                                         """)),
                         ModelSpec.fromJson(
@@ -710,7 +710,7 @@ final class SecurityAndRegressionTest {
                                           "display_name": "Two",
                                           "context_window": 128000,
                                           "max_output": 4096,
-                                          "capabilities": ["basic_completion"]
+                                          "capabilities": ["streaming"]
                                         }
                                         """)));
         List<ProviderProfile> profiles = List.of(profile);
@@ -726,7 +726,7 @@ final class SecurityAndRegressionTest {
                         ProviderProfileParams.builder("local", ProviderKind.OPENAI_COMPATIBLE)
                                 .baseUrl("http://127.0.0.1:11434")
                                 .build());
-        try (LlmProvider compat = LlmProviders.create(localProfile, null)) {
+        try (Provider compat = LlmProviders.create(localProfile, null)) {
             LlmRequest badReq =
                     LlmRequest.builder(
                                     "qwen",
@@ -740,7 +740,7 @@ final class SecurityAndRegressionTest {
                             .build();
             CancellationToken none = CancellationToken.none();
             LlmProviderException badBlock =
-                    assertThrows(LlmProviderException.class, () -> compat.dispatch(badReq, none));
+                    assertThrows(LlmProviderException.class, () -> compat.chat().orElseThrow().dispatch(badReq, none));
             assertInstanceOf(LlmProviderError.Internal.class, badBlock.error());
         }
 
@@ -767,25 +767,24 @@ final class SecurityAndRegressionTest {
                     };
             assertTrue(tag > 0);
         }
-        for (ProviderCapability c : ProviderCapability.values()) {
+        for (ChatCapability c : ChatCapability.values()) {
             int tag =
                     switch (c) {
-                        case BASIC_COMPLETION -> 1;
-                        case STREAMING -> 2;
-                        case TOOL_USE -> 3;
-                        case STRUCTURED_OUTPUTS -> 4;
-                        case MULTI_TURN_REASONING -> 5;
-                        case PROMPT_CACHING -> 6;
-                        case WEB_SEARCH -> 7;
-                        case WEB_FETCH -> 8;
-                        case CODE_EXECUTION -> 9;
-                        case FILE_SEARCH -> 10;
-                        case MCP -> 11;
-                        case TOOL_SEARCH -> 12;
-                        case COMPUTER_USE -> 13;
+                        case STREAMING -> 1;
+                        case TOOL_USE -> 2;
+                        case STRUCTURED_OUTPUTS -> 3;
+                        case MULTI_TURN_REASONING -> 4;
+                        case PROMPT_CACHING -> 5;
+                        case WEB_SEARCH -> 6;
+                        case WEB_FETCH -> 7;
+                        case CODE_EXECUTION -> 8;
+                        case FILE_SEARCH -> 9;
+                        case MCP -> 10;
+                        case TOOL_SEARCH -> 11;
+                        case COMPUTER_USE -> 12;
                     };
             assertTrue(tag > 0);
-            assertEquals(c, ProviderCapability.fromWireValue(c.wireValue()));
+            assertEquals(c, ChatCapability.fromWireValue(c.wireValue()));
         }
         for (ReasoningField f : ReasoningField.values()) {
             int tag =

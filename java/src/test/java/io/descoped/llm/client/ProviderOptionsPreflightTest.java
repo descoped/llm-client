@@ -34,7 +34,7 @@ class ProviderOptionsPreflightTest {
                             .toException();
                 };
         ClientOptions options = ClientOptions.builder().limiter(refusing).build();
-        record Kind(String name, String field, Function<ClientOptions, LlmProvider> make) {}
+        record Kind(String name, String field, Function<ClientOptions, Provider> make) {}
         List<Kind> kinds =
                 List.of(
                         new Kind("openai", "model", o -> LlmProviders.openai("sk-test", CLOSED, o)),
@@ -54,18 +54,18 @@ class ProviderOptionsPreflightTest {
                 }
                 LlmRequest request = collidingRequest(kind.field(), mcp);
                 String label = kind.name() + (mcp ? " with an MCP server" : "");
-                try (LlmProvider provider = kind.make().apply(options)) {
+                try (Provider provider = kind.make().apply(options)) {
                     acquired.set(0);
                     assertInstanceOf(
                             LlmProviderError.Configuration.class,
-                            errorOf(() -> provider.dispatch(request)),
+                            errorOf(() -> provider.chat().orElseThrow().dispatch(request)),
                             label);
                     assertInstanceOf(
                             LlmProviderError.Configuration.class,
                             errorOf(
                                     () -> {
                                         try (ChunkStream stream =
-                                                provider.dispatchStream(request)) {
+                                                provider.chat().orElseThrow().dispatchStream(request)) {
                                             stream.next();
                                         }
                                     }),

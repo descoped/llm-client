@@ -80,14 +80,14 @@ public sealed interface ProviderTool
      *
      * @return capability
      */
-    default ProviderCapability capability() {
+    default ChatCapability capability() {
         return switch (this) {
-            case WebSearch _ -> ProviderCapability.WEB_SEARCH;
-            case WebFetch _ -> ProviderCapability.WEB_FETCH;
-            case CodeExecution _ -> ProviderCapability.CODE_EXECUTION;
-            case FileSearch _ -> ProviderCapability.FILE_SEARCH;
-            case Mcp _ -> ProviderCapability.MCP;
-            case ToolSearch _ -> ProviderCapability.TOOL_SEARCH;
+            case WebSearch _ -> ChatCapability.WEB_SEARCH;
+            case WebFetch _ -> ChatCapability.WEB_FETCH;
+            case CodeExecution _ -> ChatCapability.CODE_EXECUTION;
+            case FileSearch _ -> ChatCapability.FILE_SEARCH;
+            case Mcp _ -> ChatCapability.MCP;
+            case ToolSearch _ -> ChatCapability.TOOL_SEARCH;
         };
     }
 

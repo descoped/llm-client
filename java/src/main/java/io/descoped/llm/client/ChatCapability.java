@@ -3,11 +3,10 @@ package io.descoped.llm.client;
 import java.util.Objects;
 
 /**
- * Closed provider capability vocabulary ({@code spec/v0.1.md} §2.5).
+ * What a provider's {@link Chat} can send, the same for every model ({@code spec/v0.1.md} §2.5).
+ * A plain completion needs no capability: a provider that has a {@link Provider#chat()} can do one.
  */
-public enum ProviderCapability {
-    /** Basic unary text completion. */
-    BASIC_COMPLETION("basic_completion"),
+public enum ChatCapability {
     /** Streaming chunk delivery. */
     STREAMING("streaming"),
     /** Function/tool calling. */
@@ -35,7 +34,7 @@ public enum ProviderCapability {
 
     private final String wireValue;
 
-    ProviderCapability(String wireValue) {
+    ChatCapability(String wireValue) {
         this.wireValue = wireValue;
     }
 
@@ -49,16 +48,15 @@ public enum ProviderCapability {
     }
 
     /**
-     * Parses a normative snake_case string into a {@link ProviderCapability}.
+     * Parses a normative snake_case string into a {@link ChatCapability}.
      *
      * @param raw wire string
      * @return capability
      * @throws IllegalArgumentException if unknown
      */
-    public static ProviderCapability fromWireValue(String raw) {
+    public static ChatCapability fromWireValue(String raw) {
         Objects.requireNonNull(raw, "raw");
         return switch (raw) {
-            case "basic_completion" -> BASIC_COMPLETION;
             case "streaming" -> STREAMING;
             case "tool_use" -> TOOL_USE;
             case "structured_outputs" -> STRUCTURED_OUTPUTS;
@@ -73,7 +71,7 @@ public enum ProviderCapability {
             case "computer_use" -> COMPUTER_USE;
             default ->
                     throw new IllegalArgumentException(
-                            "Unknown ProviderCapability: '" + raw + "'");
+                            "Unknown ChatCapability: '" + raw + "'");
         };
     }
 }

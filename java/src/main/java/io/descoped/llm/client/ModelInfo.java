@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One model as its provider publishes it in the model list, returned by {@link
- * LlmProvider#listModels(CancellationToken)} ({@code spec/v0.1.md} §2.5). A {@code null} component
+ * Provider#listModels(CancellationToken)} ({@code spec/v0.1.md} §2.5). A {@code null} component
  * means the provider does not publish the fact, never that the model lacks it.
  *
  * @param id model identifier

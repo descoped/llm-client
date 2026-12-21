@@ -1,6 +1,6 @@
 package io.descoped.llm.client.error;
 
-import io.descoped.llm.client.ProviderCapability;
+import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.SafetyCategory;
 import java.util.Objects;
 import java.util.OptionalLong;
@@ -85,7 +85,7 @@ public sealed interface LlmProviderError
      *
      * @param capability unsupported capability
      */
-    record CapabilityUnsupported(ProviderCapability capability) implements LlmProviderError {
+    record CapabilityUnsupported(ChatCapability capability) implements LlmProviderError {
         /** Compact constructor checking non-null capability. */
         public CapabilityUnsupported {
             Objects.requireNonNull(capability, "capability");

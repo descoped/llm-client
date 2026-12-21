@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Unit and integration tests for facade ergonomics ({@code spec/v0.1.md} §1.6, §4.3, §6.4, §7.1):
  * all 7 direct vendor factories, {@code char[]} wiping, closed-provider check ordering,
- * {@link ChunkStream#collect}, 1-arg {@link LlmProvider} overloads, and {@link ReplayProvider}.
+ * {@link ChunkStream#collect}, 1-arg {@link Provider} overloads, and {@link ReplayProvider}.
  */
 final class FacadeErgonomicsTest {
 
@@ -45,19 +45,19 @@ final class FacadeErgonomicsTest {
 
     @Test
     void listModelsFollowsAtMostTwentyPages() {
-        assertEquals(20, LlmProvider.MAX_MODEL_LIST_PAGES);
+        assertEquals(20, Provider.MAX_MODEL_LIST_PAGES);
     }
 
     @Test
     void openaiFactoryConstructsAndWipesCharArrays() {
         // OpenAI (String and char[])
-        try (LlmProvider p = LlmProviders.openai("sk-openai-direct")) {
+        try (Provider p = LlmProviders.openai("sk-openai-direct")) {
             assertEquals(ProviderKind.OPENAI, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
-            assertEquals(16, p.minOutputTokens());
+            assertEquals(16, p.chat().orElseThrow().minOutputTokens());
         }
         char[] openaiChars = "sk-openai-chars".toCharArray();
-        try (LlmProvider p = LlmProviders.openai(openaiChars)) {
+        try (Provider p = LlmProviders.openai(openaiChars)) {
             assertEquals(ProviderKind.OPENAI, p.kind());
             assertWiped(openaiChars, "openai(char[])");
         }
@@ -66,13 +66,13 @@ final class FacadeErgonomicsTest {
     @Test
     void geminiFactoryConstructsAndWipesCharArrays() {
         // Gemini Developer API (String and char[])
-        try (LlmProvider p = LlmProviders.gemini("gem-direct-key")) {
+        try (Provider p = LlmProviders.gemini("gem-direct-key")) {
             assertEquals(ProviderKind.GEMINI, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
-            assertEquals(1, p.minOutputTokens());
+            assertEquals(1, p.chat().orElseThrow().minOutputTokens());
         }
         char[] geminiChars = "gem-direct-chars".toCharArray();
-        try (LlmProvider p = LlmProviders.gemini(geminiChars)) {
+        try (Provider p = LlmProviders.gemini(geminiChars)) {
             assertEquals(ProviderKind.GEMINI, p.kind());
             assertWiped(geminiChars, "gemini(char[])");
         }
@@ -81,12 +81,12 @@ final class FacadeErgonomicsTest {
     @Test
     void geminiVertexFactoryConstructsRefusesBlankTokensAndWipesCharArrays() {
         // Gemini Vertex (String and char[], eager non-empty accessToken)
-        try (LlmProvider p = LlmProviders.geminiVertex("demo-proj", "europe-west4", "ya29.tok")) {
+        try (Provider p = LlmProviders.geminiVertex("demo-proj", "europe-west4", "ya29.tok")) {
             assertEquals(ProviderKind.GEMINI, p.kind());
             assertEquals(ProviderAuthMode.GCP_ADC, p.authMode());
         }
         char[] vertexChars = "ya29.vertex-chars".toCharArray();
-        try (LlmProvider p = LlmProviders.geminiVertex("demo-proj", "global", vertexChars)) {
+        try (Provider p = LlmProviders.geminiVertex("demo-proj", "global", vertexChars)) {
             assertEquals(ProviderKind.GEMINI, p.kind());
             assertEquals(ProviderAuthMode.GCP_ADC, p.authMode());
             assertWiped(vertexChars, "geminiVertex(char[])");
@@ -169,12 +169,12 @@ final class FacadeErgonomicsTest {
     @Test
     void anthropicFactoryConstructsAndWipesCharArrays() {
         // Anthropic (String and char[])
-        try (LlmProvider p = LlmProviders.anthropic("sk-ant-direct")) {
+        try (Provider p = LlmProviders.anthropic("sk-ant-direct")) {
             assertEquals(ProviderKind.ANTHROPIC, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
         }
         char[] anthropicChars = "sk-ant-chars".toCharArray();
-        try (LlmProvider p = LlmProviders.anthropic(anthropicChars)) {
+        try (Provider p = LlmProviders.anthropic(anthropicChars)) {
             assertEquals(ProviderKind.ANTHROPIC, p.kind());
             assertWiped(anthropicChars, "anthropic(char[])");
         }
@@ -183,12 +183,12 @@ final class FacadeErgonomicsTest {
     @Test
     void openrouterFactoryConstructsAndWipesCharArrays() {
         // OpenRouter (String and char[])
-        try (LlmProvider p = LlmProviders.openrouter("sk-or-direct")) {
+        try (Provider p = LlmProviders.openrouter("sk-or-direct")) {
             assertEquals(ProviderKind.OPENROUTER, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
         }
         char[] openrouterChars = "sk-or-chars".toCharArray();
-        try (LlmProvider p = LlmProviders.openrouter(openrouterChars)) {
+        try (Provider p = LlmProviders.openrouter(openrouterChars)) {
             assertEquals(ProviderKind.OPENROUTER, p.kind());
             assertWiped(openrouterChars, "openrouter(char[])");
         }
@@ -197,23 +197,23 @@ final class FacadeErgonomicsTest {
     @Test
     void openaiCompatibleFactoryConstructsAndRefusesARemoteWithoutKey() {
         // OpenAI-compatible (keyless loopback, keyed String, keyed char[], fail-closed remote)
-        try (LlmProvider p = LlmProviders.openaiCompatible("http://127.0.0.1:11434")) {
+        try (Provider p = LlmProviders.openaiCompatible("http://127.0.0.1:11434")) {
             assertEquals(ProviderKind.OPENAI_COMPATIBLE, p.kind());
             assertEquals(ProviderAuthMode.UNSPECIFIED, p.authMode());
         }
-        try (LlmProvider p =
+        try (Provider p =
                 LlmProviders.openaiCompatible(
                         "http://localhost:8000", ClientOptions.DEFAULTS)) {
             assertEquals(ProviderKind.OPENAI_COMPATIBLE, p.kind());
             assertEquals(ProviderAuthMode.UNSPECIFIED, p.authMode());
         }
-        try (LlmProvider p =
+        try (Provider p =
                 LlmProviders.openaiCompatible("https://compat.example.test", "sk-compat")) {
             assertEquals(ProviderKind.OPENAI_COMPATIBLE, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
         }
         char[] compatChars = "sk-compat-chars".toCharArray();
-        try (LlmProvider p =
+        try (Provider p =
                 LlmProviders.openaiCompatible("https://compat.example.test", compatChars)) {
             assertEquals(ProviderKind.OPENAI_COMPATIBLE, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
@@ -236,7 +236,7 @@ final class FacadeErgonomicsTest {
     @Test
     void azureOpenaiFactoryConstructsAndWipesCharArrays() {
         // Azure OpenAI (String and char[])
-        try (LlmProvider p =
+        try (Provider p =
                 LlmProviders.azureOpenai(
                         "https://my-azure.openai.azure.com",
                         "gpt-6-luna",
@@ -246,7 +246,7 @@ final class FacadeErgonomicsTest {
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
         }
         char[] azureChars = "az-secret-chars".toCharArray();
-        try (LlmProvider p =
+        try (Provider p =
                 LlmProviders.azureOpenai(
                         "https://my-azure.openai.azure.com",
                         "gpt-6-luna",
@@ -306,7 +306,7 @@ final class FacadeErgonomicsTest {
 
     @Test
     void closedProviderCheckOrderIsCancelThenClosedThenPreflightAcrossAllProviders() {
-        List<LlmProvider> providers =
+        List<Provider> providers =
                 List.of(
                         LlmProviders.openai("sk-close-openai"),
                         LlmProviders.openaiCompatible("http://127.0.0.1:11434"),
@@ -322,10 +322,7 @@ final class FacadeErgonomicsTest {
                         LlmProviders.anthropic("sk-close-ant"),
                         ReplayProvider.fromCassette(
                                 ProviderKind.OPENAI,
-                                new LlmCassette(
-                                        "empty",
-                                        Set.of(ProviderCapability.BASIC_COMPLETION),
-                                        List.of())));
+                                new LlmCassette("empty", Set.of(), List.of())));
 
         // Deliberately invalid preflight request (empty model, maxTokens = 0) so we prove the
         // closed check fires BEFORE Preflight.check, while cancellation still wins over closed.
@@ -334,7 +331,9 @@ final class FacadeErgonomicsTest {
         CancellationToken cancelled = CancellationToken.create();
         cancelled.cancel();
 
-        for (LlmProvider provider : providers) {
+        for (Provider provider : providers) {
+            // The chat is taken before the close: closing the provider ends it.
+            Chat chat = provider.chat().orElseThrow();
             provider.close();
             provider.close(); // idempotent
 
@@ -342,7 +341,7 @@ final class FacadeErgonomicsTest {
             LlmProviderException dispatchClosed =
                     assertThrows(
                             LlmProviderException.class,
-                            () -> provider.dispatch(invalidPreflightReq));
+                            () -> chat.dispatch(invalidPreflightReq));
             assertInstanceOf(LlmProviderError.Configuration.class, dispatchClosed.error());
             assertTrue(
                     dispatchClosed.getMessage().contains("closed"),
@@ -351,7 +350,7 @@ final class FacadeErgonomicsTest {
             LlmProviderException streamClosed =
                     assertThrows(
                             LlmProviderException.class,
-                            () -> provider.dispatchStream(invalidPreflightReq));
+                            () -> chat.dispatchStream(invalidPreflightReq));
             assertInstanceOf(LlmProviderError.Configuration.class, streamClosed.error());
             assertTrue(
                     streamClosed.getMessage().contains("closed"),
@@ -368,13 +367,13 @@ final class FacadeErgonomicsTest {
             LlmProviderException dispatchCancel =
                     assertThrows(
                             LlmProviderException.class,
-                            () -> provider.dispatch(invalidPreflightReq, cancelled));
+                            () -> chat.dispatch(invalidPreflightReq, cancelled));
             assertInstanceOf(LlmProviderError.Cancelled.class, dispatchCancel.error());
 
             LlmProviderException streamCancel =
                     assertThrows(
                             LlmProviderException.class,
-                            () -> provider.dispatchStream(invalidPreflightReq, cancelled));
+                            () -> chat.dispatchStream(invalidPreflightReq, cancelled));
             assertInstanceOf(LlmProviderError.Cancelled.class, streamCancel.error());
 
             LlmProviderException listCancel =
@@ -464,7 +463,7 @@ final class FacadeErgonomicsTest {
     void replayProviderListModelsFailsClosedAndHonoursCancellation() {
         LlmCassette cassette =
                 new LlmCassette(
-                        "demo", Set.of(ProviderCapability.BASIC_COMPLETION), List.of());
+                        "demo", Set.of(), List.of());
         try (ReplayProvider replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, cassette)) {
             LlmProviderException err =
                     assertThrows(LlmProviderException.class, replayer::listModels);
@@ -492,7 +491,7 @@ final class FacadeErgonomicsTest {
                             http,
                             server.baseUrl(),
                             "wire/openai-responses/unary-chat-no-reasoning-double-count");
-            try (LlmProvider provider =
+            try (Provider provider =
                     LlmProviders.openai("sk-tck-openai", unaryBase, ClientOptions.DEFAULTS)) {
                 LlmRequest req =
                         LlmRequest.builder(
@@ -503,7 +502,7 @@ final class FacadeErgonomicsTest {
                                         64)
                                 .reasoning(ReasoningEffort.LOW)
                                 .build();
-                LlmResponse resp = provider.dispatch(req);
+                LlmResponse resp = provider.chat().orElseThrow().dispatch(req);
                 assertEquals("Hello!", resp.text());
                 assertEquals("Short greeting.", resp.thinking());
             }
@@ -514,7 +513,7 @@ final class FacadeErgonomicsTest {
                             http,
                             server.baseUrl(),
                             "wire/openai-responses/streaming-tool-call-parity");
-            try (LlmProvider provider =
+            try (Provider provider =
                     LlmProviders.openai("sk-tck-stream", streamBase, ClientOptions.DEFAULTS)) {
                 JsonValue schema =
                         JsonCodec.parse(
@@ -537,7 +536,7 @@ final class FacadeErgonomicsTest {
                                                         "get_weather", "Lookup weather", schema)))
                                 .toolChoice(ToolChoice.AUTO)
                                 .build();
-                LlmResponse resp = provider.dispatchStream(req).collect();
+                LlmResponse resp = provider.chat().orElseThrow().dispatchStream(req).collect();
                 assertEquals(1, resp.toolUses().size());
                 assertEquals("get_weather", resp.toolUses().getFirst().name());
                 assertEquals(FinishReason.TOOL_USE, resp.finishReason());
@@ -547,7 +546,7 @@ final class FacadeErgonomicsTest {
             String modelsBase =
                     beginTckSession(
                             http, server.baseUrl(), "wire/list-models/openai-single-page");
-            try (LlmProvider provider =
+            try (Provider provider =
                     LlmProviders.openai("sk-tck-openai", modelsBase, ClientOptions.DEFAULTS)) {
                 List<ModelInfo> models = provider.listModels();
                 assertEquals(2, models.size());

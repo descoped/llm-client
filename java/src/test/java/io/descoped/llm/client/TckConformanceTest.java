@@ -341,7 +341,7 @@ final class TckConformanceTest {
                                             co.getString("openrouter_title")
                                                     .ifPresent(options::openrouterTitle);
                                         });
-                        try (LlmProvider _ = LlmProviders.create(profile, cred, options.build())) {
+                        try (Provider _ = LlmProviders.create(profile, cred, options.build())) {
                             ok = expectOk;
                         }
                     } catch (LlmProviderException ex) {
@@ -1377,6 +1377,7 @@ final class TckConformanceTest {
         ProviderKind kind = ProviderKind.fromWireValue(c.getString("provider_kind").orElseThrow());
         ReplayProvider replayer =
                 ReplayProvider.fromCassette(kind, LlmCassette.fromJson(c.get("cassette")));
+        Chat replayChat = replayer.chat().orElseThrow();
         List<JsonValue> steps = c.getArray("steps").orElseThrow().elements();
         for (int i = 0; i < steps.size(); i++) {
             JsonValue.JsonObject step = steps.get(i).asObject().orElseThrow();
@@ -1401,10 +1402,12 @@ final class TckConformanceTest {
                 got =
                         switch (op) {
                             case "dispatch" ->
-                                    replayer.dispatch(LlmRequest.fromJson(step.get("request")), cancel)
+                                    replayChat
+                                            .dispatch(LlmRequest.fromJson(step.get("request")), cancel)
                                             .toJson();
                             case "dispatch_stream" -> {
-                                replayer.dispatchStream(
+                                replayChat
+                                        .dispatchStream(
                                                 LlmRequest.fromJson(step.get("request")), cancel)
                                         .close();
                                 yield null;
@@ -1710,12 +1713,12 @@ final class TckConformanceTest {
                 sc.getObject("credential").map(TckConformanceTest::parseCredential).orElse(null);
 
         ClientOptions.Builder optsBuilder = ClientOptions.builder();
-        if (profV.getArray("capabilities_override").isPresent()) {
-            Set<ProviderCapability> caps = EnumSet.noneOf(ProviderCapability.class);
-            for (JsonValue cv : profV.getArray("capabilities_override").get().elements()) {
-                caps.add(ProviderCapability.fromWireValue(cv.asString().orElseThrow()));
+        if (profV.getArray("chat_capabilities_override").isPresent()) {
+            Set<ChatCapability> caps = EnumSet.noneOf(ChatCapability.class);
+            for (JsonValue cv : profV.getArray("chat_capabilities_override").get().elements()) {
+                caps.add(ChatCapability.fromWireValue(cv.asString().orElseThrow()));
             }
-            optsBuilder.capabilitiesOverride(caps);
+            optsBuilder.chatCapabilitiesOverride(caps);
         }
 
         Long cancelAfterMs = null;
@@ -1806,7 +1809,7 @@ final class TckConformanceTest {
             LlmProviderError actualErr = null;
 
             try (ProviderCredential _ = credential;
-                    LlmProvider provider =
+                    Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
                 closeAfter(provider, closeAfterMs);
                 actualModels = provider.listModels(cancel);
@@ -1902,7 +1905,7 @@ final class TckConformanceTest {
             EmbeddingResponse embedded = null;
             LlmProviderError embedErr = null;
             try (ProviderCredential _ = credential;
-                    LlmProvider provider =
+                    Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
                 // Taken before the provider is closed: closing must end it too.
                 Optional<Embedder> embedder = provider.embedder();
@@ -1956,7 +1959,7 @@ final class TckConformanceTest {
             TranscriptionResponse transcript = null;
             LlmProviderError transcribeErr = null;
             try (ProviderCredential _ = credential;
-                    LlmProvider provider =
+                    Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
                 // Taken before the provider is closed: closing must end it too.
                 Optional<Transcriber> transcriber = provider.transcriber();
@@ -2010,7 +2013,7 @@ final class TckConformanceTest {
             ImageResponse drawn = null;
             LlmProviderError imageErr = null;
             try (ProviderCredential _ = credential;
-                    LlmProvider provider =
+                    Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
                 // Taken before the provider is closed: closing must end it too.
                 Optional<ImageGenerator> generator = provider.imageGenerator();
@@ -2065,7 +2068,7 @@ final class TckConformanceTest {
             LlmProviderError speechErr = null;
             boolean abandoned = false;
             try (ProviderCredential _ = credential;
-                    LlmProvider provider =
+                    Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
                 SpeechGenerator generator =
                         provider.speechGenerator()
@@ -2126,7 +2129,7 @@ final class TckConformanceTest {
             SpeechResponse spoken = null;
             LlmProviderError speechErr = null;
             try (ProviderCredential _ = credential;
-                    LlmProvider provider =
+                    Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
                 // Taken before the provider is closed: closing must end it too.
                 Optional<SpeechGenerator> generator = provider.speechGenerator();
@@ -2206,13 +2209,14 @@ final class TckConformanceTest {
         }
 
         try (ProviderCredential _ = credential;
-                LlmProvider provider =
+                Provider provider =
                         LlmProviders.create(profile, credential, optsBuilder.build())) {
             closeAfter(provider, closeAfterMs);
+            Chat chat = provider.chat().orElseThrow();
             if ("unary".equals(mode)) {
-                actualResp = provider.dispatch(request, cancel);
+                actualResp = chat.dispatch(request, cancel);
             } else if ("stream".equals(mode) && abandonAfterChunks != null) {
-                try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
+                try (ChunkStream stream = chat.dispatchStream(request, cancel)) {
                     for (long i = 0; i < abandonAfterChunks; i++) {
                         received.add(
                                 stream.next()
@@ -2227,7 +2231,7 @@ final class TckConformanceTest {
                 // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
                 Long pauseMs = sc.getLong("pause_after_first_chunk_ms").orElse(null);
                 actualResp =
-                        provider.dispatchStream(request, cancel)
+                        chat.dispatchStream(request, cancel)
                                 .collect(
                                         chunk -> {
                                             received.add(chunk);
@@ -2687,7 +2691,7 @@ final class TckConformanceTest {
     }
 
     /** {@code close_after_ms}: closes the provider that long after the call starts; 0 closes it now. */
-    private static void closeAfter(LlmProvider provider, Long delayMs) {
+    private static void closeAfter(Provider provider, Long delayMs) {
         if (delayMs == null) {
             return;
         }
@@ -2762,8 +2766,8 @@ final class TckConformanceTest {
         }
         switch (actualErr) {
             case LlmProviderError.CapabilityUnsupported(var cap) -> {
-                ProviderCapability expCap =
-                        ProviderCapability.fromWireValue(
+                ChatCapability expCap =
+                        ChatCapability.fromWireValue(
                                 expErr.getString("capability").orElseThrow());
                 if (cap != expCap) {
                     throw new AssertionError(
