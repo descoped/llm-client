@@ -25,8 +25,8 @@ func errorKind(t *testing.T, err error) LlmProviderErrorKind {
 	return pe.Kind
 }
 
-func mustProvider(t *testing.T) func(LlmProvider, error) LlmProvider {
-	return func(p LlmProvider, err error) LlmProvider {
+func mustProvider(t *testing.T) func(Provider, error) Provider {
+	return func(p Provider, err error) Provider {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("provider: %v", err)
@@ -46,10 +46,10 @@ func TestWellFormedTextRefusesInvalidUTF8(t *testing.T) {
 
 	compat := must(OpenAICompatible(closedPort, ""))
 	bad := wellFormedRequest("m", UserMessage("a\xffb"))
-	if _, err := compat.Dispatch(ctx, bad); errorKind(t, err) != ErrKindConfiguration {
+	if _, err := chatOf(t, compat).Dispatch(ctx, bad); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("body: got %v", err)
 	}
-	if _, err := compat.DispatchStream(ctx, bad); errorKind(t, err) != ErrKindConfiguration {
+	if _, err := chatOf(t, compat).DispatchStream(ctx, bad); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("streamed body: got %v", err)
 	}
 
@@ -60,7 +60,7 @@ func TestWellFormedTextRefusesInvalidUTF8(t *testing.T) {
 		Message{Role: RoleAssistant, Content: []ContentBlock{call}},
 		ToolResultMessage(call.ID, "ok"),
 	)
-	if _, err := responses.Dispatch(ctx, replay); errorKind(t, err) != ErrKindConfiguration {
+	if _, err := chatOf(t, responses).Dispatch(ctx, replay); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("replayed tool arguments: got %v", err)
 	}
 
@@ -88,12 +88,12 @@ func TestWellFormedTextRefusesInvalidUTF8(t *testing.T) {
 	}
 
 	gemini := must(Gemini("key", WithBaseURL(closedPort)))
-	if _, err := gemini.Dispatch(ctx, wellFormedRequest("g-\xff", UserMessage("hi"))); errorKind(t, err) != ErrKindConfiguration {
+	if _, err := chatOf(t, gemini).Dispatch(ctx, wellFormedRequest("g-\xff", UserMessage("hi"))); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("path segment: got %v", err)
 	}
 
 	azure := must(AzureOpenAI(closedPort, "dep", "2024-\xff", "key"))
-	if _, err := azure.Dispatch(ctx, wellFormedRequest("m", UserMessage("hi"))); errorKind(t, err) != ErrKindConfiguration {
+	if _, err := chatOf(t, azure).Dispatch(ctx, wellFormedRequest("m", UserMessage("hi"))); errorKind(t, err) != ErrKindConfiguration {
 		t.Fatalf("query value: got %v", err)
 	}
 	if _, err := azure.ListModels(ctx); errorKind(t, err) != ErrKindConfiguration {
@@ -104,7 +104,7 @@ func TestWellFormedTextRefusesInvalidUTF8(t *testing.T) {
 func TestWellFormedTextThatLooksLikeAnEscapeIsSent(t *testing.T) {
 	compat := mustProvider(t)(OpenAICompatible(closedPort, ""))
 	for _, text := range []string{`back\ud800slash`, `\\ud800`, "pair 😀 \U0001F600"} {
-		_, err := compat.Dispatch(context.Background(), wellFormedRequest("m", UserMessage(text)))
+		_, err := chatOf(t, compat).Dispatch(context.Background(), wellFormedRequest("m", UserMessage(text)))
 		if errorKind(t, err) == ErrKindConfiguration {
 			t.Fatalf("%q was refused: %v", text, err)
 		}
@@ -134,25 +134,25 @@ func TestWellFormedCursors(t *testing.T) {
 	cases := []struct {
 		name        string
 		first, last string
-		make        func(base string) (LlmProvider, error)
+		make        func(base string) (Provider, error)
 	}{
 		{
 			"anthropic lone surrogate escape",
 			`{"data":[{"id":"claude-m","type":"model"}],"has_more":true,"last_id":"x\ud800"}`,
 			`{"data":[{"id":"claude-n","type":"model"}],"has_more":false}`,
-			func(base string) (LlmProvider, error) { return Anthropic("sk-ant-test", WithBaseURL(base)) },
+			func(base string) (Provider, error) { return Anthropic("sk-ant-test", WithBaseURL(base)) },
 		},
 		{
 			"anthropic invalid UTF-8",
 			"{\"data\":[{\"id\":\"claude-m\",\"type\":\"model\"}],\"has_more\":true,\"last_id\":\"x\xff\"}",
 			`{"data":[{"id":"claude-n","type":"model"}],"has_more":false}`,
-			func(base string) (LlmProvider, error) { return Anthropic("sk-ant-test", WithBaseURL(base)) },
+			func(base string) (Provider, error) { return Anthropic("sk-ant-test", WithBaseURL(base)) },
 		},
 		{
 			"gemini lone low surrogate escape",
 			`{"models":[{"name":"models/gemini-m"}],"nextPageToken":"x\udfff"}`,
 			`{"models":[{"name":"models/gemini-n"}]}`,
-			func(base string) (LlmProvider, error) { return Gemini("key", WithBaseURL(base)) },
+			func(base string) (Provider, error) { return Gemini("key", WithBaseURL(base)) },
 		},
 	}
 	for _, tc := range cases {
@@ -191,14 +191,14 @@ func TestCyclicToolSchemaIsAnError(t *testing.T) {
 	node["properties"] = map[string]any{"children": map[string]any{"type": "array", "items": node}}
 	req := wellFormedRequest("m", UserMessage("hi"))
 	req.Tools = []ToolDefinition{{Name: "tree", InputSchema: node}}
-	providers := map[string]LlmProvider{}
+	providers := map[string]Provider{}
 	must := mustProvider(t)
 	providers["compatible"] = must(OpenAICompatible(closedPort, ""))
 	providers["openai"] = must(OpenAI("sk-test", WithBaseURL(closedPort)))
 	providers["anthropic"] = must(Anthropic("sk-test", WithBaseURL(closedPort)))
 	providers["gemini"] = must(Gemini("sk-test", WithBaseURL(closedPort)))
 	for name, p := range providers {
-		if _, err := p.Dispatch(context.Background(), req); errorKind(t, err) != ErrKindInternal {
+		if _, err := chatOf(t, p).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindInternal {
 			t.Errorf("%s: want internal, got %v", name, err)
 		}
 	}

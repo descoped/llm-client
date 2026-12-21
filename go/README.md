@@ -27,7 +27,11 @@ if err != nil {
 }
 defer prov.Close()
 
-resp, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+chat, ok := prov.Chat()
+if !ok {
+	return errors.New("the provider has no chat")
+}
+resp, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 	Model: "gpt-6-luna",
 	Messages: []llmclient.Message{
 		llmclient.SystemMessage("Answer concisely."),
@@ -40,6 +44,8 @@ if err != nil {
 }
 fmt.Println(resp.Text())
 ```
+
+A `Provider` is the connection to one provider instance: its profile, its credential and the egress. Apart from `ListModels` it makes no call of its own; each kind of call goes through a call interface it gives out: `Chat()` (every adapter has one), `Embedder()`, `Transcriber()`, `ImageGenerator()` and `SpeechGenerator()`, each with a `false` second value when the provider does not offer it. They share the provider's credential, limiter, retry policy and observer, and closing the provider ends them.
 
 All seven direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept the optional `WithClientOptions(...)` option. `WithBaseURL(...)` applies to the five factories that have a vendor default (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`); `OpenAICompatible` and `AzureOpenAI` take their URL positionally and refuse `WithBaseURL` with a `configuration` error. The API key is passed as a Go `string`, which is your copy: the library wipes only its own copy of the secret on `Close()`.
 
@@ -59,7 +65,7 @@ claude, err := llmclient.Anthropic(os.Getenv("ANTHROPIC_API_KEY"))
 `CollectStream` drains a `*ChunkStream` through the normative `StreamAggregator`, calls `onChunk` only for valid chunks, and always closes the stream on return or error:
 
 ```go
-stream, err := prov.DispatchStream(ctx, llmclient.LlmRequest{
+stream, err := chat.DispatchStream(ctx, llmclient.LlmRequest{
 	Model:     "gemini-3.5-flash-lite",
 	Messages:  []llmclient.Message{llmclient.UserMessage("Stream a haiku about Oslo.")},
 	MaxTokens: 128,
@@ -102,7 +108,7 @@ tools := []llmclient.ToolDefinition{
 	},
 }
 
-turn1, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+turn1, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 	Model:      "claude-sonnet-4-6",
 	Messages:   messages,
 	MaxTokens:  256,
@@ -129,7 +135,7 @@ if uses := turn1.ToolUses(); len(uses) > 0 {
 	}
 	messages = append(messages, toolTurn)
 
-	turn2, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+	turn2, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 		Model:     "claude-sonnet-4-6",
 		Messages:  messages,
 		MaxTokens: 256,
@@ -160,7 +166,7 @@ schema := map[string]any{
 	},
 }
 
-resp, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+resp, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 	Model:     "gpt-6-luna",
 	Messages:  []llmclient.Message{llmclient.UserMessage("Return Oslo as JSON.")},
 	MaxTokens: 128,
@@ -200,7 +206,8 @@ for _, m := range models {
 recorder := llmclient.NewRecordingProvider(prov) // Close() on the recorder closes the wrapped provider too
 defer recorder.Close()
 
-liveResp, err := recorder.Dispatch(ctx, req)
+recorded, _ := recorder.Chat() // prov's chat, whose unary replies the recorder keeps
+liveResp, err := recorded.Dispatch(ctx, req)
 if err != nil {
 	return err
 }
@@ -209,7 +216,8 @@ cassette := recorder.IntoCassette("weather-check")
 // Replay deterministically offline using RFC 8785 (JCS) SHA-256 request digests:
 replayer := llmclient.NewReplayProvider(llmclient.ProviderKindOpenAI, cassette)
 defer replayer.Close()
-replayed, err := replayer.Dispatch(ctx, req)
+replay, _ := replayer.Chat() // a ReplayProvider always has one
+replayed, err := replay.Dispatch(ctx, req)
 if err != nil {
 	return err
 }
@@ -243,14 +251,14 @@ catalog := []llmclient.ModelSpec{
 		ID:            "gpt-6-luna",
 		ContextWindow: 200000,
 		MaxOutput:     16384,
-		Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityBasicCompletion, llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+		Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
 	},
 	{
 		Provider:      "anthropic",
 		ID:            "claude-sonnet-4-6",
 		ContextWindow: 200000,
 		MaxOutput:     16384,
-		Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityBasicCompletion, llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+		Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
 	},
 }
 

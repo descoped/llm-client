@@ -389,64 +389,60 @@ func (c *LlmCassette) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// RecordingProvider wraps an LlmProvider and records successful Dispatch responses.
+// RecordingProvider wraps a Provider and records the successful unary Dispatch responses of its chat as cassette
+// entries (spec §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
 type RecordingProvider struct {
-	inner   LlmProvider
+	inner Provider
+	chat  *recordingChat // nil when the inner provider has no chat
+}
+
+// recordingChat is what RecordingProvider.Chat gives out: the inner chat, whose unary responses it records.
+type recordingChat struct {
+	inner   Chat
 	mu      sync.Mutex
 	entries []CassetteEntry
 }
 
-func NewRecordingProvider(inner LlmProvider) *RecordingProvider {
-	return &RecordingProvider{
-		inner:   inner,
-		entries: []CassetteEntry{},
+func NewRecordingProvider(inner Provider) *RecordingProvider {
+	p := &RecordingProvider{inner: inner}
+	if chat, ok := inner.Chat(); ok {
+		p.chat = &recordingChat{inner: chat, entries: []CassetteEntry{}}
 	}
+	return p
 }
 
+// IntoCassette returns the entries recorded so far, with the inner chat's capabilities; none without a chat.
 func (p *RecordingProvider) IntoCassette(scenario string) LlmCassette {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	copied := make([]CassetteEntry, len(p.entries))
-	for i, entry := range p.entries {
+	if p.chat == nil {
+		return LlmCassette{Scenario: scenario, Capabilities: NewCapabilitySet(), Entries: []CassetteEntry{}}
+	}
+	p.chat.mu.Lock()
+	defer p.chat.mu.Unlock()
+	copied := make([]CassetteEntry, len(p.chat.entries))
+	for i, entry := range p.chat.entries {
 		copied[i] = CassetteEntry{RequestDigest: entry.RequestDigest, Response: cloneResponse(entry.Response)}
 	}
 	return LlmCassette{
 		Scenario:     scenario,
-		Capabilities: p.inner.Capabilities(),
+		Capabilities: p.chat.inner.Capabilities(),
 		Entries:      copied,
 	}
 }
 
-func (p *RecordingProvider) Name() string                { return p.inner.Name() }
-func (p *RecordingProvider) Kind() ProviderKind          { return p.inner.Kind() }
-func (p *RecordingProvider) AuthMode() ProviderAuthMode  { return p.inner.AuthMode() }
-func (p *RecordingProvider) Capabilities() CapabilitySet { return p.inner.Capabilities() }
-func (p *RecordingProvider) MinOutputTokens() uint32     { return p.inner.MinOutputTokens() }
-
-func (p *RecordingProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
-	digest, err := RequestDigest(req)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := p.inner.Dispatch(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	p.mu.Lock()
-	p.entries = append(p.entries, CassetteEntry{
-		RequestDigest: digest,
-		Response:      cloneResponse(*resp),
-	})
-	p.mu.Unlock()
-	return resp, nil
-}
-
-func (p *RecordingProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
-	return p.inner.DispatchStream(ctx, req)
-}
+func (p *RecordingProvider) Name() string               { return p.inner.Name() }
+func (p *RecordingProvider) Kind() ProviderKind         { return p.inner.Kind() }
+func (p *RecordingProvider) AuthMode() ProviderAuthMode { return p.inner.AuthMode() }
 
 func (p *RecordingProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	return p.inner.ListModels(ctx)
+}
+
+// Chat returns the inner provider's chat, whose unary responses are recorded.
+func (p *RecordingProvider) Chat() (Chat, bool) {
+	if p.chat == nil {
+		return nil, false
+	}
+	return p.chat, true
 }
 
 // Embedder returns the inner provider's; its calls are not recorded.
@@ -467,9 +463,35 @@ func (p *RecordingProvider) Close() error {
 	return p.inner.Close()
 }
 
-// ReplayProvider replays recorded LlmCassette entries in per-digest FIFO order.
+func (c *recordingChat) Capabilities() CapabilitySet { return c.inner.Capabilities() }
+func (c *recordingChat) MinOutputTokens() uint32     { return c.inner.MinOutputTokens() }
+
+func (c *recordingChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	digest, err := RequestDigest(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.inner.Dispatch(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.entries = append(c.entries, CassetteEntry{
+		RequestDigest: digest,
+		Response:      cloneResponse(*resp),
+	})
+	c.mu.Unlock()
+	return resp, nil
+}
+
+func (c *recordingChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	return c.inner.DispatchStream(ctx, req)
+}
+
+// ReplayProvider replays recorded LlmCassette entries in per-digest FIFO order with no network access (spec §6.4).
+// Its chat replays them and advertises the cassette's capabilities; it gives out no other call interface.
 type ReplayProvider struct {
-	ChatOnly
+	NoCalls
 	kind         ProviderKind
 	capabilities CapabilitySet
 	mu           sync.Mutex
@@ -489,27 +511,28 @@ func NewReplayProvider(kind ProviderKind, cassette LlmCassette) *ReplayProvider 
 	}
 }
 
-func (p *ReplayProvider) Name() string                { return "cassette-replay" }
-func (p *ReplayProvider) Kind() ProviderKind          { return p.kind }
-func (p *ReplayProvider) AuthMode() ProviderAuthMode  { return AuthModeUnspecified }
-func (p *ReplayProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
-func (p *ReplayProvider) MinOutputTokens() uint32     { return 1 }
+func (p *ReplayProvider) Name() string               { return "cassette-replay" }
+func (p *ReplayProvider) Kind() ProviderKind         { return p.kind }
+func (p *ReplayProvider) AuthMode() ProviderAuthMode { return AuthModeUnspecified }
 
-func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, NewCancelledError()
-	}
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return nil, NewConfigurationError(errProviderClosed)
-	}
-	p.mu.Unlock()
+// Chat returns the chat that replays the cassette.
+func (p *ReplayProvider) Chat() (Chat, bool) { return replayChat{p}, true }
 
+// replayChat is what ReplayProvider.Chat gives out.
+type replayChat struct{ p *ReplayProvider }
+
+func (c replayChat) Capabilities() CapabilitySet { return c.p.capabilities.Clone() }
+func (c replayChat) MinOutputTokens() uint32     { return 1 }
+
+func (c replayChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if err := c.p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
 	digest, err := RequestDigest(req)
 	if err != nil {
 		return nil, err
 	}
+	p := c.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -524,30 +547,33 @@ func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	return nil, NewInternalError(fmt.Sprintf("cassette miss for request digest %s", digest))
 }
 
-func (p *ReplayProvider) DispatchStream(ctx context.Context, _ LlmRequest) (*ChunkStream, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, NewCancelledError()
-	}
-	p.mu.Lock()
-	closed := p.closed
-	p.mu.Unlock()
-	if closed {
-		return nil, NewConfigurationError(errProviderClosed)
+func (c replayChat) DispatchStream(ctx context.Context, _ LlmRequest) (*ChunkStream, error) {
+	if err := c.p.checkOpen(ctx); err != nil {
+		return nil, err
 	}
 	return nil, NewCapabilityUnsupportedError(CapabilityStreaming)
 }
 
 func (p *ReplayProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	return nil, NewConfigurationError("ReplayProvider does not support ListModels")
+}
+
+// checkOpen refuses a call whose context is already done (cancelled), then a call after Close (configuration),
+// in the order of spec §6.4.
+func (p *ReplayProvider) checkOpen(ctx context.Context) error {
 	if ctx != nil && ctx.Err() != nil {
-		return nil, NewCancelledError()
+		return NewCancelledError()
 	}
 	p.mu.Lock()
 	closed := p.closed
 	p.mu.Unlock()
 	if closed {
-		return nil, NewConfigurationError(errProviderClosed)
+		return NewConfigurationError(errProviderClosed)
 	}
-	return nil, NewConfigurationError("ReplayProvider does not support ListModels")
+	return nil
 }
 
 func (p *ReplayProvider) Close() error {

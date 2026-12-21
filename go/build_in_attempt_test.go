@@ -41,17 +41,17 @@ func (p admittedPermit) Release(outcome AttemptOutcome) {
 // builds its request in the attempt is here: dispatch and dispatch_stream of each adapter, and each other operation.
 type illFormedCall struct {
 	name     string
-	provider func(t *testing.T, baseURL string, opts ClientOptions) LlmProvider
-	call     func(context.Context, LlmProvider) error
+	provider func(t *testing.T, baseURL string, opts ClientOptions) Provider
+	call     func(context.Context, Provider) error
 }
 
 const illFormed = "a\xffb"
 
 // directProvider is a provider of a direct factory that sends to baseURL.
 func directProvider(
-	factory func(string, ...DirectOption) (LlmProvider, error), key string,
-) func(*testing.T, string, ClientOptions) LlmProvider {
-	return func(t *testing.T, baseURL string, opts ClientOptions) LlmProvider {
+	factory func(string, ...DirectOption) (Provider, error), key string,
+) func(*testing.T, string, ClientOptions) Provider {
+	return func(t *testing.T, baseURL string, opts ClientOptions) Provider {
 		t.Helper()
 		provider := mustProvider(t)(factory(key, WithBaseURL(baseURL), WithClientOptions(opts)))
 		t.Cleanup(func() { _ = provider.Close() })
@@ -59,13 +59,15 @@ func directProvider(
 	}
 }
 
-func illFormedDispatch(ctx context.Context, provider LlmProvider) error {
-	_, err := provider.Dispatch(ctx, wellFormedRequest("m", UserMessage(illFormed)))
+func illFormedDispatch(ctx context.Context, provider Provider) error {
+	chat, _ := provider.Chat()
+	_, err := chat.Dispatch(ctx, wellFormedRequest("m", UserMessage(illFormed)))
 	return err
 }
 
-func illFormedDispatchStream(ctx context.Context, provider LlmProvider) error {
-	_, err := provider.DispatchStream(ctx, wellFormedRequest("m", UserMessage(illFormed)))
+func illFormedDispatchStream(ctx context.Context, provider Provider) error {
+	chat, _ := provider.Chat()
+	_, err := chat.DispatchStream(ctx, wellFormedRequest("m", UserMessage(illFormed)))
 	return err
 }
 
@@ -74,7 +76,7 @@ func illFormedCalls() []illFormedCall {
 	calls := []illFormedCall{}
 	for _, kind := range []struct {
 		name     string
-		provider func(*testing.T, string, ClientOptions) LlmProvider
+		provider func(*testing.T, string, ClientOptions) Provider
 	}{
 		{"openai_compatible", compatible},
 		{"openai", directProvider(OpenAI, "sk-test")},
@@ -90,32 +92,32 @@ func illFormedCalls() []illFormedCall {
 	recording := Base64Source{MediaType: "audio/wav", Data: "UklGRg=="}
 	prompt := illFormed
 	return append(calls,
-		illFormedCall{"embed", compatible, func(ctx context.Context, provider LlmProvider) error {
+		illFormedCall{"embed", compatible, func(ctx context.Context, provider Provider) error {
 			embedder, _ := provider.Embedder()
 			_, err := embedder.Embed(ctx, EmbeddingRequest{Model: "m", Inputs: []string{illFormed}})
 			return err
 		}},
-		illFormedCall{"generate_image", compatible, func(ctx context.Context, provider LlmProvider) error {
+		illFormedCall{"generate_image", compatible, func(ctx context.Context, provider Provider) error {
 			images, _ := provider.ImageGenerator()
 			_, err := images.GenerateImage(ctx, ImageRequest{Model: "m", Prompt: illFormed})
 			return err
 		}},
-		illFormedCall{"edit_image", compatible, func(ctx context.Context, provider LlmProvider) error {
+		illFormedCall{"edit_image", compatible, func(ctx context.Context, provider Provider) error {
 			images, _ := provider.ImageGenerator()
 			_, err := images.GenerateImage(ctx, ImageRequest{Model: "m", Prompt: illFormed, Images: []MediaSource{picture}})
 			return err
 		}},
-		illFormedCall{"transcribe", compatible, func(ctx context.Context, provider LlmProvider) error {
+		illFormedCall{"transcribe", compatible, func(ctx context.Context, provider Provider) error {
 			transcriber, _ := provider.Transcriber()
 			_, err := transcriber.Transcribe(ctx, TranscriptionRequest{Model: "m", Audio: recording, Prompt: &prompt})
 			return err
 		}},
-		illFormedCall{"generate_speech", compatible, func(ctx context.Context, provider LlmProvider) error {
+		illFormedCall{"generate_speech", compatible, func(ctx context.Context, provider Provider) error {
 			speech, _ := provider.SpeechGenerator()
 			_, err := speech.GenerateSpeech(ctx, SpeechRequest{Model: "m", Input: illFormed, Format: SpeechFormatMP3})
 			return err
 		}},
-		illFormedCall{"generate_speech_stream", compatible, func(ctx context.Context, provider LlmProvider) error {
+		illFormedCall{"generate_speech_stream", compatible, func(ctx context.Context, provider Provider) error {
 			speech, _ := provider.SpeechGenerator()
 			_, err := speech.GenerateSpeechStream(ctx, SpeechRequest{Model: "m", Input: illFormed, Format: SpeechFormatMP3})
 			return err
@@ -200,12 +202,12 @@ func TestProviderOptionsRefusalComesBeforeAdmission(t *testing.T) {
 	with := []DirectOption{WithBaseURL(closedPort), WithClientOptions(opts)}
 	kinds := []struct {
 		name, field string
-		make        func() (LlmProvider, error)
+		make        func() (Provider, error)
 	}{
-		{"openai", "model", func() (LlmProvider, error) { return OpenAI("sk-test", with...) }},
-		{"anthropic", "model", func() (LlmProvider, error) { return Anthropic("sk-ant-test", with...) }},
-		{"gemini", "contents", func() (LlmProvider, error) { return Gemini("key", with...) }},
-		{"openai_compatible", "model", func() (LlmProvider, error) {
+		{"openai", "model", func() (Provider, error) { return OpenAI("sk-test", with...) }},
+		{"anthropic", "model", func() (Provider, error) { return Anthropic("sk-ant-test", with...) }},
+		{"gemini", "contents", func() (Provider, error) { return Gemini("key", with...) }},
+		{"openai_compatible", "model", func() (Provider, error) {
 			return OpenAICompatible(closedPort, "", WithClientOptions(opts))
 		}},
 	}
@@ -226,10 +228,10 @@ func TestProviderOptionsRefusalComesBeforeAdmission(t *testing.T) {
 			req := wellFormedRequest("m", UserMessage("hi"))
 			req.ProviderOptions = map[string]any{kind.field: "taken"}
 			req.ProviderTools = providerTools
-			if _, err := provider.Dispatch(ctx, req); errorKind(t, err) != ErrKindConfiguration {
+			if _, err := chatOf(t, provider).Dispatch(ctx, req); errorKind(t, err) != ErrKindConfiguration {
 				t.Errorf("%s, %d provider tools: got %v", kind.name, len(providerTools), err)
 			}
-			if _, err := provider.DispatchStream(ctx, req); errorKind(t, err) != ErrKindConfiguration {
+			if _, err := chatOf(t, provider).DispatchStream(ctx, req); errorKind(t, err) != ErrKindConfiguration {
 				t.Errorf("%s, %d provider tools, streamed: got %v", kind.name, len(providerTools), err)
 			}
 		}

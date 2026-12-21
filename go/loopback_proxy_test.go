@@ -69,7 +69,7 @@ func loopbackProxyChild(t *testing.T) {
 		t.Fatalf("OpenAICompatible: %v", err)
 	}
 	defer prov.Close()
-	_, err = prov.Dispatch(context.Background(), LlmRequest{
+	_, err = chatOf(t, prov).Dispatch(context.Background(), LlmRequest{
 		Model:     "m",
 		Messages:  []Message{UserMessage("hi")},
 		MaxTokens: 16,

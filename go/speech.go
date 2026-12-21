@@ -11,16 +11,13 @@ import (
 )
 
 // SpeechGenerator reads a text aloud, with the provider's credential, limiter, retry policy and observer
-// (spec §7.5). LlmProvider.SpeechGenerator gives it out; closing the provider ends it.
+// (spec §7.5). Provider.SpeechGenerator gives it out; closing the provider ends it.
 type SpeechGenerator interface {
 	// GenerateSpeech returns the audio of req.Input read aloud.
 	GenerateSpeech(ctx context.Context, req SpeechRequest) (*SpeechResponse, error)
 	// GenerateSpeechStream gives the same audio as it is made. Cancelling ctx or closing the stream ends the call.
 	GenerateSpeechStream(ctx context.Context, req SpeechRequest) (*SpeechStream, error)
 }
-
-// SpeechGenerator reports that the provider has none.
-func (ChatOnly) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
 
 // SpeechChunk is a chunk of SpeechGenerator.GenerateSpeechStream (spec §7.5), a closed sum type (2 variants)
 // sealed by an unexported marker method: SpeechAudioChunk and SpeechEndChunk. Its JSON form has the bytes as

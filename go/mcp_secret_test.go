@@ -94,7 +94,7 @@ func TestMCPClosedAuthorizationIsRefusedPreflight(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	factories := map[string]func(string, ...DirectOption) (LlmProvider, error){
+	factories := map[string]func(string, ...DirectOption) (Provider, error){
 		"anthropic": Anthropic, "openai": OpenAI, "gemini": Gemini,
 	}
 	for name, factory := range factories {
@@ -104,8 +104,8 @@ func TestMCPClosedAuthorizationIsRefusedPreflight(t *testing.T) {
 		}
 		req := mcpTestRequest(t, mcpTestToken)
 		_ = req.ProviderTools[0].(MCPTool).Servers[0].Authorization.Close()
-		_, unaryErr := provider.Dispatch(context.Background(), req)
-		_, streamErr := provider.DispatchStream(context.Background(), req)
+		_, unaryErr := chatOf(t, provider).Dispatch(context.Background(), req)
+		_, streamErr := chatOf(t, provider).DispatchStream(context.Background(), req)
 		for _, err := range []error{unaryErr, streamErr} {
 			var pe *LlmProviderError
 			if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
