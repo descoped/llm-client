@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
@@ -21,9 +22,6 @@ import org.jspecify.annotations.Nullable;
 public final class ProviderProfile {
     /** The Unicode White_Space property (spec §2.5). */
     private static final Pattern WHITE_SPACE = Pattern.compile("\\p{IsWhite_Space}");
-
-    private static final Pattern WHITE_SPACE_EDGES =
-            Pattern.compile("^\\p{IsWhite_Space}+|\\p{IsWhite_Space}+$");
 
     private static final String BASE_URL_KEY = "base_url";
     private static final String API_VERSION_KEY = "api_version";
@@ -415,9 +413,22 @@ public final class ProviderProfile {
         }
     }
 
-    /** {@code s} without surrounding Unicode White_Space (spec §2.5), unlike {@code trim}. */
+    /**
+     * {@code s} without surrounding Unicode White_Space (spec §2.5), unlike {@code trim}. Found one
+     * character at a time from each end, so a long inner run costs one pass; every White_Space code
+     * point is a single UTF-16 unit.
+     */
     private static String stripWhiteSpace(String s) {
-        return WHITE_SPACE_EDGES.matcher(s).replaceAll("");
+        Matcher whiteSpace = WHITE_SPACE.matcher(s);
+        int start = 0;
+        while (start < s.length() && whiteSpace.region(start, start + 1).lookingAt()) {
+            start++;
+        }
+        int end = s.length();
+        while (end > start && whiteSpace.region(end - 1, end).lookingAt()) {
+            end--;
+        }
+        return s.substring(start, end);
     }
 
     private record ValidatedUrl(String normalized, boolean loopback) {}
