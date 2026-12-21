@@ -166,7 +166,7 @@ async def ask(options: dict) -> None:
         try:
             print((await chat.dispatch(request)).text)
         except LlmProviderError as err:
-            print(f"{err.detail.kind}: {err.detail.message}")
+            print(err)
 
 
 thinking_off = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -285,7 +285,7 @@ async def main() -> None:
             try:
                 await chat.dispatch(req)
             except LlmProviderError as err:
-                print(f"{label}: kind={err.detail.kind} message={err.detail.message}")
+                print(f"{label}: {err}")
 
 
 asyncio.run(main())
@@ -295,8 +295,8 @@ Observed output from `uv --directory python run python`:
 
 ```text
 valid passed (min_output_tokens=16)
-top_k: kind=configuration message=sampling.top_k is not supported by OpenAI-family providers
-max_tokens: kind=configuration message=request.max_tokens (8) is below min_output_tokens (16)
+top_k: configuration error: sampling.top_k is not supported by OpenAI-family providers
+max_tokens: configuration error: request.max_tokens (8) is below min_output_tokens (16)
 ```
 
 ## Next
