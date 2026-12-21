@@ -42,8 +42,8 @@ public final class Decisions {
 
     /**
      * Checks a decision request, steps 1 to 4 of its pre-flight ({@code spec/v0.1.md} §7.6): a
-     * blank model, a state or a question that breaks a rule, or a question {@code capabilities}
-     * cannot send.
+     * blank model, a state or a question that breaks a rule, or a question or a state {@code
+     * capabilities} cannot send.
      *
      * @param request the request
      * @param capabilities what the decider's wire can send
@@ -78,6 +78,9 @@ public final class Decisions {
                 throw refused("this decider has no definitions for a yes/no question");
             }
         }
+        if (request.state() instanceof DecisionState.Parts && !capabilities.stateParts()) {
+            throw refused("this decider has no state made of parts");
+        }
     }
 
     /**
@@ -105,28 +108,45 @@ public final class Decisions {
         };
     }
 
+    /** The rules of a state, whatever the decider can send. */
     private static void checkState(DecisionState state) {
         switch (state) {
-            case DecisionState.Text(var text) -> {
-                if (AdapterSupport.isBlank(text)) {
-                    throw refused("a text state must not be empty");
+            case DecisionState.Text(var text) -> checkText(text, "a text state");
+            case DecisionState.Json(var value) -> checkJson(value, "a JSON state");
+            case DecisionState.Parts(var parts) -> {
+                if (parts.isEmpty()) {
+                    throw refused("a state of parts must have at least one part");
                 }
-            }
-            case DecisionState.Json(var value) -> {
-                if (!(value instanceof JsonValue.JsonObject || value instanceof JsonValue.JsonArray)) {
-                    throw refused("a JSON state must be an object or an array");
-                }
-                checkJson(value);
+                parts.forEach(Decisions::checkPart);
             }
         }
     }
 
+    private static void checkPart(StatePart part) {
+        switch (part) {
+            case StatePart.Text(var text) -> checkText(text, "a text part of the state");
+            case StatePart.Json(var value) -> checkJson(value, "a JSON part of the state");
+            case StatePart.Image(var source) -> AdapterSupport.checkImageSource(source);
+        }
+    }
+
+    /** {@code what} names the text in the error. */
+    private static void checkText(String text, String what) {
+        if (AdapterSupport.isBlank(text)) {
+            throw refused(what + " must not be empty");
+        }
+    }
+
     /**
-     * Refuses a number that is not finite and nesting deeper than {@link #MAX_STATE_DEPTH}: an
-     * object or an array is one level deeper than the deepest object or array in it, and one that
-     * holds neither is one level. Walks without recursion.
+     * Refuses a value that is not an object or an array, a number that is not finite and nesting
+     * deeper than {@link #MAX_STATE_DEPTH}: an object or an array is one level deeper than the
+     * deepest object or array in it, and one that holds neither is one level. Walks without
+     * recursion. {@code what} names the value in the error.
      */
-    private static void checkJson(JsonValue state) {
+    private static void checkJson(JsonValue state, String what) {
+        if (!(state instanceof JsonValue.JsonObject || state instanceof JsonValue.JsonArray)) {
+            throw refused(what + " must be an object or an array");
+        }
         record Level(JsonValue value, int depth) {}
         Deque<Level> stack = new ArrayDeque<>();
         stack.push(new Level(state, 1));
@@ -138,7 +158,7 @@ public final class Decisions {
                         case JsonValue.JsonArray(var elements) -> elements;
                         case JsonValue.JsonNumber number -> {
                             if (!Double.isFinite(number.doubleValue())) {
-                                throw refused("a JSON state must hold finite numbers only");
+                                throw refused(what + " must hold finite numbers only");
                             }
                             yield List.of();
                         }
@@ -150,7 +170,8 @@ public final class Decisions {
                             || level.value() instanceof JsonValue.JsonArray;
             if (container && level.depth() > MAX_STATE_DEPTH) {
                 throw refused(
-                        "a JSON state must not be nested more than "
+                        what
+                                + " must not be nested more than "
                                 + MAX_STATE_DEPTH
                                 + " levels deep");
             }

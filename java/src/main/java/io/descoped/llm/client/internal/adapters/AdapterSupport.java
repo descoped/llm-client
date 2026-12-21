@@ -721,6 +721,25 @@ public final class AdapterSupport {
         return IMAGE_TYPE.matcher(mediaType).matches();
     }
 
+    /**
+     * Refuses an image's data whose media type is not an image type ({@code spec/v0.1.md} §2.5,
+     * step 9): the rule of an image in a chat and in the state of a decision.
+     *
+     * @param source where the image comes from
+     */
+    public static void checkImageSource(MediaSource source) {
+        switch (source) {
+            case MediaSource.Base64(var mediaType, _) -> {
+                if (!isImageType(mediaType)) {
+                    throw new LlmProviderError.Configuration(
+                                    "an image must have an image media type, such as image/png")
+                            .toException();
+                }
+            }
+            case MediaSource.Url _ -> {}
+        }
+    }
+
     /** The bytes, or empty when there are none or the text is not base64. */
     static Optional<byte[]> decodeBase64(String data) {
         byte[] bytes;

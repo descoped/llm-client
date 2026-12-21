@@ -814,12 +814,30 @@ final class SecurityAndRegressionTest {
                     };
             assertTrue(tag > 0);
         }
+        List<StatePart> parts =
+                List.of(
+                        StatePart.text("x"),
+                        StatePart.json(JsonValue.emptyObject()),
+                        StatePart.image(MediaSource.url("https://example.com/a.png")));
+        for (StatePart part : parts) {
+            int tag =
+                    switch (part) {
+                        case StatePart.Text _ -> 1;
+                        case StatePart.Json _ -> 2;
+                        case StatePart.Image _ -> 3;
+                    };
+            assertTrue(tag > 0);
+        }
         for (DecisionState state :
-                List.of(DecisionState.text("x"), DecisionState.json(JsonValue.emptyObject()))) {
+                List.of(
+                        DecisionState.text("x"),
+                        DecisionState.json(JsonValue.emptyObject()),
+                        DecisionState.parts(parts))) {
             int tag =
                     switch (state) {
                         case DecisionState.Text _ -> 1;
                         case DecisionState.Json _ -> 2;
+                        case DecisionState.Parts _ -> 3;
                     };
             assertTrue(tag > 0);
         }
