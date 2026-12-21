@@ -876,14 +876,15 @@ def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[st
                 "repr": repr(req),
                 "str": str(req),
             }
-            for secret in case["must_not_contain"]:
+            # A failure names the form and the secret's place in must_not_contain, never its text.
+            for i, secret in enumerate(case["must_not_contain"]):
                 for form, text in forms.items():
                     if secret in text:
-                        print(f"FAIL {cid}: the {form} form holds {secret}: {text}")
+                        print(f"FAIL {cid}: the {form} form holds must_not_contain[{i}]")
                         ok = False
             for form in ("repr", "str"):
                 if "<redacted:oauth_bearer>" not in forms[form]:
-                    print(f"FAIL {cid}: {form} shows no <redacted:oauth_bearer>: {forms[form]}")
+                    print(f"FAIL {cid}: {form} shows no <redacted:oauth_bearer>")
                     ok = False
         for tool in req.provider_tools:
             if isinstance(tool, Mcp):

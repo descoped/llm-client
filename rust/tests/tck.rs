@@ -1133,20 +1133,21 @@ fn run_cassette_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<
         // the request shows it redacted (spec §1.6).
         if let Some(secrets) = case.get("must_not_contain").and_then(Value::as_array) {
             let debug = format!("{req:?}");
-            for secret in secrets.iter().map(|s| s.as_str().unwrap()) {
+            // A failure names the form and the secret's place in must_not_contain, never its text.
+            for (i, secret) in secrets.iter().map(|s| s.as_str().unwrap()).enumerate() {
                 for (form, text) in [
                     ("JSON", &json),
                     ("canonical JSON", &canon),
                     ("Debug", &debug),
                 ] {
                     if text.contains(secret) {
-                        eprintln!("FAIL {id}: the {form} form holds {secret}: {text}");
+                        eprintln!("FAIL {id}: the {form} form holds must_not_contain[{i}]");
                         ok = false;
                     }
                 }
             }
             if !debug.contains("<redacted:oauth_bearer>") {
-                eprintln!("FAIL {id}: Debug shows no <redacted:oauth_bearer>: {debug}");
+                eprintln!("FAIL {id}: Debug shows no <redacted:oauth_bearer>");
                 ok = false;
             }
         }

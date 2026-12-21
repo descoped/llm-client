@@ -767,17 +767,18 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 				{"%v", fmt.Sprintf("%v", req)},
 				{"%+v", fmt.Sprintf("%+v", req)},
 			}
-			for _, secret := range secrets {
+			// A failure names the form and the secret's place in must_not_contain, never its text.
+			for i, secret := range secrets {
 				for _, form := range forms {
 					if strings.Contains(form.text, secret.(string)) {
-						t.Logf("FAIL %s: the %s form holds %s: %s", id, form.name, secret, form.text)
+						t.Logf("FAIL %s: the %s form holds must_not_contain[%d]", id, form.name, i)
 						ok = false
 					}
 				}
 			}
 			for _, form := range forms[2:] {
 				if !strings.Contains(form.text, "<redacted:oauth_bearer>") {
-					t.Logf("FAIL %s: %s shows no <redacted:oauth_bearer>: %s", id, form.name, form.text)
+					t.Logf("FAIL %s: %s shows no <redacted:oauth_bearer>", id, form.name)
 					ok = false
 				}
 			}

@@ -1116,16 +1116,17 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
         ["canonical JSON", canon],
         ["util.inspect", shown],
       ];
-      for (const secret of c.must_not_contain) {
+      // A failure names the form and the secret's place in must_not_contain, never its text.
+      for (const [i, secret] of c.must_not_contain.entries()) {
         for (const [form, text] of forms) {
           if (text.includes(secret)) {
-            console.error(`FAIL ${c.id}: the ${form} form holds ${secret}: ${text}`);
+            console.error(`FAIL ${c.id}: the ${form} form holds must_not_contain[${i}]`);
             ok = false;
           }
         }
       }
       if (!shown.includes("<redacted:oauth_bearer>")) {
-        console.error(`FAIL ${c.id}: util.inspect shows no <redacted:oauth_bearer>: ${shown}`);
+        console.error(`FAIL ${c.id}: util.inspect shows no <redacted:oauth_bearer>`);
         ok = false;
       }
     }

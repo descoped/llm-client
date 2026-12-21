@@ -1250,8 +1250,11 @@ final class TckConformanceTest {
                 forms.put("JSON", JsonCodec.stringify(req.toJson()));
                 forms.put("canonical JSON", canon);
                 forms.put("toString", shown);
-                for (JsonValue secretVal : mustNotContain.get().elements()) {
-                    String secret = secretVal.asString().orElseThrow();
+                // A failure names the form and the secret's place in must_not_contain, never its
+                // text.
+                List<JsonValue> secrets = mustNotContain.get().elements();
+                for (int i = 0; i < secrets.size(); i++) {
+                    String secret = secrets.get(i).asString().orElseThrow();
                     for (var form : forms.entrySet()) {
                         if (form.getValue().contains(secret)) {
                             System.err.println(
@@ -1259,10 +1262,9 @@ final class TckConformanceTest {
                                             + id
                                             + ": the "
                                             + form.getKey()
-                                            + " form holds "
-                                            + secret
-                                            + ": "
-                                            + form.getValue());
+                                            + " form holds must_not_contain["
+                                            + i
+                                            + "]");
                             ok = false;
                         }
                     }
@@ -1271,8 +1273,7 @@ final class TckConformanceTest {
                     System.err.println(
                             "FAIL "
                                     + id
-                                    + ": toString shows no <redacted:oauth_bearer>: "
-                                    + shown);
+                                    + ": toString shows no <redacted:oauth_bearer>");
                     ok = false;
                 }
             }
