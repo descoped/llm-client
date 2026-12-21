@@ -139,7 +139,8 @@ not take; that comes back as its answer.
 - an unknown key in the request, its state, a question, or an option.
 
 The limits of a model, such as its context or the options it takes, are not checked: the provider refuses what it does
-not take. The first five rules are the pure function `check_decision_request`.
+not take. The pure function `check_decision_request` applies every rule but the last, which applies when a request is
+read from its JSON form.
 
 ## Errors
 
@@ -164,7 +165,7 @@ client cannot detect it. The full rules are in [the specification](../../spec/v0
 protocol, such as Ollama (`http://localhost:11434`) and llama.cpp's `llama-server`, work as they are. The `system_one`
 direct factory takes an optional API key and a `base_url`; an OAuth token goes through `create_provider`.
 
-`list_models` reads the `models` list of `GET /v1/models`, for each `id` only. TypeSafe and `llama-server` send that
+`list_models` reads the `models` list of `GET /v1/models`, for each `name` only. TypeSafe and `llama-server` send that
 list; Ollama sends only OpenAI's `data` list, which fails with `parse`.
 
 ## Cassettes and observer
