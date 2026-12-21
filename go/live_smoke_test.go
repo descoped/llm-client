@@ -306,9 +306,9 @@ func smokeCachePrompt() string {
 	return b.String()
 }
 
-// runSmokeTarget runs the smoke checks in order against any LlmProvider; a vendor with edge
+// runSmokeTarget runs the smoke checks in order against any Provider; a vendor with edge
 // checks whose adapter offers prompt caching adds the prompt_cache check before list_models.
-func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, targetName, model string, edges *smokeEdgeVendor) {
+func runSmokeTarget(t *testing.T, ctx context.Context, provider Provider, targetName, model string, edges *smokeEdgeVendor) {
 	t.Helper()
 	r := smokeTargetRun{provider: provider, targetName: targetName, model: model, edges: edges}
 	type smokeTargetCheck struct {
@@ -337,7 +337,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 // smokeTargetRun is one target's run of the shared checks: the provider, the target and model the
 // log lines name, and the vendor's edge checks (nil for a vendor without them).
 type smokeTargetRun struct {
-	provider          LlmProvider
+	provider          Provider
 	targetName, model string
 	edges             *smokeEdgeVendor
 }
@@ -355,7 +355,7 @@ func (r smokeTargetRun) textRequest() LlmRequest {
 }
 
 func (r smokeTargetRun) unaryText(t *testing.T, ctx context.Context) {
-	resp, err := r.provider.Dispatch(ctx, r.textRequest())
+	resp, err := chatOf(t, r.provider).Dispatch(ctx, r.textRequest())
 	if err != nil {
 		t.Fatalf("%s/unary_text: dispatch failed: %v", r.targetName, err)
 	}
@@ -375,7 +375,7 @@ func (r smokeTargetRun) unaryText(t *testing.T, ctx context.Context) {
 }
 
 func (r smokeTargetRun) streamText(t *testing.T, ctx context.Context) {
-	stream, err := r.provider.DispatchStream(ctx, r.textRequest())
+	stream, err := chatOf(t, r.provider).DispatchStream(ctx, r.textRequest())
 	if err != nil {
 		t.Fatalf("%s/stream_text: dispatch stream failed: %v", r.targetName, err)
 	}
@@ -429,7 +429,7 @@ func (r smokeTargetRun) toolRoundtrip(t *testing.T, ctx context.Context) {
 		// Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
 		ToolChoice: ToolChoiceAuto{},
 	}
-	turn1Resp, err := r.provider.Dispatch(ctx, turn1Req)
+	turn1Resp, err := chatOf(t, r.provider).Dispatch(ctx, turn1Req)
 	if err != nil {
 		t.Fatalf("%s/tool_roundtrip: turn 1 dispatch failed: %v", r.targetName, err)
 	}
@@ -480,7 +480,7 @@ func (r smokeTargetRun) toolRoundtrip(t *testing.T, ctx context.Context) {
 		Tools:      []ToolDefinition{getWeather},
 		ToolChoice: ToolChoiceNone{},
 	}
-	turn2Resp, err := r.provider.Dispatch(ctx, turn2Req)
+	turn2Resp, err := chatOf(t, r.provider).Dispatch(ctx, turn2Req)
 	if err != nil {
 		t.Fatalf("%s/tool_roundtrip: turn 2 dispatch failed: %v", r.targetName, err)
 	}
@@ -505,7 +505,7 @@ func (r smokeTargetRun) structuredOutput(t *testing.T, ctx context.Context) {
 			Schema: smokeStructuredSchema(),
 		},
 	}
-	resp, err := r.provider.Dispatch(ctx, req)
+	resp, err := chatOf(t, r.provider).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/structured_output: dispatch failed: %v", r.targetName, err)
 	}
@@ -553,11 +553,11 @@ func (r smokeTargetRun) promptCache(t *testing.T, ctx context.Context) {
 		MaxTokens:     16,
 		PromptCaching: true,
 	}
-	first, err := r.provider.Dispatch(ctx, req)
+	first, err := chatOf(t, r.provider).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/prompt_cache: call 1 failed: %v", r.targetName, err)
 	}
-	second, err := r.provider.Dispatch(ctx, req)
+	second, err := chatOf(t, r.provider).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/prompt_cache: call 2 failed: %v", r.targetName, err)
 	}
@@ -655,7 +655,7 @@ func smokeClientOptions(t *testing.T, target string) ClientOptions {
 
 // newSmokeBadKeyProvider builds a provider of the vendor's kind with a key the vendor refuses,
 // for the error_bad_key check; the caller closes it.
-func newSmokeBadKeyProvider(t *testing.T, vendor *smokeEdgeVendor, baseURL string) LlmProvider {
+func newSmokeBadKeyProvider(t *testing.T, vendor *smokeEdgeVendor, baseURL string) Provider {
 	t.Helper()
 	params := ProviderProfileParams{ID: vendor.badKeyProfile, Kind: vendor.kind}
 	if baseURL != "" {
@@ -842,8 +842,8 @@ func smokeIsToolUseFinish(fr FinishReason) bool {
 
 // smokeStreamCollect streams req, aggregates the chunks and returns the reply with the chunk kinds
 // the edge checks look for, in the order they arrived.
-func smokeStreamCollect(ctx context.Context, provider LlmProvider, req LlmRequest) (*LlmResponse, []string, error) {
-	stream, err := provider.DispatchStream(ctx, req)
+func smokeStreamCollect(ctx context.Context, chat Chat, req LlmRequest) (*LlmResponse, []string, error) {
+	stream, err := chat.DispatchStream(ctx, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -909,7 +909,7 @@ func smokeDecodeAnswer(text string) error {
 // badKey holds a credential the vendor refuses), and the target and model the log lines name.
 type smokeEdgeRun struct {
 	vendor                   *smokeEdgeVendor
-	recorded, direct, badKey LlmProvider
+	recorded, direct, badKey Provider
 	targetName, model        string
 }
 
@@ -965,7 +965,7 @@ func (r smokeEdgeRun) unicode(t *testing.T, ctx context.Context) {
 		// Room for a model that reasons by default before it answers.
 		MaxTokens: 1024,
 	}
-	resp, err := r.recorded.Dispatch(ctx, req)
+	resp, err := chatOf(t, r.recorded).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/unicode: dispatch failed: %v", r.targetName, err)
 	}
@@ -991,7 +991,7 @@ func (r smokeEdgeRun) reasoning(t *testing.T, ctx context.Context) {
 			MaxTokens: 256,
 			Reasoning: &level,
 		}
-		resp, err := r.recorded.Dispatch(ctx, req)
+		resp, err := chatOf(t, r.recorded).Dispatch(ctx, req)
 		if level == ReasoningNone && r.vendor.nonePreflight {
 			if pe := smokeProviderError(err); pe == nil || pe.Kind != ErrKindConfiguration {
 				t.Fatalf("%s/reasoning: %s expected a configuration refusal, got %#v, %v", r.targetName, lv.name, resp, err)
@@ -1022,7 +1022,7 @@ func (r smokeEdgeRun) maxTokens(t *testing.T, ctx context.Context) {
 		Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage("Count from 1 to 50, separated by spaces.")},
 		MaxTokens: r.vendor.minTokens,
 	}
-	resp, err := r.recorded.Dispatch(ctx, req)
+	resp, err := chatOf(t, r.recorded).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/max_tokens: dispatch failed: %v", r.targetName, err)
 	}
@@ -1053,7 +1053,7 @@ func (r smokeEdgeRun) sampling(t *testing.T, ctx context.Context) {
 			MaxTokens: 1024, // a thinking model spends output tokens on thoughts first
 			Sampling:  v.sampling,
 		}
-		resp, err := r.recorded.Dispatch(ctx, req)
+		resp, err := chatOf(t, r.recorded).Dispatch(ctx, req)
 		if preflight {
 			if pe := smokeProviderError(err); pe == nil || pe.Kind != ErrKindConfiguration {
 				t.Fatalf("%s/sampling: %s expected a configuration refusal, got %#v, %v", r.targetName, v.name, resp, err)
@@ -1089,7 +1089,7 @@ func (r smokeEdgeRun) structuredReasoning(t *testing.T, ctx context.Context) {
 			Schema: smokeStructuredSchema(),
 		},
 	}
-	resp, err := r.recorded.Dispatch(ctx, req)
+	resp, err := chatOf(t, r.recorded).Dispatch(ctx, req)
 	if r.vendor.reasoningOptional && smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "structured_reasoning", err)
 		return
@@ -1107,7 +1107,7 @@ func (r smokeEdgeRun) structuredReasoning(t *testing.T, ctx context.Context) {
 func (r smokeEdgeRun) toolChoiceRequired(t *testing.T, ctx context.Context) {
 	req := smokeWeatherRequest(r.model, "What is the weather in Oslo right now?", 256)
 	req.ToolChoice = ToolChoiceRequired{}
-	resp, err := r.recorded.Dispatch(ctx, req)
+	resp, err := chatOf(t, r.recorded).Dispatch(ctx, req)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "tool_choice_required", err)
 		return
@@ -1123,7 +1123,7 @@ func (r smokeEdgeRun) toolChoiceRequired(t *testing.T, ctx context.Context) {
 
 // tool_choice_named: the model must call the named tool, though the question asks for another.
 func (r smokeEdgeRun) toolChoiceNamed(t *testing.T, ctx context.Context) {
-	resp, err := r.recorded.Dispatch(ctx, LlmRequest{
+	resp, err := chatOf(t, r.recorded).Dispatch(ctx, LlmRequest{
 		Model:      r.model,
 		Messages:   []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokeNamedToolPrompt)},
 		MaxTokens:  1024,
@@ -1152,7 +1152,7 @@ func (r smokeEdgeRun) parallelTools(t *testing.T, ctx context.Context) {
 		"Get the current weather for Oslo and for Bergen. Call get_weather once for each city, both calls in this one reply.",
 		512)
 	turn1.ToolChoice = ToolChoiceAuto{}
-	turn1Resp, err := r.recorded.Dispatch(ctx, turn1)
+	turn1Resp, err := chatOf(t, r.recorded).Dispatch(ctx, turn1)
 	if err != nil {
 		t.Fatalf("%s/parallel_tools: turn 1 failed: %v", r.targetName, err)
 	}
@@ -1177,7 +1177,7 @@ func (r smokeEdgeRun) parallelTools(t *testing.T, ctx context.Context) {
 		Tools:      []ToolDefinition{smokeWeatherTool()},
 		ToolChoice: ToolChoiceNone{},
 	}
-	turn2Resp, err := r.direct.Dispatch(ctx, turn2)
+	turn2Resp, err := chatOf(t, r.direct).Dispatch(ctx, turn2)
 	if err != nil {
 		t.Fatalf("%s/parallel_tools: turn 2 failed: %v", r.targetName, err)
 	}
@@ -1192,7 +1192,7 @@ func (r smokeEdgeRun) parallelTools(t *testing.T, ctx context.Context) {
 func (r smokeEdgeRun) streamTool(t *testing.T, ctx context.Context) {
 	req := smokeWeatherRequest(r.model, "What is the weather in Oslo right now? Use the tool.", 256)
 	req.ToolChoice = ToolChoiceAuto{}
-	resp, seen, err := smokeStreamCollect(ctx, r.direct, req)
+	resp, seen, err := smokeStreamCollect(ctx, chatOf(t, r.direct), req)
 	if err != nil {
 		t.Fatalf("%s/stream_tool: stream failed: %v", r.targetName, err)
 	}
@@ -1222,7 +1222,7 @@ func (r smokeEdgeRun) toolLoop(t *testing.T, ctx context.Context) {
 		if len(usages) == smokeMaxLoopRounds {
 			t.Fatalf("%s/tool_loop: no answer after %d rounds", r.targetName, smokeMaxLoopRounds)
 		}
-		resp, _, err := smokeStreamCollect(ctx, r.direct, LlmRequest{
+		resp, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), LlmRequest{
 			Model:      r.model,
 			Messages:   messages,
 			MaxTokens:  4096,
@@ -1270,7 +1270,7 @@ func (r smokeEdgeRun) toolLoop(t *testing.T, ctx context.Context) {
 // model that takes no images refuses it.
 func (r smokeEdgeRun) mediaInput(t *testing.T, ctx context.Context) {
 	doc := readSmokeMedia(t)
-	resp, err := r.direct.Dispatch(ctx, LlmRequest{
+	resp, err := chatOf(t, r.direct).Dispatch(ctx, LlmRequest{
 		Model: r.model,
 		Messages: []Message{{Role: RoleUser, Content: []ContentBlock{
 			ImageBlock{Source: Base64Source{MediaType: doc.Image.MediaType, Data: doc.Image.Data}},
@@ -1305,7 +1305,7 @@ func (r smokeEdgeRun) toolMedia(t *testing.T, ctx context.Context) {
 	lookRequest := func() LlmRequest {
 		return LlmRequest{Model: r.model, Messages: messages, Tools: []ToolDefinition{doc.Tool}, MaxTokens: 1024}
 	}
-	turn1, err := r.direct.Dispatch(ctx, lookRequest())
+	turn1, err := chatOf(t, r.direct).Dispatch(ctx, lookRequest())
 	if err != nil {
 		t.Fatalf("%s/tool_media: turn 1 dispatch failed: %v", r.targetName, err)
 	}
@@ -1319,7 +1319,7 @@ func (r smokeEdgeRun) toolMedia(t *testing.T, ctx context.Context) {
 		t.Fatalf("%s/tool_media: turn 1 called no tool: %v", r.targetName, err)
 	}
 	messages = append(messages, turn1.ToAssistantMessage(), reply)
-	turn2, err := r.direct.Dispatch(ctx, lookRequest())
+	turn2, err := chatOf(t, r.direct).Dispatch(ctx, lookRequest())
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "tool_media", err)
 		return
@@ -1347,7 +1347,7 @@ func (r smokeEdgeRun) webSearch(t *testing.T, ctx context.Context) {
 		Tools:         []ToolDefinition{smokeWeatherTool()},
 		ProviderTools: []ProviderTool{WebSearchTool{}},
 	}
-	turn1, _, err := smokeStreamCollect(ctx, r.direct, req)
+	turn1, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), req)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "web_search", err)
 		return
@@ -1366,7 +1366,7 @@ func (r smokeEdgeRun) webSearch(t *testing.T, ctx context.Context) {
 		t.Fatalf("%s/web_search: turn 1 returned empty text", r.targetName)
 	}
 	req.Messages = append(req.Messages, turn1.ToAssistantMessage(), UserMessage("Say that again in Norwegian."))
-	turn2, err := r.direct.Dispatch(ctx, req)
+	turn2, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/web_search: turn 2 dispatch failed: %v", r.targetName, err)
 	}
@@ -1385,7 +1385,7 @@ func (r smokeEdgeRun) webFetch(t *testing.T, ctx context.Context) {
 	if !r.vendor.webFetch {
 		return
 	}
-	resp, err := r.direct.Dispatch(ctx, LlmRequest{
+	resp, err := chatOf(t, r.direct).Dispatch(ctx, LlmRequest{
 		Model:         r.model,
 		Messages:      []Message{UserMessage("Fetch https://example.com and quote the heading of the page.")},
 		MaxTokens:     4096,
@@ -1419,7 +1419,7 @@ func (r smokeEdgeRun) codeExecution(t *testing.T, ctx context.Context) {
 		MaxTokens:     4096,
 		ProviderTools: []ProviderTool{CodeExecutionTool{}},
 	}
-	turn1, _, err := smokeStreamCollect(ctx, r.direct, req)
+	turn1, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), req)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "code_execution", err)
 		return
@@ -1437,7 +1437,7 @@ func (r smokeEdgeRun) codeExecution(t *testing.T, ctx context.Context) {
 	req.Messages = append(req.Messages, turn1.ToAssistantMessage(),
 		UserMessage("Now use code execution to subtract 39 from it. Reply with only the number."))
 	req.ProviderTools = []ProviderTool{CodeExecutionTool{Container: container}}
-	turn2, err := r.direct.Dispatch(ctx, req)
+	turn2, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/code_execution: turn 2 dispatch failed: %v", r.targetName, err)
 	}
@@ -1460,7 +1460,7 @@ func (r smokeEdgeRun) computerUse(t *testing.T, ctx context.Context) {
 		MaxTokens:   2048,
 		ComputerUse: &ComputerUse{Environment: ComputerEnvironmentBrowser},
 	}
-	turn1, _, err := smokeStreamCollect(ctx, r.direct, req)
+	turn1, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), req)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "computer_use", err)
 		return
@@ -1486,7 +1486,7 @@ func (r smokeEdgeRun) computerUse(t *testing.T, ctx context.Context) {
 		t.Fatalf("%s/computer_use: turn 1 made no call: %v", r.targetName, err)
 	}
 	req.Messages = append(req.Messages, turn1.ToAssistantMessage(), resultMessage)
-	turn2, err := r.direct.Dispatch(ctx, req)
+	turn2, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/computer_use: turn 2 dispatch failed: %v", r.targetName, err)
 	}
@@ -1512,7 +1512,7 @@ func (r smokeEdgeRun) mcp(t *testing.T, ctx context.Context) {
 		MaxTokens:     4096,
 		ProviderTools: mcp,
 	}
-	turn1, err := r.direct.Dispatch(ctx, req)
+	turn1, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "mcp", err)
 		return
@@ -1528,7 +1528,7 @@ func (r smokeEdgeRun) mcp(t *testing.T, ctx context.Context) {
 	}
 	req.Messages = append(req.Messages, turn1.ToAssistantMessage(),
 		UserMessage("Now name one built-in tool of that API, in a few words."))
-	turn2, err := r.direct.Dispatch(ctx, req)
+	turn2, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/mcp: turn 2 dispatch failed: %v", r.targetName, err)
 	}
@@ -1572,7 +1572,7 @@ func (r smokeEdgeRun) toolSearch(t *testing.T, ctx context.Context) {
 		},
 		ProviderTools: []ProviderTool{ToolSearchTool{}},
 	}
-	turn1, err := r.direct.Dispatch(ctx, req)
+	turn1, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "tool_search", err)
 		return
@@ -1593,7 +1593,7 @@ func (r smokeEdgeRun) toolSearch(t *testing.T, ctx context.Context) {
 		t.Fatalf("%s/tool_search: %v", r.targetName, err)
 	}
 	req.Messages = append(req.Messages, turn1.ToAssistantMessage(), result)
-	turn2, err := r.direct.Dispatch(ctx, req)
+	turn2, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("%s/tool_search: turn 2 dispatch failed: %v", r.targetName, err)
 	}
@@ -1611,7 +1611,7 @@ func (r smokeEdgeRun) thinkingReplay(t *testing.T, ctx context.Context) {
 	turn1 := smokeWeatherRequest(r.model, "First count the prime numbers below 200, then call get_weather for Oslo.", 4096)
 	turn1.ToolChoice = ToolChoiceAuto{}
 	turn1.Reasoning = &high
-	turn1Resp, seen, err := smokeStreamCollect(ctx, r.direct, turn1)
+	turn1Resp, seen, err := smokeStreamCollect(ctx, chatOf(t, r.direct), turn1)
 	if r.vendor.reasoningOptional && smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "thinking_replay", err)
 		return
@@ -1657,7 +1657,7 @@ func (r smokeEdgeRun) thinkingReplay(t *testing.T, ctx context.Context) {
 		ToolChoice: ToolChoiceAuto{},
 		Reasoning:  &high,
 	}
-	turn2Resp, err := r.direct.Dispatch(ctx, turn2)
+	turn2Resp, err := chatOf(t, r.direct).Dispatch(ctx, turn2)
 	if err != nil {
 		t.Fatalf("%s/thinking_replay: turn 2 failed: %v", r.targetName, err)
 	}
@@ -1680,7 +1680,7 @@ func (r smokeEdgeRun) cancelStream(t *testing.T, ctx context.Context) {
 	}
 	callCtx, callCancel := context.WithCancel(ctx)
 	defer callCancel()
-	stream, err := r.direct.DispatchStream(callCtx, req)
+	stream, err := chatOf(t, r.direct).DispatchStream(callCtx, req)
 	if err != nil {
 		t.Fatalf("%s/cancel_stream: dispatch_stream failed: %v", r.targetName, err)
 	}
@@ -1853,7 +1853,7 @@ func (r smokeEdgeRun) errorUnknownModel(t *testing.T, ctx context.Context) {
 		Messages:  []Message{UserMessage(smokePongPrompt)},
 		MaxTokens: 16,
 	}
-	resp, err := r.direct.Dispatch(ctx, req)
+	resp, err := chatOf(t, r.direct).Dispatch(ctx, req)
 	if !isSmokeStatus(err, r.vendor.unknownModelStatus) {
 		t.Fatalf("%s/error_unknown_model: expected status %d, got %#v, %v", r.targetName, r.vendor.unknownModelStatus, resp, err)
 	}
@@ -1866,7 +1866,7 @@ func (r smokeEdgeRun) errorBadKey(t *testing.T, ctx context.Context) {
 		Messages:  []Message{UserMessage(smokePongPrompt)},
 		MaxTokens: 16,
 	}
-	resp, err := r.badKey.Dispatch(ctx, req)
+	resp, err := chatOf(t, r.badKey).Dispatch(ctx, req)
 	if !isSmokeStatus(err, r.vendor.badKeyStatus) {
 		t.Fatalf("%s/error_bad_key: expected status %d, got %#v, %v", r.targetName, r.vendor.badKeyStatus, resp, err)
 	}
@@ -2154,7 +2154,7 @@ func smokeNonEmpty(s string) *string {
 
 // newSmokeTargetProvider builds the target's provider; it owns its own copy of the key, so the credential is closed
 // before it returns. The caller closes the provider.
-func newSmokeTargetProvider(t *testing.T, target liveSmokeTarget) LlmProvider {
+func newSmokeTargetProvider(t *testing.T, target liveSmokeTarget) Provider {
 	t.Helper()
 	var cred *ProviderCredential
 	if target.apiKey != "" {
@@ -2195,7 +2195,7 @@ type liveSmokeTarget struct {
 
 // runSmokeCompatExtras checks what a server of one's own does beside chat, when its model is named. Such a server
 // may count no tokens, and give no word times.
-func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded LlmProvider, targetName, model string) {
+func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded Provider, targetName, model string) {
 	t.Helper()
 	if embeddingModel := envTrimmed("SMOKE_COMPAT_EMBEDDING_MODEL"); embeddingModel != "" {
 		embedder, ok := recorded.Embedder()
@@ -2250,7 +2250,7 @@ func smokeSpeechRequest(t *testing.T, speechModel, voice string, format SpeechFo
 
 // smokeSpeak is the speech check: smoke-media.json's sentence read aloud, which must come back as WAV. An empty voice
 // leaves it to the server.
-func smokeSpeak(t *testing.T, ctx context.Context, provider LlmProvider, targetName, speechModel, voice string) TokenUsage {
+func smokeSpeak(t *testing.T, ctx context.Context, provider Provider, targetName, speechModel, voice string) TokenUsage {
 	t.Helper()
 	generator, ok := provider.SpeechGenerator()
 	if !ok {
@@ -2274,7 +2274,7 @@ func smokeSpeak(t *testing.T, ctx context.Context, provider LlmProvider, targetN
 
 // smokeSpeakStream is the speech_stream check: the same sentence streamed as PCM, which must come as audio chunks and
 // then one end chunk. An empty voice leaves it to the server.
-func smokeSpeakStream(t *testing.T, ctx context.Context, provider LlmProvider, targetName, speechModel, voice string) TokenUsage {
+func smokeSpeakStream(t *testing.T, ctx context.Context, provider Provider, targetName, speechModel, voice string) TokenUsage {
 	t.Helper()
 	generator, ok := provider.SpeechGenerator()
 	if !ok {

@@ -2,6 +2,7 @@ package llmclient_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,11 @@ func readmeQuickstartUnary(ctx context.Context) error {
 	}
 	defer prov.Close()
 
-	resp, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+	chat, ok := prov.Chat()
+	if !ok {
+		return errors.New("the provider has no chat")
+	}
+	resp, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 		Model: "gpt-6-luna",
 		Messages: []llmclient.Message{
 			llmclient.SystemMessage("Answer concisely."),
@@ -58,8 +63,8 @@ func readmeQuickstartFactories() error {
 	return nil
 }
 
-func readmeQuickstartStream(ctx context.Context, prov llmclient.LlmProvider) error {
-	stream, err := prov.DispatchStream(ctx, llmclient.LlmRequest{
+func readmeQuickstartStream(ctx context.Context, chat llmclient.Chat) error {
+	stream, err := chat.DispatchStream(ctx, llmclient.LlmRequest{
 		Model:     "gemini-3.5-flash-lite",
 		Messages:  []llmclient.Message{llmclient.UserMessage("Stream a haiku about Oslo.")},
 		MaxTokens: 128,
@@ -80,7 +85,7 @@ func readmeQuickstartStream(ctx context.Context, prov llmclient.LlmProvider) err
 	return nil
 }
 
-func readmeQuickstartMultiTurnToolReplay(ctx context.Context, prov llmclient.LlmProvider) error {
+func readmeQuickstartMultiTurnToolReplay(ctx context.Context, chat llmclient.Chat) error {
 	messages := []llmclient.Message{
 		llmclient.UserMessage("Weather in Oslo and Bergen?"),
 	}
@@ -99,7 +104,7 @@ func readmeQuickstartMultiTurnToolReplay(ctx context.Context, prov llmclient.Llm
 		},
 	}
 
-	turn1, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+	turn1, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 		Model:      "claude-sonnet-4-6",
 		Messages:   messages,
 		MaxTokens:  256,
@@ -126,7 +131,7 @@ func readmeQuickstartMultiTurnToolReplay(ctx context.Context, prov llmclient.Llm
 		}
 		messages = append(messages, toolTurn)
 
-		turn2, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+		turn2, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 			Model:     "claude-sonnet-4-6",
 			Messages:  messages,
 			MaxTokens: 256,
@@ -140,7 +145,7 @@ func readmeQuickstartMultiTurnToolReplay(ctx context.Context, prov llmclient.Llm
 	return nil
 }
 
-func readmeQuickstartStructuredOutput(ctx context.Context, prov llmclient.LlmProvider) error {
+func readmeQuickstartStructuredOutput(ctx context.Context, chat llmclient.Chat) error {
 	type Location struct {
 		City    string `json:"city"`
 		Country string `json:"country"`
@@ -156,7 +161,7 @@ func readmeQuickstartStructuredOutput(ctx context.Context, prov llmclient.LlmPro
 		},
 	}
 
-	resp, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+	resp, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 		Model:     "gpt-6-luna",
 		Messages:  []llmclient.Message{llmclient.UserMessage("Return Oslo as JSON.")},
 		MaxTokens: 128,
@@ -177,7 +182,7 @@ func readmeQuickstartStructuredOutput(ctx context.Context, prov llmclient.LlmPro
 	return nil
 }
 
-func readmeQuickstartListModels(ctx context.Context, prov llmclient.LlmProvider) error {
+func readmeQuickstartListModels(ctx context.Context, prov llmclient.Provider) error {
 	models, err := prov.ListModels(ctx)
 	if err != nil {
 		return err
@@ -188,11 +193,12 @@ func readmeQuickstartListModels(ctx context.Context, prov llmclient.LlmProvider)
 	return nil
 }
 
-func readmeQuickstartCassette(ctx context.Context, prov llmclient.LlmProvider, req llmclient.LlmRequest) error {
+func readmeQuickstartCassette(ctx context.Context, prov llmclient.Provider, req llmclient.LlmRequest) error {
 	recorder := llmclient.NewRecordingProvider(prov)
 	defer recorder.Close()
 
-	liveResp, err := recorder.Dispatch(ctx, req)
+	recorded, _ := recorder.Chat() // prov's chat, whose unary replies the recorder keeps
+	liveResp, err := recorded.Dispatch(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -201,7 +207,8 @@ func readmeQuickstartCassette(ctx context.Context, prov llmclient.LlmProvider, r
 	// Replay deterministically offline using RFC 8785 (JCS) SHA-256 request digests:
 	replayer := llmclient.NewReplayProvider(llmclient.ProviderKindOpenAI, cassette)
 	defer replayer.Close()
-	replayed, err := replayer.Dispatch(ctx, req)
+	replay, _ := replayer.Chat() // a ReplayProvider always has one
+	replayed, err := replay.Dispatch(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -232,14 +239,14 @@ func readmeQuickstartMultiProviderRouting(apiKey string) (string, string, error)
 			ID:            "gpt-6-luna",
 			ContextWindow: 200000,
 			MaxOutput:     16384,
-			Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityBasicCompletion, llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+			Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
 		},
 		{
 			Provider:      "anthropic",
 			ID:            "claude-sonnet-4-6",
 			ContextWindow: 200000,
 			MaxOutput:     16384,
-			Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityBasicCompletion, llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+			Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
 		},
 	}
 
@@ -324,7 +331,11 @@ func TestReadmeQuickstartSnippetsCompileAndRun(t *testing.T) {
 	defer prov.Close()
 
 	ctx := context.Background()
-	if err := readmeQuickstartStructuredOutput(ctx, prov); err != nil {
+	chat, ok := prov.Chat()
+	if !ok {
+		t.Fatal("OpenAI gives out no chat")
+	}
+	if err := readmeQuickstartStructuredOutput(ctx, chat); err != nil {
 		t.Fatalf("structured output snippet failed: %v", err)
 	}
 	if err := readmeQuickstartListModels(ctx, prov); err != nil {

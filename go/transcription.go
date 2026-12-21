@@ -13,14 +13,11 @@ import (
 )
 
 // Transcriber turns a recording into text, with the provider's credential, limiter, retry policy and observer
-// (spec §7.3). LlmProvider.Transcriber gives it out; closing the provider ends it.
+// (spec §7.3). Provider.Transcriber gives it out; closing the provider ends it.
 type Transcriber interface {
 	// Transcribe returns the transcript of req.Audio.
 	Transcribe(ctx context.Context, req TranscriptionRequest) (*TranscriptionResponse, error)
 }
-
-// Transcriber reports that the provider has none.
-func (ChatOnly) Transcriber() (Transcriber, bool) { return nil, false }
 
 // TranscriptionRequest holds a recording to turn into text with Transcriber.Transcribe (spec §7.3).
 type TranscriptionRequest struct {

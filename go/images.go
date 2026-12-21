@@ -11,14 +11,11 @@ import (
 )
 
 // ImageGenerator makes an image from a text, or from a text and images, with the provider's credential, limiter,
-// retry policy and observer (spec §7.4). LlmProvider.ImageGenerator gives it out; closing the provider ends it.
+// retry policy and observer (spec §7.4). Provider.ImageGenerator gives it out; closing the provider ends it.
 type ImageGenerator interface {
 	// GenerateImage returns at least one image of what req.Prompt says.
 	GenerateImage(ctx context.Context, req ImageRequest) (*ImageResponse, error)
 }
-
-// ImageGenerator reports that the provider has none.
-func (ChatOnly) ImageGenerator() (ImageGenerator, bool) { return nil, false }
 
 // ImageSize is the size of an image in pixels.
 type ImageSize struct {
