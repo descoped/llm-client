@@ -21,8 +21,8 @@ from descoped_llm_client import (
     CallEndEvent,
     CallInfo,
     CancellationToken,
+    Chat,
     ClientOptions,
-    LlmProvider,
     LlmProviderError,
     LlmRequest,
     Mcp,
@@ -31,6 +31,7 @@ from descoped_llm_client import (
     OauthBearerCredential,
     Operation,
     Permit,
+    Provider,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -53,6 +54,13 @@ from descoped_llm_client import (
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead
 
 
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
+
+
 class _Attempts:
     def __init__(self) -> None:
         self.events: list[AttemptEndEvent] = []
@@ -64,7 +72,7 @@ class _Attempts:
         pass
 
 
-def _unreachable_provider(options: ClientOptions) -> LlmProvider:
+def _unreachable_provider(options: ClientOptions) -> Provider:
     """A provider whose every attempt fails as a transport error: nothing listens on port 1."""
     profile = ProviderProfile.create(
         ProviderProfileParams(
@@ -84,7 +92,7 @@ async def _dispatch_observed(
     observer = _Attempts()
     provider = _unreachable_provider(ClientOptions(observer=observer, **options))
     try:
-        await provider.dispatch(_request())
+        await _chat(provider).dispatch(_request())
     except LlmProviderError as err:
         return err, observer.events
     finally:
@@ -127,7 +135,7 @@ async def test_the_observer_sees_the_callers_context() -> None:
         options = ClientOptions(observer=observer)
         async with openai_compatible(f"http://127.0.0.1:{port}", options=options) as provider:
             request_id.set("req-7")
-            await collect_stream(await provider.dispatch_stream(_request()), lambda _: None)
+            await collect_stream(await _chat(provider).dispatch_stream(_request()), lambda _: None)
     assert observer.seen == ["req-7", "req-7", "req-7"]
 
 
@@ -320,7 +328,7 @@ async def test_native_cancellation_while_waiting_for_admission_withdraws() -> No
     held = await limiter.acquire(_loopback_call(), None)
     provider = _unreachable_provider(ClientOptions(limiter=limiter))
     try:
-        dispatching = provider.dispatch(_request())
+        dispatching = _chat(provider).dispatch(_request())
         deadline = asyncio.timeout(0.05)
         with pytest.raises(TimeoutError):
             async with deadline:
@@ -436,7 +444,7 @@ async def _dispatch_to_a_2xx_server(policy: Any, observer: Any = None) -> str:
     )
     provider = create_provider(profile, None, ClientOptions(retry_policy=policy, observer=observer))
     try:
-        return (await provider.dispatch(_request())).text
+        return (await _chat(provider).dispatch(_request())).text
     finally:
         await provider.aclose()
         server.close()
@@ -644,10 +652,10 @@ async def test_a_provider_options_refusal_comes_before_admission(kind: str, fiel
                 provider_tools=provider_tools,
             )
             with pytest.raises(LlmProviderError) as unary:
-                await provider.dispatch(req)
+                await _chat(provider).dispatch(req)
             assert unary.value.kind == "configuration"
             with pytest.raises(LlmProviderError) as streamed:
-                async for _ in await provider.dispatch_stream(req):
+                async for _ in await _chat(provider).dispatch_stream(req):
                     pass
             assert streamed.value.kind == "configuration"
     assert limiter.acquired == 0

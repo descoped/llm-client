@@ -21,6 +21,7 @@ from descoped_llm_client import (
     AggregatorError,
     ApiKeyCredential,
     CancellationToken,
+    Chat,
     ClientOptions,
     CoercionError,
     DialectViolation,
@@ -30,6 +31,7 @@ from descoped_llm_client import (
     Message,
     ModelRouteError,
     ProfileError,
+    Provider,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -49,6 +51,14 @@ from descoped_llm_client.error import (
     ToolNameMismatchDetail,
 )
 from descoped_llm_client.sse import LineTooLongDetail
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
+
 
 _OK_BODY = json.dumps(
     {
@@ -190,7 +200,7 @@ async def test_concurrent_calls_past_one_hundred_are_all_sent() -> None:
         provider = openai_compatible(base, options=ClientOptions(connect_timeout=0.5))
         async with provider:
             results = await asyncio.gather(
-                *(provider.dispatch(_request()) for _ in range(101)), return_exceptions=True
+                *(_chat(provider).dispatch(_request()) for _ in range(101)), return_exceptions=True
             )
     failures = [r for r in results if isinstance(r, BaseException)]
     assert failures == []
@@ -248,10 +258,10 @@ async def test_unencodable_request_is_refused_as_configuration(request_: LlmRequ
         provider = openai_compatible(base)
         async with provider:
             with pytest.raises(LlmProviderError) as info:
-                await provider.dispatch(request_)
+                await _chat(provider).dispatch(request_)
             assert isinstance(info.value.detail, ConfigurationErrorDetail)
             with pytest.raises(LlmProviderError) as info:
-                await provider.dispatch_stream(request_)
+                await _chat(provider).dispatch_stream(request_)
             assert isinstance(info.value.detail, ConfigurationErrorDetail)
     assert seen == []
 
@@ -262,11 +272,11 @@ async def test_unusable_request_url_is_refused_as_configuration(base_url: str) -
     request = _request()
     async with provider:
         with pytest.raises(LlmProviderError) as info:
-            await provider.dispatch(request)
+            await _chat(provider).dispatch(request)
         assert isinstance(info.value.detail, ConfigurationErrorDetail)
         assert "example" not in str(info.value)
         with pytest.raises(LlmProviderError) as info:
-            await provider.dispatch_stream(request)
+            await _chat(provider).dispatch_stream(request)
         assert isinstance(info.value.detail, ConfigurationErrorDetail)
 
 
@@ -282,7 +292,7 @@ async def test_an_adapter_fault_while_building_the_request_is_not_configuration(
     request = _request()
     async with provider:
         with pytest.raises(TypeError, match="adapter bug"):
-            await provider.dispatch(request)
+            await _chat(provider).dispatch(request)
 
 
 def test_request_digest_refuses_a_lone_surrogate_as_internal() -> None:
@@ -313,7 +323,7 @@ async def test_close_during_rate_limit_wait_is_configuration(keyed: bool) -> Non
             ProviderProfileParams(id="local", kind=ProviderKind.OPENAI_COMPATIBLE, base_url=base)
         )
         provider = create_provider(profile, ApiKeyCredential("sk-local") if keyed else None)
-        call = asyncio.create_task(provider.dispatch(_request()))
+        call = asyncio.create_task(_chat(provider).dispatch(_request()))
         await asyncio.sleep(0.3)
         await provider.aclose()
         with pytest.raises(LlmProviderError) as info:

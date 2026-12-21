@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
+from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     TextBlocks,
     as_nonneg_int,
@@ -39,15 +40,15 @@ from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
     CancellationToken,
+    Chat,
     ClientOptions,
-    LlmProvider,
-    coerce_request,
-    preflight_check,
+    Provider,
     toolsets_by_id,
 )
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     Base64Source,
+    ChatCapability,
     Citation,
     CitationChunk,
     CodeExecution,
@@ -74,7 +75,6 @@ from descoped_llm_client.types import (
     ModelIdChunk,
     ModelInfo,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     ProviderTool,
     ProviderToolBlock,
@@ -121,25 +121,24 @@ ANTHROPIC_OAUTH_BETA: str = "oauth-2025-04-20"
 #: The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
 ANTHROPIC_MCP_BETA: str = "mcp-client-2026-11-21"
 
-_DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
+_DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
     {
-        ProviderCapability.BASIC_COMPLETION,
-        ProviderCapability.STREAMING,
-        ProviderCapability.TOOL_USE,
-        ProviderCapability.STRUCTURED_OUTPUTS,
-        ProviderCapability.MULTI_TURN_REASONING,
-        ProviderCapability.PROMPT_CACHING,
-        ProviderCapability.WEB_SEARCH,
-        ProviderCapability.WEB_FETCH,
-        ProviderCapability.CODE_EXECUTION,
-        ProviderCapability.MCP,
-        ProviderCapability.TOOL_SEARCH,
-        ProviderCapability.COMPUTER_USE,
+        ChatCapability.STREAMING,
+        ChatCapability.TOOL_USE,
+        ChatCapability.STRUCTURED_OUTPUTS,
+        ChatCapability.MULTI_TURN_REASONING,
+        ChatCapability.PROMPT_CACHING,
+        ChatCapability.WEB_SEARCH,
+        ChatCapability.WEB_FETCH,
+        ChatCapability.CODE_EXECUTION,
+        ChatCapability.MCP,
+        ChatCapability.TOOL_SEARCH,
+        ChatCapability.COMPUTER_USE,
     }
 )
 
 
-class AnthropicProvider(LlmProvider):
+class AnthropicProvider(Provider):
     """Anthropic Messages API (/v1/messages) adapter."""
 
     def __init__(
@@ -173,11 +172,6 @@ class AnthropicProvider(LlmProvider):
         self._profile = profile
         self._credential: ApiKeyCredential | OauthBearerCredential = cloned
         self._auth_mode = cloned.auth_mode()
-        self._capabilities = (
-            opts.capabilities_override
-            if opts.capabilities_override is not None
-            else _DEFAULT_CAPABILITIES
-        )
         try:
             self._egress = HttpEgress(opts, profile)
         except BaseException:
@@ -185,6 +179,21 @@ class AnthropicProvider(LlmProvider):
             cloned.close()
             raise
         self._closed: bool = False
+        self._chat = HttpChat(
+            ChatConnection(
+                kind=ProviderKind.ANTHROPIC,
+                auth_mode=self._auth_mode,
+                capabilities=(
+                    opts.chat_capabilities_override
+                    if opts.chat_capabilities_override is not None
+                    else _DEFAULT_CAPABILITIES
+                ),
+                min_output_tokens=1,
+                is_closed=lambda: self._closed,
+                send=self._send,
+                open_stream=self._open_stream,
+            )
+        )
 
     def _endpoint_url(self) -> str:
         base = self._profile.base_url or ANTHROPIC_DEFAULT_BASE_URL
@@ -230,23 +239,10 @@ class AnthropicProvider(LlmProvider):
     def auth_mode(self) -> ProviderAuthMode:
         return self._auth_mode
 
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return self._capabilities
+    def chat(self) -> Chat:
+        return self._chat
 
-    def min_output_tokens(self) -> int:
-        return 1
-
-    async def dispatch(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> LlmResponse:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, False, cancel)
+    async def _send(self, req: LlmRequest, cancel: CancellationToken | None) -> LlmResponse:
         body = _build_anthropic_body(req, stream=False)
         mcp = has_mcp(req)
 
@@ -276,17 +272,7 @@ class AnthropicProvider(LlmProvider):
             lambda response: response.usage,
         )
 
-    async def dispatch_stream(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> ChunkStream:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, True, cancel)
+    async def _open_stream(self, req: LlmRequest, cancel: CancellationToken | None) -> ChunkStream:
         body = _build_anthropic_body(req, stream=True)
         mcp = has_mcp(req)
 
@@ -475,7 +461,7 @@ def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:
             return [{"type": "code_execution_20250825", "name": "code_execution"}]
         case FileSearch():
             # Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
-            raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
+            raise LlmProviderError.capability_unsupported(ChatCapability.FILE_SEARCH)
         case Mcp(servers=servers):
             return [_mcp_toolset(server) for server in servers]
         case ToolSearch():

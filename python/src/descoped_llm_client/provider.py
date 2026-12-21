@@ -23,6 +23,7 @@ from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     Base64Source,
+    ChatCapability,
     CodeExecution,
     ComputerEnvironment,
     ContentBlock,
@@ -40,7 +41,6 @@ from descoped_llm_client.types import (
     Message,
     ModelInfo,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     ProviderTool,
     ProviderToolBlock,
@@ -132,7 +132,9 @@ class ClientOptions:
     retry_policy: RetryPolicy = dataclasses.field(default_factory=RateLimitRetry)
     #: Admits each attempt (spec §6.2.5); None means no admission step and no overhead.
     limiter: Limiter | None = None
-    capabilities_override: frozenset[ProviderCapability] | None = None
+    #: Replaces the default capabilities the adapter's `Chat` advertises (spec §2.5); None keeps
+    #: them, and an empty set is a chat with none. It changes nothing else the provider gives out.
+    chat_capabilities_override: frozenset[ChatCapability] | None = None
     openrouter_referer: str | None = None
     openrouter_title: str | None = None
     openrouter_provider_preferences: dict[str, Any] | None = None
@@ -192,8 +194,15 @@ def coerce_request(request: LlmRequest | Mapping[str, Any]) -> LlmRequest:
     return LlmRequest.from_dict(request)
 
 
-class LlmProvider(ABC):
-    """Abstract base class for all LLM wire adapters and cassette wrappers."""
+class Provider(ABC):
+    """The connection to one provider instance: its profile, its credential and the egress
+    (`spec/v0.1.md` §2.5).
+
+    Apart from `list_models` it makes no call of its own. Each kind of call goes through a call
+    interface it gives out, which shares its credential, limiter, retry policy, timeouts and
+    observer; None means the provider does not offer that kind of call. ``aclose()``, or leaving
+    ``async with``, wipes the provider's copy of the secret, and every call of what it gave out
+    then fails with `LlmProviderError.configuration`."""
 
     @abstractmethod
     def name(self) -> str:
@@ -208,34 +217,15 @@ class LlmProvider(ABC):
         """Secret-free auth mode projection safe for health/status output."""
 
     @abstractmethod
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        """Advertised provider capabilities."""
-
-    def min_output_tokens(self) -> int:
-        return 1
-
-    @abstractmethod
-    async def dispatch(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> LlmResponse:
-        """Execute a unary completion request."""
-
-    async def dispatch_stream(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> AsyncIterator[StreamingChunk]:
-        del request, cancel
-        raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
-
-    @abstractmethod
     async def list_models(
         self,
         cancel: CancellationToken | None = None,
     ) -> list[ModelInfo]:
-        """List models advertised by the provider."""
+        """Live model discovery (`spec/v0.1.md` §7.1)."""
+
+    def chat(self) -> Chat | None:
+        """The provider's chat (`spec/v0.1.md` §2.5); None when it has none."""
+        return None
 
     def embedder(self) -> Embedder | None:
         """The provider's embeddings (`spec/v0.1.md` §7.2); None when it has none."""
@@ -263,9 +253,40 @@ class LlmProvider(ABC):
         await self.aclose()
 
 
+class Chat(ABC):
+    """Sends a conversation and returns the model's answer, with the provider's credential,
+    limiter, retry policy and observer (`spec/v0.1.md` §2.5). `Provider.chat` gives it out;
+    closing the provider ends it."""
+
+    @abstractmethod
+    def capabilities(self) -> frozenset[ChatCapability]:
+        """What the adapter can send, the same for every model."""
+
+    def min_output_tokens(self) -> int:
+        """The smallest ``max_tokens`` a request may ask for."""
+        return 1
+
+    @abstractmethod
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        """Execute a unary completion request."""
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        """Open a streaming request and yield typed chunks."""
+        del request, cancel
+        raise LlmProviderError.capability_unsupported(ChatCapability.STREAMING)
+
+
 class Embedder(ABC):
     """Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
-    (`spec/v0.1.md` §7.2). `LlmProvider.embedder` gives it out; closing the provider ends it."""
+    (`spec/v0.1.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it."""
 
     @abstractmethod
     async def embed(
@@ -278,7 +299,7 @@ class Embedder(ABC):
 
 class Transcriber(ABC):
     """Turns a recording into text, with the provider's credential, limiter, retry policy and
-    observer (`spec/v0.1.md` §7.3). `LlmProvider.transcriber` gives it out; closing the provider
+    observer (`spec/v0.1.md` §7.3). `Provider.transcriber` gives it out; closing the provider
     ends it."""
 
     @abstractmethod
@@ -292,7 +313,7 @@ class Transcriber(ABC):
 
 class ImageGenerator(ABC):
     """Makes an image from a text, or from a text and images, with the provider's credential,
-    limiter, retry policy and observer (`spec/v0.1.md` §7.4). `LlmProvider.image_generator` gives it
+    limiter, retry policy and observer (`spec/v0.1.md` §7.4). `Provider.image_generator` gives it
     out; closing the provider ends it."""
 
     @abstractmethod
@@ -306,7 +327,7 @@ class ImageGenerator(ABC):
 
 class SpeechGenerator(ABC):
     """Reads a text aloud, with the provider's credential, limiter, retry policy and observer
-    (`spec/v0.1.md` §7.5). `LlmProvider.speech_generator` gives it out; closing the provider ends
+    (`spec/v0.1.md` §7.5). `Provider.speech_generator` gives it out; closing the provider ends
     it."""
 
     @abstractmethod
@@ -332,7 +353,7 @@ class SpeechStream(AsyncIterator[SpeechChunk]):
     `SpeechEndChunk` when the stream ended well. An error ends it after the chunks before it.
 
     ``aclose()``, or leaving ``async with``, ends the call and closes its HTTP response, even when
-    iteration never started; cancellation ends it as it ends `LlmProvider.dispatch_stream`."""
+    iteration never started; cancellation ends it as it ends `Chat.dispatch_stream`."""
 
     @abstractmethod
     async def aclose(self) -> None:
@@ -351,34 +372,36 @@ def _is_blank(text: str) -> bool:
 
 
 def preflight_check(
-    provider: LlmProvider,
+    chat: Chat,
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
     request: LlmRequest,
     streaming: bool,
     cancel: CancellationToken | None = None,
 ) -> None:
-    """Normative pre-flight guards executed before any outbound HTTP call (spec/v0.1.md §2.5)."""
+    """Normative pre-flight guards executed before any outbound HTTP call (spec/v0.1.md §2.5), for
+    a request to ``chat``, which a provider of ``kind`` with a credential of ``auth_mode`` gave
+    out."""
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
 
     if _is_blank(request.model):
         raise LlmProviderError.configuration("request.model must not be empty")
 
-    min_out = provider.min_output_tokens()
+    min_out = chat.min_output_tokens()
     if request.max_tokens < min_out:
         raise LlmProviderError.configuration(
-            f"request.max_tokens ({request.max_tokens}) is below min_output_tokens "
-            f"({min_out}) for provider '{provider.name()}'"
+            f"request.max_tokens ({request.max_tokens}) is below min_output_tokens ({min_out})"
         )
     _check_tool_definitions(request)
-    _check_capabilities(provider, request, streaming)
+    _check_capabilities(chat.capabilities(), kind, request, streaming)
     _check_schema_dialect(request)
-    kind = provider.kind()
     _check_sampling_and_reasoning(kind, request)
     for message in request.messages:
         for block in message.content:
-            _check_media(provider, message.role, block)
+            _check_media(kind, auth_mode, message.role, block)
     for provider_tool in request.provider_tools:
-        _check_provider_tool(provider, request, provider_tool)
+        _check_provider_tool(kind, auth_mode, request, provider_tool)
     _check_deferred(request)
     if kind is ProviderKind.GEMINI and any(tool.strict for tool in request.tools):
         raise LlmProviderError.configuration(
@@ -406,33 +429,34 @@ def _check_tool_definitions(request: LlmRequest) -> None:
         seen_kinds.add(provider_tool.kind)
 
 
-def _check_capabilities(provider: LlmProvider, request: LlmRequest, streaming: bool) -> None:
-    """Refuse what the provider does not advertise, or has no wire form for (§2.5, step 5)."""
-    caps = provider.capabilities()
-    if request.tools and ProviderCapability.TOOL_USE not in caps:
-        raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_USE)
+def _check_capabilities(
+    caps: frozenset[ChatCapability], kind: ProviderKind, request: LlmRequest, streaming: bool
+) -> None:
+    """Refuse what the chat does not advertise, or its wire has no form for (§2.5, step 5)."""
+    if request.tools and ChatCapability.TOOL_USE not in caps:
+        raise LlmProviderError.capability_unsupported(ChatCapability.TOOL_USE)
 
     if (
         isinstance(request.response_format, ResponseFormatJsonSchema)
-        and ProviderCapability.STRUCTURED_OUTPUTS not in caps
+        and ChatCapability.STRUCTURED_OUTPUTS not in caps
     ):
-        raise LlmProviderError.capability_unsupported(ProviderCapability.STRUCTURED_OUTPUTS)
+        raise LlmProviderError.capability_unsupported(ChatCapability.STRUCTURED_OUTPUTS)
 
-    if streaming and ProviderCapability.STREAMING not in caps:
-        raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
+    if streaming and ChatCapability.STREAMING not in caps:
+        raise LlmProviderError.capability_unsupported(ChatCapability.STREAMING)
 
-    if request.prompt_caching and ProviderCapability.PROMPT_CACHING not in caps:
-        raise LlmProviderError.capability_unsupported(ProviderCapability.PROMPT_CACHING)
+    if request.prompt_caching and ChatCapability.PROMPT_CACHING not in caps:
+        raise LlmProviderError.capability_unsupported(ChatCapability.PROMPT_CACHING)
 
     for provider_tool in request.provider_tools:
-        capability = ProviderCapability(provider_tool.kind)
-        if capability not in caps or not _has_wire_form(provider.kind(), provider_tool):
+        capability = ChatCapability(provider_tool.kind)
+        if capability not in caps or not _has_wire_form(kind, provider_tool):
             raise LlmProviderError.capability_unsupported(capability)
 
     if request.computer_use is not None and not (
-        ProviderCapability.COMPUTER_USE in caps and _has_computer_use(provider.kind())
+        ChatCapability.COMPUTER_USE in caps and _has_computer_use(kind)
     ):
-        raise LlmProviderError.capability_unsupported(ProviderCapability.COMPUTER_USE)
+        raise LlmProviderError.capability_unsupported(ChatCapability.COMPUTER_USE)
 
 
 def _check_schema_dialect(request: LlmRequest) -> None:
@@ -635,9 +659,10 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
             assert_never(tool)
 
 
-def _check_provider_tool(provider: LlmProvider, request: LlmRequest, tool: ProviderTool) -> None:
+def _check_provider_tool(
+    kind: ProviderKind, auth_mode: ProviderAuthMode, request: LlmRequest, tool: ProviderTool
+) -> None:
     """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 10)."""
-    kind = provider.kind()
     if kind is ProviderKind.GEMINI and isinstance(request.tool_choice, ToolChoiceNone):
         raise LlmProviderError.configuration(
             "Gemini uses a provider tool even when tool_choice is none; leave the tool out"
@@ -653,7 +678,7 @@ def _check_provider_tool(provider: LlmProvider, request: LlmRequest, tool: Provi
         case FileSearch():
             _check_file_search(kind, tool)
         case Mcp():
-            _check_mcp(provider, tool)
+            _check_mcp(kind, auth_mode, tool)
         case ToolSearch():
             # tool_search has no options to check.
             pass
@@ -694,12 +719,11 @@ def _check_deferred(request: LlmRequest) -> None:
         )
 
 
-def _check_mcp(provider: LlmProvider, mcp: Mcp) -> None:
+def _check_mcp(kind: ProviderKind, auth_mode: ProviderAuthMode, mcp: Mcp) -> None:
     """Refuse MCP servers this provider cannot be sent (§2.5, step 10)."""
     if not mcp.servers:
         raise LlmProviderError.configuration("mcp needs at least one server")
-    kind = provider.kind()
-    if kind is ProviderKind.GEMINI and provider.auth_mode() is ProviderAuthMode.GCP_ADC:
+    if kind is ProviderKind.GEMINI and auth_mode is ProviderAuthMode.GCP_ADC:
         raise LlmProviderError.configuration("Vertex AI has no MCP servers in generateContent")
     names: set[str] = set()
     for server in mcp.servers:
@@ -818,7 +842,9 @@ def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bo
             assert_never(kind)
 
 
-def _check_media(provider: LlmProvider, role: Role, block: ContentBlock) -> None:
+def _check_media(
+    kind: ProviderKind, auth_mode: ProviderAuthMode, role: Role, block: ContentBlock
+) -> None:
     """Refuse an image or a document no provider of this kind can be sent (§2.5, step 9)."""
     match block:
         case ImageBlock() | DocumentBlock():
@@ -826,8 +852,8 @@ def _check_media(provider: LlmProvider, role: Role, block: ContentBlock) -> None
             pass
         case ToolResultBlock(is_error=is_error, media=media):
             for item in media:
-                _check_result_media(provider.kind(), item, is_error=is_error)
-                _check_media(provider, role, item)
+                _check_result_media(kind, item, is_error=is_error)
+                _check_media(kind, auth_mode, role, item)
             return
         case (
             TextBlock()
@@ -853,11 +879,11 @@ def _check_media(provider: LlmProvider, role: Role, block: ContentBlock) -> None
                     "an image must have an image media type, such as image/png"
                 )
         case UrlSource():
-            if document and provider.kind() is ProviderKind.OPENAI_COMPATIBLE:
+            if document and kind is ProviderKind.OPENAI_COMPATIBLE:
                 raise LlmProviderError.configuration(
                     "Chat Completions takes a PDF only as base64 data, not by URL"
                 )
-            if not document and provider.auth_mode() is ProviderAuthMode.GCP_ADC:
+            if not document and auth_mode is ProviderAuthMode.GCP_ADC:
                 raise LlmProviderError.configuration(
                     "Agent Platform needs the media type of an image by URL; "
                     "send the image as base64 data"

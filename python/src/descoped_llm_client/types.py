@@ -64,8 +64,7 @@ class ReasoningField(StrEnum):
     REASONING = "reasoning"
 
 
-class ProviderCapability(StrEnum):
-    BASIC_COMPLETION = "basic_completion"
+class ChatCapability(StrEnum):
     STREAMING = "streaming"
     TOOL_USE = "tool_use"
     STRUCTURED_OUTPUTS = "structured_outputs"
@@ -2111,7 +2110,7 @@ class ModelSpec:
     id: str
     context_window: int
     max_output: int
-    capabilities: frozenset[ProviderCapability]
+    capabilities: frozenset[ChatCapability]
     aliases: tuple[str, ...] = ()
     display_name: str | None = None
     supported_reasoning: tuple[ReasoningEffort, ...] = ()
@@ -2148,7 +2147,7 @@ class ModelSpec:
         raw_caps = data.get("capabilities")
         if not isinstance(raw_caps, Sequence) or isinstance(raw_caps, (str, bytes)):
             raise _config_error("ModelSpec.capabilities must be a list")
-        caps = _enum_names(raw_caps, ProviderCapability, "capabilities")
+        caps = _enum_names(raw_caps, ChatCapability, "capabilities")
 
         raw_reasoning = data.get("supported_reasoning")
         if raw_reasoning is None:

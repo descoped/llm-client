@@ -5,26 +5,27 @@ import hashlib
 import json
 import math
 from collections import deque
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.provider import (
     CancellationToken,
+    Chat,
     Embedder,
     ImageGenerator,
-    LlmProvider,
+    Provider,
     SpeechGenerator,
     Transcriber,
     coerce_request,
 )
 from descoped_llm_client.types import (
+    ChatCapability,
     LlmRequest,
     LlmResponse,
     ModelInfo,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     StreamingChunk,
 )
@@ -147,7 +148,7 @@ class CassetteEntry:
 @dataclass(frozen=True, slots=True)
 class LlmCassette:
     scenario: str
-    capabilities: frozenset[ProviderCapability]
+    capabilities: frozenset[ChatCapability]
     entries: tuple[CassetteEntry, ...]
 
     def to_dict(self) -> dict[str, Any]:
@@ -171,14 +172,14 @@ class LlmCassette:
         raw_caps = value.get("capabilities")
         if not isinstance(raw_caps, Sequence) or isinstance(raw_caps, (str, bytes)):
             raise LlmProviderError.configuration("LlmCassette.capabilities must be a list")
-        caps: set[ProviderCapability] = set()
+        caps: set[ChatCapability] = set()
         for c in raw_caps:
             if not isinstance(c, str):
                 raise LlmProviderError.configuration(
                     "LlmCassette.capabilities entries must be strings"
                 )
             try:
-                caps.add(ProviderCapability(c))
+                caps.add(ChatCapability(c))
             except ValueError as exc:
                 raise LlmProviderError.configuration(f"unknown capability '{c}'") from exc
         raw_entries = value.get("entries")
@@ -188,18 +189,24 @@ class LlmCassette:
         return cls(scenario=scenario, capabilities=frozenset(caps), entries=entries)
 
 
-class RecordingProvider(LlmProvider):
-    """Wraps a live LlmProvider and records successful unary responses into an LlmCassette."""
+class RecordingProvider(Provider):
+    """Wraps a provider and records the successful unary ``dispatch`` responses of its chat as
+    cassette entries (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only
+    the chat's calls are recorded."""
 
-    def __init__(self, inner: LlmProvider) -> None:
+    def __init__(self, inner: Provider) -> None:
         self._inner = inner
-        self._entries: list[CassetteEntry] = []
+        chat = inner.chat()
+        self._chat = None if chat is None else _RecordingChat(chat)
 
     def into_cassette(self, scenario: str) -> LlmCassette:
+        """The entries recorded so far, with the inner chat's capabilities; none without a
+        chat."""
+        chat = self._chat
         return LlmCassette(
             scenario=scenario,
-            capabilities=self._inner.capabilities(),
-            entries=tuple(copy.deepcopy(self._entries)),
+            capabilities=frozenset() if chat is None else chat.capabilities(),
+            entries=() if chat is None else tuple(copy.deepcopy(chat.entries)),
         )
 
     def name(self) -> str:
@@ -211,37 +218,15 @@ class RecordingProvider(LlmProvider):
     def auth_mode(self) -> ProviderAuthMode:
         return self._inner.auth_mode()
 
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return self._inner.capabilities()
-
-    def min_output_tokens(self) -> int:
-        return self._inner.min_output_tokens()
-
-    async def dispatch(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> LlmResponse:
-        req = coerce_request(request)
-        digest = request_digest(req)
-        resp = await self._inner.dispatch(req, cancel=cancel)
-        # The cassette owns a copy: a caller's change to resp never reaches the recording
-        # (docs/guide/cassettes.md).
-        self._entries.append(CassetteEntry(request_digest=digest, response=copy.deepcopy(resp)))
-        return resp
-
-    async def dispatch_stream(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> AsyncIterator[StreamingChunk]:
-        return await self._inner.dispatch_stream(request, cancel=cancel)
-
     async def list_models(
         self,
         cancel: CancellationToken | None = None,
     ) -> list[ModelInfo]:
         return await self._inner.list_models(cancel=cancel)
+
+    def chat(self) -> Chat | None:
+        """The inner provider's chat, whose unary responses are recorded."""
+        return self._chat
 
     def embedder(self) -> Embedder | None:
         """The inner provider's; its calls are not recorded."""
@@ -263,17 +248,48 @@ class RecordingProvider(LlmProvider):
         await self._inner.aclose()
 
 
-class ReplayProvider(LlmProvider):
-    """Replays recorded responses from an LlmCassette in FIFO order per request digest."""
+class _RecordingChat(Chat):
+    """Delegates to ``inner`` and records each successful unary response."""
+
+    def __init__(self, inner: Chat) -> None:
+        self._inner = inner
+        self.entries: list[CassetteEntry] = []
+
+    def capabilities(self) -> frozenset[ChatCapability]:
+        return self._inner.capabilities()
+
+    def min_output_tokens(self) -> int:
+        return self._inner.min_output_tokens()
+
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        req = coerce_request(request)
+        digest = request_digest(req)
+        resp = await self._inner.dispatch(req, cancel=cancel)
+        # The cassette owns a copy: a caller's change to resp never reaches the recording
+        # (docs/guide/cassettes.md).
+        self.entries.append(CassetteEntry(request_digest=digest, response=copy.deepcopy(resp)))
+        return resp
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        return await self._inner.dispatch_stream(request, cancel=cancel)
+
+
+class ReplayProvider(Provider):
+    """Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays
+    them in FIFO order per request digest; it gives out no other call interface."""
 
     def __init__(self, kind: ProviderKind, cassette: LlmCassette) -> None:
         self._kind = kind
-        self._capabilities = cassette.capabilities
-        self._queues: dict[str, deque[LlmResponse]] = {}
         self._closed = False
-        for entry in cassette.entries:
-            queue = self._queues.setdefault(entry.request_digest, deque())
-            queue.append(copy.deepcopy(entry.response))
+        self._chat = _ReplayChat(cassette, is_closed=lambda: self._closed)
 
     @classmethod
     def from_cassette(cls, kind: ProviderKind, cassette: LlmCassette) -> ReplayProvider:
@@ -288,18 +304,50 @@ class ReplayProvider(LlmProvider):
     def auth_mode(self) -> ProviderAuthMode:
         return ProviderAuthMode.UNSPECIFIED
 
-    def capabilities(self) -> frozenset[ProviderCapability]:
+    async def list_models(
+        self,
+        cancel: CancellationToken | None = None,
+    ) -> list[ModelInfo]:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
+        raise LlmProviderError.configuration("ReplayProvider does not support list_models")
+
+    def chat(self) -> Chat:
+        return self._chat
+
+    async def aclose(self) -> None:
+        self._closed = True
+
+
+class _ReplayChat(Chat):
+    """Serves the recorded responses and advertises the cassette's capabilities."""
+
+    def __init__(self, cassette: LlmCassette, *, is_closed: Callable[[], bool]) -> None:
+        self._capabilities = cassette.capabilities
+        self._is_closed = is_closed
+        self._queues: dict[str, deque[LlmResponse]] = {}
+        for entry in cassette.entries:
+            queue = self._queues.setdefault(entry.request_digest, deque())
+            queue.append(copy.deepcopy(entry.response))
+
+    def capabilities(self) -> frozenset[ChatCapability]:
         return self._capabilities
+
+    def _check(self, cancel: CancellationToken | None) -> None:
+        """Cancellation first, then a closed provider (`spec/v0.1.md` §6.4)."""
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._is_closed():
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
 
     async def dispatch(
         self,
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> LlmResponse:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
+        self._check(cancel)
         req = coerce_request(request)
         digest = request_digest(req)
         q = self._queues.get(digest)
@@ -313,21 +361,5 @@ class ReplayProvider(LlmProvider):
         cancel: CancellationToken | None = None,
     ) -> AsyncIterator[StreamingChunk]:
         del request
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
-
-    async def list_models(
-        self,
-        cancel: CancellationToken | None = None,
-    ) -> list[ModelInfo]:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        raise LlmProviderError.configuration("ReplayProvider does not support list_models")
-
-    async def aclose(self) -> None:
-        self._closed = True
+        self._check(cancel)
+        raise LlmProviderError.capability_unsupported(ChatCapability.STREAMING)

@@ -11,13 +11,14 @@ import pytest
 
 from descoped_llm_client import (
     ApiKeyCredential,
+    Chat,
     GcpAdcCredential,
-    LlmProvider,
     LlmProviderError,
     LlmRequest,
     Message,
     OauthBearerCredential,
     ProfileError,
+    Provider,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -27,6 +28,14 @@ from descoped_llm_client import (
 from descoped_llm_client.adapters._common import parse_openai_models_list
 from descoped_llm_client.egress import _transport_error_text
 from descoped_llm_client.error import ParseErrorDetail
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
+
 
 # The type of the conftest fixture of that name.
 FrameLocalsHolding = Callable[[BaseException, str, str], list[tuple[str, str]]]
@@ -120,7 +129,7 @@ async def test_transport_failure_does_not_echo_the_request_url() -> None:
     request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
     try:
         with pytest.raises(LlmProviderError) as raised:
-            await provider.dispatch(request)
+            await _chat(provider).dispatch(request)
     finally:
         await provider.aclose()
     assert "/v1/chat/completions" not in f"{raised.value} {raised.value!r}"
@@ -164,16 +173,16 @@ async def _break_off_stream(reader: asyncio.StreamReader, writer: asyncio.Stream
     writer.close()
 
 
-async def _read_stream(provider: LlmProvider, request: LlmRequest) -> None:
+async def _read_stream(provider: Provider, request: LlmRequest) -> None:
     """Starts a stream and reads it to its end."""
-    async for _chunk in await provider.dispatch_stream(request):
+    async for _chunk in await _chat(provider).dispatch_stream(request):
         pass
 
 
 async def _call(base_url: str, streaming: bool) -> LlmProviderError:
     request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
     async with openai_compatible(base_url, api_key=f"sk-{CANARY}") as provider:
-        call = _read_stream(provider, request) if streaming else provider.dispatch(request)
+        call = _read_stream(provider, request) if streaming else _chat(provider).dispatch(request)
         with pytest.raises(LlmProviderError) as raised:
             await call
     return raised.value
