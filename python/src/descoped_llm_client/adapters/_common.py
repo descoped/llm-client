@@ -469,6 +469,14 @@ def wire_location(location: UserLocation | None) -> dict[str, Any] | None:
     return None if location is None else {"type": "approximate", **location.to_dict()}
 
 
+def refuse_empty_texts(request: object, names: tuple[str, ...]) -> None:
+    """Refuses an optional text field of the request that is set but not a text, or empty."""
+    for name in names:
+        text = getattr(request, name)
+        if text is not None and (not isinstance(text, str) or not text):
+            raise LlmProviderError.configuration(f"request.{name} must be a text that is not empty")
+
+
 def non_empty_str(val: Any) -> str | None:
     return val if isinstance(val, str) and val else None
 
@@ -550,6 +558,8 @@ class TextBlocks:
                     | ModelIdChunk()
                     | UpstreamRouteChunk()
                 ):
+                    # Text, its citations, the rest of a started tool call and what the answer
+                    # says of itself leave the open text block as it is.
                     pass
                 case _:
                     assert_never(chunk)

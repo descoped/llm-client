@@ -22,6 +22,7 @@ from descoped_llm_client.adapters._common import (
     gemini_token_counts,
     media_url,
     non_empty_str,
+    refuse_empty_texts,
 )
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
@@ -125,12 +126,21 @@ def _preflight(
     cancel: CancellationToken | None,
 ) -> ImageRequest:
     """The checks before any HTTP call, in the spec's order."""
-    refuse = LlmProviderError.configuration
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise refuse(PROVIDER_CLOSED)
+        raise LlmProviderError.configuration(PROVIDER_CLOSED)
     req = request if isinstance(request, ImageRequest) else ImageRequest.from_dict(request)
+    _check_request(req)
+    _check_fields(connection.kind, req)
+    for image in req.images:
+        _check_image(connection.kind, image)
+    return req
+
+
+def _check_request(req: ImageRequest) -> None:
+    """The fields of the request, whatever the provider."""
+    refuse = LlmProviderError.configuration
     if _is_blank(req.model):
         raise refuse("request.model must not be empty")
     if not isinstance(req.prompt, str) or not req.prompt:
@@ -140,42 +150,46 @@ def _preflight(
         isinstance(size, ImageSize) and _is_int(size.width, 1) and _is_int(size.height, 1)
     ):
         raise refuse("request.size must be an ImageSize of at least 1 pixel each way")
-    for name in ("aspect_ratio", "resolution", "quality"):
-        text = getattr(req, name)
-        if text is not None and (not isinstance(text, str) or not text):
-            raise refuse(f"request.{name} must be a text that is not empty")
+    refuse_empty_texts(req, ("aspect_ratio", "resolution", "quality"))
     if req.count is not None and not _is_int(req.count, 1):
         raise refuse("request.count must be an integer of at least 1")
     if req.seed is not None and not _is_int(req.seed, 0, _MAX_SEED):
         raise refuse(f"request.seed must be from 0 to {_MAX_SEED}")
-    if req.background is not None and not isinstance(req.background, ImageBackground):
-        raise refuse("request.background must be an ImageBackground")
-    if req.output_format is not None and not isinstance(req.output_format, ImageFormat):
-        raise refuse("request.output_format must be an ImageFormat")
-    for name in _missing_fields(connection.kind):
+    for name, kind in (("background", ImageBackground), ("output_format", ImageFormat)):
+        value = getattr(req, name)
+        if value is not None and not isinstance(value, kind):
+            raise refuse(f"request.{name} must be an {kind.__name__}")
+
+
+def _check_fields(kind: ProviderKind, req: ImageRequest) -> None:
+    """Refuses a field the provider does not take."""
+    for name in _missing_fields(kind):
         if getattr(req, name) is not None:
-            raise refuse(f"this provider has no field for request.{name}")
-    if connection.kind is ProviderKind.GEMINI and req.output_format is ImageFormat.WEBP:
-        raise refuse("gemini makes no webp")
-    for image in req.images:
-        if not isinstance(image, (Base64Source, UrlSource)):
-            raise refuse("request.images must hold only Base64Source and UrlSource")
-        match image:
-            case UrlSource(url=url):
-                if connection.kind is ProviderKind.OPENAI_COMPATIBLE:
-                    raise refuse(_BY_URL)
-                if _is_blank(url):
-                    raise refuse("the url of an image must not be empty")
-            case Base64Source(media_type=media_type, data=data):
-                if not isinstance(media_type, str) or not isinstance(data, str):
-                    raise refuse("the media_type and the data of an image must be texts")
-                if _IMAGE_MEDIA_TYPE.fullmatch(media_type) is None:
-                    raise refuse("an image must have an image media type, such as image/png")
-                if decode_base64(data) is None:
-                    raise refuse("the data of an image must be base64 and not empty")
-            case _:
-                assert_never(image)
-    return req
+            raise LlmProviderError.configuration(f"this provider has no field for request.{name}")
+    if kind is ProviderKind.GEMINI and req.output_format is ImageFormat.WEBP:
+        raise LlmProviderError.configuration("gemini makes no webp")
+
+
+def _check_image(kind: ProviderKind, image: Any) -> None:
+    """An image to change: by URL where the provider takes one, or as base64 image data."""
+    refuse = LlmProviderError.configuration
+    if not isinstance(image, (Base64Source, UrlSource)):
+        raise refuse("request.images must hold only Base64Source and UrlSource")
+    match image:
+        case UrlSource(url=url):
+            if kind is ProviderKind.OPENAI_COMPATIBLE:
+                raise refuse(_BY_URL)
+            if _is_blank(url):
+                raise refuse("the url of an image must not be empty")
+        case Base64Source(media_type=media_type, data=data):
+            if not isinstance(media_type, str) or not isinstance(data, str):
+                raise refuse("the media_type and the data of an image must be texts")
+            if _IMAGE_MEDIA_TYPE.fullmatch(media_type) is None:
+                raise refuse("an image must have an image media type, such as image/png")
+            if decode_base64(data) is None:
+                raise refuse("the data of an image must be base64 and not empty")
+        case _:
+            assert_never(image)
 
 
 def _common_body(request: ImageRequest) -> dict[str, Any]:
