@@ -989,4 +989,57 @@ final class SecurityAndRegressionTest {
         Sampling ok = new Sampling(0.7, 1.0, 0);
         assertEquals(0, ok.topK());
     }
+
+    /**
+     * The Azure deployment check strips Unicode White_Space at both edges only: each side of the
+     * class (White_Space, and the look-alikes outside it) and of the edges (leading, trailing,
+     * interior).
+     */
+    @Test
+    void azureDeploymentStripsOnlyEdgeWhiteSpace() {
+        List<String> refused =
+                List.of(
+                        ".",
+                        "..",
+                        " .",
+                        ". ",
+                        "\t..\n",
+                        "\u3000.\u0085",
+                        "\u2028..\u2029",
+                        "\u00A0\u1680.\u202F\u205F",
+                        "\u000B\u000C\r",
+                        "\u00A0");
+        List<String> accepted =
+                List.of(
+                        "a",
+                        ". .",
+                        ".\u3000.",
+                        " a ",
+                        "\u200B.",
+                        ".\u200B",
+                        "\uFEFF..",
+                        "\u180E.",
+                        ".\u001C",
+                        "\u200B");
+        for (String deployment : refused) {
+            ProfileException ex =
+                    assertThrows(
+                            ProfileException.class,
+                            () -> azureProfile(deployment),
+                            () -> "refused: " + deployment.codePoints().boxed().toList());
+            assertInstanceOf(ProfileError.InvalidAzureConfig.class, ex.error());
+        }
+        for (String deployment : accepted) {
+            assertEquals(Optional.of(deployment), azureProfile(deployment).deployment());
+        }
+    }
+
+    private static ProviderProfile azureProfile(String deployment) {
+        return ProviderProfile.of(
+                ProviderProfileParams.builder("azure-edge", ProviderKind.OPENAI_COMPATIBLE)
+                        .baseUrl("https://example.openai.azure.com")
+                        .apiVersion("2025-04-01-preview")
+                        .deployment(deployment)
+                        .build());
+    }
 }

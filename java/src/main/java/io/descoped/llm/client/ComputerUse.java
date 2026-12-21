@@ -15,12 +15,12 @@ import java.util.Set;
  *     empty; omitted from the JSON form when empty)
  */
 public record ComputerUse(ComputerEnvironment environment, List<String> excludedActions) {
-    private static final String ENVIRONMENT = "environment";
-    private static final String EXCLUDED_ACTIONS = "excluded_actions";
+    private static final String ENVIRONMENT_KEY = "environment";
+    private static final String EXCLUDED_ACTIONS_KEY = "excluded_actions";
 
     /** Compact constructor checking the environment and copying the actions defensively. */
     public ComputerUse {
-        Objects.requireNonNull(environment, ENVIRONMENT);
+        Objects.requireNonNull(environment, ENVIRONMENT_KEY);
         excludedActions = excludedActions == null ? List.of() : List.copyOf(excludedActions);
     }
 
@@ -40,10 +40,10 @@ public record ComputerUse(ComputerEnvironment environment, List<String> excluded
      */
     public JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b =
-                JsonValue.objectBuilder().put(ENVIRONMENT, environment.wireValue());
+                JsonValue.objectBuilder().put(ENVIRONMENT_KEY, environment.wireValue());
         if (!excludedActions.isEmpty()) {
             b.put(
-                    EXCLUDED_ACTIONS,
+                    EXCLUDED_ACTIONS_KEY,
                     JsonValue.array(
                             excludedActions.stream().<JsonValue>map(JsonValue::of).toList()));
         }
@@ -58,11 +58,11 @@ public record ComputerUse(ComputerEnvironment environment, List<String> excluded
      */
     public static ComputerUse fromJson(JsonValue value) {
         JsonFields fields =
-                JsonFields.of(value, "ComputerUse", Set.of(ENVIRONMENT, EXCLUDED_ACTIONS));
+                JsonFields.of(value, "ComputerUse", Set.of(ENVIRONMENT_KEY, EXCLUDED_ACTIONS_KEY));
         try {
             return new ComputerUse(
-                    ComputerEnvironment.fromWireValue(fields.string(ENVIRONMENT)),
-                    fields.stringsOrEmpty(EXCLUDED_ACTIONS));
+                    ComputerEnvironment.fromWireValue(fields.string(ENVIRONMENT_KEY)),
+                    fields.stringsOrEmpty(EXCLUDED_ACTIONS_KEY));
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Configuration(ex.getMessage()).toException();
         }

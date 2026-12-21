@@ -33,24 +33,24 @@ public record Citation(
         @Nullable Long end,
         @Nullable String encrypted) {
 
-    private static final String FILE_ID = "file_id";
-    private static final String CONTAINER_ID = "container_id";
-    private static final String TITLE = "title";
-    private static final String CITED_TEXT = "cited_text";
-    private static final String START = "start";
-    private static final String ENCRYPTED = "encrypted";
+    private static final String FILE_ID_KEY = "file_id";
+    private static final String CONTAINER_ID_KEY = "container_id";
+    private static final String TITLE_KEY = "title";
+    private static final String CITED_TEXT_KEY = "cited_text";
+    private static final String START_KEY = "start";
+    private static final String ENCRYPTED_KEY = "encrypted";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     "url",
-                    FILE_ID,
-                    CONTAINER_ID,
-                    TITLE,
-                    CITED_TEXT,
+                    FILE_ID_KEY,
+                    CONTAINER_ID_KEY,
+                    TITLE_KEY,
+                    CITED_TEXT_KEY,
                     "page",
-                    START,
+                    START_KEY,
                     "end",
-                    ENCRYPTED);
+                    ENCRYPTED_KEY);
 
     /**
      * Serializes this citation to JSON (omitting absent fields).
@@ -63,28 +63,28 @@ public record Citation(
             b.put("url", url);
         }
         if (fileId != null) {
-            b.put(FILE_ID, fileId);
+            b.put(FILE_ID_KEY, fileId);
         }
         if (containerId != null) {
-            b.put(CONTAINER_ID, containerId);
+            b.put(CONTAINER_ID_KEY, containerId);
         }
         if (title != null) {
-            b.put(TITLE, title);
+            b.put(TITLE_KEY, title);
         }
         if (citedText != null) {
-            b.put(CITED_TEXT, citedText);
+            b.put(CITED_TEXT_KEY, citedText);
         }
         if (page != null) {
             b.put("page", page.longValue());
         }
         if (start != null) {
-            b.put(START, start.longValue());
+            b.put(START_KEY, start.longValue());
         }
         if (end != null) {
             b.put("end", end.longValue());
         }
         if (encrypted != null) {
-            b.put(ENCRYPTED, encrypted);
+            b.put(ENCRYPTED_KEY, encrypted);
         }
         return b.build();
     }
@@ -99,13 +99,13 @@ public record Citation(
         JsonFields fields = JsonFields.of(value, "Citation", KNOWN_FIELDS);
         return new Citation(
                 fields.optionalString("url"),
-                fields.optionalString(FILE_ID),
-                fields.optionalString(CONTAINER_ID),
-                fields.optionalString(TITLE),
-                fields.optionalString(CITED_TEXT),
+                fields.optionalString(FILE_ID_KEY),
+                fields.optionalString(CONTAINER_ID_KEY),
+                fields.optionalString(TITLE_KEY),
+                fields.optionalString(CITED_TEXT_KEY),
                 fields.optionalCount("page", Long.MAX_VALUE),
-                fields.optionalCount(START, Long.MAX_VALUE),
+                fields.optionalCount(START_KEY, Long.MAX_VALUE),
                 fields.optionalCount("end", Long.MAX_VALUE),
-                fields.optionalString(ENCRYPTED));
+                fields.optionalString(ENCRYPTED_KEY));
     }
 }

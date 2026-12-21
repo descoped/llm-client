@@ -196,13 +196,6 @@
     "reason": "\"max_tokens\" means three different things here, once each: the models list's published output limit (listModels), the Messages request field (buildBody) and a stop_reason value (mapStopReason)."
   },
   {
-    "key": "AaKWJkzS9kD6lmq-FlAJ",
-    "rule": "java:S1192",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "\"error\" is two different things, neither used 3 times: the type of a stream event (translateEvent) and the error object of an error body (streamError, classifyError)."
-  },
-  {
     "key": "AaKWJkzS9kD6lmq-FlAK",
     "rule": "java:S1192",
     "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
@@ -215,13 +208,6 @@
     "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
     "resolution": "falsepositive",
     "reason": "\"server_tool_use\" is two different things, twice each: the usage object's count field (webSearches, addUsage) and a content block type (isServerToolCall, isProviderToolBlock)."
-  },
-  {
-    "key": "AaKWJkzS9kD6lmq-FlAN",
-    "rule": "java:S1192",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "\"message\" is two different fields, neither used 3 times: the message object of a message_start event (translateEvent) and the text of an error object (streamError, classifyError)."
   },
   {
     "key": "AaKWJkzS9kD6lmq-Fk_5",
@@ -411,5 +397,26 @@
     "file": "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java",
     "resolution": "falsepositive",
     "reason": "Thread.sleep paces a poll loop bounded by a 5 s deadline that waits for another thread to change the AimdLimiter's queue; the test asserts that state, not a timing, and the limiter has no event to wait on"
+  },
+  {
+    "key": "AaKWYE93dFLeNZfj6d3G",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"message\" is two different fields, neither used 3 times: the message object of a message_start event (translateEvent) and the text of an error object (streamError and classifyError); one constant would tie the two together."
+  },
+  {
+    "key": "AaKWYE93dFLeNZfj6d3F",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"error\" is two different things, neither used 3 times: the type of a stream event (a case label in translateEvent) and the error object of an error body (streamError and classifyError); one constant would tie the two together."
+  },
+  {
+    "key": "AaKWJk0L9kD6lmq-FlBj",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/streaming/StreamingChunk.java",
+    "resolution": "falsepositive",
+    "reason": "This \"citation\" is the chunk kind in fromJson's switch, where every kind (text_delta, thinking_signature, model_id and the rest) is written as a literal; the constant (now CITATION_KEY) is CitationChunk's field key, a separate vocabulary that only shares the spelling."
   }
 ]

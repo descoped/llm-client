@@ -13,15 +13,15 @@ import java.util.Set;
  * @param response recorded provider response
  */
 public record CassetteEntry(String requestDigest, LlmResponse response) {
-    private static final String REQUEST_DIGEST = "request_digest";
-    private static final String RESPONSE = "response";
+    private static final String REQUEST_DIGEST_KEY = "request_digest";
+    private static final String RESPONSE_KEY = "response";
 
-    private static final Set<String> KNOWN_FIELDS = Set.of(REQUEST_DIGEST, RESPONSE);
+    private static final Set<String> KNOWN_FIELDS = Set.of(REQUEST_DIGEST_KEY, RESPONSE_KEY);
 
     /** Compact constructor checking non-null fields. */
     public CassetteEntry {
         Objects.requireNonNull(requestDigest, "requestDigest");
-        Objects.requireNonNull(response, RESPONSE);
+        Objects.requireNonNull(response, RESPONSE_KEY);
     }
 
     /**
@@ -31,8 +31,8 @@ public record CassetteEntry(String requestDigest, LlmResponse response) {
      */
     public JsonValue.JsonObject toJson() {
         return JsonValue.objectBuilder()
-                .put(REQUEST_DIGEST, requestDigest)
-                .put(RESPONSE, response.toJson())
+                .put(REQUEST_DIGEST_KEY, requestDigest)
+                .put(RESPONSE_KEY, response.toJson())
                 .build();
     }
 
@@ -58,13 +58,13 @@ public record CassetteEntry(String requestDigest, LlmResponse response) {
             }
         }
         String digest =
-                obj.getString(REQUEST_DIGEST)
+                obj.getString(REQUEST_DIGEST_KEY)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "CassetteEntry missing 'request_digest'")
                                                 .toException());
-        JsonValue respVal = obj.get(RESPONSE);
+        JsonValue respVal = obj.get(RESPONSE_KEY);
         if (respVal == null || respVal.isNull()) {
             throw new LlmProviderError.Configuration("CassetteEntry missing 'response'")
                     .toException();

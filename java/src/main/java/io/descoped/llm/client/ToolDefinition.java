@@ -24,18 +24,18 @@ public record ToolDefinition(
         JsonValue inputSchema,
         @Nullable Boolean strict,
         @Nullable Boolean deferLoading) {
-    private static final String DESCRIPTION = "description";
-    private static final String INPUT_SCHEMA = "input_schema";
-    private static final String STRICT = "strict";
-    private static final String DEFER_LOADING = "defer_loading";
+    private static final String DESCRIPTION_KEY = "description";
+    private static final String INPUT_SCHEMA_KEY = "input_schema";
+    private static final String STRICT_KEY = "strict";
+    private static final String DEFER_LOADING_KEY = "defer_loading";
 
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("name", DESCRIPTION, INPUT_SCHEMA, STRICT, DEFER_LOADING);
+            Set.of("name", DESCRIPTION_KEY, INPUT_SCHEMA_KEY, STRICT_KEY, DEFER_LOADING_KEY);
 
     /** Compact constructor checking non-null fields. */
     public ToolDefinition {
         Objects.requireNonNull(name, "name");
-        Objects.requireNonNull(description, DESCRIPTION);
+        Objects.requireNonNull(description, DESCRIPTION_KEY);
         Objects.requireNonNull(inputSchema, "inputSchema");
     }
 
@@ -71,13 +71,13 @@ public record ToolDefinition(
         JsonValue.JsonObject.Builder b =
                 JsonValue.objectBuilder()
                         .put("name", name)
-                        .put(DESCRIPTION, description)
-                        .put(INPUT_SCHEMA, inputSchema);
+                        .put(DESCRIPTION_KEY, description)
+                        .put(INPUT_SCHEMA_KEY, inputSchema);
         if (strict != null) {
-            b.put(STRICT, strict);
+            b.put(STRICT_KEY, strict);
         }
         if (deferLoading != null) {
-            b.put(DEFER_LOADING, deferLoading);
+            b.put(DEFER_LOADING_KEY, deferLoading);
         }
         return b.build();
     }
@@ -111,13 +111,13 @@ public record ToolDefinition(
                                                         "ToolDefinition missing 'name'")
                                                 .toException());
         String desc =
-                obj.getString(DESCRIPTION)
+                obj.getString(DESCRIPTION_KEY)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "ToolDefinition missing 'description'")
                                                 .toException());
-        JsonValue schema = obj.get(INPUT_SCHEMA);
+        JsonValue schema = obj.get(INPUT_SCHEMA_KEY);
         if (schema == null || schema.isNull()) {
             throw new LlmProviderError.Configuration("ToolDefinition missing 'input_schema'")
                     .toException();
@@ -127,7 +127,7 @@ public record ToolDefinition(
                 name,
                 desc,
                 schema,
-                fields.optionalBoolean(STRICT),
-                fields.optionalBoolean(DEFER_LOADING));
+                fields.optionalBoolean(STRICT_KEY),
+                fields.optionalBoolean(DEFER_LOADING_KEY));
     }
 }

@@ -95,13 +95,14 @@ public final class McpTokens {
                     filled[0]++;
                     yield JsonValue.of(slot.prefix() + reader.apply(slot.credential()));
                 }
-                case JsonValue.JsonArray array ->
+                case JsonValue.JsonArray(var elements) ->
                         JsonValue.array(
-                                array.elements().stream()
+                                elements.stream()
                                         .map(element -> fill(element, reader, filled))
                                         .toList());
                 case JsonValue.JsonObject object -> {
-                    Map<String, JsonValue> fields = new LinkedHashMap<>(object.fields().size());
+                    Map<String, JsonValue> fields =
+                            LinkedHashMap.newLinkedHashMap(object.fields().size());
                     object.fields()
                             .forEach((key, field) -> fields.put(key, fill(field, reader, filled)));
                     yield new JsonValue.JsonObject(fields);

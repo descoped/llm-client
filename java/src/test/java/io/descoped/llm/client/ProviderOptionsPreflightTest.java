@@ -25,7 +25,7 @@ class ProviderOptionsPreflightTest {
     private static final String CLOSED = "http://127.0.0.1:1";
 
     @Test
-    void aCollidingOptionIsRefusedBeforeAdmissionOnEveryKind() throws Exception {
+    void aCollidingOptionIsRefusedBeforeAdmissionOnEveryKind() {
         AtomicInteger acquired = new AtomicInteger();
         Limiter refusing =
                 (_, _) -> {

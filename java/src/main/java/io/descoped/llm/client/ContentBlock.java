@@ -63,7 +63,7 @@ public sealed interface ContentBlock
      * @return document block
      */
     static Document document(MediaSource source, String filename) {
-        return new Document(source, Objects.requireNonNull(filename, Document.FILENAME));
+        return new Document(source, Objects.requireNonNull(filename, Document.FILENAME_KEY));
     }
 
     /**
@@ -175,7 +175,7 @@ public sealed interface ContentBlock
                                 .put("kind", "document")
                                 .put(SharedKeys.SOURCE, source.toJson());
                 if (filename != null) {
-                    b.put(Document.FILENAME, filename);
+                    b.put(Document.FILENAME_KEY, filename);
                 }
                 yield b.build();
             }
@@ -185,15 +185,15 @@ public sealed interface ContentBlock
                                 .put("kind", "tool_use")
                                 .put("id", id)
                                 .put("name", name)
-                                .put(ToolUse.INPUT, input);
+                                .put(ToolUse.INPUT_KEY, input);
                 if (toolset != null) {
-                    b.put(ToolUse.TOOLSET, toolset);
+                    b.put(ToolUse.TOOLSET_KEY, toolset);
                 }
                 if (signature != null) {
-                    b.put(ToolUse.SIGNATURE, signature);
+                    b.put(ToolUse.SIGNATURE_KEY, signature);
                 }
                 if (namespace != null) {
-                    b.put(ToolUse.NAMESPACE, namespace);
+                    b.put(ToolUse.NAMESPACE_KEY, namespace);
                 }
                 yield b.build();
             }
@@ -202,7 +202,7 @@ public sealed interface ContentBlock
                         JsonValue.objectBuilder()
                                 .put("kind", "tool_result")
                                 .put("tool_use_id", toolUseId)
-                                .put(ToolResult.OUTPUT, output)
+                                .put(ToolResult.OUTPUT_KEY, output)
                                 .put("is_error", isError);
                 if (!media.isEmpty()) {
                     b.put(
@@ -218,10 +218,10 @@ public sealed interface ContentBlock
             case Thinking(var text, var signature, var encrypted) -> {
                 var b = JsonValue.objectBuilder().put("kind", "thinking").put("text", text);
                 if (signature != null) {
-                    b.put(Thinking.SIGNATURE, signature);
+                    b.put(Thinking.SIGNATURE_KEY, signature);
                 }
                 if (encrypted != null) {
-                    b.put(Thinking.ENCRYPTED, encrypted);
+                    b.put(Thinking.ENCRYPTED_KEY, encrypted);
                 }
                 yield b.build();
             }
@@ -283,11 +283,11 @@ public sealed interface ContentBlock
             case "document" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", SharedKeys.SOURCE, Document.FILENAME),
+                        Set.of("kind", SharedKeys.SOURCE, Document.FILENAME_KEY),
                         "ContentBlock.document");
                 yield new Document(
                         mediaSource(obj, "ContentBlock.document"),
-                        optString(obj.get(Document.FILENAME), Document.FILENAME));
+                        optString(obj.get(Document.FILENAME_KEY), Document.FILENAME_KEY));
             }
             case "tool_use" -> {
                 rejectUnknownFields(
@@ -296,10 +296,10 @@ public sealed interface ContentBlock
                                 "kind",
                                 "id",
                                 "name",
-                                ToolUse.INPUT,
-                                ToolUse.TOOLSET,
-                                ToolUse.SIGNATURE,
-                                ToolUse.NAMESPACE),
+                                ToolUse.INPUT_KEY,
+                                ToolUse.TOOLSET_KEY,
+                                ToolUse.SIGNATURE_KEY,
+                                ToolUse.NAMESPACE_KEY),
                         "ContentBlock.tool_use");
                 String id =
                         obj.getString("id")
@@ -316,15 +316,15 @@ public sealed interface ContentBlock
                                                                 "ContentBlock.tool_use missing 'name'")
                                                         .toException());
                 JsonValue.JsonObject input =
-                        obj.getObject(ToolUse.INPUT)
+                        obj.getObject(ToolUse.INPUT_KEY)
                                 .orElseThrow(
                                         () ->
                                                 new LlmProviderError.Configuration(
                                                                 "ContentBlock.tool_use 'input' must be a JSON object")
                                                         .toException());
-                String sig = optString(obj.get(ToolUse.SIGNATURE), ToolUse.SIGNATURE);
-                String toolset = optString(obj.get(ToolUse.TOOLSET), ToolUse.TOOLSET);
-                String namespace = optString(obj.get(ToolUse.NAMESPACE), ToolUse.NAMESPACE);
+                String sig = optString(obj.get(ToolUse.SIGNATURE_KEY), ToolUse.SIGNATURE_KEY);
+                String toolset = optString(obj.get(ToolUse.TOOLSET_KEY), ToolUse.TOOLSET_KEY);
+                String namespace = optString(obj.get(ToolUse.NAMESPACE_KEY), ToolUse.NAMESPACE_KEY);
                 yield new ToolUse(id, name, input, sig, toolset, namespace);
             }
             case "tool_result" -> {
@@ -333,7 +333,7 @@ public sealed interface ContentBlock
                         Set.of(
                                 "kind",
                                 "tool_use_id",
-                                ToolResult.OUTPUT,
+                                ToolResult.OUTPUT_KEY,
                                 "is_error",
                                 "media",
                                 "data"),
@@ -346,7 +346,7 @@ public sealed interface ContentBlock
                                                                 "ContentBlock.tool_result missing 'tool_use_id'")
                                                         .toException());
                 String output =
-                        obj.getString(ToolResult.OUTPUT)
+                        obj.getString(ToolResult.OUTPUT_KEY)
                                 .orElseThrow(
                                         () ->
                                                 new LlmProviderError.Configuration(
@@ -370,7 +370,7 @@ public sealed interface ContentBlock
             case "thinking" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", "text", Thinking.SIGNATURE, Thinking.ENCRYPTED),
+                        Set.of("kind", "text", Thinking.SIGNATURE_KEY, Thinking.ENCRYPTED_KEY),
                         "ContentBlock.thinking");
                 String text =
                         obj.getString("text")
@@ -379,8 +379,8 @@ public sealed interface ContentBlock
                                                 new LlmProviderError.Configuration(
                                                                 "ContentBlock.thinking missing 'text'")
                                                         .toException());
-                String sig = optString(obj.get(Thinking.SIGNATURE), Thinking.SIGNATURE);
-                String enc = optString(obj.get(Thinking.ENCRYPTED), Thinking.ENCRYPTED);
+                String sig = optString(obj.get(Thinking.SIGNATURE_KEY), Thinking.SIGNATURE_KEY);
+                String enc = optString(obj.get(Thinking.ENCRYPTED_KEY), Thinking.ENCRYPTED_KEY);
                 yield new Thinking(text, sig, enc);
             }
             case "redacted_thinking" -> {
@@ -493,7 +493,7 @@ public sealed interface ContentBlock
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     record Document(MediaSource source, @Nullable String filename) implements Media {
-        private static final String FILENAME = "filename";
+        private static final String FILENAME_KEY = "filename";
 
         /** Compact constructor checking non-null source. */
         public Document {
@@ -522,16 +522,16 @@ public sealed interface ContentBlock
             @Nullable String toolset,
             @Nullable String namespace)
             implements ContentBlock {
-        private static final String INPUT = "input";
-        private static final String TOOLSET = "toolset";
-        private static final String SIGNATURE = "signature";
-        private static final String NAMESPACE = "namespace";
+        private static final String INPUT_KEY = "input";
+        private static final String TOOLSET_KEY = "toolset";
+        private static final String SIGNATURE_KEY = "signature";
+        private static final String NAMESPACE_KEY = "namespace";
 
         /** Compact constructor checking required fields. */
         public ToolUse {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(name, "name");
-            Objects.requireNonNull(input, INPUT);
+            Objects.requireNonNull(input, INPUT_KEY);
         }
 
         /**
@@ -567,12 +567,12 @@ public sealed interface ContentBlock
             List<Media> media,
             JsonValue.@Nullable JsonObject data)
             implements ContentBlock {
-        private static final String OUTPUT = "output";
+        private static final String OUTPUT_KEY = "output";
 
         /** Compact constructor checking required fields and copying the media defensively. */
         public ToolResult {
             Objects.requireNonNull(toolUseId, "toolUseId");
-            Objects.requireNonNull(output, OUTPUT);
+            Objects.requireNonNull(output, OUTPUT_KEY);
             media = media == null ? List.of() : List.copyOf(media);
         }
 
@@ -599,8 +599,8 @@ public sealed interface ContentBlock
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     record Thinking(String text, @Nullable String signature, @Nullable String encrypted)
             implements ContentBlock {
-        private static final String SIGNATURE = "signature";
-        private static final String ENCRYPTED = "encrypted";
+        private static final String SIGNATURE_KEY = "signature";
+        private static final String ENCRYPTED_KEY = "encrypted";
 
         /** Compact constructor checking non-null text. */
         public Thinking {

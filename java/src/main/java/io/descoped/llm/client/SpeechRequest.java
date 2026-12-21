@@ -29,15 +29,15 @@ public record SpeechRequest(
         @Nullable String instructions,
         @Nullable Double speed,
         JsonValue.JsonObject providerOptions) {
-    private static final String MODEL = "model";
-    private static final String INPUT = "input";
-    private static final String FORMAT = "format";
+    private static final String MODEL_KEY = "model";
+    private static final String INPUT_KEY = "input";
+    private static final String FORMAT_KEY = "format";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    MODEL,
-                    INPUT,
-                    FORMAT,
+                    MODEL_KEY,
+                    INPUT_KEY,
+                    FORMAT_KEY,
                     "voice",
                     "instructions",
                     "speed",
@@ -45,9 +45,9 @@ public record SpeechRequest(
 
     /** Compact constructor checking for {@code null}. */
     public SpeechRequest {
-        Objects.requireNonNull(model, MODEL);
-        Objects.requireNonNull(input, INPUT);
-        Objects.requireNonNull(format, FORMAT);
+        Objects.requireNonNull(model, MODEL_KEY);
+        Objects.requireNonNull(input, INPUT_KEY);
+        Objects.requireNonNull(format, FORMAT_KEY);
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -166,13 +166,13 @@ public record SpeechRequest(
         JsonFields fields = JsonFields.of(value, "SpeechRequest", KNOWN_FIELDS);
         SpeechFormat format;
         try {
-            format = SpeechFormat.fromWireValue(fields.string(FORMAT));
+            format = SpeechFormat.fromWireValue(fields.string(FORMAT_KEY));
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Configuration(ex.getMessage()).toException();
         }
         return new SpeechRequest(
-                fields.string(MODEL),
-                fields.string(INPUT),
+                fields.string(MODEL_KEY),
+                fields.string(INPUT_KEY),
                 format,
                 fields.optionalString("voice"),
                 fields.optionalString("instructions"),
