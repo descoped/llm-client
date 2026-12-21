@@ -47,7 +47,8 @@ All notable changes to `descoped/llm-client` are documented here.
   message. The new `DecisionCapabilities.state_parts` says whether a decider takes such a state: it is `true` on
   `openai` and `false` on `system_one` and `openrouter`, which refuse one before the call. Also refused before the
   call are a state without parts, a blank text part, a JSON part that breaks a rule of a JSON state, and base64 data
-  whose media type is not an image type. An image OpenAI cannot read or fetch is its `400`, a `status` error with its message.
+  whose media type is not an image type. An image OpenAI cannot read or fetch is its `400`, a `status` error with its
+  message.
 
 ### Changed
 
