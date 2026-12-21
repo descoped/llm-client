@@ -1,7 +1,8 @@
 // TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
 // and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for the
 // model list. A `system_one` provider gives out a `Decider` and no other call interface. OpenRouter's decision route
-// speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here.
+// speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here, and the `openai`
+// decider reads its answer with the readers here.
 
 import {
   cloneCredential,
@@ -319,10 +320,29 @@ export function readDecision(request: DecisionRequest, body: Record<string, unkn
   if (body["truncated"] === true) {
     throw LlmClientError.contextExceeded(request.model);
   }
+  return readEnvelope(body, (answers) => readAnswers(request, answers));
+}
+
+/** The fields around the answers, which System One and OpenAI share; `read` reads the value of `answers`. */
+export function readEnvelope(
+  body: Record<string, unknown>,
+  read: (answers: unknown) => Answer[],
+): DecisionResponse {
   const fields = new Fields(body);
   const model = asNonEmptyString(fields.take("model"));
   const usage = decisionUsage(asRecord(fields.take("usage")));
-  const answers = fields.take("answers");
+  const answers = read(fields.take("answers"));
+  const vendor = fields.rest();
+  return {
+    ...(model !== undefined ? { model } : {}),
+    answers,
+    ...(usage !== undefined ? { usage } : {}),
+    ...(vendor !== undefined ? { vendor } : {}),
+  };
+}
+
+/** The answers of an object by question id, in the order asked. */
+function readAnswers(request: DecisionRequest, answers: unknown): Answer[] {
   if (!isPlainObject(answers)) {
     throw LlmClientError.parse("the decision answer has no object of answers");
   }
@@ -331,7 +351,7 @@ export function readDecision(request: DecisionRequest, body: Record<string, unkn
   if (unasked !== undefined) {
     throw LlmClientError.parse(`an answer for ${JSON.stringify(unasked)}, which was not asked`);
   }
-  const read = request.questions.map((question) => {
+  return request.questions.map((question) => {
     const id = JSON.stringify(question.id);
     if (!Object.hasOwn(answers, question.id)) {
       throw LlmClientError.parse(`no answer to ${id}`);
@@ -340,15 +360,8 @@ export function readDecision(request: DecisionRequest, body: Record<string, unkn
     if (!isPlainObject(answer)) {
       throw LlmClientError.parse(`the answer to ${id} is not an object`);
     }
-    return readAnswer(question, new Fields(answer));
+    return readAnswer(question, new Fields(answer), SYSTEM_ONE_ANSWER);
   });
-  const vendor = fields.rest();
-  return {
-    ...(model !== undefined ? { model } : {}),
-    answers: read,
-    ...(usage !== undefined ? { usage } : {}),
-    ...(vendor !== undefined ? { vendor } : {}),
-  };
 }
 
 /**
@@ -436,7 +449,7 @@ function structureFault(text: string): string | undefined {
 }
 
 /** The fields of an object, taken one by one; the rest are the `vendor` fields. */
-class Fields {
+export class Fields {
   readonly #object: Record<string, unknown>;
   readonly #taken = new Set<string>();
 
@@ -491,12 +504,35 @@ function decisionUsage(usage: Record<string, unknown> | undefined): DecisionUsag
   };
 }
 
+/** Where the answers of System One and of OpenAI differ. */
+export interface AnswerWire {
+  /** The `type` of the answer to a `yes_no` question. */
+  readonly yesNoType: string;
+  /** The field that holds the probability of yes. */
+  readonly yesNoField: string;
+  /** The field of a `score` answer that repeats the levels, left out also of `vendor`: the caller has them. */
+  readonly levelsField?: string;
+  /** Reads one probability for each of `values`, the names of the options or the indexes of the levels, in order. */
+  readonly probabilities: (
+    value: unknown,
+    values: ReadonlyArray<string | number>,
+    parse: (detail: string) => LlmClientError,
+  ) => number[];
+}
+
+const SYSTEM_ONE_ANSWER: AnswerWire = {
+  yesNoType: "noul",
+  yesNoField: "noul",
+  levelsField: "legend",
+  probabilities: keyed,
+};
+
 /** One answer, of the question's type or a refusal. */
-function readAnswer(question: Question, answer: Fields): Answer {
+export function readAnswer(question: Question, answer: Fields, wire: AnswerWire): Answer {
   const { id } = question;
   const parse = (detail: string): LlmClientError =>
     LlmClientError.parse(`the answer to ${JSON.stringify(id)}: ${detail}`);
-  const wireType = wireTypeOf(question);
+  const wireType = wireTypeOf(question, wire);
   const found = answer.take("type");
   if (found === "refusal") {
     return withVendor({ kind: "refused", id }, answer);
@@ -514,9 +550,9 @@ function readAnswer(question: Question, answer: Fields): Answer {
   });
   switch (question.kind) {
     case "yes_no": {
-      const probability = optional(answer.take("noul"), (v) => {
+      const probability = optional(answer.take(wire.yesNoField), (v) => {
         if (!isProbability(v)) {
-          throw parse("noul is not a number from 0 to 1");
+          throw parse(`${wire.yesNoField} is not a number from 0 to 1`);
         }
         return v;
       });
@@ -539,7 +575,7 @@ function readAnswer(question: Question, answer: Fields): Answer {
         return v;
       });
       const probabilities = optional(answer.take("probabilities"), (v) =>
-        keyed(v, names, parse).map(
+        wire.probabilities(v, names, parse).map(
           (probability, i): ChoiceProbability => ({ name: names[i]!, probability }),
         ),
       );
@@ -555,8 +591,9 @@ function readAnswer(question: Question, answer: Fields): Answer {
       );
     }
     case "score": {
-      // The levels again by index: the caller has them.
-      answer.take("legend");
+      if (wire.levelsField !== undefined) {
+        answer.take(wire.levelsField);
+      }
       const top = question.levels.length - 1;
       const score = optional(answer.take("score"), (v) => {
         if (typeof v !== "number" || v < 0 || v > top) {
@@ -564,8 +601,10 @@ function readAnswer(question: Question, answer: Fields): Answer {
         }
         return v;
       });
-      const indexes = question.levels.map((_, i) => String(i));
-      const probabilities = optional(answer.take("probabilities"), (v) => keyed(v, indexes, parse));
+      const indexes = question.levels.map((_, i) => i);
+      const probabilities = optional(answer.take("probabilities"), (v) =>
+        wire.probabilities(v, indexes, parse),
+      );
       return withVendor(
         {
           kind: "score",
@@ -582,10 +621,10 @@ function readAnswer(question: Question, answer: Fields): Answer {
   }
 }
 
-function wireTypeOf(question: Question): string {
+function wireTypeOf(question: Question, wire: AnswerWire): string {
   switch (question.kind) {
     case "yes_no":
-      return "noul";
+      return wire.yesNoType;
     case "choice":
       return "choice";
     case "score":
@@ -605,23 +644,24 @@ function optional<T>(value: unknown, read: (value: unknown) => T): T | undefined
   return value === undefined ? undefined : read(value);
 }
 
-function isProbability(value: unknown): value is number {
+/** A number from 0 to 1. */
+export function isProbability(value: unknown): value is number {
   return typeof value === "number" && value >= 0 && value <= 1;
 }
 
-/** The probabilities of an object whose keys are exactly `keys`, in their order, adding up to 1. */
+/** The probabilities of an object whose keys are exactly `values`, in their order, adding up to 1. */
 function keyed(
   value: unknown,
-  keys: readonly string[],
+  values: ReadonlyArray<string | number>,
   parse: (detail: string) => LlmClientError,
 ): number[] {
   if (!isPlainObject(value)) {
     throw parse("probabilities is not an object");
   }
-  if (Object.keys(value).length !== keys.length) {
+  if (Object.keys(value).length !== values.length) {
     throw parse("probabilities does not have one entry per option or level");
   }
-  const read = keys.map((key) => {
+  const read = values.map(String).map((key) => {
     if (!Object.hasOwn(value, key)) {
       throw parse(`probabilities has no entry for ${JSON.stringify(key)}`);
     }
@@ -631,11 +671,19 @@ function keyed(
     }
     return p;
   });
-  const sum = read.reduce((total, p) => total + p, 0);
+  requireSumOfOne(read, parse);
+  return read;
+}
+
+/** Refuses the probabilities of one answer that do not add up to 1 within `SUM_TOLERANCE`. */
+export function requireSumOfOne(
+  probabilities: readonly number[],
+  parse: (detail: string) => LlmClientError,
+): void {
+  const sum = probabilities.reduce((total, p) => total + p, 0);
   if (Math.abs(sum - 1) > SUM_TOLERANCE) {
     throw parse(`the probabilities add up to ${sum}, not 1`);
   }
-  return read;
 }
 
 /** `GET /v1/models` in TypeSafe's shape: `models[].name`, read for the id alone (spec §7.1). */

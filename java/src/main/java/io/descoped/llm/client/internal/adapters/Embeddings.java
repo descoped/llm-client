@@ -7,7 +7,6 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.internal.json.JacksonBridge;
-import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -93,47 +92,19 @@ final class Embeddings {
      */
     static Optional<LlmProviderError> openAiTextTooLong(
             HttpEgress.ErrorResponse resp, String model) {
-        return errorObject(resp)
-                .filter(error -> named(error, "code").isEmpty())
-                .filter(
-                        error ->
-                                named(error, "type")
-                                        .map("invalid_request_error"::equals)
-                                        .orElse(true))
-                .flatMap(error -> error.getString("message"))
-                .map(message -> message.toLowerCase(Locale.ROOT))
-                .filter(
-                        message ->
-                                message.contains("maximum input length")
-                                        || message.contains("maximum context length"))
-                .map(_ -> LlmProviderError.ContextExceeded.of(model));
+        return AdapterSupport.openAiInputTooLong(
+                resp, model, List.of("maximum input length", "maximum context length"));
     }
 
     /** A text too long for a Gemini model that was told not to cut it. */
     static Optional<LlmProviderError> geminiTextTooLong(
             HttpEgress.ErrorResponse resp, String model) {
-        return errorObject(resp)
+        return AdapterSupport.badRequestError(resp)
                 .filter(error -> error.getString("status").equals(Optional.of("INVALID_ARGUMENT")))
                 .flatMap(error -> error.getString("message"))
                 .map(message -> message.toLowerCase(Locale.ROOT))
                 .filter(message -> message.contains("exceeds the maximum number of tokens"))
                 .map(_ -> LlmProviderError.ContextExceeded.of(model));
-    }
-
-    private static Optional<String> named(JsonValue.JsonObject error, String key) {
-        return error.getString(key).filter(name -> !name.isEmpty());
-    }
-
-    /** The error object of a {@code 400}, if its body has one. */
-    private static Optional<JsonValue.JsonObject> errorObject(HttpEgress.ErrorResponse resp) {
-        if (resp.status() != 400) {
-            return Optional.empty();
-        }
-        try {
-            return JsonCodec.parse(resp.body()).asObject().flatMap(o -> o.getObject("error"));
-        } catch (IllegalArgumentException _) {
-            return Optional.empty();
-        }
     }
 
     /** The answer, with its list of vectors kept apart. */

@@ -42,6 +42,15 @@ from descoped_llm_client.adapters._images import (
     refused_prompt,
 )
 from descoped_llm_client.adapters._images import openai_body as openai_image_body
+from descoped_llm_client.adapters._openai_decisions import (
+    CAPABILITIES as _DECISION_CAPABILITIES,
+)
+from descoped_llm_client.adapters._openai_decisions import (
+    check_state,
+    over_context,
+    parse_openai_decision,
+)
+from descoped_llm_client.adapters._openai_decisions import request_body as decision_request_body
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
@@ -60,14 +69,22 @@ from descoped_llm_client.credential import (
     ProviderCredential,
     _clone_credential,
 )
+from descoped_llm_client.decision import (
+    DecisionCapabilities,
+    DecisionRequest,
+    DecisionResponse,
+    check_decision_request,
+)
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
+from descoped_llm_client.observed import decision_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     OPENAI_COMPUTER_CALL,
     CancellationToken,
     Chat,
     ClientOptions,
+    Decider,
     Embedder,
     ImageGenerator,
     Provider,
@@ -215,6 +232,10 @@ class OpenAiResponsesProvider(Provider):
         base = self._profile.base_url or OPENAI_DEFAULT_BASE_URL
         return f"{base}/v1/models"
 
+    def _decisions_url(self) -> str:
+        base = self._profile.base_url or OPENAI_DEFAULT_BASE_URL
+        return f"{base}/v1/decisions"
+
     def _auth_headers(self) -> dict[str, str]:
         return {"authorization": f"Bearer {self._credential._expose_key()}"}
 
@@ -297,6 +318,9 @@ class OpenAiResponsesProvider(Provider):
             )
         )
 
+    def decider(self) -> Decider:
+        return _OpenAiDecider(self)
+
     async def _send(self, req: LlmRequest, cancel: CancellationToken | None) -> LlmResponse:
         body = _build_responses_body(req, stream=False)
 
@@ -372,6 +396,48 @@ class OpenAiResponsesProvider(Provider):
             self._credential.close()
         finally:
             await self._egress.aclose()
+
+
+class _OpenAiDecider(Decider):
+    """OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI): ``POST {base}/v1/decisions`` with the
+    provider's key."""
+
+    def __init__(self, provider: OpenAiResponsesProvider) -> None:
+        self._provider = provider
+
+    def capabilities(self) -> DecisionCapabilities:
+        return _DECISION_CAPABILITIES
+
+    async def decide(
+        self,
+        request: DecisionRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> DecisionResponse:
+        provider = self._provider
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if provider._closed:
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
+        req = (
+            request if isinstance(request, DecisionRequest) else DecisionRequest.from_dict(request)
+        )
+        check_decision_request(req, _DECISION_CAPABILITIES)
+        check_state(req)
+        body = json_body(decision_request_body(req))
+        return await provider._egress.unary(
+            cancel,
+            CallSpec.decide(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+            lambda client: client.build_request(
+                "POST",
+                provider._decisions_url(),
+                headers=provider._headers(stream=False),
+                content=body,
+            ),
+            lambda resp: over_context(resp, req.model) or _classify_openai_error(resp, req.model),
+            lambda raw_body: parse_openai_decision(req, raw_body),
+            decision_call_usage,
+        )
 
 
 def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:

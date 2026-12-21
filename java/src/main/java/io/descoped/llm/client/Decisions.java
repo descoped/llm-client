@@ -4,6 +4,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.internal.adapters.OpenAiChatProvider;
+import io.descoped.llm.client.internal.adapters.OpenAiResponsesProvider;
 import io.descoped.llm.client.internal.adapters.SystemOneProvider;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayDeque;
@@ -98,7 +99,8 @@ public final class Decisions {
         return switch (kind) {
             case SYSTEM_ONE -> SystemOneProvider.parseAnswer(request, body);
             case OPENROUTER -> OpenAiChatProvider.parseDecisionAnswer(request, body);
-            case OPENAI, OPENAI_COMPATIBLE, GEMINI, ANTHROPIC ->
+            case OPENAI -> OpenAiResponsesProvider.parseDecisionAnswer(request, body);
+            case OPENAI_COMPATIBLE, GEMINI, ANTHROPIC ->
                     throw refused("a " + kind.wireValue() + " provider has no decider");
         };
     }

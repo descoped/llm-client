@@ -6,6 +6,11 @@ import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.Decider;
+import io.descoped.llm.client.DecisionCapabilities;
+import io.descoped.llm.client.DecisionRequest;
+import io.descoped.llm.client.DecisionResponse;
+import io.descoped.llm.client.Decisions;
 import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
@@ -55,7 +60,11 @@ import java.util.Set;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
-/** Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.1.md} §7). */
+/**
+ * Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.1.md} §7). Beside its
+ * chat it gives out a {@link Decider} over OpenAI's decision route ({@code spec/v0.1.md} §7.6,
+ * OpenAI).
+ */
 public final class OpenAiResponsesProvider implements Provider {
     /** Default OpenAI API base URL. */
     public static final String DEFAULT_BASE_URL = "https://api.openai.com";
@@ -82,6 +91,7 @@ public final class OpenAiResponsesProvider implements Provider {
     private final Set<ChatCapability> capabilities;
     private final ProviderLifecycle lifecycle;
     private final Chat chat = new ResponsesChat();
+    private final Decider decider = new OpenAiDecider();
 
     /**
      * Constructs an OpenAI Responses provider adapter.
@@ -110,6 +120,11 @@ public final class OpenAiResponsesProvider implements Provider {
     private URI endpointUri() {
         String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
         return URI.create(base + "/v1/responses");
+    }
+
+    private URI decisionsUri() {
+        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        return URI.create(base + "/v1/decisions");
     }
 
     private URI modelsUri() {
@@ -228,6 +243,52 @@ public final class OpenAiResponsesProvider implements Provider {
                 resp -> classifyError(resp, ""),
                 body -> AdapterSupport.parseOpenAiModelsList(body, false),
                 _ -> null);
+    }
+
+    @Override
+    public Optional<Decider> decider() {
+        return Optional.of(decider);
+    }
+
+    /** The decider this provider gives out; closing the provider ends it. */
+    private final class OpenAiDecider implements Decider {
+        @Override
+        public DecisionCapabilities capabilities() {
+            return OpenAiDecisions.CAPABILITIES;
+        }
+
+        @Override
+        public DecisionResponse decide(DecisionRequest request, CancellationToken cancel) {
+            Objects.requireNonNull(request, "request");
+            lifecycle.enter(cancel);
+            Decisions.checkRequest(request, OpenAiDecisions.CAPABILITIES);
+            OpenAiDecisions.checkState(request);
+            byte[] body = AdapterSupport.jsonBody(OpenAiDecisions.requestBody(request));
+            String model = request.model();
+            return egress.unary(
+                    cancel,
+                    HttpEgress.CallSpec.decide(model),
+                    // Built at each attempt, once it is admitted (spec §6.2.1).
+                    () -> postRequest(decisionsUri(), "application/json", body),
+                    resp ->
+                            OpenAiDecisions.overContext(resp, model)
+                                    .orElseGet(() -> classifyError(resp, model)),
+                    raw -> parseDecisionAnswer(request, raw),
+                    SystemOneProvider::callUsage);
+        }
+    }
+
+    /**
+     * The answer to {@code request} in the body of a {@code 2xx} answer from OpenAI's decision
+     * route ({@code spec/v0.1.md} §7.6, OpenAI): {@link Decisions#parse} for {@link
+     * ProviderKind#OPENAI}.
+     *
+     * @param request the request the body answers
+     * @param raw the body
+     * @return the answers, one per question in the order asked
+     */
+    public static DecisionResponse parseDecisionAnswer(DecisionRequest request, byte[] raw) {
+        return OpenAiDecisions.parseAnswer(request, raw);
     }
 
     @Override

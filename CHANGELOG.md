@@ -32,6 +32,15 @@ All notable changes to `descoped/llm-client` are documented here.
   of question is `status` with its message, and nothing is refused before the call for a model's name. A provider's
   over-context error that OpenRouter wraps in its message is `context_exceeded`, and the over-context phrases of the
   decision protocol now also hold DeepInfra's `prompt tokens exceed max_num_batched_tokens`.
+- **Decisions through OpenAI:** an `openai` provider gives out a `Decider` too, beside its chat, over OpenAI's
+  generally available `POST /v1/decisions` route ([the specification](spec/v0.1.md#76-decider-contract)). The
+  questions go as a list named by their ids (`predicate`, `choice` with its choices, `score` with its levels), a
+  text state as `input` and a JSON state as one `input_json` part. Its capabilities have every question type, a
+  JSON state and a refusal, and no definitions of yes and no, which OpenAI's predicate has no field for: a `yes_no`
+  question with `true_means` or `false_means` is refused before the call, and so is a JSON array that holds anything
+  but objects. The answers are matched by name, OpenAI's refusal of one question is `refused` beside the others'
+  answers, and the usage fields no count names stay in the usage's `vendor`. OpenAI's `400` "Decision input exceeds
+  the token limit." is `context_exceeded`, and a model without decisions is its `404`, a `status` error.
 
 ### Changed
 

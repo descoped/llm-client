@@ -1,7 +1,8 @@
 //! TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
 //! and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for
 //! the model list. A `system_one` provider gives out a [`Decider`] and no other call interface. OpenRouter's
-//! decision route speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here.
+//! decision route speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here,
+//! and the `openai` decider reads its body, its usage and its numbers with the readers here.
 
 use crate::adapters::provider_options::with_options;
 use crate::adapters::token_count;
@@ -418,7 +419,7 @@ pub(crate) fn read_decision(
 
 /// `usage`, read as token counts; absent without `input_tokens`. Its fields that no count names are its
 /// `vendor`, `input_tokens_details` among them without `cached_tokens` when anything else is left in it.
-fn read_usage(usage: Value) -> Option<DecisionUsage> {
+pub(crate) fn read_usage(usage: Value) -> Option<DecisionUsage> {
     let Value::Object(mut usage) = usage else {
         return None;
     };
@@ -548,7 +549,7 @@ fn read_answer(
 }
 
 /// A field of an answer; one whose value is null is absent.
-fn take(answer: &mut Map<String, Value>, name: &str) -> Option<Value> {
+pub(crate) fn take(answer: &mut Map<String, Value>, name: &str) -> Option<Value> {
     answer.remove(name).filter(|v| !v.is_null())
 }
 
@@ -572,14 +573,21 @@ fn keyed<'a>(
                 .ok_or_else(|| format!("the probability of {key:?} is not a number from 0 to 1"))
         })
         .collect::<Result<Vec<f64>, String>>()?;
-    let sum: f64 = read.iter().sum();
-    if (sum - 1.0).abs() > SUM_TOLERANCE {
-        return Err(format!("the probabilities add up to {sum}, not 1"));
-    }
+    adds_up_to_one(&read)?;
     Ok(read)
 }
 
-fn probability(value: &Value) -> Option<f64> {
+/// The probabilities of one answer, which add up to 1 within [`SUM_TOLERANCE`].
+pub(crate) fn adds_up_to_one(probabilities: &[f64]) -> Result<(), String> {
+    let sum: f64 = probabilities.iter().sum();
+    if (sum - 1.0).abs() > SUM_TOLERANCE {
+        return Err(format!("the probabilities add up to {sum}, not 1"));
+    }
+    Ok(())
+}
+
+/// A number from 0 to 1.
+pub(crate) fn probability(value: &Value) -> Option<f64> {
     value.as_f64().filter(|p| (0.0..=1.0).contains(p))
 }
 

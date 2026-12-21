@@ -3470,6 +3470,59 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-400-text-body-names-the-context",
+      "description": "A 400 whose body is not JSON, as a proxy before a local server sends, is status with the body as its text, also when that text names a context length",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "A long text"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "text/plain"
+            },
+            "body_text": "The prompt is longer than this server's maximum context length."
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "The prompt is longer than this server's maximum context length."
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-400-vllm-prompt-fills-the-context",
       "description": "vLLM's refusal of a prompt that leaves no room for an output token is context_exceeded",
       "mode": "unary",

@@ -70,8 +70,8 @@ provider so the provider wipes them on close. See [Credentials](guide/credential
 ## Decision
 
 Typed questions about one state, text or JSON, answered with calibrated probabilities instead of generated text. A
-`system_one` or `openrouter` provider gives out a `Decider`, whose `decide` call returns one `Answer` per question. See
-[Decisions](guide/decisions.md).
+`system_one`, `openrouter`, or `openai` provider gives out a `Decider`, whose `decide` call returns one `Answer` per
+question. See [Decisions](guide/decisions.md).
 
 ## Dialect
 

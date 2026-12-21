@@ -4,6 +4,7 @@ pub mod gemini;
 mod images;
 mod multipart;
 pub mod openai_chat;
+pub(crate) mod openai_decisions;
 pub mod openai_responses;
 mod provider_options;
 mod speech;

@@ -16,6 +16,7 @@ import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UserLocation;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.SchemaValidator;
@@ -524,6 +525,42 @@ public final class AdapterSupport {
                         && (type == null || type.isEmpty() || "BadRequestError".equals(type));
         String lower = message.toLowerCase(Locale.ROOT);
         return unnamed && OPENAI_OVERFLOW_PHRASES.stream().anyMatch(lower::contains);
+    }
+
+    /** The {@code error} object of a {@code 400}, if its body has one. */
+    static Optional<JsonValue.JsonObject> badRequestError(HttpEgress.ErrorResponse resp) {
+        if (resp.status() != 400) {
+            return Optional.empty();
+        }
+        try {
+            return JsonCodec.parse(resp.body()).asObject().flatMap(o -> o.getObject("error"));
+        } catch (IllegalArgumentException _) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * {@code context_exceeded} for a {@code 400} in OpenAI's dialect with no code string and a type
+     * that is absent or names only a bad request, so that its message decides.
+     *
+     * @param resp the answer
+     * @param model the model asked for
+     * @param phrases what the message says when the input is too long, lowercased
+     * @return the error, or empty when it is another one
+     */
+    static Optional<LlmProviderError> openAiInputTooLong(
+            HttpEgress.ErrorResponse resp, String model, List<String> phrases) {
+        return badRequestError(resp)
+                .filter(error -> nonEmpty(error, "code").isEmpty())
+                .filter(
+                        error ->
+                                nonEmpty(error, "type")
+                                        .map("invalid_request_error"::equals)
+                                        .orElse(true))
+                .flatMap(error -> error.getString("message"))
+                .map(message -> message.toLowerCase(Locale.ROOT))
+                .filter(message -> phrases.stream().anyMatch(message::contains))
+                .map(_ -> LlmProviderError.ContextExceeded.of(model));
     }
 
     /**

@@ -598,7 +598,7 @@ try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
 
 See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
 
-`decider()` returns `Optional<Decider>`, empty on every kind but `system_one` and `openrouter`.
+`decider()` returns `Optional<Decider>`, empty on every kind but `system_one`, `openrouter`, and `openai`.
 `LlmProviders.systemOne(baseUrl, options)` builds one for a keyless local server. `DecisionState`, `Question`, and
 `Answer` are sealed interfaces of records to match with an exhaustive `switch`; an answer field the provider did not
 send is `null`.

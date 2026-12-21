@@ -6,7 +6,7 @@ Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as th
 
 ## Supported providers
 
-- **`openai(...)` / `ProviderKind.OPENAI`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`, live `GET /v1/models`)
+- **`openai(...)` / `ProviderKind.OPENAI`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`, live `GET /v1/models`) and its decision route (`/v1/decisions`) through `decider()`
 - **`openai_compatible(...)` / `azure_openai(...)` / `ProviderKind.OPENAI_COMPATIBLE`** — Chat Completions (automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`), Azure OpenAI deployments (`api_version` + `deployment`, live `GET /openai/models`), and authless local loopback endpoints (`http://localhost`, `http://127.0.0.1`, `http://[::1]`)
 - **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`** — Google Gemini Developer API (paginated `GET /v1beta/models`) and Vertex AI (`gemini_vertex(project, location, access_token)` takes a bearer token you obtain yourself; `list_models()` is refused for Vertex with `configuration`)
 - **`anthropic(...)` / `ProviderKind.ANTHROPIC`** — Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or `OauthBearerCredential`, paginated `GET /v1/models`)
@@ -17,7 +17,7 @@ Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as th
 
 ## Providers and call interfaces
 
-A provider is the connection to one provider instance: its profile, its credential and the HTTP client. Each kind of call goes through a call interface it gives out: `provider.chat()` (a `Chat`, with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`), `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` (a `Decider`, with `capabilities()` and `decide`), each `None` when the provider does not offer that kind of call. Every adapter but `system_one` gives out a chat, and only `system_one` and `openrouter` give out a decider; `list_models()` is on the provider itself.
+A provider is the connection to one provider instance: its profile, its credential and the HTTP client. Each kind of call goes through a call interface it gives out: `provider.chat()` (a `Chat`, with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`), `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` (a `Decider`, with `capabilities()` and `decide`), each `None` when the provider does not offer that kind of call. Every adapter but `system_one` gives out a chat, and only `system_one`, `openrouter` and `openai` give out a decider; `list_models()` is on the provider itself.
 
 ## Credentials and cleanup
 
@@ -322,9 +322,9 @@ async def multi_provider_routing_example() -> tuple[str, str]:
 
 To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
 
-### Decisions (`system_one`, `openrouter`)
+### Decisions (`system_one`, `openrouter`, `openai`)
 
-A decider asks every question of a `DecisionRequest` about one state (`TextState`, or `JsonState` for a JSON object or array) in one call: `YesNoQuestion` (with `true_means` / `false_means` where the line is fine), `ChoiceQuestion` (its `options` in the order given) and `ScoreQuestion` (`levels`, lowest first). The request is checked before any network call (`check_decision_request`), and each answer is a `YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer` or `RefusedAnswer` holding exactly what the provider sent; `vendor` keeps the fields it sent that no field names. An `openrouter` provider gives out a decider too, over OpenRouter's `/decisions` route, with its cost and receipt in `upstream_route`. A cassette does not record decisions.
+A decider asks every question of a `DecisionRequest` about one state (`TextState`, or `JsonState` for a JSON object or array) in one call: `YesNoQuestion` (with `true_means` / `false_means` where the line is fine), `ChoiceQuestion` (its `options` in the order given) and `ScoreQuestion` (`levels`, lowest first). The request is checked before any network call (`check_decision_request`), and each answer is a `YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer` or `RefusedAnswer` holding exactly what the provider sent; `vendor` keeps the fields it sent that no field names. An `openrouter` provider gives out a decider too, over OpenRouter's `/decisions` route, with its cost and receipt in `upstream_route`, and so does an `openai` provider, over OpenAI's `/v1/decisions` route, whose yes/no questions take no `true_means` or `false_means` and whose `JsonState` is an object or an array of objects. A cassette does not record decisions.
 
 ```python
 from descoped_llm_client import (
