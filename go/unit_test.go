@@ -208,6 +208,19 @@ func TestOpenAIChatParallelToolCallsAndDone(t *testing.T) {
 		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"beta","arguments":"{\"b\":2}"}}]}}]}`,
 		`[DONE]`,
 	}
+	resp := chatStreamFramesResponse(t, tr, agg, frames)
+	if len(resp.Content) != 2 {
+		t.Fatalf("expected 2 tool_use blocks, got %d", len(resp.Content))
+	}
+	if _, ok := resp.FinishReason.(FinishReasonToolUse); !ok {
+		t.Fatalf("expected FinishReasonToolUse, got %T", resp.FinishReason)
+	}
+}
+
+// chatStreamFramesResponse translates each SSE data frame with tr, pushes the chunks into agg and returns the
+// finalized reply.
+func chatStreamFramesResponse(t *testing.T, tr *chatStreamTranslator, agg *StreamAggregator, frames []string) *LlmResponse {
+	t.Helper()
 	for _, f := range frames {
 		chunks, err := tr.translate(SSEEvent{Data: f})
 		if err != nil {
@@ -223,12 +236,18 @@ func TestOpenAIChatParallelToolCallsAndDone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Finalize: %v", err)
 	}
-	if len(resp.Content) != 2 {
-		t.Fatalf("expected 2 tool_use blocks, got %d", len(resp.Content))
+	return resp
+}
+
+// openRouterReasoningFrames are the SSE frames of a streamed OpenRouter answer: one per delta, the finish reason, a
+// reasoning item after the finish reason, and [DONE].
+func openRouterReasoningFrames(deltas []string, finish string) []string {
+	frames := []string{}
+	for _, delta := range deltas {
+		frames = append(frames, `{"choices":[{"delta":`+delta+`}]}`)
 	}
-	if _, ok := resp.FinishReason.(FinishReasonToolUse); !ok {
-		t.Fatalf("expected FinishReasonToolUse, got %T", resp.FinishReason)
-	}
+	return append(frames, `{"choices":[{"delta":{},"finish_reason":"`+finish+`"}]}`,
+		`{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.later"}]}}]}`, `[DONE]`)
 }
 
 // The unary form and the streamed form of one OpenRouter answer give the same content: the pieces of
@@ -280,28 +299,7 @@ func TestOpenRouterReasoningDetailsUnaryAndStream(t *testing.T) {
 			}
 
 			tr := &chatStreamTranslator{isOpenRouter: true, model: "m"}
-			agg := NewStreamAggregator()
-			frames := []string{}
-			for _, delta := range tc.deltas {
-				frames = append(frames, `{"choices":[{"delta":`+delta+`}]}`)
-			}
-			frames = append(frames, `{"choices":[{"delta":{},"finish_reason":"`+tc.finish+`"}]}`,
-				`{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.later"}]}}]}`, `[DONE]`)
-			for _, frame := range frames {
-				chunks, err := tr.translate(SSEEvent{Data: frame})
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, chunk := range chunks {
-					if err := agg.Push(chunk); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			streamed, err := agg.Finalize()
-			if err != nil {
-				t.Fatal(err)
-			}
+			streamed := chatStreamFramesResponse(t, tr, NewStreamAggregator(), openRouterReasoningFrames(tc.deltas, tc.finish))
 			if !reflect.DeepEqual(unary.Content, streamed.Content) {
 				t.Fatalf("unary %#v, streamed %#v", unary.Content, streamed.Content)
 			}
@@ -601,33 +599,7 @@ func TestProviderRedactionCanary(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, verb := range []string{"%s", "%v", "%+v", "%#v"} {
-				got := fmt.Sprintf(verb, tc.prov)
-				if got != tc.want {
-					t.Fatalf("fmt.Sprintf(%q) = %q, want %q", verb, got, tc.want)
-				}
-				if strings.Contains(got, tc.secret) {
-					t.Fatalf("secret leaked via %s: %s", verb, got)
-				}
-			}
-			var logBuf bytes.Buffer
-			logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-			logger.Info("provider check", "provider", tc.prov)
-			if !strings.Contains(logBuf.String(), tc.want) || strings.Contains(logBuf.String(), tc.secret) {
-				t.Fatalf("slog leaked or misformatted provider: %s", logBuf.String())
-			}
-			if _, err := json.Marshal(tc.prov); err == nil {
-				t.Fatal("expected json.Marshal on provider to fail closed")
-			}
-			tm, ok := tc.prov.(encoding.TextMarshaler)
-			if !ok {
-				t.Fatalf("expected %T to implement encoding.TextMarshaler", tc.prov)
-			}
-			if _, err := tm.MarshalText(); err == nil {
-				t.Fatal("expected MarshalText on provider to fail closed")
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { assertProviderOwnFormatRedacted(t, tc.prov, tc.secret, tc.want) })
 	}
 
 	// fmt cannot call String or Format on a value reached through an unexported field, so it
@@ -693,6 +665,37 @@ func TestProviderRedactionCanary(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// assertProviderOwnFormatRedacted checks the provider's own renderings: every fmt verb and slog give want and never
+// the secret, and JSON and text marshaling fail closed.
+func assertProviderOwnFormatRedacted(t *testing.T, prov any, secret, want string) {
+	t.Helper()
+	for _, verb := range []string{"%s", "%v", "%+v", "%#v"} {
+		got := fmt.Sprintf(verb, prov)
+		if got != want {
+			t.Fatalf("fmt.Sprintf(%q) = %q, want %q", verb, got, want)
+		}
+		if strings.Contains(got, secret) {
+			t.Fatalf("secret leaked via %s: %s", verb, got)
+		}
+	}
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	logger.Info("provider check", "provider", prov)
+	if !strings.Contains(logBuf.String(), want) || strings.Contains(logBuf.String(), secret) {
+		t.Fatalf("slog leaked or misformatted provider: %s", logBuf.String())
+	}
+	if _, err := json.Marshal(prov); err == nil {
+		t.Fatal("expected json.Marshal on provider to fail closed")
+	}
+	tm, ok := prov.(encoding.TextMarshaler)
+	if !ok {
+		t.Fatalf("expected %T to implement encoding.TextMarshaler", prov)
+	}
+	if _, err := tm.MarshalText(); err == nil {
+		t.Fatal("expected MarshalText on provider to fail closed")
 	}
 }
 
@@ -1075,15 +1078,25 @@ func TestConcreteConstructorRefusesAnObserver(t *testing.T) {
 }
 
 func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
-	// 1. encodePathSegment encodes dot segments.
+	t.Run("encodePathSegment encodes dot segments", hardeningEncodePathSegmentDots)
+	t.Run("Vertex global location", hardeningVertexGlobalEndpoint)
+	t.Run("Close during a 429 retry sleep", hardeningCloseDuringRetrySleep)
+	t.Run("Chat tool index reused and truncated tool", hardeningChatToolIndexReuse)
+	t.Run("Responses SSE type fallback and mid-stream error", hardeningResponsesTypeFallback)
+}
+
+// hardeningEncodePathSegmentDots: encodePathSegment encodes dot segments.
+func hardeningEncodePathSegmentDots(t *testing.T) {
 	if got := encodePathSegment("."); got != "%2E" {
 		t.Fatalf("encodePathSegment(\".\") = %q, want %%2E", got)
 	}
 	if got := encodePathSegment(".."); got != "%2E%2E" {
 		t.Fatalf("encodePathSegment(\"..\") = %q, want %%2E%%2E", got)
 	}
+}
 
-	// 2. Gemini Vertex location == "global" defaults to https://aiplatform.googleapis.com.
+// hardeningVertexGlobalEndpoint: Gemini Vertex location == "global" defaults to https://aiplatform.googleapis.com.
+func hardeningVertexGlobalEndpoint(t *testing.T) {
 	tok := "ya29.global"
 	cred, err := NewGCPADCCredential("my-proj", "global", &tok)
 	if err != nil {
@@ -1101,8 +1114,11 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 	if gotURL != wantURL {
 		t.Fatalf("Vertex global URL mismatch:\ngot:  %s\nwant: %s", gotURL, wantURL)
 	}
+}
 
-	// 3. OpenAIResponsesProvider.Close() during 429 retry sleep fails closed immediately on retry.
+// hardeningCloseDuringRetrySleep: OpenAIResponsesProvider.Close() during 429 retry sleep fails closed immediately on
+// retry.
+func hardeningCloseDuringRetrySleep(t *testing.T) {
 	var attempts atomic.Int32
 	var provToClose *OpenAIResponsesProvider
 	retrySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1124,6 +1140,7 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 	rBase := retrySrv.URL
 	rProf, _ := NewProviderProfile(ProviderProfileParams{ID: "o-retry", Kind: ProviderKindOpenAI, BaseURL: &rBase})
 	rOpts := DefaultClientOptions()
+	var err error
 	provToClose, err = NewOpenAIResponsesProvider(rProf, oCred, rOpts)
 	if err != nil {
 		t.Fatalf("NewOpenAIResponsesProvider: %v", err)
@@ -1140,45 +1157,38 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 	if attempts.Load() != 1 {
 		t.Fatalf("expected no second HTTP attempt after Close(), got %d", attempts.Load())
 	}
+}
 
-	// 4. OpenAI Chat: new id on same index closes prior tool first; truncated tool on finish_reason=length dropped.
+// hardeningChatToolIndexReuse: OpenAI Chat: new id on same index closes prior tool first; truncated tool on
+// finish_reason=length dropped.
+func hardeningChatToolIndexReuse(t *testing.T) {
 	tr := &chatStreamTranslator{model: "gpt-6-luna"}
 	agg := NewStreamAggregator()
 	_ = agg.Push(ModelIDChunk{Model: "gpt-6-luna"})
-	for _, f := range []string{
+	chatResp := chatStreamFramesResponse(t, tr, agg, []string{
 		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"a","arguments":"{\"x\":1}"}}]}}]}`,
 		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c2","function":{"name":"b","arguments":"{\"y\":"}}]}}]}`,
 		`{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`,
 		`[DONE]`,
-	} {
-		chunks, err := tr.translate(SSEEvent{Data: f})
-		if err != nil {
-			t.Fatalf("chat translate: %v", err)
-		}
-		for _, ch := range chunks {
-			if err := agg.Push(ch); err != nil {
-				t.Fatalf("agg.Push: %v", err)
-			}
-		}
-	}
-	chatResp, err := agg.Finalize()
-	if err != nil {
-		t.Fatalf("Finalize: %v", err)
-	}
+	})
 	if len(chatResp.Content) != 1 {
 		t.Fatalf("expected 1 completed tool and 1 dropped truncated tool, got %d", len(chatResp.Content))
 	}
 	if _, ok := chatResp.FinishReason.(FinishReasonMaxTokens); !ok {
 		t.Fatalf("expected FinishReasonMaxTokens, got %T", chatResp.FinishReason)
 	}
+}
 
-	// 5. OpenAI Responses SSE falls back to JSON "type" when event: is absent and maps mid-stream error.
+// hardeningResponsesTypeFallback: OpenAI Responses SSE falls back to JSON "type" when event: is absent and maps
+// mid-stream error.
+func hardeningResponsesTypeFallback(t *testing.T) {
 	rtr := &responsesStreamTranslator{model: "gpt-6.2-sol", openItems: make(map[uint64]string)}
 	chks, err := rtr.translate(SSEEvent{Data: `{"type":"response.output_text.delta","delta":"hello"}`})
 	if err != nil || len(chks) != 1 {
 		t.Fatalf("expected fallback to JSON type, got chunks=%v err=%v", chks, err)
 	}
 	_, err = rtr.translate(SSEEvent{Data: `{"type":"error","code":"server_error","message":"boom"}`})
+	var pe *LlmProviderError
 	if !errors.As(err, &pe) || pe.Kind != ErrKindTransient || pe.Status != 500 {
 		t.Fatalf("expected Transient(500) on Responses mid-stream server_error, got %v", err)
 	}
@@ -1199,82 +1209,42 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if !openaiProv.Capabilities().Has(CapabilityBasicCompletion) || openaiProv.Capabilities().Has(CapabilityStreaming) {
 		t.Fatalf("expected CapabilitiesOverride to apply on OpenAI factory, got %v", openaiProv.Capabilities().Sorted())
 	}
-	openaiBacking := openaiProv.(*OpenAIResponsesProvider).authHeader.b
-	_ = openaiProv.Close()
-	for i, b := range openaiBacking {
-		if b != 0 {
-			t.Fatalf("expected OpenAI secret byte %d zeroed on Close(), got %d", i, b)
-		}
-	}
+	closeAndAssertSecretWiped(t, "OpenAI", openaiProv, openaiProv.(*OpenAIResponsesProvider).authHeader.b)
 
 	geminiProv, err := Gemini("AIza-direct-secret")
 	if err != nil {
 		t.Fatalf("Gemini factory failed: %v", err)
 	}
-	if geminiProv.Kind() != ProviderKindGemini || geminiProv.AuthMode() != AuthModeAPIKey {
-		t.Fatalf("unexpected Gemini metadata: kind=%s auth=%s", geminiProv.Kind(), geminiProv.AuthMode())
-	}
-	gemBacking := geminiProv.(*GeminiProvider).authHeaderVal.b
-	_ = geminiProv.Close()
-	for i, b := range gemBacking {
-		if b != 0 {
-			t.Fatalf("expected Gemini secret byte %d zeroed on Close(), got %d", i, b)
-		}
-	}
+	assertDirectFactoryMode(t, "Gemini", geminiProv, ProviderKindGemini, AuthModeAPIKey)
+	closeAndAssertSecretWiped(t, "Gemini", geminiProv, geminiProv.(*GeminiProvider).authHeaderVal.b)
 
 	vertexProv, err := GeminiVertex("my-gcp-project", "europe-west4", "ya29.direct-vertex-token")
 	if err != nil {
 		t.Fatalf("GeminiVertex factory failed: %v", err)
 	}
-	if vertexProv.Kind() != ProviderKindGemini || vertexProv.AuthMode() != AuthModeGCPADC {
-		t.Fatalf("unexpected GeminiVertex metadata: kind=%s auth=%s", vertexProv.Kind(), vertexProv.AuthMode())
-	}
-	vertexBacking := vertexProv.(*GeminiProvider).authHeaderVal.b
-	_ = vertexProv.Close()
-	for i, b := range vertexBacking {
-		if b != 0 {
-			t.Fatalf("expected GeminiVertex secret byte %d zeroed on Close(), got %d", i, b)
-		}
-	}
+	assertDirectFactoryMode(t, "GeminiVertex", vertexProv, ProviderKindGemini, AuthModeGCPADC)
+	closeAndAssertSecretWiped(t, "GeminiVertex", vertexProv, vertexProv.(*GeminiProvider).authHeaderVal.b)
 
 	anthProv, err := Anthropic("sk-ant-direct-secret")
 	if err != nil {
 		t.Fatalf("Anthropic factory failed: %v", err)
 	}
-	if anthProv.Kind() != ProviderKindAnthropic || anthProv.AuthMode() != AuthModeAPIKey {
-		t.Fatalf("unexpected Anthropic metadata: kind=%s auth=%s", anthProv.Kind(), anthProv.AuthMode())
-	}
-	anthBacking := anthProv.(*AnthropicProvider).authHeaderVal.b
-	_ = anthProv.Close()
-	for i, b := range anthBacking {
-		if b != 0 {
-			t.Fatalf("expected Anthropic secret byte %d zeroed on Close(), got %d", i, b)
-		}
-	}
+	assertDirectFactoryMode(t, "Anthropic", anthProv, ProviderKindAnthropic, AuthModeAPIKey)
+	closeAndAssertSecretWiped(t, "Anthropic", anthProv, anthProv.(*AnthropicProvider).authHeaderVal.b)
 
 	orProv, err := OpenRouter("sk-or-direct-secret")
 	if err != nil {
 		t.Fatalf("OpenRouter factory failed: %v", err)
 	}
-	if orProv.Kind() != ProviderKindOpenRouter || orProv.AuthMode() != AuthModeAPIKey {
-		t.Fatalf("unexpected OpenRouter metadata: kind=%s auth=%s", orProv.Kind(), orProv.AuthMode())
-	}
-	orBacking := orProv.(*OpenAIChatProvider).authHeader.b
-	_ = orProv.Close()
-	for i, b := range orBacking {
-		if b != 0 {
-			t.Fatalf("expected OpenRouter secret byte %d zeroed on Close(), got %d", i, b)
-		}
-	}
+	assertDirectFactoryMode(t, "OpenRouter", orProv, ProviderKindOpenRouter, AuthModeAPIKey)
+	closeAndAssertSecretWiped(t, "OpenRouter", orProv, orProv.(*OpenAIChatProvider).authHeader.b)
 
 	// OpenAICompatible: keyless loopback succeeds, authenticated remote succeeds.
 	localProv, err := OpenAICompatible("http://127.0.0.1:11434", "")
 	if err != nil {
 		t.Fatalf("OpenAICompatible keyless loopback failed: %v", err)
 	}
-	if localProv.Kind() != ProviderKindOpenAICompatible || localProv.AuthMode() != AuthModeUnspecified {
-		t.Fatalf("unexpected keyless loopback metadata: kind=%s auth=%s", localProv.Kind(), localProv.AuthMode())
-	}
+	assertDirectFactoryMode(t, "keyless loopback", localProv, ProviderKindOpenAICompatible, AuthModeUnspecified)
 	_ = localProv.Close()
 
 	remoteCompat, err := OpenAICompatible("https://inference.example.com", "sk-compat-secret")
@@ -1284,28 +1254,14 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if remoteCompat.AuthMode() != AuthModeAPIKey {
 		t.Fatalf("expected AuthModeAPIKey, got %s", remoteCompat.AuthMode())
 	}
-	compatBacking := remoteCompat.(*OpenAIChatProvider).authHeader.b
-	_ = remoteCompat.Close()
-	for i, b := range compatBacking {
-		if b != 0 {
-			t.Fatalf("expected OpenAICompatible secret byte %d zeroed on Close(), got %d", i, b)
-		}
-	}
+	closeAndAssertSecretWiped(t, "OpenAICompatible", remoteCompat, remoteCompat.(*OpenAIChatProvider).authHeader.b)
 
 	azureProv, err := AzureOpenAI("https://my-res.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-direct-secret")
 	if err != nil {
 		t.Fatalf("AzureOpenAI factory failed: %v", err)
 	}
-	if azureProv.Kind() != ProviderKindOpenAICompatible || azureProv.AuthMode() != AuthModeAPIKey {
-		t.Fatalf("unexpected AzureOpenAI metadata: kind=%s auth=%s", azureProv.Kind(), azureProv.AuthMode())
-	}
-	azureBacking := azureProv.(*OpenAIChatProvider).authHeader.b
-	_ = azureProv.Close()
-	for i, b := range azureBacking {
-		if b != 0 {
-			t.Fatalf("expected AzureOpenAI secret byte %d zeroed on Close(), got %d", i, b)
-		}
-	}
+	assertDirectFactoryMode(t, "AzureOpenAI", azureProv, ProviderKindOpenAICompatible, AuthModeAPIKey)
+	closeAndAssertSecretWiped(t, "AzureOpenAI", azureProv, azureProv.(*OpenAIChatProvider).authHeader.b)
 
 	// 2. Fail-closed checks across direct factories.
 	assertConfigErr := func(name string, err error) {
@@ -1344,6 +1300,25 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	assertConfigErr("AzureOpenAI dot-segment deployment", err)
 	_, err = AzureOpenAI("https://my-res.openai.azure.com", "dep", "", "az-key")
 	assertConfigErr("AzureOpenAI empty api_version", err)
+}
+
+// closeAndAssertSecretWiped closes the provider and checks that every byte of its secret, backing, is zero.
+func closeAndAssertSecretWiped(t *testing.T, label string, prov LlmProvider, backing []byte) {
+	t.Helper()
+	_ = prov.Close()
+	for i, b := range backing {
+		if b != 0 {
+			t.Fatalf("expected %s secret byte %d zeroed on Close(), got %d", label, i, b)
+		}
+	}
+}
+
+// assertDirectFactoryMode checks the kind and the auth mode of a provider a direct factory made.
+func assertDirectFactoryMode(t *testing.T, label string, prov LlmProvider, kind ProviderKind, auth ProviderAuthMode) {
+	t.Helper()
+	if prov.Kind() != kind || prov.AuthMode() != auth {
+		t.Fatalf("unexpected %s metadata: kind=%s auth=%s", label, prov.Kind(), prov.AuthMode())
+	}
 }
 
 func TestClosedProviderOrderAcrossAllProviders(t *testing.T) {
@@ -1398,36 +1373,43 @@ func TestClosedProviderOrderAcrossAllProviders(t *testing.T) {
 	cancel()
 
 	for _, tc := range providers {
-		if err := tc.prov.Close(); err != nil {
-			t.Fatalf("%s Close: %v", tc.name, err)
-		}
-
-		// Cancelled beats closed on Dispatch, DispatchStream, ListModels.
-		var pe *LlmProviderError
-		if _, err := tc.prov.Dispatch(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
-			t.Fatalf("%s Dispatch(cancelled after close): expected cancelled, got %v", tc.name, err)
-		}
-		if _, err := tc.prov.DispatchStream(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
-			t.Fatalf("%s DispatchStream(cancelled after close): expected cancelled, got %v", tc.name, err)
-		}
-		if _, err := tc.prov.ListModels(cancelledCtx); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
-			t.Fatalf("%s ListModels(cancelled after close): expected cancelled, got %v", tc.name, err)
-		}
-
-		// Closed beats pre-flight on Dispatch, DispatchStream, and fails closed on ListModels.
-		if _, err := tc.prov.Dispatch(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
-			t.Fatalf("%s Dispatch(closed): expected configuration('closed'), got %v", tc.name, err)
-		}
-		if _, err := tc.prov.DispatchStream(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
-			t.Fatalf("%s DispatchStream(closed): expected configuration('closed'), got %v", tc.name, err)
-		}
-		if _, err := tc.prov.ListModels(context.Background()); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
-			t.Fatalf("%s ListModels(closed): expected configuration('closed'), got %v", tc.name, err)
-		}
+		assertClosedProviderOrder(t, cancelledCtx, tc.name, tc.prov, invalidReq)
 	}
 
 	if hits.Load() != 0 {
 		t.Fatalf("expected 0 HTTP requests from closed providers, got %d", hits.Load())
+	}
+}
+
+// assertClosedProviderOrder closes the provider, then checks that a cancelled context beats closed and that closed
+// beats pre-flight, on Dispatch, DispatchStream and ListModels.
+func assertClosedProviderOrder(t *testing.T, cancelledCtx context.Context, name string, prov LlmProvider, invalidReq LlmRequest) {
+	t.Helper()
+	if err := prov.Close(); err != nil {
+		t.Fatalf("%s Close: %v", name, err)
+	}
+
+	// Cancelled beats closed on Dispatch, DispatchStream, ListModels.
+	var pe *LlmProviderError
+	if _, err := prov.Dispatch(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+		t.Fatalf("%s Dispatch(cancelled after close): expected cancelled, got %v", name, err)
+	}
+	if _, err := prov.DispatchStream(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+		t.Fatalf("%s DispatchStream(cancelled after close): expected cancelled, got %v", name, err)
+	}
+	if _, err := prov.ListModels(cancelledCtx); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+		t.Fatalf("%s ListModels(cancelled after close): expected cancelled, got %v", name, err)
+	}
+
+	// Closed beats pre-flight on Dispatch, DispatchStream, and fails closed on ListModels.
+	if _, err := prov.Dispatch(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+		t.Fatalf("%s Dispatch(closed): expected configuration('closed'), got %v", name, err)
+	}
+	if _, err := prov.DispatchStream(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+		t.Fatalf("%s DispatchStream(closed): expected configuration('closed'), got %v", name, err)
+	}
+	if _, err := prov.ListModels(context.Background()); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+		t.Fatalf("%s ListModels(closed): expected configuration('closed'), got %v", name, err)
 	}
 }
 
@@ -1437,7 +1419,16 @@ func channelStream(ch <-chan chunkItem[StreamingChunk], closeFn func()) *ChunkSt
 }
 
 func TestCollectStreamContract(t *testing.T) {
-	// 1. Nil stream fails closed with configuration error.
+	t.Run("nil stream fails closed", collectStreamContractNilStream)
+	t.Run("nil callback closes and finalizes", collectStreamContractNilCallback)
+	t.Run("push before callback", collectStreamContractPushBeforeCallback)
+	t.Run("finalize error", collectStreamContractFinalizeError)
+	t.Run("stream error", collectStreamContractStreamError)
+	t.Run("panic in onChunk", collectStreamContractCallbackPanic)
+}
+
+// collectStreamContractNilStream: a nil stream fails closed with configuration error.
+func collectStreamContractNilStream(t *testing.T) {
 	if _, err := CollectStream(nil, nil); err == nil {
 		t.Fatal("expected error for nil stream")
 	} else {
@@ -1446,8 +1437,10 @@ func TestCollectStreamContract(t *testing.T) {
 			t.Fatalf("expected ErrKindConfiguration for nil stream, got %v", err)
 		}
 	}
+}
 
-	// 2. Normal collection with nil callback closes stream and returns finalized response.
+// collectStreamContractNilCallback: normal collection with nil callback closes stream and returns finalized response.
+func collectStreamContractNilCallback(t *testing.T) {
 	var closed atomic.Bool
 	ch1 := make(chan chunkItem[StreamingChunk], 4)
 	ch1 <- chunkItem[StreamingChunk]{chunk: ModelIDChunk{Model: "gpt-6-luna"}}
@@ -1467,9 +1460,12 @@ func TestCollectStreamContract(t *testing.T) {
 	if resp.Text() != "Hello world" || resp.ModelID != "gpt-6-luna" {
 		t.Fatalf("unexpected CollectStream response: %+v", resp)
 	}
+}
 
-	// 3. Push-before-callback: invalid chunk returns ErrKindParse, does NOT invoke onChunk for the bad chunk, and closes stream.
-	closed.Store(false)
+// collectStreamContractPushBeforeCallback: an invalid chunk returns ErrKindParse, does NOT invoke onChunk for the bad
+// chunk, and closes stream.
+func collectStreamContractPushBeforeCallback(t *testing.T) {
+	var closed atomic.Bool
 	ch2 := make(chan chunkItem[StreamingChunk], 3)
 	ch2 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "ok"}}
 	ch2 <- chunkItem[StreamingChunk]{chunk: ToolUseDeltaChunk{PartialArgs: "{}"}} // unstarted_tool_use_delta
@@ -1478,7 +1474,7 @@ func TestCollectStreamContract(t *testing.T) {
 	s2 := channelStream(ch2, func() { closed.Store(true) })
 
 	var seenKinds []string
-	_, err = CollectStream(s2, func(c StreamingChunk) {
+	_, err := CollectStream(s2, func(c StreamingChunk) {
 		seenKinds = append(seenKinds, c.StreamingChunkKind())
 	})
 	var pe *LlmProviderError
@@ -1491,37 +1487,45 @@ func TestCollectStreamContract(t *testing.T) {
 	if len(seenKinds) != 1 || seenKinds[0] != "text_delta" {
 		t.Fatalf("expected onChunk only for valid chunk prior to push error, got %v", seenKinds)
 	}
+}
 
-	// 4. Finalize error (missing_finish_reason) maps to ErrKindParse and closes stream.
-	closed.Store(false)
+// collectStreamContractFinalizeError: a finalize error (missing_finish_reason) maps to ErrKindParse and closes stream.
+func collectStreamContractFinalizeError(t *testing.T) {
+	var closed atomic.Bool
 	ch3 := make(chan chunkItem[StreamingChunk], 1)
 	ch3 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "no finish"}}
 	close(ch3)
 	s3 := channelStream(ch3, func() { closed.Store(true) })
-	_, err = CollectStream(s3, nil)
+	_, err := CollectStream(s3, nil)
+	var pe *LlmProviderError
 	if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
 		t.Fatalf("expected ErrKindParse on missing finish reason, got %v", err)
 	}
 	if !closed.Load() {
 		t.Fatal("expected stream.Close() on finalize error")
 	}
+}
 
-	// 5. Stream error propagates and closes stream.
-	closed.Store(false)
+// collectStreamContractStreamError: a stream error propagates and closes stream.
+func collectStreamContractStreamError(t *testing.T) {
+	var closed atomic.Bool
 	ch4 := make(chan chunkItem[StreamingChunk], 1)
 	ch4 <- chunkItem[StreamingChunk]{err: NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)}
 	close(ch4)
 	s4 := channelStream(ch4, func() { closed.Store(true) })
-	_, err = CollectStream(s4, nil)
+	_, err := CollectStream(s4, nil)
+	var pe *LlmProviderError
 	if !errors.As(err, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != TimeoutPhaseStreamIdle {
 		t.Fatalf("expected stream_idle timeout, got %v", err)
 	}
 	if !closed.Load() {
 		t.Fatal("expected stream.Close() on stream error")
 	}
+}
 
-	// 6. Panic inside onChunk still guarantees stream.Close().
-	closed.Store(false)
+// collectStreamContractCallbackPanic: a panic inside onChunk still guarantees stream.Close().
+func collectStreamContractCallbackPanic(t *testing.T) {
+	var closed atomic.Bool
 	ch5 := make(chan chunkItem[StreamingChunk], 2)
 	ch5 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "boom"}}
 	close(ch5)
@@ -1580,8 +1584,7 @@ func TestListModelsMalformedAndRecordingDelegation(t *testing.T) {
 		_, listErr := prov.ListModels(context.Background())
 		_ = prov.Close()
 		srv.Close()
-		var pe *LlmProviderError
-		if !errors.As(listErr, &pe) || pe.Kind != ErrKindParse {
+		if !providerErrorIsKind(listErr, ErrKindParse) {
 			t.Fatalf("%s: expected ErrKindParse, got %v", tc.name, listErr)
 		}
 	}
@@ -1624,19 +1627,24 @@ func TestListModelsMalformedAndRecordingDelegation(t *testing.T) {
 	}
 	_ = rec.Close()
 	_, err = embedder.Embed(context.Background(), EmbeddingRequest{Model: "m", Inputs: []string{"hi"}})
-	var pe *LlmProviderError
-	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+	if !providerErrorIsKind(err, ErrKindConfiguration) {
 		t.Fatalf("expected configuration after close, got %v", err)
 	}
 	audio := Base64Source{MediaType: "audio/wav", Data: "UklGRg=="}
 	_, err = transcriber.Transcribe(context.Background(), TranscriptionRequest{Model: "m", Audio: audio})
-	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+	if !providerErrorIsKind(err, ErrKindConfiguration) {
 		t.Fatalf("expected configuration after close, got %v", err)
 	}
 	_, err = generator.GenerateImage(context.Background(), ImageRequest{Model: "m", Prompt: "a circle"})
-	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+	if !providerErrorIsKind(err, ErrKindConfiguration) {
 		t.Fatalf("expected configuration after close, got %v", err)
 	}
+}
+
+// providerErrorIsKind reports whether err is an LlmProviderError of the kind.
+func providerErrorIsKind(err error, kind LlmProviderErrorKind) bool {
+	var pe *LlmProviderError
+	return errors.As(err, &pe) && pe.Kind == kind
 }
 
 func TestResponseAndMessageHelperEdgeCases(t *testing.T) {

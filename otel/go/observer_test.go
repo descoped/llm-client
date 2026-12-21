@@ -80,23 +80,8 @@ func TestVectors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, e := range c.Events {
-				if e.AttemptEnd != nil {
-					observer.OnAttemptEnd(t.Context(), *e.AttemptEnd)
-				} else {
-					observer.OnCallEnd(t.Context(), *e.CallEnd)
-				}
-			}
-			spans := []span{}
-			for _, s := range exporter.GetSpans() {
-				spans = append(spans, span{
-					Name:            s.Name,
-					Kind:            s.SpanKind.String(),
-					Status:          strings.ToLower(s.Status.Code.String()),
-					DurationSeconds: s.EndTime.Sub(s.StartTime).Seconds(),
-					Attributes:      values(s.Attributes),
-				})
-			}
+			replayEvents(t.Context(), observer, c.Events)
+			spans := exportedSpans(exporter)
 			if !reflect.DeepEqual(spans, c.Expected.Spans) {
 				t.Errorf("spans:\n got %v\nwant %v", spans, c.Expected.Spans)
 			}
@@ -105,6 +90,32 @@ func TestVectors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// replayEvents gives the observer a vector's events in order.
+func replayEvents(ctx context.Context, observer *llmclientotel.Observer, events []event) {
+	for _, e := range events {
+		if e.AttemptEnd != nil {
+			observer.OnAttemptEnd(ctx, *e.AttemptEnd)
+		} else {
+			observer.OnCallEnd(ctx, *e.CallEnd)
+		}
+	}
+}
+
+// exportedSpans gives the exporter's spans as vectors.json writes them.
+func exportedSpans(exporter *tracetest.InMemoryExporter) []span {
+	spans := []span{}
+	for _, s := range exporter.GetSpans() {
+		spans = append(spans, span{
+			Name:            s.Name,
+			Kind:            s.SpanKind.String(),
+			Status:          strings.ToLower(s.Status.Code.String()),
+			DurationSeconds: s.EndTime.Sub(s.StartTime).Seconds(),
+			Attributes:      values(s.Attributes),
+		})
+	}
+	return spans
 }
 
 // values gives numbers as the JSON decoder does, as float64.
@@ -268,26 +279,34 @@ func TestRealProvider(t *testing.T) {
 	if err := reader.Collect(t.Context(), &data); err != nil {
 		t.Fatal(err)
 	}
-	last := map[string]float64{}
-	var statuses []int64
-	for _, scope := range data.ScopeMetrics {
-		for _, m := range scope.Metrics {
-			if h, ok := m.Data.(metricdata.Histogram[float64]); ok {
-				for _, p := range h.DataPoints {
-					last[m.Name] = p.Bounds[len(p.Bounds)-1]
-					if status, ok := p.Attributes.Value("http.response.status_code"); ok {
-						statuses = append(statuses, status.AsInt64())
-					}
-				}
-			}
-		}
-	}
+	last, statuses := histogramBucketsAndStatuses(data)
 	if last["io.descoped.llm_client.attempt.duration"] != 600 || last["gen_ai.client.inference.duration"] != 60 {
 		t.Errorf("buckets end at %v", last)
 	}
 	if len(statuses) != 2 || statuses[0]+statuses[1] != 429+200 {
 		t.Errorf("statuses %v", statuses)
 	}
+}
+
+// histogramBucketsAndStatuses gives the last bucket bound of each float histogram, by name, and the HTTP status of
+// each of their data points that has one, in order.
+func histogramBucketsAndStatuses(data metricdata.ResourceMetrics) (last map[string]float64, statuses []int64) {
+	last = map[string]float64{}
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			h, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				continue
+			}
+			for _, p := range h.DataPoints {
+				last[m.Name] = p.Bounds[len(p.Bounds)-1]
+				if status, ok := p.Attributes.Value("http.response.status_code"); ok {
+					statuses = append(statuses, status.AsInt64())
+				}
+			}
+		}
+	}
+	return last, statuses
 }
 
 func TestWithoutAnSDKTheCallIsUntouched(t *testing.T) {
