@@ -18,7 +18,6 @@ import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
-import io.descoped.llm.client.Preflight;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
@@ -53,7 +52,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 
 /** Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.1.md} §7). */
@@ -82,7 +80,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     private final AdapterSupport.AuthHeaderApplier authApplier;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
-    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final ProviderLifecycle lifecycle;
 
     /**
      * Constructs an OpenAI Responses provider adapter.
@@ -101,6 +99,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -115,12 +114,6 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     private URI modelsUri() {
         String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
         return URI.create(base + "/v1/models");
-    }
-
-    private void checkNotClosed() {
-        if (closed.get()) {
-            throw new LlmProviderError.Configuration("provider has been closed").toException();
-        }
     }
 
     @Override
@@ -150,11 +143,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, false, cancel);
+        lifecycle.preflight(this, request, false, cancel);
         McpTokens.Slots tokens = new McpTokens.Slots();
         JsonValue.JsonObject wire = buildBody(request, false, tokens);
         String model = request.model();
@@ -165,17 +154,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 // then (spec §6.2.1).
                 () -> postRequest(endpointUri(), "application/json", tokens.encode(wire)),
                 resp -> classifyError(resp, model),
-                body -> {
-                    JsonValue val;
-                    try {
-                        val = JsonCodec.parse(body);
-                    } catch (IllegalArgumentException ex) {
-                        throw new LlmProviderError.Parse(
-                                        "invalid Responses JSON: " + ex.getMessage())
-                                .toException();
-                    }
-                    return parseBody(val, model);
-                },
+                body -> parseBody(AdapterSupport.parseJson(body, "Responses"), model),
                 LlmResponse::usage);
     }
 
@@ -199,11 +178,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, true, cancel);
+        lifecycle.preflight(this, request, true, cancel);
         McpTokens.Slots tokens = new McpTokens.Slots();
         JsonValue.JsonObject wire = buildBody(request, true, tokens);
         HttpEgress.StreamHead head =
@@ -231,9 +206,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
+        lifecycle.enter(cancel);
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.listModels(),
@@ -265,13 +238,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true)) {
-            try {
-                egress.close();
-            } finally {
-                authApplier.close();
-            }
-        }
+        lifecycle.close();
     }
 
     /** The provider as its embedder, its transcriber and its image generator see it. */
@@ -291,7 +258,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
         @Override
         public void checkNotClosed() {
-            OpenAiResponsesProvider.this.checkNotClosed();
+            lifecycle.checkNotClosed();
         }
 
         @Override
@@ -1097,20 +1064,14 @@ public final class OpenAiResponsesProvider implements LlmProvider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val;
-            try {
-                val =
-                        JsonCodec.parse(data)
-                                .asObject()
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Parse(
-                                                                "Responses SSE event must be a JSON object")
-                                                        .toException());
-            } catch (IllegalArgumentException ex) {
-                throw new LlmProviderError.Parse("invalid Responses SSE JSON: " + ex.getMessage())
-                        .toException();
-            }
+            JsonValue.JsonObject val =
+                    AdapterSupport.parseJson(data, "Responses SSE")
+                            .asObject()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Responses SSE event must be a JSON object")
+                                                    .toException());
 
             String eventName =
                     (ev.event() != null && !ev.event().isEmpty())

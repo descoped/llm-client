@@ -13,7 +13,6 @@ import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
-import io.descoped.llm.client.Preflight;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
@@ -50,7 +49,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 
 /** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.1.md} §7). */
@@ -103,7 +101,7 @@ public final class AnthropicProvider implements LlmProvider {
     private final boolean sendOauthBeta;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
-    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final ProviderLifecycle lifecycle;
 
     /**
      * Constructs an Anthropic Messages API adapter.
@@ -125,6 +123,7 @@ public final class AnthropicProvider implements LlmProvider {
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.sendOauthBeta = sendOauthBeta;
         this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -143,12 +142,6 @@ public final class AnthropicProvider implements LlmProvider {
         }
         return URI.create(
                 base + "/v1/models?limit=1000&after_id=" + AdapterSupport.encodeQueryParam(afterId));
-    }
-
-    private void checkNotClosed() {
-        if (closed.get()) {
-            throw new LlmProviderError.Configuration("provider has been closed").toException();
-        }
     }
 
     private HttpRequest buildGetRequest(URI uri) {
@@ -208,11 +201,7 @@ public final class AnthropicProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, false, cancel);
+        lifecycle.preflight(this, request, false, cancel);
         boolean mcp = hasMcp(request);
         McpTokens.Slots tokens = new McpTokens.Slots();
         JsonValue.JsonObject wire = buildBody(request, false, tokens);
@@ -225,27 +214,13 @@ public final class AnthropicProvider implements LlmProvider {
                 // then (spec §6.2.1).
                 () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
                 resp -> classifyError(resp, model),
-                body -> {
-                    JsonValue val;
-                    try {
-                        val = JsonCodec.parse(body);
-                    } catch (IllegalArgumentException ex) {
-                        throw new LlmProviderError.Parse(
-                                        "invalid Anthropic JSON: " + ex.getMessage())
-                                .toException();
-                    }
-                    return parseBody(val, model);
-                },
+                body -> parseBody(AdapterSupport.parseJson(body, "Anthropic"), model),
                 LlmResponse::usage);
     }
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, true, cancel);
+        lifecycle.preflight(this, request, true, cancel);
         boolean mcp = hasMcp(request);
         McpTokens.Slots tokens = new McpTokens.Slots();
         JsonValue.JsonObject wire = buildBody(request, true, tokens);
@@ -266,9 +241,7 @@ public final class AnthropicProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
+        lifecycle.enter(cancel);
 
         List<ModelInfo> models = new ArrayList<>();
         Set<String> seenCursors = new HashSet<>();
@@ -284,16 +257,7 @@ public final class AnthropicProvider implements LlmProvider {
                             // Built at each attempt, once it is admitted (spec §6.2.1).
                             () -> buildGetRequest(modelsUri(cursor)),
                             resp -> classifyError(resp, ""),
-                            body -> {
-                                try {
-                                    return JsonCodec.parse(body);
-                                } catch (IllegalArgumentException ex) {
-                                    throw new LlmProviderError.Parse(
-                                                    "invalid Anthropic models JSON: "
-                                                            + ex.getMessage())
-                                            .toException();
-                                }
-                            },
+                            body -> AdapterSupport.parseJson(body, "Anthropic models"),
                             _ -> null);
             JsonValue.JsonObject root =
                     parsed.asObject()
@@ -388,13 +352,7 @@ public final class AnthropicProvider implements LlmProvider {
 
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true)) {
-            try {
-                egress.close();
-            } finally {
-                authApplier.close();
-            }
-        }
+        lifecycle.close();
     }
 
     /** An image or a document as one block. */
@@ -1091,20 +1049,14 @@ public final class AnthropicProvider implements LlmProvider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val;
-            try {
-                val =
-                        JsonCodec.parse(data)
-                                .asObject()
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Parse(
-                                                                "Anthropic SSE frame must be a JSON object")
-                                                        .toException());
-            } catch (IllegalArgumentException ex) {
-                throw new LlmProviderError.Parse("invalid Anthropic SSE JSON: " + ex.getMessage())
-                        .toException();
-            }
+            JsonValue.JsonObject val =
+                    AdapterSupport.parseJson(data, "Anthropic SSE")
+                            .asObject()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Anthropic SSE frame must be a JSON object")
+                                                    .toException());
 
             String ty =
                     val.getString("type").orElse(ev.event() == null ? "" : ev.event());

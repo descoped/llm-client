@@ -365,11 +365,9 @@ final class SecurityAndRegressionTest {
             ProviderCredential credential = c.credential().get();
             byte[] credentialBytes =
                     heapBytes(
-                            field(
-                                    credential,
-                                    credential instanceof ProviderCredential.GcpAdc
-                                            ? "accessTokenSecret"
-                                            : "secret"));
+                            credential instanceof ProviderCredential.GcpAdc
+                                    ? field(credential, "accessTokenSecret")
+                                    : field(field(credential, "secret"), "secret"));
             LlmProvider provider = LlmProviders.create(c.profile(), credential);
             credential.close();
             if (!allZero(credentialBytes)) {

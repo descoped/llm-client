@@ -331,11 +331,10 @@ public sealed interface ProviderCredential extends AutoCloseable
 
     /** API key credential backed by a {@link SecretStorage} secret box. */
     final class ApiKey implements ProviderCredential {
-        private final SecretBox secret;
-        private volatile boolean closed;
+        private final CredentialSecret secret;
 
         ApiKey(SecretBox secret) {
-            this.secret = Objects.requireNonNull(secret, "secret");
+            this.secret = new CredentialSecret(secret);
         }
 
         @Override
@@ -355,21 +354,15 @@ public sealed interface ProviderCredential extends AutoCloseable
 
         @Override
         public boolean isClosed() {
-            return closed;
+            return secret.isClosed();
         }
 
         @Override
         public void close() {
-            if (!closed) {
-                closed = true;
-                secret.close();
-            }
+            secret.close();
         }
 
         <R extends @Nullable Object> R withSecretBytes(Function<byte[], R> fn) {
-            if (closed) {
-                throw new IllegalStateException("ProviderCredential has been closed and wiped");
-            }
             return secret.withBytes(fn);
         }
 
@@ -381,11 +374,10 @@ public sealed interface ProviderCredential extends AutoCloseable
 
     /** OAuth Bearer token credential backed by a {@link SecretStorage} secret box. */
     final class OauthBearer implements ProviderCredential {
-        private final SecretBox secret;
-        private volatile boolean closed;
+        private final CredentialSecret secret;
 
         OauthBearer(SecretBox secret) {
-            this.secret = Objects.requireNonNull(secret, "secret");
+            this.secret = new CredentialSecret(secret);
         }
 
         @Override
@@ -405,21 +397,15 @@ public sealed interface ProviderCredential extends AutoCloseable
 
         @Override
         public boolean isClosed() {
-            return closed;
+            return secret.isClosed();
         }
 
         @Override
         public void close() {
-            if (!closed) {
-                closed = true;
-                secret.close();
-            }
+            secret.close();
         }
 
         <R extends @Nullable Object> R withSecretBytes(Function<byte[], R> fn) {
-            if (closed) {
-                throw new IllegalStateException("ProviderCredential has been closed and wiped");
-            }
             return secret.withBytes(fn);
         }
 
