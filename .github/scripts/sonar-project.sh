@@ -76,8 +76,9 @@ api() {
       echo "::error::SonarCloud refused the token ($method $path, HTTP 401): it is missing, expired or revoked." >&2 ;;
     403)
       echo "::error::The token lacks a permission ($method $path, HTTP 403: $(errors)). Creating a project needs the" \
-        "organization's 'Create Projects' permission and renaming its main branch 'Administer' on the project:" \
-        "grant them to the token's user in SonarCloud, or create the project and rename its main branch there." >&2 ;;
+        "organization's 'Create Projects' permission, and renaming its main branch or setting its new code definition" \
+        "needs 'Administer' on the project: grant them to the token's user in SonarCloud, or do it there by hand" \
+        "(the project's Administration > Branches and Pull Requests, or Administration > New Code)." >&2 ;;
     *)
       echo "::error::SonarCloud answered HTTP $status to $method $path: $(errors)" >&2 ;;
   esac
@@ -113,6 +114,8 @@ new_code() {
     "$days,days" ]; then
     return 0
   fi
+  # Two calls, value then type, as SonarCloud documents them. If the second fails, the next run sees the pair differ
+  # and writes both again.
   api POST api/settings/set "component=$project" key=sonar.leak.period "value=$days"
   api POST api/settings/set "component=$project" key=sonar.leak.period.type value=days
   echo "Set the new code of the SonarCloud project $project to the last $days days."
