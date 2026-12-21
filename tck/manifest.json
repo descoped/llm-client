@@ -547,6 +547,8 @@
         "wire/anthropic/mcp-unary",
         "wire/anthropic/mcp-stream",
         "wire/anthropic/mcp-cut-off-unary",
+        "wire/anthropic/err-mcp-authorization-closed-before-retry",
+        "wire/anthropic/err-mcp-authorization-closed-before-retry-stream",
         "wire/anthropic/tool-search-unary",
         "wire/anthropic/tool-search-stream",
         "wire/anthropic/tool-use-namespace-left-out"
@@ -680,7 +682,9 @@
         "wire/gemini/computer-use-replayed",
         "wire/gemini/provider-options",
         "wire/gemini/mcp-unary",
-        "wire/gemini/mcp-replayed"
+        "wire/gemini/mcp-replayed",
+        "wire/gemini/err-mcp-authorization-closed-before-retry",
+        "wire/gemini/err-mcp-authorization-closed-before-retry-stream"
       ]
     },
     {
@@ -869,6 +873,8 @@
         "wire/openai-responses/provider-options",
         "wire/openai-responses/mcp-unary",
         "wire/openai-responses/mcp-stream",
+        "wire/openai-responses/err-mcp-authorization-closed-before-retry",
+        "wire/openai-responses/err-mcp-authorization-closed-before-retry-stream",
         "wire/openai-responses/tool-search-unary",
         "wire/openai-responses/tool-search-stream",
         "wire/openai-responses/tool-search-replayed"
@@ -1285,6 +1291,36 @@
       "case": "wire/preflight/err-mcp-authorization-closed",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so a closed one cannot be set"
+    },
+    {
+      "case": "wire/anthropic/err-mcp-authorization-closed-before-retry",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so it cannot be closed while a call is running"
+    },
+    {
+      "case": "wire/anthropic/err-mcp-authorization-closed-before-retry-stream",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so it cannot be closed while a call is running"
+    },
+    {
+      "case": "wire/gemini/err-mcp-authorization-closed-before-retry",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so it cannot be closed while a call is running"
+    },
+    {
+      "case": "wire/gemini/err-mcp-authorization-closed-before-retry-stream",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so it cannot be closed while a call is running"
+    },
+    {
+      "case": "wire/openai-responses/err-mcp-authorization-closed-before-retry",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so it cannot be closed while a call is running"
+    },
+    {
+      "case": "wire/openai-responses/err-mcp-authorization-closed-before-retry-stream",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so it cannot be closed while a call is running"
     }
   ]
 }

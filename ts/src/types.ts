@@ -229,8 +229,9 @@ export interface UserLocation {
  *
  * `authorization` is a secret: it formats as `<redacted:oauth_bearer>` and is never part of the
  * JSON form of a request (`requestToJson`), so the `request_digest` and a cassette do not hold
- * it, and decoding refuses the key. The credential stays the caller's: the provider reads it when
- * it writes the request.
+ * it, and decoding refuses the key. The credential stays the caller's: the provider reads it each
+ * time it writes the request, at every attempt, and one closed before an attempt ends the call with
+ * `configuration`.
  */
 export interface McpServer {
   /** The caller's name for the server, unique in the request. */

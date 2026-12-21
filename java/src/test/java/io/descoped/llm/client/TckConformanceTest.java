@@ -124,12 +124,15 @@ final class TckConformanceTest {
     /**
      * Gives the request's MCP servers the credentials the scenario names ({@code
      * mcp_authorization}), which the JSON form of a request cannot hold. An entry with {@code
-     * closed: true} is closed once set.
+     * closed: true} is closed once set; one with {@code close_after_ms} is closed that long after
+     * the call starts, which is now, by a thread added to {@code closers} for the caller to
+     * interrupt when the call ends.
      */
     private static LlmRequest withMcpAuthorization(
             LlmRequest request,
             JsonValue.@Nullable JsonObject auth,
-            List<ProviderCredential> created) {
+            List<ProviderCredential> created,
+            List<Thread> closers) {
         if (auth == null) {
             return request;
         }
@@ -148,6 +151,11 @@ final class TckConformanceTest {
                         created.add(credential);
                         if (entry.getBoolean("closed").orElse(false)) {
                             credential.close();
+                        }
+                        Long delayMs = entry.getLong("close_after_ms").orElse(null);
+                        if (delayMs != null) {
+                            Runnable close = () -> closeCredentialAfter(credential, delayMs);
+                            closers.add(Thread.ofVirtual().start(close));
                         }
                         updated.add(server.withAuthorization(credential));
                     }
@@ -1231,11 +1239,13 @@ final class TckConformanceTest {
             }
             String id = c.getString("id").orElseThrow();
             List<ProviderCredential> mcpCredentials = new ArrayList<>();
+            List<Thread> mcpClosers = new ArrayList<>();
             LlmRequest req =
                     withMcpAuthorization(
                             LlmRequest.fromJson(c.get("request")),
                             c.getObject("mcp_authorization").orElse(null),
-                            mcpCredentials);
+                            mcpCredentials,
+                            mcpClosers);
             String canon = JcsCanonicalizer.canonicalize(req.toJson());
             String sha = JcsCanonicalizer.requestDigest(req);
             boolean ok =
@@ -1277,6 +1287,7 @@ final class TckConformanceTest {
                     ok = false;
                 }
             }
+            mcpClosers.forEach(Thread::interrupt);
             mcpCredentials.forEach(ProviderCredential::close);
             if (!ok) {
                 System.err.println(
@@ -2166,11 +2177,13 @@ final class TckConformanceTest {
         }
 
         List<ProviderCredential> mcpCredentials = new ArrayList<>();
+        List<Thread> mcpClosers = new ArrayList<>();
         LlmRequest request =
                 withMcpAuthorization(
                         LlmRequest.fromJson(sc.get("request")),
                         sc.getObject("mcp_authorization").orElse(null),
-                        mcpCredentials);
+                        mcpCredentials,
+                        mcpClosers);
         List<StreamingChunk> received = new ArrayList<>();
         LlmResponse actualResp = null;
         LlmProviderError actualErr = null;
@@ -2228,6 +2241,7 @@ final class TckConformanceTest {
         } catch (LlmProviderException ex) {
             actualErr = ex.error();
         } finally {
+            mcpClosers.forEach(Thread::interrupt);
             mcpCredentials.forEach(ProviderCredential::close);
             if (cancelThread != null) {
                 cancelThread.interrupt();
@@ -2687,6 +2701,16 @@ final class TckConformanceTest {
                             pause(delayMs);
                             provider.close();
                         });
+    }
+
+    /** Closes the credential after the delay; an interrupt, when the call has ended, cancels it. */
+    private static void closeCredentialAfter(ProviderCredential credential, long delayMs) {
+        try {
+            Thread.sleep(delayMs);
+        } catch (InterruptedException ex) {
+            return;
+        }
+        credential.close();
     }
 
     /** The consumer's pause after the first stream chunk; an interrupt ends it early and is kept. */

@@ -1313,10 +1313,16 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         )
 
 
-def _with_mcp_authorization(request: LlmRequest, auth: dict[str, Any] | None) -> LlmRequest:
+def _with_mcp_authorization(
+    request: LlmRequest,
+    auth: dict[str, Any] | None,
+    close_timers: list[asyncio.TimerHandle] | None = None,
+) -> LlmRequest:
     """The request with the credentials the scenario gives its MCP servers by name
     (``mcp_authorization``), which the JSON form of a request cannot hold. An entry with
-    ``closed: true`` is closed once set."""
+    ``closed: true`` is closed once set; one with ``close_after_ms`` is closed that long after
+    the call starts, which is now, by a timer added to ``close_timers`` for the caller to cancel
+    when the call ends."""
     if not auth:
         return request
     unused = set(auth)
@@ -1325,10 +1331,18 @@ def _with_mcp_authorization(request: LlmRequest, auth: dict[str, Any] | None) ->
         if server.name not in auth:
             return server
         unused.discard(server.name)
-        entry = {k: v for k, v in auth[server.name].items() if k != "closed"}
+        entry = {
+            k: v for k, v in auth[server.name].items() if k not in ("closed", "close_after_ms")
+        }
         credential = credential_from_dict(entry)
         if auth[server.name].get("closed") is True:
             credential.close()
+        close_after_ms = auth[server.name].get("close_after_ms")
+        if close_after_ms is not None:
+            assert close_timers is not None, "close_after_ms needs close_timers"
+            close_timers.append(
+                asyncio.get_running_loop().call_later(close_after_ms / 1000, credential.close)
+            )
         return dataclasses.replace(server, authorization=credential)
 
     tools = tuple(
@@ -1630,8 +1644,9 @@ async def _execute_wire_scenario(
         assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
         return
 
+    mcp_close_timers: list[asyncio.TimerHandle] = []
     request = _with_mcp_authorization(
-        LlmRequest.from_dict(sc["request"]), sc.get("mcp_authorization")
+        LlmRequest.from_dict(sc["request"]), sc.get("mcp_authorization"), mcp_close_timers
     )
 
     received: list[StreamingChunk] = []
@@ -1682,6 +1697,8 @@ async def _execute_wire_scenario(
             cancel_task.cancel()
         if close_task is not None:
             close_task.cancel()
+        for timer in mcp_close_timers:
+            timer.cancel()
 
     # Exactly the chunks the caller received, before an error too; a case without any says so by
     # leaving `expected.chunks` out.

@@ -16,8 +16,9 @@ import org.jspecify.annotations.Nullable;
  * <p>{@code authorization} is a secret (§1.6): {@link #toString()} shows it as {@code
  * <redacted:oauth_bearer>}, and it is never part of the JSON form, so the {@code request_digest}
  * and a cassette do not hold it and {@link #fromJson} refuses the key. The credential stays the
- * caller's: the provider reads it when it writes the request, and a closed one is refused
- * pre-flight. Two servers that differ only in their token are equal, as their digests are.
+ * caller's: the provider reads it each time it writes the request, at every attempt. A closed one
+ * is refused pre-flight, and one closed before a later attempt ends the call with {@code
+ * configuration}. Two servers that differ only in their token are equal, as their digests are.
  *
  * @param name the caller's name for the server, unique in the request
  * @param url the server's absolute {@code https://} URL

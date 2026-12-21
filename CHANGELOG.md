@@ -317,6 +317,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **TypeScript, Java and Go:** an MCP server's `authorization` is read at every attempt of a call, as the
+  [spec](spec/v0.1.md#24-conversation-request-and-response-types) says. A credential the caller closes during the call,
+  such as while it waits to retry a `429`, ends the call as `configuration`, and that attempt is not sent. Until now
+  the token was written into the body once per call, so a retry sent the token of a closed credential. Python already
+  did this, and in Rust the request owns the credential, which has no close. The bytes on the wire are the same.
+  On `dispatch` and `dispatch_stream` of `openai`, `anthropic` and `gemini`, a body that cannot be encoded (in Java,
+  built) now fails inside the attempt too, as in Python: the limiter admits that attempt and gets its permit back with
+  the error, and the observer reports no attempt for it, because nothing was sent.
 - **Python:** no error of a call holds a secret where a crash reporter can find it.
   - An MCP server's token is written only when the body is encoded for an attempt. The body that `dispatch` and
     `dispatch_stream` keep while they wait holds it as `<redacted:oauth_bearer>`, so a reporter that records the local

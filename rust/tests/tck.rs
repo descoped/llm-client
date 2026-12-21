@@ -1298,10 +1298,12 @@ async fn run_wire_suites(
             let id = sc["id"].as_str().unwrap().to_string();
             // Rust has no close (spec §2.5): a running call borrows its provider, and ownership
             // makes a later call a compile error; the request owns an MCP server's credential, so
-            // a closed one cannot be set.
-            let closes_mcp_authorization = sc["mcp_authorization"]
-                .as_object()
-                .is_some_and(|auth| auth.values().any(|cred| cred["closed"] == true));
+            // a closed one cannot be set, nor one closed while the call runs.
+            let closes_mcp_authorization =
+                sc["mcp_authorization"].as_object().is_some_and(|auth| {
+                    auth.values()
+                        .any(|cred| cred["closed"] == true || !cred["close_after_ms"].is_null())
+                });
             if !sc["client_options"]["close_after_ms"].is_null() || closes_mcp_authorization {
                 not_applicable.push(id);
                 continue;

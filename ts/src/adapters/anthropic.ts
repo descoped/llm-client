@@ -162,7 +162,8 @@ export class AnthropicProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = jsonBody(buildAnthropicBody(request, false));
+    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+    const body = buildAnthropicBody(request, false);
     const url = this.#endpointUrl();
 
     return this.#egress.unary(
@@ -172,7 +173,7 @@ export class AnthropicProvider implements LlmProvider {
         url,
         method: "POST",
         headers: this.#buildHeaders(false, hasMcp(request)),
-        body,
+        body: jsonBody(body),
       }),
       (resp) => classifyAnthropicError(resp, request.model),
       (raw) => {
@@ -198,7 +199,8 @@ export class AnthropicProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = jsonBody(buildAnthropicBody(request, true));
+    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+    const body = buildAnthropicBody(request, true);
     const url = this.#endpointUrl();
 
     const head = await this.#egress.stream(
@@ -208,7 +210,7 @@ export class AnthropicProvider implements LlmProvider {
         url,
         method: "POST",
         headers: this.#buildHeaders(true, hasMcp(request)),
-        body,
+        body: jsonBody(body),
       }),
       (resp) => classifyAnthropicError(resp, request.model),
     );

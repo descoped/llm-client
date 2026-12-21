@@ -225,14 +225,14 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        byte[] payload = AdapterSupport.jsonBody(buildBody(request));
         URI uri = endpointUri(request.model(), false);
 
         String model = request.model();
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                () -> buildHttpRequest(uri, payload, false),
+                // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                () -> buildHttpRequest(uri, AdapterSupport.jsonBody(buildBody(request)), false),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -254,14 +254,16 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        byte[] payload = AdapterSupport.jsonBody(buildBody(request));
         URI uri = endpointUri(request.model(), true);
 
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
-                        () -> buildHttpRequest(uri, payload, true),
+                        // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                        () ->
+                                buildHttpRequest(
+                                        uri, AdapterSupport.jsonBody(buildBody(request)), true),
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));

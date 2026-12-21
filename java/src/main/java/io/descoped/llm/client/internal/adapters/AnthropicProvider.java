@@ -195,7 +195,6 @@ public final class AnthropicProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        byte[] payload = AdapterSupport.jsonBody(buildBody(request, false));
         URI uri = endpointUri();
         boolean mcp = hasMcp(request);
 
@@ -203,7 +202,13 @@ public final class AnthropicProvider implements LlmProvider {
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                () -> buildHttpRequest(uri, payload, false, mcp),
+                // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                () ->
+                        buildHttpRequest(
+                                uri,
+                                AdapterSupport.jsonBody(buildBody(request, false)),
+                                false,
+                                mcp),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -226,7 +231,6 @@ public final class AnthropicProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
         URI uri = endpointUri();
         boolean mcp = hasMcp(request);
 
@@ -234,7 +238,13 @@ public final class AnthropicProvider implements LlmProvider {
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
-                        () -> buildHttpRequest(uri, payload, true, mcp),
+                        // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                        () ->
+                                buildHttpRequest(
+                                        uri,
+                                        AdapterSupport.jsonBody(buildBody(request, true)),
+                                        true,
+                                        mcp),
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
