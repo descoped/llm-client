@@ -66,7 +66,9 @@ from descoped_llm_client import (
     FinishReasonToolUse,
     GcpAdcCredential,
     ImageBlock,
+    ImagePart,
     ImageRequest,
+    JsonPart,
     JsonState,
     Limiter,
     LlmCassette,
@@ -87,6 +89,7 @@ from descoped_llm_client import (
     OauthBearerCredential,
     OpenAiChatProvider,
     Operation,
+    PartsState,
     Permit,
     ProfileError,
     Provider,
@@ -138,11 +141,13 @@ from descoped_llm_client import (
     SseEvent,
     SseParseError,
     SseParser,
+    StatePart,
     StatusErrorDetail,
     StreamAggregator,
     StreamingChunk,
     TextBlock,
     TextDeltaChunk,
+    TextPart,
     TextState,
     ThinkingBlock,
     TokenUsage,
@@ -952,6 +957,7 @@ def _run_decision_case(case: dict[str, Any]) -> None:
                         question_types=frozenset(QuestionType(t) for t in caps["question_types"]),
                         yes_no_definitions=caps["yes_no_definitions"],
                         state_json=caps["state_json"],
+                        state_parts=caps["state_parts"],
                         refusal=caps["refusal"],
                     ),
                 )
@@ -1981,9 +1987,21 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
             case _:
                 assert_never(q)
 
-    for state in (TextState("x"), JsonState({})):
+    parts: tuple[StatePart, ...] = (
+        TextPart("x"),
+        JsonPart({}),
+        ImagePart(UrlSource("https://example.com/a.png")),
+    )
+    for part in parts:
+        match part:
+            case TextPart() | JsonPart() | ImagePart():
+                pass
+            case _:
+                assert_never(part)
+
+    for state in (TextState("x"), JsonState({}), PartsState(parts)):
         match state:
-            case TextState() | JsonState():
+            case TextState() | JsonState() | PartsState():
                 pass
             case _:
                 assert_never(state)

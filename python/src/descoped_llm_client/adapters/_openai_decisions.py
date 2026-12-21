@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, assert_never
 
+from descoped_llm_client.adapters._common import media_url
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters.system_one import (
     _check_sum,
@@ -23,12 +24,17 @@ from descoped_llm_client.decision import (
     DecisionCapabilities,
     DecisionRequest,
     DecisionResponse,
+    ImagePart,
+    JsonPart,
     JsonState,
+    PartsState,
     Question,
     QuestionType,
     RefusedAnswer,
     ScoreAnswer,
     ScoreQuestion,
+    StatePart,
+    TextPart,
     TextState,
     YesNoAnswer,
     YesNoQuestion,
@@ -37,12 +43,13 @@ from descoped_llm_client.egress import ErrorResponse
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.types import _loads_strict_json
 
-#: What OpenAI's route can send: every question type, a JSON state and a refusal, and no
-#: definitions of yes and no, for which its ``predicate`` has no field.
+#: What OpenAI's route can send: every question type, a JSON state, a state made of parts and a
+#: refusal, and no definitions of yes and no, for which its ``predicate`` has no field.
 CAPABILITIES = DecisionCapabilities(
     question_types=frozenset(QuestionType),
     yes_no_definitions=False,
     state_json=True,
+    state_parts=True,
     refusal=True,
 )
 
@@ -52,19 +59,30 @@ _OVER_CONTEXT_PHRASE = "decision input exceeds the token limit"
 
 def check_state(request: DecisionRequest) -> None:
     """Step 5 of the pre-flight: OpenAI takes JSON as an object or an array of objects, so a JSON
-    array that holds anything else is `configuration`."""
+    array that holds anything else is `configuration`, as the whole state or as a part of it."""
     match request.state:
         case TextState():
             pass
         case JsonState(value=value):
-            if isinstance(value, (list, tuple)) and not all(
-                isinstance(item, dict) for item in value
-            ):
-                raise LlmProviderError.configuration(
-                    "openai takes a JSON state as an object or an array of objects"
-                )
+            _check_json(value)
+        case PartsState(parts=parts):
+            for part in parts:
+                match part:
+                    case JsonPart(value=value):
+                        _check_json(value)
+                    case TextPart() | ImagePart():
+                        pass
+                    case _:
+                        assert_never(part)
         case _:
             assert_never(request.state)
+
+
+def _check_json(value: Any) -> None:
+    if isinstance(value, (list, tuple)) and not all(isinstance(item, dict) for item in value):
+        raise LlmProviderError.configuration(
+            "openai takes JSON in a state as an object or an array of objects"
+        )
 
 
 def request_body(request: DecisionRequest) -> dict[str, Any]:
@@ -74,7 +92,9 @@ def request_body(request: DecisionRequest) -> dict[str, Any]:
         case TextState(text=text):
             state: Any = text
         case JsonState(value=value):
-            state = [{"role": "user", "content": [{"type": "input_json", "data": value}]}]
+            state = _user_message([_json_part(value)])
+        case PartsState(parts=parts):
+            state = _user_message([_wire_part(part) for part in parts])
         case _:
             assert_never(request.state)
     return with_options(
@@ -85,6 +105,27 @@ def request_body(request: DecisionRequest) -> dict[str, Any]:
         },
         request.provider_options,
     )
+
+
+def _user_message(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ``input`` of one user message with ``content`` as its parts."""
+    return [{"role": "user", "content": content}]
+
+
+def _wire_part(part: StatePart) -> dict[str, Any]:
+    match part:
+        case TextPart(text=text):
+            return {"type": "input_text", "text": text}
+        case JsonPart(value=value):
+            return _json_part(value)
+        case ImagePart(source=source):
+            return {"type": "input_image", "image_url": media_url(source)}
+        case _:
+            assert_never(part)
+
+
+def _json_part(value: Any) -> dict[str, Any]:
+    return {"type": "input_json", "data": value}
 
 
 def _wire_question(question: Question) -> dict[str, Any]:

@@ -36,6 +36,7 @@ from descoped_llm_client.decision import (
     DecisionResponse,
     DecisionUsage,
     JsonState,
+    PartsState,
     Question,
     QuestionType,
     RefusedAnswer,
@@ -69,11 +70,12 @@ _CONTEXT_EXCEEDED_PHRASES = (
 )
 
 #: What the protocol can send: every question type, definitions of yes and no, a JSON state and a
-#: refusal. The `system_one` and `openrouter` deciders both have it.
+#: refusal, and no state made of parts. The `system_one` and `openrouter` deciders both have it.
 _CAPABILITIES = DecisionCapabilities(
     question_types=frozenset(QuestionType),
     yes_no_definitions=True,
     state_json=True,
+    state_parts=False,
     refusal=True,
 )
 
@@ -254,6 +256,10 @@ def _request_body(
             state: Any = text
         case JsonState(value=value):
             state = value
+        case PartsState():
+            raise LlmProviderError.internal(
+                "a state of parts passed the pre-flight of a wire that has no form for it"
+            )
         case _:
             assert_never(request.state)
     questions = {question.id: _wire_question(question) for question in request.questions}

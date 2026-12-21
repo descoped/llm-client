@@ -13,10 +13,15 @@ from typing import Any, assert_never
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import _is_blank
 from descoped_llm_client.types import (
+    Base64Source,
+    MediaSource,
     TokenUsage,
     UpstreamRoute,
+    UrlSource,
+    _check_image_source,
     _check_unknown_keys,
     _config_error,
+    _media_source_from_dict,
     _optional_list,
     _optional_str,
     _present,
@@ -37,7 +42,53 @@ MAX_QUESTION_ID_LEN = 64
 _ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 
-# --- DecisionState (closed 2-variant union) ---
+# --- StatePart (closed 3-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class TextPart:
+    """A text in a `PartsState`."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class JsonPart:
+    """A JSON object or array in a `PartsState`, as the ``value`` of a `JsonState`."""
+
+    value: Any
+
+
+@dataclass(frozen=True, slots=True)
+class ImagePart:
+    """An image in a `PartsState`, as its bytes or by its address."""
+
+    source: MediaSource
+
+
+StatePart = TextPart | JsonPart | ImagePart
+
+
+def _state_part_from_dict(value: Any) -> StatePart:
+    context = "StatePart"
+    data = _require_mapping(value, context)
+    match data.get("kind"):
+        case "text":
+            _check_unknown_keys(data, frozenset({"kind", "text"}), context)
+            return TextPart(_require_str(data, "text", context))
+        case "json":
+            _check_unknown_keys(data, frozenset({"kind", "value"}), context)
+            if "value" not in data:
+                raise _config_error(f"{context}.value is required")
+            return JsonPart(data["value"])
+        case "image":
+            _check_unknown_keys(data, frozenset({"kind", "source"}), context)
+            return ImagePart(_media_source_from_dict(data.get("source")))
+        case other:
+            raise _config_error(f"unknown {context} kind {other!r}")
+
+
+# --- DecisionState (closed 3-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +106,15 @@ class JsonState:
     value: Any
 
 
-DecisionState = TextState | JsonState
+@dataclass(frozen=True, slots=True)
+class PartsState:
+    """Texts, JSON values and images together, in the order given; an image alone is one part.
+    Refused where `DecisionCapabilities.state_parts` is False."""
+
+    parts: Sequence[StatePart]
+
+
+DecisionState = TextState | JsonState | PartsState
 
 
 def _state_from_dict(value: Any) -> DecisionState:
@@ -69,6 +128,12 @@ def _state_from_dict(value: Any) -> DecisionState:
             if "value" not in data:
                 raise _config_error("DecisionState.value is required")
             return JsonState(data["value"])
+        case "parts":
+            _check_unknown_keys(data, frozenset({"kind", "parts"}), "DecisionState")
+            parts = _optional_list(data, "parts", "DecisionState")
+            if parts is None:
+                raise _config_error("DecisionState.parts must be a list of parts")
+            return PartsState(tuple(_state_part_from_dict(part) for part in parts))
         case other:
             raise _config_error(f"unknown DecisionState kind {other!r}")
 
@@ -212,8 +277,8 @@ class DecisionRequest:
 
     @classmethod
     def from_dict(cls, value: Any) -> DecisionRequest:
-        """The request from its JSON form; an unknown key is refused, in the state, a question
-        and an option too."""
+        """The request from its JSON form; an unknown key is refused, in the state, a part
+        of it, the source of an image, a question and an option too."""
         context = "DecisionRequest"
         data = _require_mapping(value, context)
         _check_unknown_keys(
@@ -242,6 +307,8 @@ class DecisionCapabilities:
     yes_no_definitions: bool
     #: Whether a JSON state is sent as JSON; False means as its JSON text.
     state_json: bool
+    #: Whether the wire has a form for a `PartsState`; False means such a state is refused.
+    state_parts: bool
     #: Whether the wire can answer a question with a refusal.
     refusal: bool
 
@@ -403,7 +470,7 @@ class DecisionResponse:
 
 def check_decision_request(request: DecisionRequest, capabilities: DecisionCapabilities) -> None:
     """The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.1.md` §7.6): a
-    break, or a question the ``capabilities`` cannot send, is `configuration`."""
+    break, or a question or a state the ``capabilities`` cannot send, is `configuration`."""
     if not isinstance(request.model, str) or _is_blank(request.model):
         raise LlmProviderError.configuration("request.model must not be empty")
     _check_state(request.state)
@@ -430,53 +497,85 @@ def check_decision_request(request: DecisionRequest, capabilities: DecisionCapab
             raise LlmProviderError.configuration(
                 "this decider has no definitions for a yes/no question"
             )
+    if isinstance(request.state, PartsState) and not capabilities.state_parts:
+        raise LlmProviderError.configuration("this decider has no state made of parts")
 
 
 def _check_state(state: DecisionState) -> None:
+    """The rules of a state, whatever the decider can send."""
     match state:
         case TextState(text=text):
-            if not isinstance(text, str) or _is_blank(text):
-                raise LlmProviderError.configuration("a text state must not be empty")
+            _check_state_text(text, "a text state")
         case JsonState(value=value):
-            if not isinstance(value, (dict, list, tuple)):
-                raise LlmProviderError.configuration("a JSON state must be an object or an array")
-            _check_json_value(value)
+            _check_state_json(value, "a JSON state")
+        case PartsState(parts=parts):
+            if isinstance(parts, (str, bytes)) or not isinstance(parts, Sequence):
+                raise LlmProviderError.configuration("a state of parts must hold a list of parts")
+            if not parts:
+                raise LlmProviderError.configuration("a state of parts must have at least one part")
+            for part in parts:
+                _check_state_part(part)
         case _:
-            if not isinstance(state, (TextState, JsonState)):
+            if not isinstance(state, (TextState, JsonState, PartsState)):
                 raise LlmProviderError.configuration("request.state must be a DecisionState")
             assert_never(state)
 
 
-def _check_json_value(value: Any) -> None:
-    """A JSON value nested at most `MAX_STATE_DEPTH` levels deep, where an object or an array is
-    one level deeper than the deepest object or array in it and one that holds neither is one
-    level, with finite numbers and string keys only. Walks without recursion."""
+def _check_state_part(part: StatePart) -> None:
+    match part:
+        case TextPart(text=text):
+            _check_state_text(text, "a text part of the state")
+        case JsonPart(value=value):
+            _check_state_json(value, "a JSON part of the state")
+        case ImagePart(source=source):
+            if not isinstance(source, (Base64Source, UrlSource)):
+                raise LlmProviderError.configuration(
+                    "the source of an image part must be a Base64Source or a UrlSource"
+                )
+            _check_image_source(source)
+        case _:
+            if not isinstance(part, (TextPart, JsonPart, ImagePart)):
+                raise LlmProviderError.configuration("a state of parts must hold only StateParts")
+            assert_never(part)
+
+
+def _check_state_text(text: str, what: str) -> None:
+    """``what`` names the text in the error."""
+    if not isinstance(text, str) or _is_blank(text):
+        raise LlmProviderError.configuration(f"{what} must not be empty")
+
+
+def _check_state_json(value: Any, what: str) -> None:
+    """A JSON object or array, nested at most `MAX_STATE_DEPTH` levels deep, where an object or an
+    array is one level deeper than the deepest object or array in it and one that holds neither is
+    one level, with finite numbers and string keys only. ``what`` names it in the error. Walks
+    without recursion."""
+    if not isinstance(value, (dict, list, tuple)):
+        raise LlmProviderError.configuration(f"{what} must be an object or an array")
     stack: list[tuple[Any, int]] = [(value, 1)]
     while stack:
         item, depth = stack.pop()
         if isinstance(item, dict):
             if not all(isinstance(key, str) for key in item):
-                raise LlmProviderError.configuration(
-                    "a JSON state has an object key that is no text"
-                )
+                raise LlmProviderError.configuration(f"{what} has an object key that is no text")
             children = item.values()
         elif isinstance(item, (list, tuple)):
             children = item
         elif isinstance(item, float):
             if not math.isfinite(item):
                 raise LlmProviderError.configuration(
-                    "a JSON state must not hold NaN or an infinity, which JSON cannot carry"
+                    f"{what} must not hold NaN or an infinity, which JSON cannot carry"
                 )
             continue
         elif item is None or isinstance(item, (str, int)):
             continue
         else:
             raise LlmProviderError.configuration(
-                f"a JSON state must not hold a {type(item).__name__}, which JSON cannot carry"
+                f"{what} must not hold a {type(item).__name__}, which JSON cannot carry"
             )
         if depth > MAX_STATE_DEPTH:
             raise LlmProviderError.configuration(
-                f"a JSON state must not be nested more than {MAX_STATE_DEPTH} levels deep"
+                f"{what} must not be nested more than {MAX_STATE_DEPTH} levels deep"
             )
         stack.extend((child, depth + 1) for child in children)
 
@@ -566,12 +665,17 @@ __all__ = [
     "DecisionResponse",
     "DecisionState",
     "DecisionUsage",
+    "ImagePart",
+    "JsonPart",
     "JsonState",
+    "PartsState",
     "Question",
     "QuestionType",
     "RefusedAnswer",
     "ScoreAnswer",
     "ScoreQuestion",
+    "StatePart",
+    "TextPart",
     "TextState",
     "YesNoAnswer",
     "YesNoQuestion",
