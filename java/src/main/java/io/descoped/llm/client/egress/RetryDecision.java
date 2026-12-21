@@ -11,16 +11,13 @@ import java.time.Duration;
  */
 public sealed interface RetryDecision permits RetryDecision.Stop, RetryDecision.Retry {
 
-    /** The shared {@link Stop} decision. */
-    Stop STOP = new Stop();
-
     /**
      * Returns the decision to stop: the call returns the attempt's error.
      *
-     * @return {@link #STOP}
+     * @return the {@link Stop} decision
      */
     static RetryDecision stop() {
-        return STOP;
+        return new Stop();
     }
 
     /**

@@ -118,7 +118,7 @@ public final class AimdLimiter implements Limiter {
                     waiter.wake.awaitNanos(waitNanos);
                 }
             }
-        } catch (InterruptedException ex) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             throw new LlmProviderError.Cancelled().toException();
         } finally {

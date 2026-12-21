@@ -34,7 +34,7 @@ export function citeLastText(content: ContentBlock[], citation: Citation): void 
 
 /** Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2). */
 export class StreamAggregator {
-  #content: ContentBlock[] = [];
+  readonly #content: ContentBlock[] = [];
   #textBuf: string | undefined;
   #citationsBuf: Citation[] = [];
   #thinkingBuf: string | undefined;

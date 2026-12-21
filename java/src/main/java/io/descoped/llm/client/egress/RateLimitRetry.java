@@ -38,7 +38,7 @@ public final class RateLimitRetry implements RetryPolicy {
         if (!RetryParams.retries(context.error(), false)) {
             return RetryDecision.stop();
         }
-        return params.delay(context).orElse(RetryDecision.STOP);
+        return params.delay(context).orElseGet(RetryDecision::stop);
     }
 
     @Override

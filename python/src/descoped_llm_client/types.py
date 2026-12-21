@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeAlias, assert_neve
 
 if TYPE_CHECKING:
     from descoped_llm_client.credential import ProviderCredential
+    from descoped_llm_client.error import LlmProviderError
 
 
 class ProviderKind(StrEnum):
@@ -79,13 +80,13 @@ class ProviderCapability(StrEnum):
     COMPUTER_USE = "computer_use"
 
 
-def _config_error(message: str) -> Exception:
+def _config_error(message: str) -> LlmProviderError:
     from descoped_llm_client.error import LlmProviderError
 
     return LlmProviderError.configuration(message)
 
 
-def _parse_error(detail: str) -> Exception:
+def _parse_error(detail: str) -> LlmProviderError:
     from descoped_llm_client.error import LlmProviderError
 
     return LlmProviderError.parse(detail)

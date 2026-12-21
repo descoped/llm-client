@@ -83,7 +83,7 @@ function preflight(
   if (request.inputs.length === 0) {
     throw LlmClientError.configuration("request.inputs must not be empty");
   }
-  if (request.inputs.some((text) => text === "")) {
+  if (request.inputs.includes("")) {
     throw LlmClientError.configuration("request.inputs must not hold an empty text");
   }
   const { dimensions, input_type: inputType } = request;

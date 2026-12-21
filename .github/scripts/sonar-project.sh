@@ -24,6 +24,17 @@ name=$3
 branch=${4:-main}
 host=${SONAR_HOST_URL:-https://sonarcloud.io}
 
+# The token goes to https only, or to plain http on this machine (a stand-in of the API).
+if ! python3 -I -c '
+import sys, urllib.parse
+parts = urllib.parse.urlsplit(sys.argv[1])
+loopback = parts.scheme == "http" and parts.hostname in ("127.0.0.1", "::1", "localhost")
+sys.exit(0 if (parts.scheme == "https" and parts.hostname) or loopback else 1)
+' "$host"; then
+  echo "::error::SONAR_HOST_URL must be an https URL, or http on 127.0.0.1, ::1 or localhost: $host" >&2
+  exit 1
+fi
+
 if [ -z "${SONAR_TOKEN:-}" ]; then
   echo "::error::SONAR_TOKEN is empty: the SonarCloud token is not available to this run." >&2
   exit 1

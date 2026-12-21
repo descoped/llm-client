@@ -889,7 +889,7 @@ public final class HttpEgress implements AutoCloseable {
                                         Thread.sleep(Duration.ofNanos(remaining));
                                         expired.set(true);
                                         bounded.cancel();
-                                    } catch (InterruptedException ignored) {
+                                    } catch (InterruptedException _) {
                                         // The admission ended first.
                                     }
                                 });
@@ -1075,22 +1075,19 @@ public final class HttpEgress implements AutoCloseable {
                 throw new LlmProviderError.Cancelled().toException();
             }
             return resp;
-        } catch (LlmProviderException ex) {
-            abortFuture.run();
-            throw ex;
-        } catch (TimeoutException ex) {
+        } catch (TimeoutException _) {
             abortFuture.run();
             if (cancel.isCancelled()) {
                 throw new LlmProviderError.Cancelled().toException();
             }
             throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
-        } catch (CancellationException ex) {
+        } catch (CancellationException _) {
             abortFuture.run();
             if (cancel.isCancelled()) {
                 throw new LlmProviderError.Cancelled().toException();
             }
             throw new LlmProviderError.Http("HTTP request cancelled unexpectedly").toException();
-        } catch (InterruptedException ex) {
+        } catch (InterruptedException _) {
             abortFuture.run();
             Thread.currentThread().interrupt();
             throw new LlmProviderError.Cancelled().toException();
@@ -1272,7 +1269,7 @@ public final class HttpEgress implements AutoCloseable {
                     requestOne();
                 }
                 return item;
-            } catch (InterruptedException ex) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
                 cancel();
                 throw new LlmProviderError.Cancelled().toException();

@@ -444,9 +444,7 @@ export function extractCoercedResponse(response: LlmResponse, expectedName: stri
       if (block.name === expectedName) {
         return block.input;
       }
-      if (firstSeen === undefined) {
-        firstSeen = block.name;
-      }
+      firstSeen ??= block.name;
     }
   }
   if (firstSeen !== undefined) {

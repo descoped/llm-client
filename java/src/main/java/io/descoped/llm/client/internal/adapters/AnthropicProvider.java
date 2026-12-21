@@ -1031,7 +1031,7 @@ public final class AnthropicProvider implements LlmProvider {
             Optional<JsonValue.JsonObject> input;
             try {
                 input = JsonCodec.parse(json).asObject();
-            } catch (IllegalArgumentException ex) {
+            } catch (IllegalArgumentException _) {
                 input = Optional.empty();
             }
             return input.orElseThrow(
@@ -1275,7 +1275,7 @@ public final class AnthropicProvider implements LlmProvider {
                 String formatted = ty.isEmpty() ? msg : ty + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);
             }
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException _) {
             // Non-JSON error body.
         }
         return HttpEgress.classifyGenericStatus(resp, raw);

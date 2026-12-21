@@ -971,7 +971,7 @@ class AnthropicStreamTranslator {
   #citations: Citation[] = [];
   /** The open provider tool block and the joined fragments of its input. */
   #providerTool: { readonly data: Record<string, unknown>; input: string } | undefined;
-  #blockKinds = new Map<number, string>();
+  readonly #blockKinds = new Map<number, string>();
 
   constructor(model: string) {
     this.#model = model;

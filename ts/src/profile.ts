@@ -306,16 +306,9 @@ export class ProviderProfile {
       });
     }
 
-    const rawApiVersion =
-      params.api_version !== undefined && params.api_version !== null
-        ? params.api_version
-        : undefined;
-    const rawDeployment =
-      params.deployment !== undefined && params.deployment !== null ? params.deployment : undefined;
-    const reasoningField =
-      params.reasoning_field !== undefined && params.reasoning_field !== null
-        ? params.reasoning_field
-        : undefined;
+    const rawApiVersion = params.api_version ?? undefined;
+    const rawDeployment = params.deployment ?? undefined;
+    const reasoningField = params.reasoning_field ?? undefined;
 
     if (reasoningField !== undefined && !isReasoningField(reasoningField)) {
       throw new ProfileValidationError({
@@ -399,14 +392,8 @@ export class ProviderProfile {
     // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
     const serves =
       params.serves !== undefined && params.serves !== null ? [...new Set(params.serves)] : [];
-    const defaultModel =
-      params.default_model !== undefined && params.default_model !== null
-        ? params.default_model
-        : undefined;
-    const defaultReasoning =
-      params.default_reasoning !== undefined && params.default_reasoning !== null
-        ? params.default_reasoning
-        : undefined;
+    const defaultModel = params.default_model ?? undefined;
+    const defaultReasoning = params.default_reasoning ?? undefined;
 
     if (defaultReasoning !== undefined && !isReasoningEffort(defaultReasoning)) {
       throw new ProfileValidationError({
