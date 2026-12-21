@@ -16,8 +16,8 @@ All notable changes to `descoped/llm-client` are documented here.
     `output_tokens` and `cached_input_tokens` when the provider reports them, and its other usage fields under
     `vendor`.
   - A request that breaks a rule is refused before any network call; an answer that leaves out a question, answers
-    one not asked, or has probabilities that do not add up to 1 is `parse`; `truncated` and the over-context errors
-    of TypeSafe, llama.cpp and Ollama are `context_exceeded`.
+    one not asked, has probabilities that do not add up to 1, or is nested more than 64 levels deep is `parse`;
+    `truncated` and the over-context errors of TypeSafe, llama.cpp and Ollama are `context_exceeded`.
   - The direct factory (`system_one` in Rust and Python, `systemOne` in TypeScript and Java, `SystemOne` in Go)
     defaults to `https://api.typesafe.ai` and takes an API key; an OAuth bearer token goes through
     `create_provider`. Without either it runs on a loopback address, so a local server that speaks the protocol,

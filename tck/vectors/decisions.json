@@ -8219,6 +8219,619 @@
       }
     },
     {
+      "id": "vectors/decisions/parse-body-depth-64",
+      "description": "A body nested 64 levels deep, the body itself counted, is read, and its unnamed field is kept in vendor",
+      "operation": "parse_decision",
+      "provider_kind": "system_one",
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "laya-2",
+        "answers": {
+          "refund": {
+            "type": "noul",
+            "noul": 0.875,
+            "confidence": 0.75
+          },
+          "topic": {
+            "type": "choice",
+            "choice": "delivery",
+            "probabilities": {
+              "delivery": 0.75,
+              "billing": 0.125,
+              "other": 0.125
+            },
+            "confidence": 0.5
+          },
+          "urgency": {
+            "type": "score",
+            "score": 1.25,
+            "legend": {
+              "0": "low",
+              "1": "medium",
+              "2": "high"
+            },
+            "probabilities": {
+              "0": 0.125,
+              "1": 0.5,
+              "2": 0.375
+            },
+            "confidence": 0.25
+          }
+        },
+        "usage": {
+          "input_tokens": 120,
+          "output_tokens": 3,
+          "input_tokens_details": {
+            "cached_tokens": 64
+          }
+        },
+        "trace": [
+          [
+            [
+              [
+                [
+                  [
+                    [
+                      [
+                        [
+                          [
+                            [
+                              [
+                                [
+                                  [
+                                    [
+                                      [
+                                        [
+                                          [
+                                            [
+                                              [
+                                                [
+                                                  [
+                                                    [
+                                                      [
+                                                        [
+                                                          [
+                                                            [
+                                                              [
+                                                                [
+                                                                  [
+                                                                    [
+                                                                      [
+                                                                        [
+                                                                          [
+                                                                            [
+                                                                              [
+                                                                                [
+                                                                                  [
+                                                                                    [
+                                                                                      [
+                                                                                        [
+                                                                                          [
+                                                                                            [
+                                                                                              [
+                                                                                                [
+                                                                                                  [
+                                                                                                    [
+                                                                                                      [
+                                                                                                        [
+                                                                                                          [
+                                                                                                            [
+                                                                                                              [
+                                                                                                                [
+                                                                                                                  [
+                                                                                                                    [
+                                                                                                                      [
+                                                                                                                        [
+                                                                                                                          [
+                                                                                                                            [
+                                                                                                                              [
+                                                                                                                                [
+                                                                                                                                  [
+                                                                                                                                    []
+                                                                                                                                  ]
+                                                                                                                                ]
+                                                                                                                              ]
+                                                                                                                            ]
+                                                                                                                          ]
+                                                                                                                        ]
+                                                                                                                      ]
+                                                                                                                    ]
+                                                                                                                  ]
+                                                                                                                ]
+                                                                                                              ]
+                                                                                                            ]
+                                                                                                          ]
+                                                                                                        ]
+                                                                                                      ]
+                                                                                                    ]
+                                                                                                  ]
+                                                                                                ]
+                                                                                              ]
+                                                                                            ]
+                                                                                          ]
+                                                                                        ]
+                                                                                      ]
+                                                                                    ]
+                                                                                  ]
+                                                                                ]
+                                                                              ]
+                                                                            ]
+                                                                          ]
+                                                                        ]
+                                                                      ]
+                                                                    ]
+                                                                  ]
+                                                                ]
+                                                              ]
+                                                            ]
+                                                          ]
+                                                        ]
+                                                      ]
+                                                    ]
+                                                  ]
+                                                ]
+                                              ]
+                                            ]
+                                          ]
+                                        ]
+                                      ]
+                                    ]
+                                  ]
+                                ]
+                              ]
+                            ]
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "laya-2",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "topic",
+              "choice": "delivery",
+              "probabilities": [
+                {
+                  "name": "delivery",
+                  "probability": 0.75
+                },
+                {
+                  "name": "billing",
+                  "probability": 0.125
+                },
+                {
+                  "name": "other",
+                  "probability": 0.125
+                }
+              ],
+              "confidence": 0.5
+            },
+            {
+              "kind": "yes_no",
+              "id": "refund",
+              "probability": 0.875,
+              "confidence": 0.75
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.25,
+              "probabilities": [
+                0.125,
+                0.5,
+                0.375
+              ],
+              "confidence": 0.25
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 3,
+            "cached_input_tokens": 64
+          },
+          "vendor": {
+            "trace": [
+              [
+                [
+                  [
+                    [
+                      [
+                        [
+                          [
+                            [
+                              [
+                                [
+                                  [
+                                    [
+                                      [
+                                        [
+                                          [
+                                            [
+                                              [
+                                                [
+                                                  [
+                                                    [
+                                                      [
+                                                        [
+                                                          [
+                                                            [
+                                                              [
+                                                                [
+                                                                  [
+                                                                    [
+                                                                      [
+                                                                        [
+                                                                          [
+                                                                            [
+                                                                              [
+                                                                                [
+                                                                                  [
+                                                                                    [
+                                                                                      [
+                                                                                        [
+                                                                                          [
+                                                                                            [
+                                                                                              [
+                                                                                                [
+                                                                                                  [
+                                                                                                    [
+                                                                                                      [
+                                                                                                        [
+                                                                                                          [
+                                                                                                            [
+                                                                                                              [
+                                                                                                                [
+                                                                                                                  [
+                                                                                                                    [
+                                                                                                                      [
+                                                                                                                        [
+                                                                                                                          [
+                                                                                                                            [
+                                                                                                                              [
+                                                                                                                                [
+                                                                                                                                  [
+                                                                                                                                    [
+                                                                                                                                      [
+                                                                                                                                        []
+                                                                                                                                      ]
+                                                                                                                                    ]
+                                                                                                                                  ]
+                                                                                                                                ]
+                                                                                                                              ]
+                                                                                                                            ]
+                                                                                                                          ]
+                                                                                                                        ]
+                                                                                                                      ]
+                                                                                                                    ]
+                                                                                                                  ]
+                                                                                                                ]
+                                                                                                              ]
+                                                                                                            ]
+                                                                                                          ]
+                                                                                                        ]
+                                                                                                      ]
+                                                                                                    ]
+                                                                                                  ]
+                                                                                                ]
+                                                                                              ]
+                                                                                            ]
+                                                                                          ]
+                                                                                        ]
+                                                                                      ]
+                                                                                    ]
+                                                                                  ]
+                                                                                ]
+                                                                              ]
+                                                                            ]
+                                                                          ]
+                                                                        ]
+                                                                      ]
+                                                                    ]
+                                                                  ]
+                                                                ]
+                                                              ]
+                                                            ]
+                                                          ]
+                                                        ]
+                                                      ]
+                                                    ]
+                                                  ]
+                                                ]
+                                              ]
+                                            ]
+                                          ]
+                                        ]
+                                      ]
+                                    ]
+                                  ]
+                                ]
+                              ]
+                            ]
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-body-depth-65",
+      "description": "A body nested 65 levels deep is parse",
+      "operation": "parse_decision",
+      "provider_kind": "system_one",
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "laya-2",
+        "answers": {
+          "refund": {
+            "type": "noul",
+            "noul": 0.875,
+            "confidence": 0.75
+          },
+          "topic": {
+            "type": "choice",
+            "choice": "delivery",
+            "probabilities": {
+              "delivery": 0.75,
+              "billing": 0.125,
+              "other": 0.125
+            },
+            "confidence": 0.5
+          },
+          "urgency": {
+            "type": "score",
+            "score": 1.25,
+            "legend": {
+              "0": "low",
+              "1": "medium",
+              "2": "high"
+            },
+            "probabilities": {
+              "0": 0.125,
+              "1": 0.5,
+              "2": 0.375
+            },
+            "confidence": 0.25
+          }
+        },
+        "usage": {
+          "input_tokens": 120,
+          "output_tokens": 3,
+          "input_tokens_details": {
+            "cached_tokens": 64
+          }
+        },
+        "trace": [
+          [
+            [
+              [
+                [
+                  [
+                    [
+                      [
+                        [
+                          [
+                            [
+                              [
+                                [
+                                  [
+                                    [
+                                      [
+                                        [
+                                          [
+                                            [
+                                              [
+                                                [
+                                                  [
+                                                    [
+                                                      [
+                                                        [
+                                                          [
+                                                            [
+                                                              [
+                                                                [
+                                                                  [
+                                                                    [
+                                                                      [
+                                                                        [
+                                                                          [
+                                                                            [
+                                                                              [
+                                                                                [
+                                                                                  [
+                                                                                    [
+                                                                                      [
+                                                                                        [
+                                                                                          [
+                                                                                            [
+                                                                                              [
+                                                                                                [
+                                                                                                  [
+                                                                                                    [
+                                                                                                      [
+                                                                                                        [
+                                                                                                          [
+                                                                                                            [
+                                                                                                              [
+                                                                                                                [
+                                                                                                                  [
+                                                                                                                    [
+                                                                                                                      [
+                                                                                                                        [
+                                                                                                                          [
+                                                                                                                            [
+                                                                                                                              [
+                                                                                                                                [
+                                                                                                                                  [
+                                                                                                                                    [
+                                                                                                                                      []
+                                                                                                                                    ]
+                                                                                                                                  ]
+                                                                                                                                ]
+                                                                                                                              ]
+                                                                                                                            ]
+                                                                                                                          ]
+                                                                                                                        ]
+                                                                                                                      ]
+                                                                                                                    ]
+                                                                                                                  ]
+                                                                                                                ]
+                                                                                                              ]
+                                                                                                            ]
+                                                                                                          ]
+                                                                                                        ]
+                                                                                                      ]
+                                                                                                    ]
+                                                                                                  ]
+                                                                                                ]
+                                                                                              ]
+                                                                                            ]
+                                                                                          ]
+                                                                                        ]
+                                                                                      ]
+                                                                                    ]
+                                                                                  ]
+                                                                                ]
+                                                                              ]
+                                                                            ]
+                                                                          ]
+                                                                        ]
+                                                                      ]
+                                                                    ]
+                                                                  ]
+                                                                ]
+                                                              ]
+                                                            ]
+                                                          ]
+                                                        ]
+                                                      ]
+                                                    ]
+                                                  ]
+                                                ]
+                                              ]
+                                            ]
+                                          ]
+                                        ]
+                                      ]
+                                    ]
+                                  ]
+                                ]
+                              ]
+                            ]
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "vectors/decisions/err-answers-not-object",
       "description": "Answers as a list are parse",
       "operation": "parse_decision",

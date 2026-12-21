@@ -596,6 +596,8 @@
         "vectors/decisions/err-level-key-name",
         "vectors/decisions/err-not-object",
         "vectors/decisions/err-not-json",
+        "vectors/decisions/parse-body-depth-64",
+        "vectors/decisions/parse-body-depth-65",
         "vectors/decisions/err-answers-not-object",
         "vectors/decisions/err-no-answers",
         "vectors/decisions/err-repeated-answer-key",

@@ -1,5 +1,6 @@
 package io.descoped.llm.client.internal.json;
 
+import io.descoped.llm.client.Decisions;
 import io.descoped.llm.client.json.JsonValue;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -9,7 +10,9 @@ import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -24,9 +27,18 @@ public final class JacksonBridge {
     private static final JsonMapper MAPPER =
             JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
-    /** As {@link #MAPPER}, refusing an object that holds a key twice, at any depth. */
-    private static final JsonMapper UNIQUE_KEYS_MAPPER =
-            JsonMapper.builder()
+    /**
+     * As {@link #MAPPER}, refusing an object that holds a key twice, at any depth, and an object or an
+     * array nested more than {@link Decisions#MAX_STATE_DEPTH} levels deep, as the parser enters it.
+     */
+    private static final JsonMapper DECISION_BODY_MAPPER =
+            JsonMapper.builder(
+                            JsonFactory.builder()
+                                    .streamReadConstraints(
+                                            StreamReadConstraints.builder()
+                                                    .maxNestingDepth(Decisions.MAX_STATE_DEPTH)
+                                                    .build())
+                                    .build())
                     .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                     .build();
@@ -72,17 +84,18 @@ public final class JacksonBridge {
     }
 
     /**
-     * Parses UTF-8 JSON bytes into a {@link JsonValue}, refusing an object anywhere in them that
-     * holds a key twice: an answer read with the first or the last of two values could be read
-     * wrong.
+     * Parses the UTF-8 JSON bytes of a decision answer into a {@link JsonValue}, refusing an object
+     * anywhere in them that holds a key twice (an answer read with the first or the last of two
+     * values could be read wrong) and nesting deeper than {@link Decisions#MAX_STATE_DEPTH} levels,
+     * the body itself counted, which the parser refuses before it descends further.
      *
      * @param bytes JSON UTF-8 bytes
      * @return parsed value
-     * @throws IllegalArgumentException on malformed JSON or a key given twice
+     * @throws IllegalArgumentException on malformed JSON, a key given twice or nesting too deep
      */
-    public static JsonValue parseUniqueKeys(byte[] bytes) {
+    public static JsonValue parseDecisionBody(byte[] bytes) {
         try {
-            JsonNode node = UNIQUE_KEYS_MAPPER.readTree(bytes);
+            JsonNode node = DECISION_BODY_MAPPER.readTree(bytes);
             if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }

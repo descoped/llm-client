@@ -7,7 +7,7 @@ use crate::adapters::token_count;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
-    DecisionState, DecisionUsage, Question, QuestionType, check_decision_request,
+    DecisionState, DecisionUsage, MAX_STATE_DEPTH, Question, QuestionType, check_decision_request,
 };
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
@@ -16,7 +16,7 @@ use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ClientOptions, Decider, Provider};
 use crate::types::ModelInfo;
-use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value, json};
 use std::collections::HashMap;
 use std::fmt;
@@ -342,9 +342,7 @@ pub(crate) fn parse_answer(
     raw: &[u8],
 ) -> Result<DecisionResponse, LlmProviderError> {
     let parse = |detail: String| LlmProviderError::parse(detail);
-    let body = serde_json::from_slice::<UniqueKeys>(raw)
-        .map_err(|e| parse(format!("invalid decision JSON: {e}")))?
-        .0;
+    let body = read_unique_keys(raw).map_err(|e| parse(format!("invalid decision JSON: {e}")))?;
     let Value::Object(mut body) = body else {
         return Err(parse("the decision answer is not a JSON object".into()));
     };
@@ -556,21 +554,46 @@ fn probability(value: &Value) -> Option<f64> {
     value.as_f64().filter(|p| (0.0..=1.0).contains(p))
 }
 
-/// A JSON value read with every object's keys checked: a key given twice is an error, so a wrong answer is not
-/// read as a right one.
-struct UniqueKeys(Value);
+/// A JSON body read with every object's keys checked and its depth bounded (`spec/v0.1.md` §7.6): a key given twice
+/// is an error, so a wrong answer is not read as a right one, and a body nested more than [`MAX_STATE_DEPTH`] levels
+/// is refused as its next level is entered, so the reader never descends further.
+fn read_unique_keys(raw: &[u8]) -> Result<Value, serde_json::Error> {
+    let mut deserializer = serde_json::Deserializer::from_slice(raw);
+    let value = UniqueKeys {
+        levels_left: MAX_STATE_DEPTH,
+    }
+    .deserialize(&mut deserializer)?;
+    deserializer.end()?;
+    Ok(value)
+}
 
-impl<'de> Deserialize<'de> for UniqueKeys {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer
-            .deserialize_any(UniqueKeysVisitor)
-            .map(UniqueKeys)
+/// Reads one JSON value whose objects and arrays may nest `levels_left` levels more.
+#[derive(Clone, Copy)]
+struct UniqueKeys {
+    levels_left: usize,
+}
+
+impl UniqueKeys {
+    /// The seed of a value inside a container; refuses the container when it is one level too deep.
+    fn enter<E: serde::de::Error>(self) -> Result<Self, E> {
+        match self.levels_left.checked_sub(1) {
+            Some(levels_left) => Ok(Self { levels_left }),
+            None => Err(E::custom(format!(
+                "the body is nested more than {MAX_STATE_DEPTH} levels deep"
+            ))),
+        }
     }
 }
 
-struct UniqueKeysVisitor;
+impl<'de> DeserializeSeed<'de> for UniqueKeys {
+    type Value = Value;
 
-impl<'de> Visitor<'de> for UniqueKeysVisitor {
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for UniqueKeys {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -608,17 +631,19 @@ impl<'de> Visitor<'de> for UniqueKeysVisitor {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let inner = self.enter()?;
         let mut items = Vec::new();
-        while let Some(UniqueKeys(item)) = seq.next_element()? {
+        while let Some(item) = seq.next_element_seed(inner)? {
             items.push(item);
         }
         Ok(Value::Array(items))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
+        let inner = self.enter()?;
         let mut map = Map::new();
         while let Some(key) = access.next_key::<String>()? {
-            let UniqueKeys(value) = access.next_value()?;
+            let value = access.next_value_seed(inner)?;
             if map.contains_key(&key) {
                 return Err(A::Error::custom(format!("the key {key:?} is given twice")));
             }
@@ -862,10 +887,39 @@ mod tests {
 
     #[test]
     fn a_key_given_twice_is_refused_at_any_depth() {
-        assert!(serde_json::from_str::<UniqueKeys>(r#"{"a":[{"b":1,"b":2}]}"#).is_err());
-        let UniqueKeys(value) =
-            serde_json::from_str(r#"{"a":[{"b":1.5,"c":-2,"d":null,"e":true}]}"#).unwrap();
+        assert!(read_unique_keys(br#"{"a":[{"b":1,"b":2}]}"#).is_err());
+        let value = read_unique_keys(br#"{"a":[{"b":1.5,"c":-2,"d":null,"e":true}]}"#).unwrap();
         assert_eq!(value, json!({"a":[{"b":1.5,"c":-2,"d":null,"e":true}]}));
+    }
+
+    #[test]
+    fn a_body_deeper_than_the_bound_is_refused_without_descending() {
+        let nested = |levels: usize| {
+            let mut raw = "[".repeat(levels);
+            raw.push_str(&"]".repeat(levels));
+            raw
+        };
+        assert!(read_unique_keys(nested(MAX_STATE_DEPTH).as_bytes()).is_ok());
+        let err = read_unique_keys(nested(MAX_STATE_DEPTH + 1).as_bytes()).unwrap_err();
+        assert!(
+            err.to_string().contains("nested more than 64 levels"),
+            "{err}"
+        );
+        let request = DecisionRequest::new(
+            "m",
+            DecisionState::text("state"),
+            vec![Question::YesNo {
+                id: "q".into(),
+                instructions: "Q?".into(),
+                true_means: None,
+                false_means: None,
+            }],
+        );
+        let huge = nested(8 * 1024 * 1024);
+        assert!(matches!(
+            parse_answer(&request, huge.as_bytes()),
+            Err(LlmProviderError::Parse { .. })
+        ));
     }
 
     #[test]

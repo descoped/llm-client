@@ -1,6 +1,7 @@
 package llmclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func allDecisionCapabilities() DecisionCapabilities {
@@ -221,6 +223,21 @@ func TestDecodeUniqueKeysRefusesAKeyGivenTwiceAtAnyDepth(t *testing.T) {
 	}
 	if got, _ := json.Marshal(value); string(got) != `{"a":[{"b":1.5,"c":-2,"d":null,"e":true}]}` {
 		t.Fatalf("got %s", got)
+	}
+}
+
+func TestParseDecisionRefusesABodyNestedTooDeepWithoutDescending(t *testing.T) {
+	const levels = 8 << 20 // 16 MB of brackets, inside the body cap
+	body := append(bytes.Repeat([]byte("["), levels), bytes.Repeat([]byte("]"), levels)...)
+	req := textDecision(YesNoQuestion{ID: "a", Instructions: "x"})
+	start := time.Now()
+	_, err := ParseDecision(ProviderKindSystemOne, req, body)
+	pe := requireDecisionErrorKind(t, err, ErrKindParse)
+	if !strings.Contains(pe.Error(), "nested more than 64 levels deep") {
+		t.Fatal(pe)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("took %v", elapsed)
 	}
 }
 

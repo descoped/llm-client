@@ -151,6 +151,7 @@ read from its JSON form.
 | A question without an answer, an answer to a question not asked, or an answer of the wrong kind | `parse` |
 | A probability or `confidence` outside `0` to `1`, a `choice` that is no option, or a `score` outside the levels | `parse` |
 | `probabilities` without exactly one entry per option or level, or not adding up to `1` within `1e-6` | `parse` |
+| An answer body nested more than 64 levels deep | `parse` |
 | HTTP `429` | `rate_limited` (`rate`) |
 | Any other `5xx`, `529` included | `transient` |
 | Any other status | `status` |

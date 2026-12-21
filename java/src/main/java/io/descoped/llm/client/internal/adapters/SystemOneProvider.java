@@ -263,7 +263,7 @@ public final class SystemOneProvider implements Provider {
     public static DecisionResponse parseAnswer(DecisionRequest request, byte[] raw) {
         JsonValue parsed;
         try {
-            parsed = JacksonBridge.parseUniqueKeys(raw);
+            parsed = JacksonBridge.parseDecisionBody(raw);
         } catch (IllegalArgumentException ex) {
             throw malformed("invalid decision JSON: " + ex.getMessage());
         }

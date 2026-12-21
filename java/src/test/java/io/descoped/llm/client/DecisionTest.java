@@ -142,6 +142,18 @@ class DecisionTest {
     }
 
     @Test
+    void aBodyNestedMoreThan64LevelsIsRefusedAsItIsRead() {
+        DecisionRequest request = request(Question.yesNo("a", "x"));
+        int levels = 8 * 1024 * 1024;
+        byte[] deep =
+                ("[".repeat(levels) + "]".repeat(levels)).getBytes(StandardCharsets.UTF_8);
+        LlmProviderError error =
+                refusal(() -> Decisions.parse(ProviderKind.SYSTEM_ONE, request, deep));
+        LlmProviderError.Parse parse = assertInstanceOf(LlmProviderError.Parse.class, error);
+        assertTrue(parse.detail().contains("nesting depth"), parse.detail());
+    }
+
+    @Test
     void theFactoryGivesADeciderAndNothingElse() {
         try (Provider local = LlmProviders.systemOne("http://127.0.0.1:11434", null)) {
             assertEquals(ProviderKind.SYSTEM_ONE, local.kind());

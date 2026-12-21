@@ -678,15 +678,16 @@ func numberOf(value any) (float64, bool) {
 }
 
 // decodeUniqueKeys decodes one JSON value with every object's keys checked: a key given twice is an error, so a
-// wrong answer is not read as a right one. The text must be well-formed Unicode, numbers keep their digits and
-// must fit a double, and nothing may follow the value.
+// wrong answer is not read as a right one. An object or an array nested more than MaxStateDepth levels deep, the
+// value itself counted, is an error as it is entered, so the decoder never descends further. The text must be
+// well-formed Unicode, numbers keep their digits and must fit a double, and nothing may follow the value.
 func decodeUniqueKeys(raw []byte) (any, error) {
 	if !rawJSONWellFormed(raw) {
 		return nil, errors.New("the body is not well-formed Unicode")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	value, err := decodeUniqueValue(dec)
+	value, err := decodeUniqueValue(dec, MaxStateDepth)
 	if err != nil {
 		return nil, err
 	}
@@ -699,7 +700,8 @@ func decodeUniqueKeys(raw []byte) (any, error) {
 	return value, nil
 }
 
-func decodeUniqueValue(dec *json.Decoder) (any, error) {
+// decodeUniqueValue decodes the next value, whose objects and arrays may nest levelsLeft levels deep.
+func decodeUniqueValue(dec *json.Decoder, levelsLeft int) (any, error) {
 	token, err := dec.Token()
 	if err != nil {
 		return nil, err
@@ -707,6 +709,9 @@ func decodeUniqueValue(dec *json.Decoder) (any, error) {
 	delim, isDelim := token.(json.Delim)
 	if !isDelim {
 		return token, nil
+	}
+	if (delim == '{' || delim == '[') && levelsLeft == 0 {
+		return nil, fmt.Errorf("the body is nested more than %d levels deep", MaxStateDepth)
 	}
 	switch delim {
 	case '{':
@@ -720,7 +725,7 @@ func decodeUniqueValue(dec *json.Decoder) (any, error) {
 			if _, seen := object[name]; seen {
 				return nil, fmt.Errorf("the key %q is given twice", name)
 			}
-			if object[name], err = decodeUniqueValue(dec); err != nil {
+			if object[name], err = decodeUniqueValue(dec, levelsLeft-1); err != nil {
 				return nil, err
 			}
 		}
@@ -729,7 +734,7 @@ func decodeUniqueValue(dec *json.Decoder) (any, error) {
 	case '[':
 		items := []any{}
 		for dec.More() {
-			item, err := decodeUniqueValue(dec)
+			item, err := decodeUniqueValue(dec, levelsLeft-1)
 			if err != nil {
 				return nil, err
 			}

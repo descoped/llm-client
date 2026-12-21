@@ -11,6 +11,7 @@ import {
 import {
   ALL_QUESTION_TYPES,
   checkDecisionRequest,
+  MAX_STATE_DEPTH,
   parseDecisionRequest,
   type Answer,
   type ChoiceProbability,
@@ -332,7 +333,10 @@ export function parseSystemOneAnswer(request: DecisionRequest, raw: Uint8Array):
   };
 }
 
-/** The JSON of a body whose objects each hold a key once: a wrong answer is not read as a right one. */
+/**
+ * The JSON of a body whose objects each hold a key once, so that a wrong answer is not read as a right one, and that
+ * is nested no more than `MAX_STATE_DEPTH` levels deep (`spec/v0.1.md` §7.6).
+ */
 function readUniqueKeys(raw: Uint8Array): unknown {
   let text: string;
   try {
@@ -342,33 +346,33 @@ function readUniqueKeys(raw: Uint8Array): unknown {
       `invalid decision JSON: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  const value = parseVendorJson(text, "decision");
-  const repeated = repeatedKey(text);
-  if (repeated !== undefined) {
-    throw LlmClientError.parse(
-      `invalid decision JSON: the key ${JSON.stringify(repeated)} is given twice`,
-    );
+  // The scan comes first, so that JSON.parse never descends into a body nested deeper than the bound.
+  const fault = structureFault(text);
+  if (fault !== undefined) {
+    throw LlmClientError.parse(`invalid decision JSON: ${fault}`);
   }
-  return value;
+  return parseVendorJson(text, "decision");
 }
 
 /**
- * The first key that an object of JSON text holds twice, or `undefined`. The text is valid JSON: a string is
- * read to its closing quote, and a key is told from a value by the `{`, `,` or `:` before it.
+ * What first breaks the structure of JSON text: a key that an object holds twice, or an object or array nested more
+ * than `MAX_STATE_DEPTH` levels deep; `undefined` when neither does, or when the text is not JSON, which the parse
+ * that follows refuses. A string is read to its closing quote, and a key is told from a value by the `{`, `,` or `:`
+ * before it. Walks without recursion.
  */
-function repeatedKey(text: string): string | undefined {
+function structureFault(text: string): string | undefined {
   // One entry per open object or array: the keys of an object, `undefined` for an array.
   const open: Array<Set<string> | undefined> = [];
   let expectKey = false;
   for (let i = 0; i < text.length; i++) {
     switch (text[i]) {
       case "{":
-        open.push(new Set());
-        expectKey = true;
-        break;
       case "[":
-        open.push(undefined);
-        expectKey = false;
+        if (open.length === MAX_STATE_DEPTH) {
+          return `the body is nested more than ${MAX_STATE_DEPTH} levels deep`;
+        }
+        open.push(text[i] === "{" ? new Set() : undefined);
+        expectKey = text[i] === "{";
         break;
       case "}":
       case "]":
@@ -383,14 +387,22 @@ function repeatedKey(text: string): string | undefined {
         break;
       case '"': {
         let end = i + 1;
-        while (text[end] !== '"') {
+        while (end < text.length && text[end] !== '"') {
           end += text[end] === "\\" ? 2 : 1;
+        }
+        if (end >= text.length) {
+          return undefined;
         }
         const keys = open.at(-1);
         if (expectKey && keys !== undefined) {
-          const key = JSON.parse(text.slice(i, end + 1)) as string;
+          let key: string;
+          try {
+            key = JSON.parse(text.slice(i, end + 1)) as string;
+          } catch {
+            return undefined;
+          }
           if (keys.has(key)) {
-            return key;
+            return `the key ${JSON.stringify(key)} is given twice`;
           }
           keys.add(key);
           expectKey = false;

@@ -189,6 +189,22 @@ describe("reading a system_one answer", () => {
     }
   });
 
+  it("refuses a body nested more than 64 levels deep, a 16 MB one included", () => {
+    const levels = 8 * 1024 * 1024;
+    const text = "[".repeat(levels) + "]".repeat(levels);
+    const error = refusal(() => parseDecision("system_one", REQUEST, new TextEncoder().encode(text)));
+    expect(error.kind).toBe("parse");
+    expect(error.message).toContain("nested more than 64 levels deep");
+  });
+
+  it("refuses a body that is not JSON, a string or key cut short included", () => {
+    for (const text of ['{"answers":{"a', '{"answers":{"\\x":1}}', '{"a":"\\']) {
+      expect(refusal(() => parseDecision("system_one", REQUEST, new TextEncoder().encode(text))).kind).toBe(
+        "parse",
+      );
+    }
+  });
+
   it("refuses a body that is not UTF-8", () => {
     expect(
       refusal(() => parseDecision("system_one", REQUEST, Uint8Array.of(0x7b, 0xff, 0x7d))).kind,

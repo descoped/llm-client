@@ -207,6 +207,24 @@ def test_a_key_given_twice_is_refused_at_any_depth() -> None:
     assert response.vendor == {"x": [{"b": 1.5, "c": None}], "truncated": False}
 
 
+def test_a_body_nested_more_than_64_levels_is_refused_before_it_is_parsed() -> None:
+    request = _request(YesNoQuestion(id="a", instructions="x"))
+    answers = b'"answers":{"a":{"type":"noul","noul":1}}'
+    deep = b"[" * 63 + b"]" * 63
+    response = parse_decision(
+        ProviderKind.SYSTEM_ONE, request, b'{"q":"[[[[","x":' + deep + b"," + answers + b"}"
+    )
+    assert response.vendor is not None and response.vendor["q"] == "[[[["
+    for body in (
+        b'{"x":[' + deep + b"]," + answers + b"}",
+        b"[" * (8 * 1024 * 1024) + b"]" * (8 * 1024 * 1024),
+    ):
+        with pytest.raises(LlmProviderError) as err:
+            parse_decision(ProviderKind.SYSTEM_ONE, request, body)
+        assert err.value.kind == "parse"
+        assert "nested more than 64 levels deep" in str(err.value)
+
+
 @pytest.mark.parametrize("value", [True, "0.5", 1.5, -0.1])
 def test_a_probability_is_a_number_from_0_to_1(value: object) -> None:
     body = json.dumps({"answers": {"a": {"type": "noul", "noul": value}}}).encode()

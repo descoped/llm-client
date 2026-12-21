@@ -5,6 +5,7 @@ other call interface."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from typing import Any, assert_never
 
@@ -23,6 +24,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.decision import (
+    MAX_STATE_DEPTH,
     Answer,
     ChoiceAnswer,
     ChoiceProbability,
@@ -294,10 +296,34 @@ def _wire_type(question: Question) -> str:
             assert_never(question)
 
 
+# A JSON string, read to its closing quote, or one bracket of an object or an array.
+_STRUCTURE = re.compile(rb'"[^"\\]*(?:\\[\s\S][^"\\]*)*"|[\[{\]}]')
+
+
+def _nested_deeper_than(raw: bytes, max_depth: int) -> bool:
+    """Whether JSON text opens an object or an array more than ``max_depth`` levels deep, read
+    before the text is parsed and stopping at the first level too deep, so that the parser never
+    descends that far. A byte of a UTF-8 sequence is never an ASCII bracket or quote."""
+    depth = 0
+    for match in _STRUCTURE.finditer(raw):
+        first = match.group()[0]
+        if first in b"[{":
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif first in b"]}":
+            depth -= 1
+    return False
+
+
 def parse_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
     """The answer to ``request`` in the body of a ``2xx`` answer (`spec/v0.1.md` §7.6, "Reading
     the answer"). A wrong answer cannot be told from a right one, so a body that breaks a rule is
     `parse`."""
+    if _nested_deeper_than(raw_body, MAX_STATE_DEPTH):
+        raise LlmProviderError.parse(
+            f"invalid decision JSON: the body is nested more than {MAX_STATE_DEPTH} levels deep"
+        )
     try:
         body = _loads_strict_json(raw_body, unique_keys=True)
     except (ValueError, RecursionError) as exc:
