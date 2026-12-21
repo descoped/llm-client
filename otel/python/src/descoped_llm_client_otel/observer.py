@@ -259,7 +259,7 @@ def _operation_name(operation: Operation, kind: ProviderKind) -> str:
         case Operation.GENERATE_SPEECH | Operation.GENERATE_SPEECH_STREAM:
             return "generate_content" if kind is ProviderKind.GEMINI else "speech_generation"
         case Operation.DECIDE:
-            return "decide"
+            return "decision"
         case Operation.LIST_MODELS:
             return "list_models"
         case _ as unreachable:

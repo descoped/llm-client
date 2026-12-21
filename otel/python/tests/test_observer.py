@@ -139,9 +139,9 @@ async def test_a_decision_is_its_own_operation() -> None:
             await decider.decide(request)
 
     (call,) = exporter.get_finished_spans()
-    assert call.name == "decide laya"
+    assert call.name == "decision laya"
     assert call.attributes is not None
-    assert call.attributes["gen_ai.operation.name"] == "decide"
+    assert call.attributes["gen_ai.operation.name"] == "decision"
     assert call.attributes["gen_ai.provider.name"] == "system_one"
     assert call.attributes["gen_ai.usage.input_tokens"] == 12
     assert "secret" not in call.to_json()
