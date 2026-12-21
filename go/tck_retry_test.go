@@ -237,87 +237,104 @@ func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		op, _ := jsonString(c, "operation")
-
-		var failure string
-		switch op {
-		case "parse_delay_hint":
-			headers := http.Header{}
-			names, _ := jsonMap(c, "headers")
-			for name, value := range names {
-				headers.Add(name, value.(string))
-			}
-			nowEpoch, _ := jsonUint64(c, "now_epoch_s")
-			capMs, _ := jsonUint64(c, "cap_ms")
-			var got any
-			if d, ok := ParseDelayHint(headers, time.Unix(int64(nowEpoch), 0).UTC()); ok {
-				got = min(uint64(d/time.Millisecond), capMs)
-			}
-			if !jsonEqual(got, c["expected_ms"]) {
-				failure = fmt.Sprintf("got %v, exp %v", got, c["expected_ms"])
-			}
-		case "body_delay_hint":
-			kind, _ := jsonString(c, "provider_kind")
-			body, _ := jsonString(c, "body")
-			nowEpoch, _ := jsonUint64(c, "now_epoch_s")
-			var got any
-			if ms, ok := BodyDelayHint(ProviderKind(kind), []byte(body), time.Unix(int64(nowEpoch), 0)); ok {
-				got = ms
-			}
-			if !jsonEqual(got, c["expected_ms"]) {
-				failure = fmt.Sprintf("got %v, exp %v", got, c["expected_ms"])
-			}
-		case "rate_limit_reason":
-			kind, _ := jsonString(c, "provider_kind")
-			body, _ := jsonString(c, "body")
-			expected, _ := jsonString(c, "expected")
-			if got := RateLimitReasonFor(ProviderKind(kind), []byte(body)); string(got) != expected {
-				failure = fmt.Sprintf("got %s, exp %s", got, expected)
-			}
-		case "decide":
-			params, _ := jsonMap(c, "policy")
-			policy, err := buildShippedPolicy(params)
-			if err != nil {
-				failure = fmt.Sprintf("construct: %v", err)
-				break
-			}
-			ctxMap, _ := jsonMap(c, "context")
-			got := decisionJSON(policy.Decide(tckRetryContext(ctxMap)))
-			if !jsonEqual(got, c["expected"]) {
-				failure = fmt.Sprintf("got %v, exp %v", got, c["expected"])
-			}
-		case "decide_sequence":
-			params, _ := jsonMap(c, "policy")
-			policy, err := buildShippedPolicy(params)
-			if err != nil {
-				failure = fmt.Sprintf("construct: %v", err)
-				break
-			}
-			failure = runDecideSequence(policy, c)
-		case "construct_policy":
-			params, _ := jsonMap(c, "policy")
-			_, err := buildShippedPolicy(params)
-			expected, _ := jsonString(c, "expected")
-			if got := constructionOutcome(err); got != expected {
-				failure = fmt.Sprintf("got %s, exp %s", got, expected)
-			}
-		default:
-			t.Fatalf("unknown retry op %q", op)
-		}
-
-		if failure == "" {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s: %s", id, failure)
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, checkRetryVectorCase(t, c), passed, failed)
 	}
+}
+
+// checkRetryVectorCase runs one retry-policy case of the operation it names.
+func checkRetryVectorCase(t *testing.T, c map[string]any) error {
+	op, _ := jsonString(c, "operation")
+	switch op {
+	case "parse_delay_hint":
+		return checkParseDelayHintCase(c)
+	case "body_delay_hint":
+		return checkBodyDelayHintCase(c)
+	case "rate_limit_reason":
+		return checkRateLimitReasonCase(c)
+	case "decide", "decide_sequence":
+		params, _ := jsonMap(c, "policy")
+		policy, err := buildShippedPolicy(params)
+		if err != nil {
+			return fmt.Errorf("construct: %v", err)
+		}
+		if op == "decide" {
+			return checkDecideCase(policy, c)
+		}
+		return runDecideSequence(policy, c)
+	case "construct_policy":
+		params, _ := jsonMap(c, "policy")
+		_, err := buildShippedPolicy(params)
+		expected, _ := jsonString(c, "expected")
+		if got := constructionOutcome(err); got != expected {
+			return fmt.Errorf("got %s, exp %s", got, expected)
+		}
+		return nil
+	}
+	t.Fatalf("unknown retry op %q", op)
+	return nil
+}
+
+// checkParseDelayHintCase compares ParseDelayHint on the case's headers at now_epoch_s, capped at cap_ms,
+// with expected_ms (null: no hint).
+func checkParseDelayHintCase(c map[string]any) error {
+	headers := http.Header{}
+	names, _ := jsonMap(c, "headers")
+	for name, value := range names {
+		headers.Add(name, value.(string))
+	}
+	nowEpoch, _ := jsonUint64(c, "now_epoch_s")
+	capMs, _ := jsonUint64(c, "cap_ms")
+	var got any
+	if d, ok := ParseDelayHint(headers, time.Unix(int64(nowEpoch), 0).UTC()); ok {
+		got = min(uint64(d/time.Millisecond), capMs)
+	}
+	if !jsonEqual(got, c["expected_ms"]) {
+		return fmt.Errorf("got %v, exp %v", got, c["expected_ms"])
+	}
+	return nil
+}
+
+// checkBodyDelayHintCase compares BodyDelayHint on the case's body at now_epoch_s with expected_ms
+// (null: no hint).
+func checkBodyDelayHintCase(c map[string]any) error {
+	kind, _ := jsonString(c, "provider_kind")
+	body, _ := jsonString(c, "body")
+	nowEpoch, _ := jsonUint64(c, "now_epoch_s")
+	var got any
+	if ms, ok := BodyDelayHint(ProviderKind(kind), []byte(body), time.Unix(int64(nowEpoch), 0)); ok {
+		got = ms
+	}
+	if !jsonEqual(got, c["expected_ms"]) {
+		return fmt.Errorf("got %v, exp %v", got, c["expected_ms"])
+	}
+	return nil
+}
+
+// checkRateLimitReasonCase compares RateLimitReasonFor on the case's body with expected.
+func checkRateLimitReasonCase(c map[string]any) error {
+	kind, _ := jsonString(c, "provider_kind")
+	body, _ := jsonString(c, "body")
+	expected, _ := jsonString(c, "expected")
+	if got := RateLimitReasonFor(ProviderKind(kind), []byte(body)); string(got) != expected {
+		return fmt.Errorf("got %s, exp %s", got, expected)
+	}
+	return nil
+}
+
+// checkDecideCase compares the policy's decision on the case's context with expected.
+func checkDecideCase(policy RetryPolicy, c map[string]any) error {
+	ctxMap, _ := jsonMap(c, "context")
+	got := decisionJSON(policy.Decide(tckRetryContext(ctxMap)))
+	if !jsonEqual(got, c["expected"]) {
+		return fmt.Errorf("got %v, exp %v", got, c["expected"])
+	}
+	return nil
 }
 
 // runDecideSequence runs the steps of a decide_sequence case in order on one policy (spec §8.1): a decide
 // step compares its decision, a success step calls OnSuccess when the policy implements SuccessRecorder,
-// and repeat runs a step that many times. It returns the first mismatch, or "".
-func runDecideSequence(policy RetryPolicy, c map[string]any) string {
+// and repeat runs a step that many times. It returns the first mismatch.
+func runDecideSequence(policy RetryPolicy, c map[string]any) error {
 	steps, _ := jsonSlice(c, "steps")
 	for n, rawStep := range steps {
 		step := rawStep.(map[string]any)
@@ -335,11 +352,11 @@ func runDecideSequence(policy RetryPolicy, c map[string]any) string {
 			ctxMap, _ := jsonMap(step, "decide")
 			got := decisionJSON(policy.Decide(tckRetryContext(ctxMap)))
 			if !jsonEqual(got, step["expected"]) {
-				return fmt.Sprintf("step %d (repeat %d): got %v, exp %v", n, i+1, got, step["expected"])
+				return fmt.Errorf("step %d (repeat %d): got %v, exp %v", n, i+1, got, step["expected"])
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
 func tckAimdParams(v map[string]any) AimdParams {
@@ -409,14 +426,16 @@ func runLimiterVectors(t *testing.T, root string, passed, failed *[]string) {
 		default:
 			t.Fatalf("unknown limiter op %q", op)
 		}
-
-		if err == nil {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s: %v", id, err)
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, err, passed, failed)
 	}
+}
+
+// aimdSequenceRun is an aimd_sequence case under way: the core, and the number it gave each named
+// attempt (and the name of each number).
+type aimdSequenceRun struct {
+	core  *AimdCore
+	ids   map[string]uint64
+	names map[uint64]string
 }
 
 func runAimdSequence(c, params map[string]any) error {
@@ -424,85 +443,127 @@ func runAimdSequence(c, params map[string]any) error {
 	if err != nil {
 		return fmt.Errorf("construct: %v", err)
 	}
-	ids := map[string]uint64{}
-	names := map[uint64]string{}
-	idOf := func(name string) uint64 {
-		id, ok := ids[name]
-		if !ok {
-			id = uint64(len(ids) + 1)
-			ids[name] = id
-			names[id] = name
-		}
-		return id
-	}
+	run := &aimdSequenceRun{core: core, ids: map[string]uint64{}, names: map[uint64]string{}}
 	steps, _ := jsonSlice(c, "steps")
 	for i, rawStep := range steps {
-		step := rawStep.(map[string]any)
-		now, _ := jsonUint64(step, "at_ms")
-		var got *Step
-		if name, ok := jsonString(step, "acquire"); ok {
-			call, _ := jsonMap(step, "call")
-			var admission any
-			switch a := core.TryAcquire(tckCallInfo(call), idOf(name), now).(type) {
-			case AdmissionAdmitted:
-				admission = "admitted"
-			case AdmissionQueued:
-				admission = "queued"
-			case AdmissionRefused:
-				admission = map[string]any{"refused": map[string]any{"retry_after_seconds": a.RetryAfterSeconds}}
-			}
-			if !jsonEqual(admission, step["expect"]) {
-				return fmt.Errorf("step %d: got %v, exp %v", i, admission, step["expect"])
-			}
+		if err := run.step(rawStep.(map[string]any)); err != nil {
+			return fmt.Errorf("step %d: %w", i, err)
 		}
-		if name, ok := jsonString(step, "release"); ok {
-			outcome, _ := jsonMap(step, "outcome")
-			s := core.Release(idOf(name), tckOutcome(outcome), now)
-			got = &s
+	}
+	return nil
+}
+
+// idOf is the attempt number of a named attempt, the next one when the name is new.
+func (r *aimdSequenceRun) idOf(name string) uint64 {
+	id, ok := r.ids[name]
+	if !ok {
+		id = uint64(len(r.ids) + 1)
+		r.ids[name] = id
+		r.names[id] = name
+	}
+	return id
+}
+
+// step runs one step at its at_ms: an acquire compared with expect; a release, withdraw or advance whose
+// Step is compared with expect_step; and a snapshot compared with expect_snapshot.
+func (r *aimdSequenceRun) step(step map[string]any) error {
+	now, _ := jsonUint64(step, "at_ms")
+	if err := r.checkAcquire(step, now); err != nil {
+		return err
+	}
+	got := r.settle(step, now)
+	if expected, ok := step["expect_step"]; ok {
+		if err := r.checkStep(got, expected); err != nil {
+			return err
 		}
-		if name, ok := jsonString(step, "withdraw"); ok {
-			s := core.Withdraw(idOf(name), now)
-			got = &s
-		}
-		if advance, _ := jsonBool(step, "advance"); advance {
-			s := core.Advance(now)
-			got = &s
-		}
-		if expected, ok := step["expect_step"]; ok {
-			if got == nil {
-				return fmt.Errorf("step %d: no step to compare", i)
-			}
-			admitted := []any{}
-			for _, id := range got.Admitted {
-				admitted = append(admitted, names[id])
-			}
-			refused := []any{}
-			for _, r := range got.Refused {
-				refused = append(refused, map[string]any{"id": names[r.ID], "retry_after_seconds": r.RetryAfterSeconds})
-			}
-			gotJSON := map[string]any{"admitted": admitted, "refused": refused}
-			if !jsonEqual(gotJSON, expected) {
-				return fmt.Errorf("step %d: got %v, exp %v", i, normalizeJSON(gotJSON), normalizeJSON(expected))
-			}
-		}
-		if expected, ok := jsonMap(step, "expect_snapshot"); ok {
-			info, _ := jsonMap(step, "snapshot")
-			snap := core.Snapshot(tckCallInfo(info))
-			limit, _ := jsonFloat(expected, "limit")
-			rest := map[string]any{
-				"in_flight":       snap.InFlight,
-				"waiting":         snap.Waiting,
-				"paused_until_ms": snap.PausedUntilMs,
-			}
-			expRest := map[string]any{
-				"in_flight":       expected["in_flight"],
-				"waiting":         expected["waiting"],
-				"paused_until_ms": expected["paused_until_ms"],
-			}
-			if math.Abs(snap.Limit-limit) >= 1e-9 || !jsonEqual(rest, expRest) {
-				return fmt.Errorf("step %d: snapshot %+v (paused %v), exp %v", i, snap, normalizeJSON(snap.PausedUntilMs), normalizeJSON(expected))
-			}
-		}
+	}
+	return r.checkSnapshot(step)
+}
+
+// checkAcquire runs the step's acquire, if it has one, and compares the admission with expect.
+func (r *aimdSequenceRun) checkAcquire(step map[string]any, now uint64) error {
+	name, ok := jsonString(step, "acquire")
+	if !ok {
+		return nil
+	}
+	call, _ := jsonMap(step, "call")
+	var admission any
+	switch a := r.core.TryAcquire(tckCallInfo(call), r.idOf(name), now).(type) {
+	case AdmissionAdmitted:
+		admission = "admitted"
+	case AdmissionQueued:
+		admission = "queued"
+	case AdmissionRefused:
+		admission = map[string]any{"refused": map[string]any{"retry_after_seconds": a.RetryAfterSeconds}}
+	}
+	if !jsonEqual(admission, step["expect"]) {
+		return fmt.Errorf("got %v, exp %v", admission, step["expect"])
+	}
+	return nil
+}
+
+// settle runs the step's release, withdraw and advance, those it has, in that order, and returns the Step
+// the last one gave, nil when it has none.
+func (r *aimdSequenceRun) settle(step map[string]any, now uint64) *Step {
+	var got *Step
+	if name, ok := jsonString(step, "release"); ok {
+		outcome, _ := jsonMap(step, "outcome")
+		s := r.core.Release(r.idOf(name), tckOutcome(outcome), now)
+		got = &s
+	}
+	if name, ok := jsonString(step, "withdraw"); ok {
+		s := r.core.Withdraw(r.idOf(name), now)
+		got = &s
+	}
+	if advance, _ := jsonBool(step, "advance"); advance {
+		s := r.core.Advance(now)
+		got = &s
+	}
+	return got
+}
+
+// checkStep compares a Step, its admitted and refused attempts by name, with expect_step.
+func (r *aimdSequenceRun) checkStep(got *Step, expected any) error {
+	if got == nil {
+		return fmt.Errorf("no step to compare")
+	}
+	admitted := []any{}
+	for _, id := range got.Admitted {
+		admitted = append(admitted, r.names[id])
+	}
+	refused := []any{}
+	for _, refusal := range got.Refused {
+		refused = append(refused, map[string]any{"id": r.names[refusal.ID], "retry_after_seconds": refusal.RetryAfterSeconds})
+	}
+	gotJSON := map[string]any{"admitted": admitted, "refused": refused}
+	if !jsonEqual(gotJSON, expected) {
+		return fmt.Errorf("got %v, exp %v", normalizeJSON(gotJSON), normalizeJSON(expected))
+	}
+	return nil
+}
+
+// checkSnapshot compares the snapshot of the step's snapshot call with expect_snapshot, when the step has
+// one: the limit within 1e-9, the rest exactly.
+func (r *aimdSequenceRun) checkSnapshot(step map[string]any) error {
+	expected, ok := jsonMap(step, "expect_snapshot")
+	if !ok {
+		return nil
+	}
+	info, _ := jsonMap(step, "snapshot")
+	snap := r.core.Snapshot(tckCallInfo(info))
+	limit, _ := jsonFloat(expected, "limit")
+	rest := map[string]any{
+		"in_flight":       snap.InFlight,
+		"waiting":         snap.Waiting,
+		"paused_until_ms": snap.PausedUntilMs,
+	}
+	expRest := map[string]any{
+		"in_flight":       expected["in_flight"],
+		"waiting":         expected["waiting"],
+		"paused_until_ms": expected["paused_until_ms"],
+	}
+	if math.Abs(snap.Limit-limit) >= 1e-9 || !jsonEqual(rest, expRest) {
+		return fmt.Errorf("snapshot %+v (paused %v), exp %v", snap, normalizeJSON(snap.PausedUntilMs), normalizeJSON(expected))
 	}
 	return nil
 }
