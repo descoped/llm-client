@@ -20,7 +20,7 @@ use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest,
-    ImageResponse, ImageUsage, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
+    ImageResponse, ImageUsage, LlmRequest, LlmResponse, Message, ModelInfo, ProviderCapability,
     ProviderTool, ResponseFormat, Role, SafetyCategory, SpeechRequest, SpeechResponse, SpeechUsage,
     StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse,
     TranscriptionUsage, UpstreamRoute,
@@ -817,6 +817,161 @@ fn media_part(block: &ContentBlock, dialect: ChatDialect) -> Option<Value> {
     })
 }
 
+/// The Chat form of a system message, whose blocks are all text.
+fn system_message(msg: &Message) -> Result<Value, LlmProviderError> {
+    let mut text = String::new();
+    for block in &msg.content {
+        match block {
+            ContentBlock::Text { text: t, .. } => text.push_str(t),
+            ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
+            | ContentBlock::ToolUse { .. }
+            | ContentBlock::ToolResult { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {
+                return Err(LlmProviderError::internal(
+                    "system message may contain only text content blocks",
+                ));
+            }
+        }
+    }
+    Ok(json!({ "role": "system", "content": text }))
+}
+
+/// The Chat messages of a user message: a `tool` message for each tool result, then a `user` message
+/// with its text and media.
+fn user_messages(
+    msg: &Message,
+    dialect: ChatDialect,
+    wire_messages: &mut Vec<Value>,
+) -> Result<(), LlmProviderError> {
+    let mut text_parts = String::new();
+    let mut parts: Vec<Value> = Vec::new();
+    let mut has_media = false;
+    for block in &msg.content {
+        match block {
+            ContentBlock::ToolResult {
+                tool_use_id,
+                output,
+                is_error,
+                media,
+                ..
+            } => {
+                let content = tool_result_output(
+                    output,
+                    *is_error,
+                    "text",
+                    media.iter().filter_map(|item| media_part(item, dialect)),
+                );
+                wire_messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": tool_use_id,
+                    "content": content,
+                }));
+            }
+            ContentBlock::Text { text, .. } => {
+                text_parts.push_str(text);
+                parts.push(json!({ "type": "text", "text": text }));
+            }
+            ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
+                has_media = true;
+                parts.extend(media_part(block, dialect));
+            }
+            ContentBlock::ToolUse { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {
+                return Err(LlmProviderError::internal(
+                    "user message may contain only text, image, document or tool_result blocks",
+                ));
+            }
+        }
+    }
+    if has_media {
+        wire_messages.push(json!({ "role": "user", "content": parts }));
+    } else if !text_parts.is_empty() {
+        wire_messages.push(json!({ "role": "user", "content": text_parts }));
+    }
+    Ok(())
+}
+
+/// The Chat form of an assistant message: its text, its tool calls and its reasoning.
+fn assistant_message(
+    msg: &Message,
+    dialect: ChatDialect,
+    profile: &ProviderProfile,
+) -> Result<Value, LlmProviderError> {
+    let mut text_parts = String::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    let mut reasoning = String::new();
+    let mut reasoning_details: Vec<Value> = Vec::new();
+    for block in &msg.content {
+        match block {
+            ContentBlock::Text { text, .. } => {
+                text_parts.push_str(text);
+            }
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } => {
+                let args = serde_json::to_string(input)
+                    .map_err(|e| LlmProviderError::internal(format!("serialize tool args: {e}")))?;
+                tool_calls.push(json!({
+                    "id": id,
+                    "type": "function",
+                    "function": { "name": name, "arguments": args },
+                }));
+            }
+            // Never into the visible `content`. A block with another vendor's signature
+            // or encrypted value means nothing to this one, so it is left out.
+            ContentBlock::Thinking {
+                text,
+                signature: None,
+                encrypted: None,
+            } => reasoning.push_str(text),
+            ContentBlock::Thinking {
+                encrypted: Some(encrypted),
+                ..
+            } => {
+                if let Some(details) = parse_reasoning_details(encrypted) {
+                    reasoning_details.extend(details);
+                }
+            }
+            // Chat Completions has no block of its own for a provider's tools.
+            ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {}
+            ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
+            | ContentBlock::ToolResult { .. } => {
+                return Err(LlmProviderError::internal(
+                    "assistant message cannot contain image, document or tool_result blocks",
+                ));
+            }
+        }
+    }
+    let mut obj = Map::new();
+    obj.insert("role".into(), json!("assistant"));
+    if !text_parts.is_empty() || tool_calls.is_empty() {
+        obj.insert("content".into(), json!(text_parts));
+    }
+    if !tool_calls.is_empty() {
+        obj.insert("tool_calls".into(), Value::Array(tool_calls));
+    }
+    let reasoning_field = match dialect {
+        ChatDialect::OpenRouter => Some(ReasoningField::Reasoning),
+        ChatDialect::GenericCompat | ChatDialect::Azure => profile.reasoning_field(),
+    };
+    if dialect == ChatDialect::OpenRouter && !reasoning_details.is_empty() {
+        obj.insert("reasoning_details".into(), Value::Array(reasoning_details));
+    } else if let Some(field) = reasoning_field
+        && !reasoning.is_empty()
+    {
+        obj.insert(field.as_str().into(), json!(reasoning));
+    }
+    Ok(Value::Object(obj))
+}
+
 fn build_chat_body(
     request: &LlmRequest,
     stream: bool,
@@ -827,146 +982,9 @@ fn build_chat_body(
     let mut wire_messages: Vec<Value> = Vec::new();
     for msg in &request.messages {
         match msg.role {
-            Role::System => {
-                let mut text = String::new();
-                for block in &msg.content {
-                    match block {
-                        ContentBlock::Text { text: t, .. } => text.push_str(t),
-                        ContentBlock::Image { .. }
-                        | ContentBlock::Document { .. }
-                        | ContentBlock::ToolUse { .. }
-                        | ContentBlock::ToolResult { .. }
-                        | ContentBlock::Thinking { .. }
-                        | ContentBlock::RedactedThinking { .. }
-                        | ContentBlock::ProviderTool { .. } => {
-                            return Err(LlmProviderError::internal(
-                                "system message may contain only text content blocks",
-                            ));
-                        }
-                    }
-                }
-                wire_messages.push(json!({ "role": "system", "content": text }));
-            }
-            Role::User => {
-                let mut text_parts = String::new();
-                let mut parts: Vec<Value> = Vec::new();
-                let mut has_media = false;
-                for block in &msg.content {
-                    match block {
-                        ContentBlock::ToolResult {
-                            tool_use_id,
-                            output,
-                            is_error,
-                            media,
-                            ..
-                        } => {
-                            let content = tool_result_output(
-                                output,
-                                *is_error,
-                                "text",
-                                media.iter().filter_map(|item| media_part(item, dialect)),
-                            );
-                            wire_messages.push(json!({
-                                "role": "tool",
-                                "tool_call_id": tool_use_id,
-                                "content": content,
-                            }));
-                        }
-                        ContentBlock::Text { text, .. } => {
-                            text_parts.push_str(text);
-                            parts.push(json!({ "type": "text", "text": text }));
-                        }
-                        ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
-                            has_media = true;
-                            parts.extend(media_part(block, dialect));
-                        }
-                        ContentBlock::ToolUse { .. }
-                        | ContentBlock::Thinking { .. }
-                        | ContentBlock::RedactedThinking { .. }
-                        | ContentBlock::ProviderTool { .. } => {
-                            return Err(LlmProviderError::internal(
-                                "user message may contain only text, image, document or tool_result blocks",
-                            ));
-                        }
-                    }
-                }
-                if has_media {
-                    wire_messages.push(json!({ "role": "user", "content": parts }));
-                } else if !text_parts.is_empty() {
-                    wire_messages.push(json!({ "role": "user", "content": text_parts }));
-                }
-            }
-            Role::Assistant => {
-                let mut text_parts = String::new();
-                let mut tool_calls: Vec<Value> = Vec::new();
-                let mut reasoning = String::new();
-                let mut reasoning_details: Vec<Value> = Vec::new();
-                for block in &msg.content {
-                    match block {
-                        ContentBlock::Text { text, .. } => {
-                            text_parts.push_str(text);
-                        }
-                        ContentBlock::ToolUse {
-                            id, name, input, ..
-                        } => {
-                            let args = serde_json::to_string(input).map_err(|e| {
-                                LlmProviderError::internal(format!("serialize tool args: {e}"))
-                            })?;
-                            tool_calls.push(json!({
-                                "id": id,
-                                "type": "function",
-                                "function": { "name": name, "arguments": args },
-                            }));
-                        }
-                        // Never into the visible `content`. A block with another vendor's signature
-                        // or encrypted value means nothing to this one, so it is left out.
-                        ContentBlock::Thinking {
-                            text,
-                            signature: None,
-                            encrypted: None,
-                        } => reasoning.push_str(text),
-                        ContentBlock::Thinking {
-                            encrypted: Some(encrypted),
-                            ..
-                        } => {
-                            if let Some(details) = parse_reasoning_details(encrypted) {
-                                reasoning_details.extend(details);
-                            }
-                        }
-                        // Chat Completions has no block of its own for a provider's tools.
-                        ContentBlock::Thinking { .. }
-                        | ContentBlock::RedactedThinking { .. }
-                        | ContentBlock::ProviderTool { .. } => {}
-                        ContentBlock::Image { .. }
-                        | ContentBlock::Document { .. }
-                        | ContentBlock::ToolResult { .. } => {
-                            return Err(LlmProviderError::internal(
-                                "assistant message cannot contain image, document or tool_result blocks",
-                            ));
-                        }
-                    }
-                }
-                let mut obj = Map::new();
-                obj.insert("role".into(), json!("assistant"));
-                if !text_parts.is_empty() || tool_calls.is_empty() {
-                    obj.insert("content".into(), json!(text_parts));
-                }
-                if !tool_calls.is_empty() {
-                    obj.insert("tool_calls".into(), Value::Array(tool_calls));
-                }
-                let reasoning_field = match dialect {
-                    ChatDialect::OpenRouter => Some(ReasoningField::Reasoning),
-                    ChatDialect::GenericCompat | ChatDialect::Azure => profile.reasoning_field(),
-                };
-                if dialect == ChatDialect::OpenRouter && !reasoning_details.is_empty() {
-                    obj.insert("reasoning_details".into(), Value::Array(reasoning_details));
-                } else if let Some(field) = reasoning_field
-                    && !reasoning.is_empty()
-                {
-                    obj.insert(field.as_str().into(), json!(reasoning));
-                }
-                wire_messages.push(Value::Object(obj));
-            }
+            Role::System => wire_messages.push(system_message(msg)?),
+            Role::User => user_messages(msg, dialect, &mut wire_messages)?,
+            Role::Assistant => wire_messages.push(assistant_message(msg, dialect, profile)?),
         }
     }
 
@@ -1209,6 +1227,63 @@ fn ends_mid_call(finish_reason: &str) -> bool {
     matches!(finish_reason, "length" | "content_filter")
 }
 
+/// A message's `tool_calls` as tool uses (spec §7). Arguments that are not a JSON object fail, except in
+/// the last call when the finish reason cut the answer off: that call is dropped.
+fn message_tool_calls(
+    msg: &Value,
+    is_cut_off: bool,
+) -> Result<Vec<ContentBlock>, LlmProviderError> {
+    let tcs = msg
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut calls = Vec::with_capacity(tcs.len());
+    for (i, tc) in tcs.iter().enumerate() {
+        // Only the last call can be cut off (spec §7).
+        let cut_off = is_cut_off && i + 1 == tcs.len();
+        let id = tc
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let func = tc.get("function");
+        let name = func
+            .and_then(|f| f.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let args_str = func
+            .and_then(|f| f.get("arguments"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let input = if args_str.is_empty() && !cut_off {
+            Map::new()
+        } else {
+            match serde_json::from_str::<Value>(args_str) {
+                Ok(Value::Object(m)) => m,
+                _ if cut_off => continue,
+                // A tool without arguments (spec §7).
+                Ok(Value::Null) => Map::new(),
+                _ => {
+                    return Err(LlmProviderError::parse(
+                        "Chat Completions tool arguments must be a JSON object",
+                    ));
+                }
+            }
+        };
+        calls.push(ContentBlock::ToolUse {
+            id,
+            name,
+            input,
+            toolset: None,
+            namespace: None,
+            signature: None,
+        });
+    }
+    Ok(calls)
+}
+
 fn parse_chat_body(
     val: &Value,
     fallback_model: &str,
@@ -1251,51 +1326,9 @@ fn parse_chat_body(
                     citations: annotations(msg).collect(),
                 });
             }
-            if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
-                for (i, tc) in tcs.iter().enumerate() {
-                    // Only the last call can be cut off (spec §7).
-                    let cut_off = is_cut_off && i + 1 == tcs.len();
-                    let id = tc
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let func = tc.get("function");
-                    let name = func
-                        .and_then(|f| f.get("name"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let args_str = func
-                        .and_then(|f| f.get("arguments"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let input = if args_str.is_empty() && !cut_off {
-                        Map::new()
-                    } else {
-                        match serde_json::from_str::<Value>(args_str) {
-                            Ok(Value::Object(m)) => m,
-                            _ if cut_off => continue,
-                            // A tool without arguments (spec §7).
-                            Ok(Value::Null) => Map::new(),
-                            _ => {
-                                return Err(LlmProviderError::parse(
-                                    "Chat Completions tool arguments must be a JSON object",
-                                ));
-                            }
-                        }
-                    };
-                    saw_tool_call = true;
-                    content.push(ContentBlock::ToolUse {
-                        id,
-                        name,
-                        input,
-                        toolset: None,
-                        namespace: None,
-                        signature: None,
-                    });
-                }
-            }
+            let calls = message_tool_calls(msg, is_cut_off)?;
+            saw_tool_call = !calls.is_empty();
+            content.extend(calls);
         }
     }
 
@@ -1444,6 +1477,105 @@ impl ChatStreamTranslator {
         Ok(())
     }
 
+    /// `[DONE]`: the stream ends. A call still open closes, and a finish not yet sent goes out.
+    fn done(&mut self, chunks: &mut Vec<StreamingChunk>) -> Result<(), LlmProviderError> {
+        if self.open_tool.take().is_some() {
+            chunks.push(StreamingChunk::ToolUseStop);
+        }
+        self.push_reasoning_details(chunks)?;
+        if !self.finish_emitted {
+            self.finish_emitted = true;
+            let finish_reason = if self.saw_refusal {
+                FinishReason::Filtered {
+                    reason: SafetyCategory::Safety,
+                }
+            } else {
+                FinishReason::EndTurn
+            };
+            chunks.push(StreamingChunk::MessageDelta {
+                finish_reason: Some(finish_reason),
+                usage: None,
+            });
+        }
+        Ok(())
+    }
+
+    /// One entry of a delta's `tool_calls`: a name starts a call unless it continues the open one, and
+    /// argument pieces go to the open call.
+    fn tool_call_delta(&mut self, tc: &Value, chunks: &mut Vec<StreamingChunk>) {
+        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let tc_id = tc
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let func = tc.get("function");
+        if let Some(name) = func.and_then(|f| f.get("name")).and_then(Value::as_str)
+            && !name.is_empty()
+        {
+            let same_open = match &self.open_tool {
+                Some((open_idx, open_id, _)) if *open_idx == idx => {
+                    tc_id.is_none() || tc_id == Some(open_id.as_str())
+                }
+                _ => false,
+            };
+            if !same_open {
+                if self.open_tool.take().is_some() {
+                    chunks.push(StreamingChunk::ToolUseStop);
+                }
+                let id = tc_id
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| format!("chat-call:{}", uuid::Uuid::now_v7()));
+                self.open_tool = Some((idx, id.clone(), String::new()));
+                chunks.push(StreamingChunk::ToolUseStart {
+                    id,
+                    name: name.to_string(),
+                    toolset: None,
+                    namespace: None,
+                });
+            }
+        }
+        if let Some((open_idx, _, open_args)) = &mut self.open_tool
+            && *open_idx == idx
+            && let Some(args) = func
+                .and_then(|f| f.get("arguments"))
+                .and_then(Value::as_str)
+            && !args.is_empty()
+        {
+            open_args.push_str(args);
+            chunks.push(StreamingChunk::ToolUseDelta {
+                partial_args: args.to_string(),
+            });
+        }
+    }
+
+    /// A choice's `finish_reason`: the open call closes unless it was cut off mid-arguments, and the
+    /// finish goes out.
+    fn finish(
+        &mut self,
+        fr_str: &str,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
+        if let Some((_, _, args)) = self.open_tool.take()
+            && (!ends_mid_call(fr_str) || serde_json::from_str::<Map<String, Value>>(&args).is_ok())
+        {
+            chunks.push(StreamingChunk::ToolUseStop);
+        }
+        self.push_reasoning_details(chunks)?;
+        self.finish_emitted = true;
+        let finish_reason = if self.saw_refusal {
+            FinishReason::Filtered {
+                reason: SafetyCategory::Safety,
+            }
+        } else {
+            map_chat_finish_reason(Some(fr_str))
+        };
+        chunks.push(StreamingChunk::MessageDelta {
+            finish_reason: Some(finish_reason),
+            usage: None,
+        });
+        Ok(())
+    }
+
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
         if data.is_empty() {
@@ -1451,24 +1583,7 @@ impl ChatStreamTranslator {
         }
         let mut chunks = Vec::new();
         if data == "[DONE]" {
-            if self.open_tool.take().is_some() {
-                chunks.push(StreamingChunk::ToolUseStop);
-            }
-            self.push_reasoning_details(&mut chunks)?;
-            if !self.finish_emitted {
-                self.finish_emitted = true;
-                let finish_reason = if self.saw_refusal {
-                    FinishReason::Filtered {
-                        reason: SafetyCategory::Safety,
-                    }
-                } else {
-                    FinishReason::EndTurn
-                };
-                chunks.push(StreamingChunk::MessageDelta {
-                    finish_reason: Some(finish_reason),
-                    usage: None,
-                });
-            }
+            self.done(&mut chunks)?;
             return Ok(chunks);
         }
 
@@ -1497,108 +1612,50 @@ impl ChatStreamTranslator {
             chunks.push(StreamingChunk::UpstreamRoute { route });
         }
 
-        if let Some(choice) = val
+        let choice = val
             .get("choices")
             .and_then(Value::as_array)
-            .and_then(|a| a.first())
-        {
-            if let Some(delta) = choice.get("delta") {
-                if let Some(text) = reasoning_text(delta) {
-                    chunks.push(StreamingChunk::ThinkingDelta {
-                        text: text.to_string(),
-                    });
-                }
-                if self.is_openrouter && !self.finish_emitted {
-                    self.reasoning_details.add_delta(delta);
-                }
-                if let Some(refusal) = delta.get("refusal").and_then(Value::as_str)
-                    && !refusal.is_empty()
-                {
-                    self.saw_refusal = true;
-                    chunks.push(StreamingChunk::TextDelta {
-                        text: refusal.to_string(),
-                    });
-                }
-                if let Some(text) = delta.get("content").and_then(Value::as_str)
-                    && !text.is_empty()
-                {
-                    chunks.push(StreamingChunk::TextDelta {
-                        text: text.to_string(),
-                    });
-                }
-                chunks.extend(
-                    annotations(delta).map(|citation| StreamingChunk::Citation { citation }),
-                );
-                if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
-                    for tc in tcs {
-                        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
-                        let tc_id = tc
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty());
-                        let func = tc.get("function");
-                        if let Some(name) = func.and_then(|f| f.get("name")).and_then(Value::as_str)
-                            && !name.is_empty()
-                        {
-                            let same_open = match &self.open_tool {
-                                Some((open_idx, open_id, _)) if *open_idx == idx => {
-                                    tc_id.is_none() || tc_id == Some(open_id.as_str())
-                                }
-                                _ => false,
-                            };
-                            if !same_open {
-                                if self.open_tool.take().is_some() {
-                                    chunks.push(StreamingChunk::ToolUseStop);
-                                }
-                                let id = tc_id.map(ToOwned::to_owned).unwrap_or_else(|| {
-                                    format!("chat-call:{}", uuid::Uuid::now_v7())
-                                });
-                                self.open_tool = Some((idx, id.clone(), String::new()));
-                                chunks.push(StreamingChunk::ToolUseStart {
-                                    id,
-                                    name: name.to_string(),
-                                    toolset: None,
-                                    namespace: None,
-                                });
-                            }
-                        }
-                        if let Some((open_idx, _, open_args)) = &mut self.open_tool
-                            && *open_idx == idx
-                            && let Some(args) = func
-                                .and_then(|f| f.get("arguments"))
-                                .and_then(Value::as_str)
-                            && !args.is_empty()
-                        {
-                            open_args.push_str(args);
-                            chunks.push(StreamingChunk::ToolUseDelta {
-                                partial_args: args.to_string(),
-                            });
-                        }
-                    }
-                }
-            }
-
-            if let Some(fr_str) = choice.get("finish_reason").and_then(Value::as_str) {
-                if let Some((_, _, args)) = self.open_tool.take()
-                    && (!ends_mid_call(fr_str)
-                        || serde_json::from_str::<Map<String, Value>>(&args).is_ok())
-                {
-                    chunks.push(StreamingChunk::ToolUseStop);
-                }
-                self.push_reasoning_details(&mut chunks)?;
-                self.finish_emitted = true;
-                let finish_reason = if self.saw_refusal {
-                    FinishReason::Filtered {
-                        reason: SafetyCategory::Safety,
-                    }
-                } else {
-                    map_chat_finish_reason(Some(fr_str))
-                };
-                chunks.push(StreamingChunk::MessageDelta {
-                    finish_reason: Some(finish_reason),
-                    usage: None,
+            .and_then(|a| a.first());
+        if let Some(delta) = choice.and_then(|c| c.get("delta")) {
+            if let Some(text) = reasoning_text(delta) {
+                chunks.push(StreamingChunk::ThinkingDelta {
+                    text: text.to_string(),
                 });
             }
+            if self.is_openrouter && !self.finish_emitted {
+                self.reasoning_details.add_delta(delta);
+            }
+            if let Some(refusal) = delta.get("refusal").and_then(Value::as_str)
+                && !refusal.is_empty()
+            {
+                self.saw_refusal = true;
+                chunks.push(StreamingChunk::TextDelta {
+                    text: refusal.to_string(),
+                });
+            }
+            if let Some(text) = delta.get("content").and_then(Value::as_str)
+                && !text.is_empty()
+            {
+                chunks.push(StreamingChunk::TextDelta {
+                    text: text.to_string(),
+                });
+            }
+            chunks.extend(annotations(delta).map(|citation| StreamingChunk::Citation { citation }));
+            for tc in delta
+                .get("tool_calls")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                self.tool_call_delta(tc, &mut chunks);
+            }
+        }
+
+        if let Some(fr_str) = choice
+            .and_then(|c| c.get("finish_reason"))
+            .and_then(Value::as_str)
+        {
+            self.finish(fr_str, &mut chunks)?;
         }
 
         if let Some(u) = val.get("usage")

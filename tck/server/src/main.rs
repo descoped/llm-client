@@ -100,7 +100,7 @@ fn load_scenarios(wire_dir: &Path) -> Result<BTreeMap<String, Scenario>, String>
     let mut files: Vec<PathBuf> = Vec::new();
     for entry in entries {
         let path = entry.map_err(|e| format!("dir entry error: {e}"))?.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("json") {
+        if path.extension().and_then(std::ffi::OsStr::to_str) == Some("json") {
             files.push(path);
         }
     }
@@ -214,41 +214,11 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             let padded_len = bytes.len() + padding;
             bytes.resize(padded_len, b' ');
         }
-        let stream_chunks =
-            if let Some(arr) = resp_v.get("stream_chunks").and_then(JsonValue::as_array) {
-                let mut chunks = Vec::with_capacity(arr.len());
-                for c in arr {
-                    let delay_ms = optional_u64(c, "delay_ms")?;
-                    let data = match (c.get("data"), c.get("data_base64")) {
-                        (Some(text), None) => text
-                            .as_str()
-                            .ok_or("stream_chunk data must be a string")?
-                            .as_bytes()
-                            .to_vec(),
-                        (None, Some(encoded)) => multipart::decode_base64(
-                            encoded
-                                .as_str()
-                                .ok_or("stream_chunk data_base64 must be a string")?,
-                        )
-                        .ok_or_else(|| format!("scenario {id}: data_base64 is not base64"))?,
-                        _ => {
-                            return Err(format!(
-                                "scenario {id}: a stream_chunk has data or data_base64"
-                            ));
-                        }
-                    };
-                    // An empty chunk would frame as the HTTP last-chunk and end the body early.
-                    if data.is_empty() {
-                        return Err(format!(
-                            "scenario {id}: stream_chunk data must not be empty"
-                        ));
-                    }
-                    chunks.push(StreamChunkSpec { delay_ms, data });
-                }
-                Some(chunks)
-            } else {
-                None
-            };
+        let stream_chunks = resp_v
+            .get("stream_chunks")
+            .and_then(JsonValue::as_array)
+            .map(|arr| arr.iter().map(|c| parse_stream_chunk(&id, c)).collect())
+            .transpose()?;
         if break_connection == Some(BreakConnection::InBody)
             && stream_chunks.is_none()
             && body_bytes.as_ref().is_none_or(Vec::is_empty)
@@ -281,6 +251,36 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         });
     }
     Ok(Scenario { id, exchanges })
+}
+
+/// One of a response's `stream_chunks`: its delay, and its bytes as text or as base64.
+fn parse_stream_chunk(id: &str, c: &JsonValue) -> Result<StreamChunkSpec, String> {
+    let delay_ms = optional_u64(c, "delay_ms")?;
+    let data = match (c.get("data"), c.get("data_base64")) {
+        (Some(text), None) => text
+            .as_str()
+            .ok_or("stream_chunk data must be a string")?
+            .as_bytes()
+            .to_vec(),
+        (None, Some(encoded)) => multipart::decode_base64(
+            encoded
+                .as_str()
+                .ok_or("stream_chunk data_base64 must be a string")?,
+        )
+        .ok_or_else(|| format!("scenario {id}: data_base64 is not base64"))?,
+        _ => {
+            return Err(format!(
+                "scenario {id}: a stream_chunk has data or data_base64"
+            ));
+        }
+    };
+    // An empty chunk would frame as the HTTP last-chunk and end the body early.
+    if data.is_empty() {
+        return Err(format!(
+            "scenario {id}: stream_chunk data must not be empty"
+        ));
+    }
+    Ok(StreamChunkSpec { delay_ms, data })
 }
 
 fn string_map(
@@ -344,25 +344,7 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
         Some((p, q)) => (p.to_string(), Some(q)),
         None => (target.to_string(), None),
     };
-    let mut query = BTreeMap::new();
-    if let Some(qs) = raw_query {
-        for pair in qs.split('&') {
-            if pair.is_empty() {
-                continue;
-            }
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            match (percent_decode(k), percent_decode(v)) {
-                (Ok(key), Ok(value)) => {
-                    if query.insert(key.clone(), value).is_some() {
-                        problems.push(format!("query param '{key}' was sent more than once"));
-                    }
-                }
-                _ => problems.push(format!(
-                    "query pair {pair:?} is not valid percent-encoded UTF-8"
-                )),
-            }
-        }
-    }
+    let query = raw_query.map_or_else(BTreeMap::new, |qs| parse_query(qs, &mut problems));
 
     let mut headers = BTreeMap::new();
     loop {
@@ -438,6 +420,29 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
         problems,
         body,
     }))
+}
+
+/// The pairs of a request's query; a repeated key or a pair that is not percent-encoded UTF-8 is a
+/// problem of the request.
+fn parse_query(qs: &str, problems: &mut Vec<String>) -> BTreeMap<String, String> {
+    let mut query = BTreeMap::new();
+    for pair in qs.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        match (percent_decode(k), percent_decode(v)) {
+            (Ok(key), Ok(value)) => {
+                if query.insert(key.clone(), value).is_some() {
+                    problems.push(format!("query param '{key}' was sent more than once"));
+                }
+            }
+            _ => problems.push(format!(
+                "query pair {pair:?} is not valid percent-encoded UTF-8"
+            )),
+        }
+    }
+    query
 }
 
 /// Decodes a query component: `+` is a space and `%` takes exactly two hex digits
@@ -576,47 +581,54 @@ fn verify_request_against_expectation(
             Err(e) => errs.push(format!("exchange[{idx}]: multipart body: {e}")),
         }
     }
-    if expected.body.is_some()
-        || expected.body_contains.is_some()
-        || !expected.body_absent_keys.is_empty()
+    verify_json_body(idx, expected, &actual.body, &mut errs);
+    errs
+}
+
+/// The expectations on a JSON request body: the exact body, the parts it must contain, and the
+/// keys it must not have. A body that is not JSON fails them all.
+fn verify_json_body(idx: usize, expected: &ExpectRequest, body: &[u8], errs: &mut Vec<String>) {
+    if expected.body.is_none()
+        && expected.body_contains.is_none()
+        && expected.body_absent_keys.is_empty()
     {
-        match std::str::from_utf8(&actual.body)
-            .map_err(|e| format!("not UTF-8: {e}"))
-            .and_then(|body| json::parse(body).map_err(|e| e.to_string()))
-        {
-            Ok(actual_json) => {
-                if expected
-                    .body
-                    .as_ref()
-                    .is_some_and(|body| *body != actual_json)
-                {
+        return;
+    }
+    match std::str::from_utf8(body)
+        .map_err(|e| format!("not UTF-8: {e}"))
+        .and_then(|text| json::parse(text).map_err(|e| e.to_string()))
+    {
+        Ok(actual_json) => {
+            if expected
+                .body
+                .as_ref()
+                .is_some_and(|exact| *exact != actual_json)
+            {
+                errs.push(format!(
+                    "exchange[{idx}]: request body differs, got {}",
+                    String::from_utf8_lossy(body)
+                ));
+            }
+            if let Some(ref exp_body) = expected.body_contains {
+                assert_contains(
+                    &format!("exchange[{idx}].body"),
+                    exp_body,
+                    &actual_json,
+                    errs,
+                );
+            }
+            for absent in &expected.body_absent_keys {
+                if body_has_path(&actual_json, absent) {
                     errs.push(format!(
-                        "exchange[{idx}]: request body differs, got {}",
-                        String::from_utf8_lossy(&actual.body)
+                        "exchange[{idx}]: forbidden body key '{absent}' was present"
                     ));
                 }
-                if let Some(ref exp_body) = expected.body_contains {
-                    assert_contains(
-                        &format!("exchange[{idx}].body"),
-                        exp_body,
-                        &actual_json,
-                        &mut errs,
-                    );
-                }
-                for absent in &expected.body_absent_keys {
-                    if body_has_path(&actual_json, absent) {
-                        errs.push(format!(
-                            "exchange[{idx}]: forbidden body key '{absent}' was present"
-                        ));
-                    }
-                }
             }
-            Err(e) => errs.push(format!(
-                "exchange[{idx}]: request body is not valid JSON: {e}"
-            )),
         }
+        Err(e) => errs.push(format!(
+            "exchange[{idx}]: request body is not valid JSON: {e}"
+        )),
     }
-    errs
 }
 
 /// True when `path` names a key present in `body`: a top-level key (`tools`) or a dotted path through nested
@@ -636,17 +648,176 @@ fn body_has_path(body: &JsonValue, path: &str) -> bool {
     true
 }
 
+/// Answers with `{"error": message}`.
+fn write_error(stream: &mut TcpStream, status: u16, message: String) {
+    let mut m = BTreeMap::new();
+    m.insert("error".into(), JsonValue::String(message));
+    write_json_response(stream, status, &JsonValue::Object(m));
+}
+
+/// `POST /__tck/session`: a session for the scenario the body names, with its base URL.
+fn begin_session(stream: &mut TcpStream, state: &ServerState, req: &ParsedHttpRequest) {
+    let body_str = String::from_utf8_lossy(&req.body);
+    let parsed = match json::parse(&body_str) {
+        Ok(v) => v,
+        Err(e) => return write_error(stream, 400, format!("invalid JSON: {e}")),
+    };
+    let Some(scenario_id) = parsed.get("scenario_id").and_then(JsonValue::as_str) else {
+        return write_error(stream, 400, "missing scenario_id".into());
+    };
+    let Some(scenario) = state.scenarios.get(scenario_id).cloned() else {
+        return write_error(stream, 404, format!("unknown scenario_id: {scenario_id}"));
+    };
+    let sid = format!("sess-{}", state.next_id.fetch_add(1, Ordering::Relaxed) + 1);
+    state.sessions.lock().unwrap().insert(
+        sid.clone(),
+        SessionState {
+            scenario,
+            next_exchange: 0,
+            errors: Vec::new(),
+        },
+    );
+    let mut m = BTreeMap::new();
+    m.insert("session_id".into(), JsonValue::String(sid.clone()));
+    m.insert(
+        "base_url".into(),
+        JsonValue::String(format!("http://{}/s/{sid}", state.addr)),
+    );
+    write_json_response(stream, 200, &JsonValue::Object(m));
+}
+
+/// `POST /__tck/session/{sid}/verify`: ends the session, with what went wrong in it, a missing
+/// exchange too.
+fn verify_session(stream: &mut TcpStream, state: &ServerState, sid: &str) {
+    let mut sessions = state.sessions.lock().unwrap();
+    let Some(mut sess) = sessions.remove(sid) else {
+        return write_error(stream, 404, format!("unknown session_id: {sid}"));
+    };
+    let expected_count = sess.scenario.exchanges.len();
+    if sess.next_exchange != expected_count {
+        sess.errors.push(format!(
+            "scenario '{}': expected {} exchange(s), completed {}",
+            sess.scenario.id, expected_count, sess.next_exchange
+        ));
+    }
+    let ok = sess.errors.is_empty();
+    let mut m = BTreeMap::new();
+    m.insert("ok".into(), JsonValue::Bool(ok));
+    m.insert(
+        "exchanges_completed".into(),
+        JsonValue::Number(sess.next_exchange.to_string()),
+    );
+    m.insert(
+        "errors".into(),
+        JsonValue::Array(sess.errors.into_iter().map(JsonValue::String).collect()),
+    );
+    write_json_response(stream, 200, &JsonValue::Object(m));
+}
+
+/// `/s/{sid}/...`: the session's next exchange. The request is checked against what the exchange
+/// expects, and the exchange's response is returned; `None` once an error answer went out.
+fn next_exchange(
+    stream: &mut TcpStream,
+    state: &ServerState,
+    req: &ParsedHttpRequest,
+    rest: &str,
+) -> Option<ResponseSpec> {
+    let (sid, vendor_path) = match rest.find('/') {
+        Some(pos) => (&rest[..pos], &rest[pos..]),
+        None => (rest, "/"),
+    };
+    let mut sessions = state.sessions.lock().unwrap();
+    let Some(sess) = sessions.get_mut(sid) else {
+        write_error(stream, 404, format!("unknown session_id: {sid}"));
+        return None;
+    };
+    let idx = sess.next_exchange;
+    let Some(ex) = sess.scenario.exchanges.get(idx).cloned() else {
+        sess.errors.push(format!(
+            "unexpected extra request #{}: {} {}",
+            idx + 1,
+            req.method,
+            vendor_path
+        ));
+        write_error(stream, 500, "unexpected extra request".into());
+        return None;
+    };
+    sess.next_exchange += 1;
+    let errs = verify_request_against_expectation(idx, &ex.expect_request, req, vendor_path);
+    sess.errors.extend(errs);
+    Some(ex.response)
+}
+
+/// Sends a scripted response after its delay: chunked when it streams, with a `Content-Length`
+/// otherwise, and broken off where it says (RFC 9112 section 8).
+fn send_response(stream: &mut TcpStream, response_spec: ResponseSpec) {
+    if response_spec.delay_headers_ms > 0 {
+        thread::sleep(Duration::from_millis(response_spec.delay_headers_ms));
+    }
+    let cut = match response_spec.break_connection {
+        Some(BreakConnection::BeforeHead) => return,
+        Some(BreakConnection::InBody) => true,
+        None => false,
+    };
+    if let Some(chunks) = response_spec.stream_chunks {
+        let mut head = format!(
+            "HTTP/1.1 {} {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n",
+            response_spec.status,
+            status_reason(response_spec.status)
+        );
+        for (k, v) in &response_spec.headers {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if !response_spec.headers.contains_key("content-type") {
+            head.push_str("content-type: text/event-stream\r\n");
+        }
+        head.push_str("\r\n");
+        if stream.write_all(head.as_bytes()).is_err() || stream.flush().is_err() {
+            return;
+        }
+        for chunk in chunks {
+            if chunk.delay_ms > 0 {
+                thread::sleep(Duration::from_millis(chunk.delay_ms));
+            }
+            let bytes = chunk.data.as_slice();
+            let frame = format!("{:x}\r\n", bytes.len());
+            if stream.write_all(frame.as_bytes()).is_err()
+                || stream.write_all(bytes).is_err()
+                || stream.write_all(b"\r\n").is_err()
+                || stream.flush().is_err()
+            {
+                return;
+            }
+        }
+        if !cut {
+            let _ = stream.write_all(b"0\r\n\r\n");
+            let _ = stream.flush();
+        }
+    } else {
+        let body = response_spec.body_bytes.unwrap_or_default();
+        let mut head = format!(
+            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            response_spec.status,
+            status_reason(response_spec.status),
+            body.len()
+        );
+        for (k, v) in &response_spec.headers {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        head.push_str("\r\n");
+        let _ = stream.write_all(head.as_bytes());
+        let sent = body.len().saturating_sub(usize::from(cut));
+        let _ = stream.write_all(&body[..sent]);
+        let _ = stream.flush();
+    }
+}
+
 fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let req = match read_http_request(&stream) {
         Ok(Some(r)) => r,
         Ok(None) => return,
-        Err(e) => {
-            let mut m = BTreeMap::new();
-            m.insert("error".into(), JsonValue::String(e));
-            write_json_response(&mut stream, 400, &JsonValue::Object(m));
-            return;
-        }
+        Err(e) => return write_error(&mut stream, 400, e),
     };
 
     if req.method == "GET" && req.path == "/__tck/health" {
@@ -657,206 +828,21 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
             JsonValue::Number(state.scenarios.len().to_string()),
         );
         write_json_response(&mut stream, 200, &JsonValue::Object(m));
-        return;
-    }
-
-    if req.method == "POST" && req.path == "/__tck/session" {
-        let body_str = String::from_utf8_lossy(&req.body);
-        let parsed = match json::parse(&body_str) {
-            Ok(v) => v,
-            Err(e) => {
-                let mut m = BTreeMap::new();
-                m.insert(
-                    "error".into(),
-                    JsonValue::String(format!("invalid JSON: {e}")),
-                );
-                write_json_response(&mut stream, 400, &JsonValue::Object(m));
-                return;
-            }
-        };
-        let Some(scenario_id) = parsed.get("scenario_id").and_then(JsonValue::as_str) else {
-            let mut m = BTreeMap::new();
-            m.insert(
-                "error".into(),
-                JsonValue::String("missing scenario_id".into()),
-            );
-            write_json_response(&mut stream, 400, &JsonValue::Object(m));
-            return;
-        };
-        let Some(scenario) = state.scenarios.get(scenario_id).cloned() else {
-            let mut m = BTreeMap::new();
-            m.insert(
-                "error".into(),
-                JsonValue::String(format!("unknown scenario_id: {scenario_id}")),
-            );
-            write_json_response(&mut stream, 404, &JsonValue::Object(m));
-            return;
-        };
-        let sid = format!("sess-{}", state.next_id.fetch_add(1, Ordering::Relaxed) + 1);
-        state.sessions.lock().unwrap().insert(
-            sid.clone(),
-            SessionState {
-                scenario,
-                next_exchange: 0,
-                errors: Vec::new(),
-            },
-        );
-        let mut m = BTreeMap::new();
-        m.insert("session_id".into(), JsonValue::String(sid.clone()));
-        m.insert(
-            "base_url".into(),
-            JsonValue::String(format!("http://{}/s/{sid}", state.addr)),
-        );
-        write_json_response(&mut stream, 200, &JsonValue::Object(m));
-        return;
-    }
-
-    if req.method == "POST"
+    } else if req.method == "POST" && req.path == "/__tck/session" {
+        begin_session(&mut stream, &state, &req);
+    } else if req.method == "POST"
         && let Some(rest) = req.path.strip_prefix("/__tck/session/")
         && let Some(sid) = rest.strip_suffix("/verify")
     {
-        let mut sessions = state.sessions.lock().unwrap();
-        let Some(mut sess) = sessions.remove(sid) else {
-            let mut m = BTreeMap::new();
-            m.insert(
-                "error".into(),
-                JsonValue::String(format!("unknown session_id: {sid}")),
-            );
-            write_json_response(&mut stream, 404, &JsonValue::Object(m));
-            return;
-        };
-        let expected_count = sess.scenario.exchanges.len();
-        if sess.next_exchange != expected_count {
-            sess.errors.push(format!(
-                "scenario '{}': expected {} exchange(s), completed {}",
-                sess.scenario.id, expected_count, sess.next_exchange
-            ));
+        verify_session(&mut stream, &state, sid);
+    } else if let Some(rest) = req.path.strip_prefix("/s/") {
+        // The session's lock is let go before the response's delays.
+        if let Some(response_spec) = next_exchange(&mut stream, &state, &req, rest) {
+            send_response(&mut stream, response_spec);
         }
-        let ok = sess.errors.is_empty();
-        let mut m = BTreeMap::new();
-        m.insert("ok".into(), JsonValue::Bool(ok));
-        m.insert(
-            "exchanges_completed".into(),
-            JsonValue::Number(sess.next_exchange.to_string()),
-        );
-        m.insert(
-            "errors".into(),
-            JsonValue::Array(sess.errors.into_iter().map(JsonValue::String).collect()),
-        );
-        write_json_response(&mut stream, 200, &JsonValue::Object(m));
-        return;
+    } else {
+        write_error(&mut stream, 404, "not found".into());
     }
-
-    if let Some(rest) = req.path.strip_prefix("/s/") {
-        let (sid, vendor_path) = match rest.find('/') {
-            Some(pos) => (&rest[..pos], &rest[pos..]),
-            None => (rest, "/"),
-        };
-        let response_spec = {
-            let mut sessions = state.sessions.lock().unwrap();
-            let Some(sess) = sessions.get_mut(sid) else {
-                let mut m = BTreeMap::new();
-                m.insert(
-                    "error".into(),
-                    JsonValue::String(format!("unknown session_id: {sid}")),
-                );
-                write_json_response(&mut stream, 404, &JsonValue::Object(m));
-                return;
-            };
-            let idx = sess.next_exchange;
-            if idx >= sess.scenario.exchanges.len() {
-                sess.errors.push(format!(
-                    "unexpected extra request #{}: {} {}",
-                    idx + 1,
-                    req.method,
-                    vendor_path
-                ));
-                let mut m = BTreeMap::new();
-                m.insert(
-                    "error".into(),
-                    JsonValue::String("unexpected extra request".into()),
-                );
-                write_json_response(&mut stream, 500, &JsonValue::Object(m));
-                return;
-            }
-            let ex = sess.scenario.exchanges[idx].clone();
-            sess.next_exchange += 1;
-            let errs =
-                verify_request_against_expectation(idx, &ex.expect_request, &req, vendor_path);
-            sess.errors.extend(errs);
-            ex.response
-        };
-
-        if response_spec.delay_headers_ms > 0 {
-            thread::sleep(Duration::from_millis(response_spec.delay_headers_ms));
-        }
-
-        if response_spec.break_connection == Some(BreakConnection::BeforeHead) {
-            return;
-        }
-        let cut = response_spec.break_connection == Some(BreakConnection::InBody);
-
-        if let Some(chunks) = response_spec.stream_chunks {
-            let mut head = format!(
-                "HTTP/1.1 {} {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n",
-                response_spec.status,
-                status_reason(response_spec.status)
-            );
-            let mut has_ct = false;
-            for (k, v) in &response_spec.headers {
-                if k == "content-type" {
-                    has_ct = true;
-                }
-                head.push_str(&format!("{k}: {v}\r\n"));
-            }
-            if !has_ct {
-                head.push_str("content-type: text/event-stream\r\n");
-            }
-            head.push_str("\r\n");
-            if stream.write_all(head.as_bytes()).is_err() || stream.flush().is_err() {
-                return;
-            }
-            for chunk in chunks {
-                if chunk.delay_ms > 0 {
-                    thread::sleep(Duration::from_millis(chunk.delay_ms));
-                }
-                let bytes = chunk.data.as_slice();
-                let frame = format!("{:x}\r\n", bytes.len());
-                if stream.write_all(frame.as_bytes()).is_err()
-                    || stream.write_all(bytes).is_err()
-                    || stream.write_all(b"\r\n").is_err()
-                    || stream.flush().is_err()
-                {
-                    return;
-                }
-            }
-            if !cut {
-                let _ = stream.write_all(b"0\r\n\r\n");
-                let _ = stream.flush();
-            }
-        } else {
-            let body = response_spec.body_bytes.unwrap_or_default();
-            let mut head = format!(
-                "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
-                response_spec.status,
-                status_reason(response_spec.status),
-                body.len()
-            );
-            for (k, v) in &response_spec.headers {
-                head.push_str(&format!("{k}: {v}\r\n"));
-            }
-            head.push_str("\r\n");
-            let _ = stream.write_all(head.as_bytes());
-            let sent = body.len().saturating_sub(usize::from(cut));
-            let _ = stream.write_all(&body[..sent]);
-            let _ = stream.flush();
-        }
-        return;
-    }
-
-    let mut m = BTreeMap::new();
-    m.insert("error".into(), JsonValue::String("not found".into()));
-    write_json_response(&mut stream, 404, &JsonValue::Object(m));
 }
 
 fn start_server(wire_dir: &Path, port: u16) -> Result<(TcpListener, Arc<ServerState>), String> {

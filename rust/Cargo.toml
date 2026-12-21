@@ -37,4 +37,4 @@ uuid = { version = "1", features = ["v4", "v7"] }
 zeroize = "1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process"] }
