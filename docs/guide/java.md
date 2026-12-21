@@ -475,6 +475,33 @@ call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"op
 replayed=PONG
 ```
 
+## OpenTelemetry
+
+`io.descoped.llm:llm-client-otel` is an optional artifact with one observer, `OpenTelemetryObserver`. It reports every
+call as an OpenTelemetry span and as metrics; see [Observer](observer.md#opentelemetry) for what that means. It depends
+on the OpenTelemetry API only, so your application chooses the SDK and where the data goes. Without an SDK the
+observer does nothing.
+
+```xml
+<dependency>
+    <groupId>io.descoped.llm</groupId>
+    <artifactId>llm-client-otel</artifactId>
+    <version>LATEST_VERSION</version>
+</dependency>
+```
+
+Require its module, `io.descoped.llm.client.otel`, in `module-info.java`. It brings `io.descoped.llm.client` and
+`io.opentelemetry.api` with it. Make one observer from your application's `OpenTelemetry` instance and pass it to every
+provider you build:
+
+```java
+var observer = new OpenTelemetryObserver(openTelemetry);
+var options = ClientOptions.builder().observer(observer).build();
+```
+
+The [artifact's README](../../otel/java/README.md) has a complete program with the SDK set up from the environment, and
+the [contract for all languages](../../otel/README.md) names every span, metric and attribute.
+
 ## Kotlin compatibility
 
 Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-target 25`) can use
