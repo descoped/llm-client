@@ -172,6 +172,32 @@ def azure_openai(
         cred.close()
 
 
+def system_one(
+    api_key: str | None = None,
+    *,
+    base_url: str | None = None,
+    options: ClientOptions | None = None,
+) -> Provider:
+    """Direct factory for System One decisions (spec §7.6): TypeSafe's without a ``base_url``, or a
+    server that speaks its protocol, such as a local one. Without an ``api_key`` the ``base_url``
+    must be an exact loopback address. A `system_one` provider gives out a decider and no chat; an
+    ``OauthBearerCredential`` goes through `create_provider`."""
+    profile = _build_profile(
+        ProviderProfileParams(
+            id="system-one",
+            kind=ProviderKind.SYSTEM_ONE,
+            base_url=base_url,
+        )
+    )
+    if api_key is None:
+        return create_provider(profile, None, options)
+    cred = ApiKeyCredential(api_key)
+    try:
+        return create_provider(profile, cred, options)
+    finally:
+        cred.close()
+
+
 __all__ = [
     "anthropic",
     "azure_openai",
@@ -180,4 +206,5 @@ __all__ = [
     "openai",
     "openai_compatible",
     "openrouter",
+    "system_one",
 ]

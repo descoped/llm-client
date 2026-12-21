@@ -8,10 +8,12 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Generic, Self, TypeVar, assert_never
 
+from descoped_llm_client.decision import DecisionCapabilities, DecisionRequest, DecisionResponse
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
 from descoped_llm_client.provider import (
     CancellationToken,
     Chat,
+    Decider,
     Embedder,
     ImageGenerator,
     Provider,
@@ -60,6 +62,12 @@ from descoped_llm_client.types import (
 def embed_call_usage(response: EmbeddingResponse) -> TokenUsage | None:
     """The tokens of an `embed` call as an event and a limiter get them: it has no output."""
     return None if response.usage is None else TokenUsage(response.usage.input_tokens)
+
+
+def decision_call_usage(response: DecisionResponse) -> TokenUsage | None:
+    """The tokens of a `decide` call as an event and a limiter get them (spec §6.5); None when the
+    provider reports none."""
+    return None if response.usage is None else response.usage.to_token_usage()
 
 
 def counted_tokens(
@@ -154,11 +162,17 @@ def _model_of(
     | TranscriptionRequest
     | ImageRequest
     | SpeechRequest
+    | DecisionRequest
     | Mapping[str, Any],
 ) -> str | None:
     if isinstance(
         request,
-        LlmRequest | EmbeddingRequest | TranscriptionRequest | ImageRequest | SpeechRequest,
+        LlmRequest
+        | EmbeddingRequest
+        | TranscriptionRequest
+        | ImageRequest
+        | SpeechRequest
+        | DecisionRequest,
     ):
         return request.model
     model = request.get("model") if isinstance(request, Mapping) else None
@@ -272,6 +286,10 @@ class ObservedProvider(Provider):
     def speech_generator(self) -> SpeechGenerator | None:
         inner = self._inner.speech_generator()
         return None if inner is None else _ObservedSpeechGenerator(inner, self._begin)
+
+    def decider(self) -> Decider | None:
+        inner = self._inner.decider()
+        return None if inner is None else _ObservedDecider(inner, self._begin)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -446,3 +464,31 @@ class _ObservedSpeechGenerator(SpeechGenerator):
             raise
         call.leave(token)
         return _ObservedSpeechStream(stream, call, SPEECH_CHUNKS)
+
+
+class _ObservedDecider(Decider):
+    """Delegates to ``inner`` and reports every call with the ids of its provider."""
+
+    def __init__(self, inner: Decider, begin: Callable[[Operation, str | None], Call]) -> None:
+        self._inner = inner
+        self._begin = begin
+
+    def capabilities(self) -> DecisionCapabilities:
+        return self._inner.capabilities()
+
+    async def decide(
+        self,
+        request: DecisionRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> DecisionResponse:
+        call = self._begin(Operation.DECIDE, _model_of(request))
+        token = call.enter()
+        try:
+            response = await self._inner.decide(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(CallOutcome.OK, usage=decision_call_usage(response))
+        return response

@@ -122,6 +122,8 @@ def _fields_of(kind: ProviderKind) -> _Fields:
             )
         case ProviderKind.ANTHROPIC:
             raise LlmProviderError.configuration("anthropic has no speech to text")
+        case ProviderKind.SYSTEM_ONE:
+            raise LlmProviderError.configuration("system_one has no speech to text")
         case _:
             assert_never(kind)
 

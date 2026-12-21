@@ -275,7 +275,7 @@ def _edge_vendor(kind: ProviderKind) -> _EdgeVendor | None:
             return _OPENAI_EDGES
         case ProviderKind.GEMINI:
             return _GEMINI_EDGES
-        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.SYSTEM_ONE:
             return None
         case _:
             assert_never(kind)
