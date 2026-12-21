@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
@@ -492,6 +493,25 @@ def _media_source_from_dict(value: Any) -> MediaSource:
             return UrlSource(url=_require_str(data, "url", "MediaSource"))
         case _:
             raise _config_error(f"unknown MediaSource kind '{kind}'")
+
+
+_IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
+
+
+def _check_image_source(source: MediaSource) -> None:
+    """Refuses an image's data whose media type is not an image type (`spec/v0.1.md` §2.5, step 9):
+    the rule every image keeps, in a chat, in the state of a decision and in an image to change."""
+    match source:
+        case Base64Source(media_type=media_type, data=data):
+            if not isinstance(media_type, str) or not isinstance(data, str):
+                raise _config_error("the media_type and the data of an image must be texts")
+            if _IMAGE_MEDIA_TYPE.fullmatch(media_type) is None:
+                raise _config_error("an image must have an image media type, such as image/png")
+        case UrlSource(url=url):
+            if not isinstance(url, str):
+                raise _config_error("the url of an image must be a text")
+        case _:
+            assert_never(source)
 
 
 # --- Citation ---

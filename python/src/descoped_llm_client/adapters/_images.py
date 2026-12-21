@@ -28,7 +28,6 @@ from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import (
-    _IMAGE_MEDIA_TYPE,
     CancellationToken,
     ImageGenerator,
     _is_blank,
@@ -46,6 +45,7 @@ from descoped_llm_client.types import (
     ProviderKind,
     SafetyCategorySafety,
     UrlSource,
+    _check_image_source,
     _loads_strict_json,
 )
 
@@ -183,11 +183,8 @@ def _check_image(kind: ProviderKind, image: Any) -> None:
                 raise refuse(_BY_URL)
             if _is_blank(url):
                 raise refuse("the url of an image must not be empty")
-        case Base64Source(media_type=media_type, data=data):
-            if not isinstance(media_type, str) or not isinstance(data, str):
-                raise refuse("the media_type and the data of an image must be texts")
-            if _IMAGE_MEDIA_TYPE.fullmatch(media_type) is None:
-                raise refuse("an image must have an image media type, such as image/png")
+        case Base64Source(data=data):
+            _check_image_source(image)
             if decode_base64(data) is None:
                 raise refuse("the data of an image must be base64 and not empty")
         case _:
