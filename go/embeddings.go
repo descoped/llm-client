@@ -373,12 +373,7 @@ func vectorsInOrder(list json.RawMessage, vectorKey string, req EmbeddingRequest
 	if len(entries) != count {
 		return nil, NewParseError(fmt.Sprintf("%d vectors for %d texts", len(entries), count))
 	}
-	indexed := false
-	for _, entry := range entries {
-		if index, ok := entry["index"]; ok && !isJSONNull(index) {
-			indexed = true
-		}
-	}
+	indexed := embeddingEntriesIndexed(entries)
 	ordered := make([][]float32, count)
 	for position, entry := range entries {
 		place := uint64(position)
@@ -398,20 +393,40 @@ func vectorsInOrder(list json.RawMessage, vectorKey string, req EmbeddingRequest
 		}
 		ordered[place] = vector
 	}
+	if err := checkEmbeddingVectorLengths(ordered, req.Dimensions); err != nil {
+		return nil, err
+	}
+	return ordered, nil
+}
+
+// embeddingEntriesIndexed reports whether any entry of the embeddings answer carries an index, so that
+// the index and not the position places each vector.
+func embeddingEntriesIndexed(entries []map[string]json.RawMessage) bool {
+	for _, entry := range entries {
+		if index, ok := entry["index"]; ok && !isJSONNull(index) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkEmbeddingVectorLengths refuses vectors that are empty or of unequal length, or not of the
+// dimensions asked for.
+func checkEmbeddingVectorLengths(ordered [][]float32, dimensions *uint32) error {
 	length := len(ordered[0])
-	if req.Dimensions != nil {
-		length = int(*req.Dimensions)
+	if dimensions != nil {
+		length = int(*dimensions)
 	}
 	for _, vector := range ordered {
 		if len(vector) == length && length > 0 {
 			continue
 		}
-		if req.Dimensions != nil {
-			return nil, NewParseError(fmt.Sprintf("a vector does not have the %d dimensions asked for", length))
+		if dimensions != nil {
+			return NewParseError(fmt.Sprintf("a vector does not have the %d dimensions asked for", length))
 		}
-		return nil, NewParseError("the vectors are empty or of unequal length")
+		return NewParseError("the vectors are empty or of unequal length")
 	}
-	return ordered, nil
+	return nil
 }
 
 // readVector reads one vector: a list of numbers, or base64 of little-endian 32-bit floats.

@@ -126,22 +126,31 @@ func checkResultData(kind ProviderKind, req LlmRequest) error {
 			if !ok {
 				continue
 			}
-			switch kind {
-			case ProviderKindOpenAICompatible, ProviderKindOpenRouter:
-				if result.Data != nil {
-					return NewConfigurationError("this provider has no place for the data of a tool result")
-				}
-			case ProviderKindAnthropic:
-				if result.Data != nil && result.IsError {
-					return NewConfigurationError("Anthropic takes only text in an error result")
-				}
-			case ProviderKindOpenAI:
-				if toolsets[result.ToolUseID] == openAIComputerCall && !isOneScreenshot(result) {
-					return NewConfigurationError("the result of an OpenAI computer call is one image, with no text and no error")
-				}
-			case ProviderKindGemini:
+			if err := checkToolResultForm(kind, result, toolsets); err != nil {
+				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkToolResultForm refuses one tool result whose data, or whose answer to an OpenAI computer call,
+// this provider cannot be sent; toolsets is the toolset of each earlier call by its id.
+func checkToolResultForm(kind ProviderKind, result ToolResultBlock, toolsets map[string]string) error {
+	switch kind {
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+		if result.Data != nil {
+			return NewConfigurationError("this provider has no place for the data of a tool result")
+		}
+	case ProviderKindAnthropic:
+		if result.Data != nil && result.IsError {
+			return NewConfigurationError("Anthropic takes only text in an error result")
+		}
+	case ProviderKindOpenAI:
+		if toolsets[result.ToolUseID] == openAIComputerCall && !isOneScreenshot(result) {
+			return NewConfigurationError("the result of an OpenAI computer call is one image, with no text and no error")
+		}
+	case ProviderKindGemini:
 	}
 	return nil
 }
