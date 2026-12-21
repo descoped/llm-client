@@ -40,14 +40,25 @@ import org.junit.jupiter.api.Test;
 class OpenTelemetryObserverTest {
 
     private static final String RATE_LIMITED =
-            "HTTP/1.1 429 Too Many Requests\r\nretry-after-ms: 20\r\ncontent-length: 0\r\n"
-                    + "connection: close\r\n\r\n";
+            """
+            HTTP/1.1 429 Too Many Requests\r
+            retry-after-ms: 20\r
+            content-length: 0\r
+            connection: close\r
+            \r
+            """;
     private static final String STREAMED =
-            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
-                    + "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},"
-                    + "\"finish_reason\":\"stop\"}],"
-                    + "\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n"
-                    + "data: [DONE]\n\n";
+            """
+            HTTP/1.1 200 OK\r
+            content-type: text/event-stream\r
+            connection: close\r
+            \r
+            data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}],\
+            "usage":{"prompt_tokens":7,"completion_tokens":3}}
+
+            data: [DONE]
+
+            """;
 
     private static String streamAfterA429(LlmObserver observer) throws Exception {
         try (ServerSocket server = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
@@ -115,7 +126,7 @@ class OpenTelemetryObserverTest {
             assertEquals(
                     "io.descoped.llm.client.otel", call.getInstrumentationScopeInfo().getName());
             assertTrue(
-                    call.getInstrumentationScopeInfo().getVersion().matches("\\d+\\.\\d+\\.\\d+.*"),
+                    call.getInstrumentationScopeInfo().getVersion().matches("\\d++\\.\\d++\\.\\d++.*"),
                     call.getInstrumentationScopeInfo().getVersion());
             assertFalse(call.toString().contains("secret"));
 

@@ -40,7 +40,9 @@ public final class SseParser {
     private long dataBytes;
 
     /** Creates a fresh incremental SSE parser. */
-    public SseParser() {}
+    public SseParser() {
+        // The buffers start empty; nothing else to set up.
+    }
 
     /**
      * Feeds raw bytes into the parser and returns any completed {@link SseEvent} frames.
@@ -72,35 +74,45 @@ public final class SseParser {
         for (int i = offset; i < end; i++) {
             byte b = bytes[i];
             if (b == '\n') {
-                byte[] raw = lineBuf.toByteArray();
-                int len = raw.length;
-                if (len > 0 && raw[len - 1] == '\r') {
-                    len--;
-                }
-                if (len > MAX_SSE_LINE_BYTES) {
-                    throw SseParseError.LINE_TOO_LONG.toException();
-                }
-                String line = new String(raw, 0, len, StandardCharsets.UTF_8);
-                lineBuf.reset();
-                lastByte = 0;
-                SseEvent ev = processLine(line);
+                SseEvent ev = endLine();
                 if (ev != null) {
                     events.add(ev);
                 }
             } else {
-                lineBuf.write(b);
-                lastByte = b;
-                int size = lineBuf.size();
-                // Allow one extra byte while it could still be the '\r' of a "\r\n" terminator.
-                boolean overLimit =
-                        size > MAX_SSE_LINE_BYTES + 1
-                                || (size == MAX_SSE_LINE_BYTES + 1 && lastByte != '\r');
-                if (overLimit) {
-                    throw SseParseError.LINE_TOO_LONG.toException();
-                }
+                appendByte(b);
             }
         }
         return events;
+    }
+
+    /** Adds a byte to the line being read, within {@code MAX_SSE_LINE_BYTES} (spec §3). */
+    private void appendByte(byte b) {
+        lineBuf.write(b);
+        lastByte = b;
+        int size = lineBuf.size();
+        // Allow one extra byte while it could still be the '\r' of a "\r\n" terminator.
+        boolean overLimit =
+                size > MAX_SSE_LINE_BYTES + 1
+                        || (size == MAX_SSE_LINE_BYTES + 1 && lastByte != '\r');
+        if (overLimit) {
+            throw SseParseError.LINE_TOO_LONG.toException();
+        }
+    }
+
+    /** Ends the buffered line, without its {@code \r}, and returns the event it completes. */
+    private @Nullable SseEvent endLine() {
+        byte[] raw = lineBuf.toByteArray();
+        int len = raw.length;
+        if (len > 0 && raw[len - 1] == '\r') {
+            len--;
+        }
+        if (len > MAX_SSE_LINE_BYTES) {
+            throw SseParseError.LINE_TOO_LONG.toException();
+        }
+        String line = new String(raw, 0, len, StandardCharsets.UTF_8);
+        lineBuf.reset();
+        lastByte = 0;
+        return processLine(line);
     }
 
     /**
@@ -113,18 +125,7 @@ public final class SseParser {
     public List<SseEvent> finish() {
         List<SseEvent> events = new ArrayList<>();
         if (lineBuf.size() > 0) {
-            byte[] raw = lineBuf.toByteArray();
-            int len = raw.length;
-            if (len > 0 && raw[len - 1] == '\r') {
-                len--;
-            }
-            if (len > MAX_SSE_LINE_BYTES) {
-                throw SseParseError.LINE_TOO_LONG.toException();
-            }
-            String line = new String(raw, 0, len, StandardCharsets.UTF_8);
-            lineBuf.reset();
-            lastByte = 0;
-            SseEvent ev = processLine(line);
+            SseEvent ev = endLine();
             if (ev != null) {
                 events.add(ev);
             }
@@ -175,7 +176,9 @@ public final class SseParser {
                 dataLines.add(rawVal);
             }
             case "event" -> event = rawVal;
-            default -> {}
+            default -> {
+                // id, retry and unknown fields carry nothing a chunk needs: ignored (WHATWG).
+            }
         }
         return null;
     }

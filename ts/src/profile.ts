@@ -114,8 +114,52 @@ function isLoopbackAuthority(authority: string): boolean {
 // `String.prototype.trim`'s set (which strips U+FEFF and keeps U+0085).
 const WHITE_SPACE = /\p{White_Space}/u;
 const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
-const WHITE_SPACE_EDGES = /^\p{White_Space}+|\p{White_Space}+$/gu;
 const NON_ASCII = /[^\x00-\x7f]/;
+
+/**
+ * `text` without the White_Space at either end, found one character at a time from each end, so the
+ * time is linear in the length (a regex alternative backtracks over every inner run of whitespace).
+ */
+function trimWhiteSpace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && WHITE_SPACE.test(text[start]!)) {
+    start += 1;
+  }
+  while (end > start && WHITE_SPACE.test(text[end - 1]!)) {
+    end -= 1;
+  }
+  return text.slice(start, end);
+}
+
+/** `url` without the `/` characters it ends with, found from the end in linear time. */
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") {
+    end -= 1;
+  }
+  return url.slice(0, end);
+}
+
+/**
+ * The authority is judged as written, so it must be what the URL parser connects to: ASCII only
+ * (an IDNA mapping would turn it into another host), and no `\` (read as a path delimiter) or
+ * `%` (decoded into the host).
+ */
+function checkAuthorityAsWritten(authority: string): void {
+  if (NON_ASCII.test(authority)) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
+    });
+  }
+  if (authority.includes("\\") || authority.includes("%")) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: String.raw`base_url authority must not contain '\' or '%'`,
+    });
+  }
+}
 
 function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
   if (raw.length === 0) {
@@ -132,7 +176,7 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
   for (let i = 0; i < raw.length; i++) {
-    const code = raw.charCodeAt(i);
+    const code = raw.codePointAt(i)!;
     if (code < 0x20 || code === 0x7f) {
       throw new ProfileValidationError({
         kind: "invalid_base_url",
@@ -151,24 +195,10 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
 
-  // The authority is judged as written, so it must be what the URL parser connects to: ASCII only
-  // (an IDNA mapping would turn it into another host), and no `\` (read as a path delimiter) or
-  // `%` (decoded into the host).
   const afterScheme = raw.slice(schemeEnd + 3);
   const authorityEnd = afterScheme.search(/[/?#]/);
   const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
-  if (NON_ASCII.test(authority)) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
-    });
-  }
-  if (authority.includes("\\") || authority.includes("%")) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url authority must not contain '\\' or '%'",
-    });
-  }
+  checkAuthorityAsWritten(authority);
 
   let parsed: URL;
   try {
@@ -181,14 +211,8 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
 
-  if (parsed.username !== "" || parsed.password !== "") {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url must not contain userinfo",
-    });
-  }
-  // The authority as written, so a bare `@` (`https://@example.com`) is userinfo too.
-  if (authority.includes("@")) {
+  // The authority as written too, so a bare `@` (`https://@example.com`) is userinfo.
+  if (parsed.username !== "" || parsed.password !== "" || authority.includes("@")) {
     throw new ProfileValidationError({
       kind: "invalid_base_url",
       detail: "base_url must not contain userinfo",
@@ -209,31 +233,29 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
 
-  const loopback = isLoopbackAuthority(authority);
-  if (parsed.protocol === "https:") {
-    // Allowed
-  } else if (parsed.protocol === "http:") {
-    if (!loopback) {
-      throw new ProfileValidationError({
-        kind: "insecure_base_url",
-        url: raw,
-      });
-    }
-  } else {
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     const scheme = parsed.protocol.replace(/:$/, "");
     throw new ProfileValidationError({
       kind: "invalid_base_url",
       detail: `unsupported scheme '${scheme}'`,
     });
   }
+  // Plain http reaches loopback only.
+  const loopback = isLoopbackAuthority(authority);
+  if (parsed.protocol === "http:" && !loopback) {
+    throw new ProfileValidationError({
+      kind: "insecure_base_url",
+      url: raw,
+    });
+  }
 
-  const normalized = raw.replace(/\/+$/, "");
-  return { normalized, loopback };
+  return { normalized: withoutTrailingSlashes(raw), loopback };
 }
 
-function optString(value: unknown, field: string): string | undefined {
+/** An optional string field of a profile's JSON: `null` when absent. */
+function optString(value: unknown, field: string): string | null {
   if (value === undefined || value === null) {
-    return undefined;
+    return null;
   }
   if (typeof value === "string") {
     return value;
@@ -242,6 +264,83 @@ function optString(value: unknown, field: string): string | undefined {
     kind: "invalid_id",
     detail: `field '${field}' must be a string`,
   });
+}
+
+/** An optional field of a profile's JSON that names one value of a closed set: `null` when absent. */
+function optMember<T>(value: unknown, isMember: (v: unknown) => v is T, field: string): T | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (isMember(value)) {
+    return value;
+  }
+  throw new ProfileValidationError({
+    kind: "invalid_id",
+    detail: `invalid ${field}`,
+  });
+}
+
+/** Refuses a key a profile does not have, also on an object cast from untrusted JSON. */
+function rejectUnknownFields(fields: object): void {
+  for (const key of Object.keys(fields)) {
+    if (!KNOWN_PROFILE_FIELDS.has(key)) {
+      throw new ProfileValidationError({ kind: "unknown_field", field: key });
+    }
+  }
+}
+
+/** Refuses a field that only `openai_compatible` honours, set on another kind (spec §2.3). */
+function checkCompatibleOnlyFields(
+  kind: ProviderKind,
+  fields: ReadonlyArray<readonly [string, string | undefined]>,
+): void {
+  if (kind === "openai_compatible") {
+    return;
+  }
+  for (const [field, value] of fields) {
+    if (value !== undefined) {
+      throw new ProfileValidationError({ kind: "field_not_honoured", field, provider_kind: kind });
+    }
+  }
+}
+
+/**
+ * The Azure fields (spec §2.3): `api_version` and `deployment` both set, neither blank, a deployment
+ * that is no dot segment and no `reasoning_field` beside them; or both left out.
+ */
+function validateAzureFields(
+  apiVersion: string | undefined,
+  deployment: string | undefined,
+  reasoningField: ReasoningField | undefined,
+): void {
+  if (apiVersion === undefined && deployment === undefined) {
+    return;
+  }
+  if (apiVersion === undefined || deployment === undefined) {
+    throw new ProfileValidationError({
+      kind: "invalid_azure_config",
+      detail: "api_version and deployment must both be set or both omitted",
+    });
+  }
+  if (WHITE_SPACE_ONLY.test(apiVersion) || WHITE_SPACE_ONLY.test(deployment)) {
+    throw new ProfileValidationError({
+      kind: "invalid_azure_config",
+      detail: "api_version and deployment must be non-empty",
+    });
+  }
+  const deploymentCore = trimWhiteSpace(deployment);
+  if (deploymentCore === "." || deploymentCore === "..") {
+    throw new ProfileValidationError({
+      kind: "invalid_azure_config",
+      detail: "deployment must not be '.' or '..'",
+    });
+  }
+  if (reasoningField !== undefined) {
+    throw new ProfileValidationError({
+      kind: "invalid_azure_config",
+      detail: "reasoning_field cannot be set with the Azure fields",
+    });
+  }
 }
 
 /** Validated, immutable, secret-free provider profile. */
@@ -286,11 +385,7 @@ export class ProviderProfile {
 
   static create(params: ProviderProfileParams): ProviderProfile {
     // Reject unknown runtime keys even if caller passed an object literal cast from untrusted JSON.
-    for (const key of Object.keys(params)) {
-      if (!KNOWN_PROFILE_FIELDS.has(key)) {
-        throw new ProfileValidationError({ kind: "unknown_field", field: key });
-      }
-    }
+    rejectUnknownFields(params);
 
     if (typeof params.id !== "string" || !isValidIdentifier(params.id)) {
       throw new ProfileValidationError({
@@ -306,8 +401,8 @@ export class ProviderProfile {
       });
     }
 
-    const rawApiVersion = params.api_version ?? undefined;
-    const rawDeployment = params.deployment ?? undefined;
+    const apiVersion = params.api_version ?? undefined;
+    const deployment = params.deployment ?? undefined;
     const reasoningField = params.reasoning_field ?? undefined;
 
     if (reasoningField !== undefined && !isReasoningField(reasoningField)) {
@@ -317,61 +412,13 @@ export class ProviderProfile {
       });
     }
 
-    // Fields allowed ONLY on openai_compatible
-    if (params.kind !== "openai_compatible") {
-      if (rawApiVersion !== undefined) {
-        throw new ProfileValidationError({
-          kind: "field_not_honoured",
-          field: "api_version",
-          provider_kind: params.kind,
-        });
-      }
-      if (rawDeployment !== undefined) {
-        throw new ProfileValidationError({
-          kind: "field_not_honoured",
-          field: "deployment",
-          provider_kind: params.kind,
-        });
-      }
-      if (reasoningField !== undefined) {
-        throw new ProfileValidationError({
-          kind: "field_not_honoured",
-          field: "reasoning_field",
-          provider_kind: params.kind,
-        });
-      }
-    }
+    checkCompatibleOnlyFields(params.kind, [
+      ["api_version", apiVersion],
+      ["deployment", deployment],
+      ["reasoning_field", reasoningField],
+    ]);
 
-    let apiVersion: string | undefined;
-    let deployment: string | undefined;
-    if (rawApiVersion !== undefined && rawDeployment !== undefined) {
-      if (WHITE_SPACE_ONLY.test(rawApiVersion) || WHITE_SPACE_ONLY.test(rawDeployment)) {
-        throw new ProfileValidationError({
-          kind: "invalid_azure_config",
-          detail: "api_version and deployment must be non-empty",
-        });
-      }
-      const deploymentCore = rawDeployment.replace(WHITE_SPACE_EDGES, "");
-      if (deploymentCore === "." || deploymentCore === "..") {
-        throw new ProfileValidationError({
-          kind: "invalid_azure_config",
-          detail: "deployment must not be '.' or '..'",
-        });
-      }
-      if (reasoningField !== undefined) {
-        throw new ProfileValidationError({
-          kind: "invalid_azure_config",
-          detail: "reasoning_field cannot be set with the Azure fields",
-        });
-      }
-      apiVersion = rawApiVersion;
-      deployment = rawDeployment;
-    } else if (rawApiVersion !== undefined || rawDeployment !== undefined) {
-      throw new ProfileValidationError({
-        kind: "invalid_azure_config",
-        detail: "api_version and deployment must both be set or both omitted",
-      });
-    }
+    validateAzureFields(apiVersion, deployment, reasoningField);
 
     let baseUrl: string | undefined;
     let isLoopback = false;
@@ -424,11 +471,7 @@ export class ProviderProfile {
         detail: "profile must be a JSON object",
       });
     }
-    for (const key of Object.keys(value)) {
-      if (!KNOWN_PROFILE_FIELDS.has(key)) {
-        throw new ProfileValidationError({ kind: "unknown_field", field: key });
-      }
-    }
+    rejectUnknownFields(value);
 
     const id = value["id"];
     if (typeof id !== "string") {
@@ -449,17 +492,7 @@ export class ProviderProfile {
     const base_url = optString(value["base_url"], "base_url");
     const api_version = optString(value["api_version"], "api_version");
     const deployment = optString(value["deployment"], "deployment");
-    let reasoning_field: ReasoningField | undefined;
-    const rawReasoningField = value["reasoning_field"];
-    if (rawReasoningField !== undefined && rawReasoningField !== null) {
-      if (!isReasoningField(rawReasoningField)) {
-        throw new ProfileValidationError({
-          kind: "invalid_id",
-          detail: "invalid reasoning_field",
-        });
-      }
-      reasoning_field = rawReasoningField;
-    }
+    const reasoning_field = optMember(value["reasoning_field"], isReasoningField, "reasoning_field");
     const default_model = optString(value["default_model"], "default_model");
 
     let serves: string[] = [];
@@ -483,28 +516,23 @@ export class ProviderProfile {
       }
     }
 
-    let default_reasoning: ReasoningEffort | undefined;
-    const rawReasoning = value["default_reasoning"];
-    if (rawReasoning !== undefined && rawReasoning !== null) {
-      if (!isReasoningEffort(rawReasoning)) {
-        throw new ProfileValidationError({
-          kind: "invalid_id",
-          detail: "invalid default_reasoning",
-        });
-      }
-      default_reasoning = rawReasoning;
-    }
+    const default_reasoning = optMember(
+      value["default_reasoning"],
+      isReasoningEffort,
+      "default_reasoning",
+    );
 
+    // An absent field is null, as `create` takes it.
     return ProviderProfile.create({
       id,
       kind: kindVal,
-      ...(base_url !== undefined ? { base_url } : {}),
-      ...(api_version !== undefined ? { api_version } : {}),
-      ...(deployment !== undefined ? { deployment } : {}),
-      ...(reasoning_field !== undefined ? { reasoning_field } : {}),
+      base_url,
+      api_version,
+      deployment,
+      reasoning_field,
       serves,
-      ...(default_model !== undefined ? { default_model } : {}),
-      ...(default_reasoning !== undefined ? { default_reasoning } : {}),
+      default_model,
+      default_reasoning,
     });
   }
 

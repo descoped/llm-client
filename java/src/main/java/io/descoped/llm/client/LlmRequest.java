@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -44,25 +45,38 @@ public record LlmRequest(
         @Nullable ComputerUse computerUse,
         JsonValue.JsonObject providerOptions) {
 
+    private static final String MODEL = "model";
+    private static final String MESSAGES = "messages";
+    private static final String MAX_TOKENS = "max_tokens";
+    private static final String TOOLS = "tools";
+    private static final String TOOL_CHOICE = "tool_choice";
+    private static final String RESPONSE_FORMAT = "response_format";
+    private static final String SAMPLING = "sampling";
+    private static final String REASONING = "reasoning";
+    private static final String PROMPT_CACHING = "prompt_caching";
+    private static final String PROVIDER_TOOLS = "provider_tools";
+    private static final String COMPUTER_USE = "computer_use";
+    private static final String PROVIDER_OPTIONS = "provider_options";
+
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    "model",
-                    "messages",
-                    "max_tokens",
-                    "tools",
-                    "tool_choice",
-                    "response_format",
-                    "sampling",
-                    "reasoning",
-                    "prompt_caching",
-                    "provider_tools",
-                    "computer_use",
-                    "provider_options");
+                    MODEL,
+                    MESSAGES,
+                    MAX_TOKENS,
+                    TOOLS,
+                    TOOL_CHOICE,
+                    RESPONSE_FORMAT,
+                    SAMPLING,
+                    REASONING,
+                    PROMPT_CACHING,
+                    PROVIDER_TOOLS,
+                    COMPUTER_USE,
+                    PROVIDER_OPTIONS);
 
     /** Compact constructor enforcing defaults and defensive immutable copies. */
     public LlmRequest {
-        Objects.requireNonNull(model, "model");
-        messages = List.copyOf(Objects.requireNonNull(messages, "messages"));
+        Objects.requireNonNull(model, MODEL);
+        messages = List.copyOf(Objects.requireNonNull(messages, MESSAGES));
         tools = tools == null ? List.of() : List.copyOf(tools);
         responseFormat = responseFormat == null ? ResponseFormat.AUTO : responseFormat;
         sampling = sampling == null ? Sampling.EMPTY : sampling;
@@ -90,40 +104,40 @@ public record LlmRequest(
      */
     public JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
-        b.put("model", model);
+        b.put(MODEL, model);
         List<JsonValue> msgList = new ArrayList<>(messages.size());
         for (Message m : messages) {
             msgList.add(m.toJson());
         }
-        b.put("messages", JsonValue.array(msgList));
-        b.put("max_tokens", maxTokens);
+        b.put(MESSAGES, JsonValue.array(msgList));
+        b.put(MAX_TOKENS, maxTokens);
         List<JsonValue> toolList = new ArrayList<>(tools.size());
         for (ToolDefinition t : tools) {
             toolList.add(t.toJson());
         }
-        b.put("tools", JsonValue.array(toolList));
+        b.put(TOOLS, JsonValue.array(toolList));
         if (toolChoice != null) {
-            b.put("tool_choice", toolChoice.toJson());
+            b.put(TOOL_CHOICE, toolChoice.toJson());
         }
-        b.put("response_format", responseFormat.toJson());
-        b.put("sampling", sampling.toJson());
+        b.put(RESPONSE_FORMAT, responseFormat.toJson());
+        b.put(SAMPLING, sampling.toJson());
         if (reasoning != null) {
-            b.put("reasoning", reasoning.wireValue());
+            b.put(REASONING, reasoning.wireValue());
         }
         if (promptCaching) {
-            b.put("prompt_caching", true);
+            b.put(PROMPT_CACHING, true);
         }
         if (!providerTools.isEmpty()) {
             b.put(
-                    "provider_tools",
+                    PROVIDER_TOOLS,
                     JsonValue.array(
                             providerTools.stream().<JsonValue>map(ProviderTool::toJson).toList()));
         }
         if (computerUse != null) {
-            b.put("computer_use", computerUse.toJson());
+            b.put(COMPUTER_USE, computerUse.toJson());
         }
         if (!providerOptions.isEmpty()) {
-            b.put("provider_options", providerOptions);
+            b.put(PROVIDER_OPTIONS, providerOptions);
         }
         return b.build();
     }
@@ -161,14 +175,14 @@ public record LlmRequest(
             }
         }
         String model =
-                obj.getString("model")
+                obj.getString(MODEL)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "LlmRequest missing string field 'model'")
                                                 .toException());
         JsonValue.JsonArray msgArr =
-                obj.getArray("messages")
+                obj.getArray(MESSAGES)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -179,7 +193,7 @@ public record LlmRequest(
             messages.add(Message.fromJson(m));
         }
         long maxTokensLong =
-                obj.getLong("max_tokens")
+                obj.getLong(MAX_TOKENS)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -191,76 +205,15 @@ public record LlmRequest(
                     .toException();
         }
 
-        List<ToolDefinition> tools = List.of();
-        JsonValue toolsVal = obj.get("tools");
-        if (toolsVal != null && !toolsVal.isNull()) {
-            JsonValue.JsonArray arr =
-                    toolsVal
-                            .asArray()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Configuration(
-                                                            "LlmRequest.tools must be an array")
-                                                    .toException());
-            List<ToolDefinition> list = new ArrayList<>(arr.size());
-            for (JsonValue item : arr.elements()) {
-                list.add(ToolDefinition.fromJson(item));
-            }
-            tools = list;
-        }
-
-        ToolChoice toolChoice = null;
-        JsonValue tcVal = obj.get("tool_choice");
-        if (tcVal != null && !tcVal.isNull()) {
-            toolChoice = ToolChoice.fromJson(tcVal);
-        }
-
-        ResponseFormat responseFormat = ResponseFormat.AUTO;
-        JsonValue rfVal = obj.get("response_format");
-        if (rfVal != null && !rfVal.isNull()) {
-            responseFormat = ResponseFormat.fromJson(rfVal);
-        }
-
-        Sampling sampling = Sampling.EMPTY;
-        JsonValue sVal = obj.get("sampling");
-        if (sVal != null && !sVal.isNull()) {
-            sampling = Sampling.fromJson(sVal);
-        }
-
-        ReasoningEffort reasoning = null;
-        JsonValue rVal = obj.get("reasoning");
-        if (rVal != null && !rVal.isNull()) {
-            String rStr =
-                    rVal.asString()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Configuration(
-                                                            "LlmRequest.reasoning must be a string")
-                                                    .toException());
-            try {
-                reasoning = ReasoningEffort.fromWireValue(rStr);
-            } catch (IllegalArgumentException ex) {
-                throw new LlmProviderError.Configuration(ex.getMessage()).toException();
-            }
-        }
-
-        boolean promptCaching = false;
-        JsonValue pcVal = obj.get("prompt_caching");
-        if (pcVal != null && !pcVal.isNull()) {
-            promptCaching =
-                    pcVal.asBoolean()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Configuration(
-                                                            "LlmRequest.prompt_caching must be a boolean")
-                                                    .toException());
-        }
-
-        ComputerUse computerUse = null;
-        JsonValue cuVal = obj.get("computer_use");
-        if (cuVal != null && !cuVal.isNull()) {
-            computerUse = ComputerUse.fromJson(cuVal);
-        }
+        List<ToolDefinition> tools = optional(obj, TOOLS, LlmRequest::toolsFromJson, List.of());
+        ToolChoice toolChoice = optional(obj, TOOL_CHOICE, ToolChoice::fromJson);
+        ResponseFormat responseFormat =
+                optional(obj, RESPONSE_FORMAT, ResponseFormat::fromJson, ResponseFormat.AUTO);
+        Sampling sampling = optional(obj, SAMPLING, Sampling::fromJson, Sampling.EMPTY);
+        ReasoningEffort reasoning = optional(obj, REASONING, LlmRequest::reasoningFromJson);
+        boolean promptCaching =
+                optional(obj, PROMPT_CACHING, LlmRequest::promptCachingFromJson, Boolean.FALSE);
+        ComputerUse computerUse = optional(obj, COMPUTER_USE, ComputerUse::fromJson);
 
         JsonFields fields = new JsonFields(obj, "LlmRequest");
         return new LlmRequest(
@@ -273,10 +226,62 @@ public record LlmRequest(
                 sampling,
                 reasoning,
                 promptCaching,
-                fields.optionalList("provider_tools", ProviderTool::fromJson),
+                fields.listOrEmpty(PROVIDER_TOOLS, ProviderTool::fromJson),
                 computerUse,
-                Objects.requireNonNullElse(
-                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
+                fields.objectOrEmpty(PROVIDER_OPTIONS));
+    }
+
+    /** The value of the optional field {@code key}, or {@code null} when it is absent or null. */
+    private static <T> @Nullable T optional(
+            JsonValue.JsonObject obj, String key, Function<JsonValue, T> read) {
+        JsonValue value = obj.get(key);
+        return value == null || value.isNull() ? null : read.apply(value);
+    }
+
+    /** The value of the optional field {@code key}; {@code fallback} when it is absent or null. */
+    private static <T> T optional(
+            JsonValue.JsonObject obj, String key, Function<JsonValue, T> read, T fallback) {
+        JsonValue value = obj.get(key);
+        return value == null || value.isNull() ? fallback : read.apply(value);
+    }
+
+    private static List<ToolDefinition> toolsFromJson(JsonValue value) {
+        JsonValue.JsonArray arr =
+                value.asArray()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "LlmRequest.tools must be an array")
+                                                .toException());
+        List<ToolDefinition> list = new ArrayList<>(arr.size());
+        for (JsonValue item : arr.elements()) {
+            list.add(ToolDefinition.fromJson(item));
+        }
+        return list;
+    }
+
+    private static ReasoningEffort reasoningFromJson(JsonValue value) {
+        String rStr =
+                value.asString()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "LlmRequest.reasoning must be a string")
+                                                .toException());
+        try {
+            return ReasoningEffort.fromWireValue(rStr);
+        } catch (IllegalArgumentException ex) {
+            throw new LlmProviderError.Configuration(ex.getMessage()).toException();
+        }
+    }
+
+    private static boolean promptCachingFromJson(JsonValue value) {
+        return value.asBoolean()
+                .orElseThrow(
+                        () ->
+                                new LlmProviderError.Configuration(
+                                                "LlmRequest.prompt_caching must be a boolean")
+                                        .toException());
     }
 
     /** Fluent builder for {@link LlmRequest}. */
@@ -295,8 +300,8 @@ public record LlmRequest(
         private JsonValue.JsonObject providerOptions = JsonValue.JsonObject.EMPTY;
 
         private Builder(String model, List<Message> messages, int maxTokens) {
-            this.model = Objects.requireNonNull(model, "model");
-            this.messages = List.copyOf(Objects.requireNonNull(messages, "messages"));
+            this.model = Objects.requireNonNull(model, MODEL);
+            this.messages = List.copyOf(Objects.requireNonNull(messages, MESSAGES));
             this.maxTokens = maxTokens;
         }
 

@@ -124,7 +124,7 @@ function validatePrintableAsciiHeader(
     throw LlmClientError.configuration(`ClientOptions.${field} must not be blank`);
   }
   for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
+    const code = value.codePointAt(i)!;
     if (code < 0x20 || code > 0x7e) {
       throw LlmClientError.configuration(
         `ClientOptions.${field} must contain only single-line printable ASCII characters`,
@@ -177,6 +177,17 @@ function validateLimiter(value: unknown): Limiter | undefined {
   return l as Limiter;
 }
 
+/** Every adapter reads the override as a `Set`; anything else, `null` included, is refused. */
+function validateCapabilitiesOverride(value: unknown): ReadonlySet<ProviderCapability> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!(value instanceof Set)) {
+    throw LlmClientError.configuration("ClientOptions.capabilitiesOverride must be a Set");
+  }
+  return value as ReadonlySet<ProviderCapability>;
+}
+
 export function resolveClientOptions(options: ClientOptions = {}): ResolvedClientOptions {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw LlmClientError.configuration("ClientOptions must be a plain object");
@@ -209,7 +220,7 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
     ),
     retryPolicy: validateRetryPolicy(options.retryPolicy),
     limiter: validateLimiter(options.limiter),
-    capabilitiesOverride: options.capabilitiesOverride,
+    capabilitiesOverride: validateCapabilitiesOverride(options.capabilitiesOverride),
     openrouterReferer: validatePrintableAsciiHeader(
       options.openrouterReferer,
       "openrouterReferer",
@@ -309,6 +320,39 @@ export function preflightCheck(
       `request.max_tokens (${request.max_tokens}) is below min_output_tokens (${minOut}) for provider '${provider.name()}'`,
     );
   }
+  checkToolDefinitions(request);
+  checkCapabilities(provider, request, streaming);
+  if (request.response_format.kind === "json_schema") {
+    checkSchemaDialect(request.response_format.schema);
+  }
+  const kind = provider.kind();
+  checkSampling(kind, request.sampling);
+  if (kind === "gemini" && request.reasoning === "none") {
+    throw LlmClientError.configuration(
+      "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
+    );
+  }
+  for (const message of request.messages) {
+    for (const block of message.content) {
+      checkMedia(provider, message.role, block);
+    }
+  }
+  const providerTools = request.provider_tools ?? [];
+  for (const tool of providerTools) {
+    checkProviderTool(provider, request, tool);
+  }
+  checkDeferred(request, providerTools);
+  if (kind === "gemini" && request.tools.some((tool) => tool.strict === true)) {
+    throw LlmClientError.configuration(
+      "gemini has no strict tools: leave ToolDefinition.strict unset",
+    );
+  }
+  checkComputerUse(kind, request);
+  checkResultData(kind, request);
+}
+
+/** Refuses a blank or repeated tool name, and a kind of provider tool given twice (§2.5, step 4). */
+function checkToolDefinitions(request: LlmRequest): void {
   const seenTools = new Set<string>();
   for (const tool of request.tools) {
     if (isBlank(tool.name)) {
@@ -323,20 +367,23 @@ export function preflightCheck(
   if (new Set(providerTools.map((tool) => tool.kind)).size < providerTools.length) {
     throw LlmClientError.configuration("each kind of provider tool may be given once");
   }
+}
+
+/** Refuses what the provider does not advertise, or has no wire form for (§2.5, step 5). */
+function checkCapabilities(provider: LlmProvider, request: LlmRequest, streaming: boolean): void {
   const caps = provider.capabilities();
-  if (request.tools.length > 0 && !caps.has("tool_use")) {
-    throw LlmClientError.capabilityUnsupported("tool_use");
+  const needed: ReadonlyArray<readonly [boolean, ProviderCapability]> = [
+    [request.tools.length > 0, "tool_use"],
+    [request.response_format.kind === "json_schema", "structured_outputs"],
+    [streaming, "streaming"],
+    [request.prompt_caching === true, "prompt_caching"],
+  ];
+  for (const [asked, capability] of needed) {
+    if (asked && !caps.has(capability)) {
+      throw LlmClientError.capabilityUnsupported(capability);
+    }
   }
-  if (request.response_format.kind === "json_schema" && !caps.has("structured_outputs")) {
-    throw LlmClientError.capabilityUnsupported("structured_outputs");
-  }
-  if (streaming && !caps.has("streaming")) {
-    throw LlmClientError.capabilityUnsupported("streaming");
-  }
-  if (request.prompt_caching === true && !caps.has("prompt_caching")) {
-    throw LlmClientError.capabilityUnsupported("prompt_caching");
-  }
-  for (const tool of providerTools) {
+  for (const tool of request.provider_tools ?? []) {
     if (!caps.has(tool.kind) || !hasWireForm(provider.kind(), tool)) {
       throw LlmClientError.capabilityUnsupported(tool.kind);
     }
@@ -347,61 +394,44 @@ export function preflightCheck(
   ) {
     throw LlmClientError.capabilityUnsupported("computer_use");
   }
-  if (request.response_format.kind === "json_schema") {
-    try {
-      validateDialect(request.response_format.schema);
-    } catch (err) {
-      if (err instanceof SchemaDialectError) {
-        throw LlmClientError.configuration(err.message);
-      }
-      throw err;
+}
+
+/** Refuses a structured-output schema outside the portable dialect (§2.5, step 6). */
+function checkSchemaDialect(schema: JsonValue): void {
+  try {
+    validateDialect(schema);
+  } catch (err) {
+    if (err instanceof SchemaDialectError) {
+      throw LlmClientError.configuration(err.message);
     }
+    throw err;
   }
+}
+
+/** Refuses a non-finite temperature or top_p, and top_k where the wire has none (§2.5, step 7). */
+function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): void {
   for (const field of ["temperature", "top_p"] as const) {
-    const value = request.sampling[field];
+    const value = sampling[field];
     if (value !== undefined && !Number.isFinite(value)) {
       throw LlmClientError.configuration(`sampling.${field} must be a finite number`);
     }
   }
-  const kind = provider.kind();
   switch (kind) {
     case "openai":
     case "openai_compatible":
     case "openrouter":
-      if (request.sampling.top_k !== undefined) {
+      if (sampling.top_k !== undefined) {
         throw LlmClientError.configuration(
           "sampling.top_k is not supported by OpenAI-family providers",
         );
       }
-      break;
+      return;
     case "gemini":
-      if (request.reasoning === "none") {
-        throw LlmClientError.configuration(
-          "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
-        );
-      }
-      break;
     case "anthropic":
-      break;
+      return;
     default:
       assertNever(kind, "unhandled ProviderKind");
   }
-  for (const message of request.messages) {
-    for (const block of message.content) {
-      checkMedia(provider, message.role, block);
-    }
-  }
-  for (const tool of providerTools) {
-    checkProviderTool(provider, request, tool);
-  }
-  checkDeferred(request, providerTools);
-  if (kind === "gemini" && request.tools.some((tool) => tool.strict === true)) {
-    throw LlmClientError.configuration(
-      "gemini has no strict tools: leave ToolDefinition.strict unset",
-    );
-  }
-  checkComputerUse(kind, request);
-  checkResultData(kind, request);
 }
 
 /** Whether the provider's wire has a form for computer use, whatever the caller's capabilities say. */
@@ -456,10 +486,10 @@ function checkComputerUse(kind: ProviderKind, request: LlmRequest): void {
 /** Refuses a tool result whose own form this provider cannot be sent (§2.5, step 12). */
 function checkResultData(kind: ProviderKind, request: LlmRequest): void {
   const toolsets = toolsetsById(request.messages);
-  for (const block of request.messages.flatMap((message) => message.content)) {
-    if (block.kind !== "tool_result") {
-      continue;
-    }
+  const results = request.messages
+    .flatMap((message) => message.content)
+    .filter((block) => block.kind === "tool_result");
+  for (const block of results) {
     switch (kind) {
       case "openai_compatible":
       case "openrouter":
@@ -474,24 +504,25 @@ function checkResultData(kind: ProviderKind, request: LlmRequest): void {
           throw LlmClientError.configuration("Anthropic takes only text in an error result");
         }
         break;
-      case "openai": {
-        const media = block.media ?? [];
-        if (
-          toolsets.get(block.tool_use_id) === OPENAI_COMPUTER_CALL &&
-          (media.length !== 1 || media[0]?.kind !== "image" || block.output !== "" || block.is_error)
-        ) {
+      case "openai":
+        if (toolsets.get(block.tool_use_id) === OPENAI_COMPUTER_CALL && !isScreenshotOnly(block)) {
           throw LlmClientError.configuration(
             "the result of an OpenAI computer call is one image, with no text and no error",
           );
         }
         break;
-      }
       case "gemini":
         break;
       default:
         assertNever(kind, "unhandled ProviderKind");
     }
   }
+}
+
+/** A tool result that is exactly one image, with no text and no error: what OpenAI's computer call takes. */
+function isScreenshotOnly(block: Extract<ContentBlock, { kind: "tool_result" }>): boolean {
+  const media = block.media ?? [];
+  return media.length === 1 && media[0]?.kind === "image" && block.output === "" && !block.is_error;
 }
 
 /** The `toolset` of a `tool_use` block for a `computer_call` of OpenAI. */
@@ -535,18 +566,6 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         default:
           return assertNever(kind, "unhandled ProviderKind");
       }
-    case "code_execution":
-      switch (kind) {
-        case "openai":
-        case "gemini":
-        case "anthropic":
-          return true;
-        case "openrouter":
-        case "openai_compatible":
-          return false;
-        default:
-          return assertNever(kind, "unhandled ProviderKind");
-      }
     case "file_search":
       switch (kind) {
         case "openai":
@@ -559,6 +578,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         default:
           return assertNever(kind, "unhandled ProviderKind");
       }
+    case "code_execution":
     case "mcp":
       switch (kind) {
         case "openai":
@@ -631,25 +651,10 @@ function checkProviderTool(provider: LlmProvider, request: LlmRequest, tool: Pro
       checkWebTool(kind, request, tool);
       break;
     case "code_execution":
-      if (tool.container === "") {
-        throw LlmClientError.configuration("code_execution.container must not be empty");
-      }
-      if (tool.container !== undefined && kind === "gemini") {
-        throw LlmClientError.configuration("Gemini's code execution takes no container");
-      }
+      checkCodeExecution(kind, tool);
       break;
     case "file_search":
-      if (tool.stores.length === 0 || tool.stores.includes("")) {
-        throw LlmClientError.configuration(
-          "file_search needs at least one store, and none may be empty",
-        );
-      }
-      if (kind === "openai" && typeof tool.filter === "string") {
-        throw LlmClientError.configuration("OpenAI's file_search.filter is a JSON object");
-      }
-      if (kind === "gemini" && typeof tool.filter === "object") {
-        throw LlmClientError.configuration("Gemini's file_search.filter is a string");
-      }
+      checkFileSearch(kind, tool);
       break;
     case "mcp":
       checkMcp(provider, tool);
@@ -658,6 +663,35 @@ function checkProviderTool(provider: LlmProvider, request: LlmRequest, tool: Pro
       break;
     default:
       assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+function checkCodeExecution(
+  kind: ProviderKind,
+  tool: Extract<ProviderTool, { kind: "code_execution" }>,
+): void {
+  if (tool.container === "") {
+    throw LlmClientError.configuration("code_execution.container must not be empty");
+  }
+  if (tool.container !== undefined && kind === "gemini") {
+    throw LlmClientError.configuration("Gemini's code execution takes no container");
+  }
+}
+
+function checkFileSearch(
+  kind: ProviderKind,
+  tool: Extract<ProviderTool, { kind: "file_search" }>,
+): void {
+  if (tool.stores.length === 0 || tool.stores.includes("")) {
+    throw LlmClientError.configuration(
+      "file_search needs at least one store, and none may be empty",
+    );
+  }
+  if (kind === "openai" && typeof tool.filter === "string") {
+    throw LlmClientError.configuration("OpenAI's file_search.filter is a JSON object");
+  }
+  if (kind === "gemini" && typeof tool.filter === "object") {
+    throw LlmClientError.configuration("Gemini's file_search.filter is a string");
   }
 }
 
@@ -682,33 +716,47 @@ function checkMcp(provider: LlmProvider, tool: Extract<ProviderTool, { kind: "mc
         `MCP server '${server.name}' needs an https:// URL with a host`,
       );
     }
-    const allowed = server.allowed_tools;
-    if (allowed !== undefined) {
-      if (allowed.length === 0 || allowed.includes("") || new Set(allowed).size < allowed.length) {
-        throw LlmClientError.configuration(
-          `allowed_tools of MCP server '${server.name}' must name each tool once, and at least one`,
-        );
-      }
-      if (provider.kind() === "gemini") {
-        throw LlmClientError.configuration(
-          "Gemini has no field for an MCP server's allowed tools",
-        );
-      }
-    }
-    const credential = server.authorization;
-    if (credential !== undefined) {
-      // A JavaScript caller can put any value here; only a credential is one.
-      if (!(credential instanceof ProviderCredential) || credential.authMode() !== "oauth_bearer") {
-        throw LlmClientError.configuration(
-          `the authorization of MCP server '${server.name}' must be an oauth_bearer credential`,
-        );
-      }
-      if (credential.isClosed) {
-        throw LlmClientError.configuration(
-          `the authorization of MCP server '${server.name}' has been closed`,
-        );
-      }
-    }
+    checkAllowedTools(provider.kind(), server);
+    checkMcpAuthorization(server);
+  }
+}
+
+type McpServer = Extract<ProviderTool, { kind: "mcp" }>["servers"][number];
+
+/** An MCP server's `allowed_tools`: each tool once, at least one, and not on Gemini (§2.5, step 10). */
+function checkAllowedTools(kind: ProviderKind, server: McpServer): void {
+  const allowed = server.allowed_tools;
+  if (allowed === undefined) {
+    return;
+  }
+  if (allowed.length === 0 || allowed.includes("") || new Set(allowed).size < allowed.length) {
+    throw LlmClientError.configuration(
+      `allowed_tools of MCP server '${server.name}' must name each tool once, and at least one`,
+    );
+  }
+  if (kind === "gemini") {
+    throw LlmClientError.configuration(
+      "Gemini has no field for an MCP server's allowed tools",
+    );
+  }
+}
+
+/** An MCP server's `authorization`: an `oauth_bearer` credential still open (§2.5, step 10). */
+function checkMcpAuthorization(server: McpServer): void {
+  const credential = server.authorization;
+  if (credential === undefined) {
+    return;
+  }
+  // A JavaScript caller can put any value here; only a credential is one.
+  if (!(credential instanceof ProviderCredential) || credential.authMode() !== "oauth_bearer") {
+    throw LlmClientError.configuration(
+      `the authorization of MCP server '${server.name}' must be an oauth_bearer credential`,
+    );
+  }
+  if (credential.isClosed) {
+    throw LlmClientError.configuration(
+      `the authorization of MCP server '${server.name}' has been closed`,
+    );
   }
 }
 
@@ -830,6 +878,14 @@ function checkMedia(provider: LlmProvider, role: Role, block: ContentBlock): voi
   if (role !== "user") {
     throw LlmClientError.configuration("image and document blocks belong in user messages");
   }
+  checkMediaSource(provider, block);
+}
+
+/** An image's or document's source: its media type as data, and whether this provider takes it by URL. */
+function checkMediaSource(
+  provider: LlmProvider,
+  block: Extract<ContentBlock, { kind: "image" | "document" }>,
+): void {
   const { source } = block;
   switch (source.kind) {
     case "base64":
@@ -864,8 +920,8 @@ function checkMedia(provider: LlmProvider, role: Role, block: ContentBlock): voi
  * `LlmResponse` (`spec/v0.1.md` §4.3).
  *
  * Calls `StreamAggregator.push(chunk)` first and invokes `onChunk` only for chunks that
- * pushed cleanly. Always closes the async iterator in `finally` even if the stream,
- * aggregator, or `onChunk` throws.
+ * pushed cleanly. Always closes the async iterator, also when the stream, aggregator, or
+ * `onChunk` throws; a failed close is the call's error only when nothing else failed.
  */
 export async function collectStream(
   stream: ChunkStream,
@@ -873,44 +929,40 @@ export async function collectStream(
 ): Promise<LlmResponse> {
   const agg = new StreamAggregator();
   const iterator = stream[Symbol.asyncIterator]();
-  let hasError = false;
+  let response: LlmResponse;
   try {
-    while (true) {
-      const step = await iterator.next();
-      if (step.done) {
-        break;
-      }
+    let step = await iterator.next();
+    while (!step.done) {
       const chunk = step.value;
-      try {
-        agg.push(chunk);
-      } catch (err) {
-        if (err instanceof StreamAggregatorError) {
-          throw err.toLlmClientError();
-        }
-        throw err;
-      }
+      aggregatorStep(() => agg.push(chunk));
       onChunk?.(chunk);
+      step = await iterator.next();
     }
-    try {
-      return agg.finalize();
-    } catch (err) {
-      if (err instanceof StreamAggregatorError) {
-        throw err.toLlmClientError();
-      }
-      throw err;
-    }
+    response = aggregatorStep(() => agg.finalize());
   } catch (err) {
-    hasError = true;
+    // The stream's own error is the one the caller gets, even when closing fails too.
+    await closeIterator(iterator).catch(() => {});
     throw err;
-  } finally {
-    if (typeof iterator.return === "function") {
-      try {
-        await iterator.return();
-      } catch (closeErr) {
-        if (!hasError) {
-          throw closeErr;
-        }
-      }
+  }
+  await closeIterator(iterator);
+  return response;
+}
+
+/** Runs a `StreamAggregator` step, its `AggregatorError` as the client's `parse` error (spec §4.3). */
+function aggregatorStep<T>(step: () => T): T {
+  try {
+    return step();
+  } catch (err) {
+    if (err instanceof StreamAggregatorError) {
+      throw err.toLlmClientError();
     }
+    throw err;
+  }
+}
+
+/** Closes an iterator through its `return()`, when it has one; also after a clean end. */
+async function closeIterator(iterator: AsyncIterator<StreamingChunk>): Promise<void> {
+  if (typeof iterator.return === "function") {
+    await iterator.return();
   }
 }

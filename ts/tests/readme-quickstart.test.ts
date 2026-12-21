@@ -237,7 +237,7 @@ describe("ts/README.md quickstart snippets", () => {
         );
 
         const toolCalls = responseToolUses(firstTurn);
-        expect(toolCalls.length).toBe(1);
+        expect(toolCalls).toHaveLength(1);
         const results = toolCalls.map((call) =>
           toolResultBlock(call, JSON.stringify({ temp_c: 4, condition: "clear" })),
         );
@@ -433,7 +433,7 @@ describe("ts/README.md quickstart snippets", () => {
   it("typechecks every verbatim TypeScript code block in ts/README.md", () => {
     const readme = readFileSync(README_PATH, "utf8");
     const tsBlocks = [...readme.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
-    expect(tsBlocks.length).toBe(7);
+    expect(tsBlocks).toHaveLength(7);
 
     const combined = tsBlocks.join("\n");
     expect(combined).toContain('"gpt-6-luna"');
@@ -467,7 +467,7 @@ describe("ts/README.md quickstart snippets", () => {
           {
             compilerOptions: {
               target: "ES2024",
-              lib: ["ES2024"],
+              lib: ["ES2024", "ES2025.Promise"],
               module: "NodeNext",
               moduleResolution: "NodeNext",
               strict: true,

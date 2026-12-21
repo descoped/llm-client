@@ -138,7 +138,10 @@ class VectorsTest {
                                     log.add(measurement);
                                     return null;
                                 }
-                                default -> {}
+                                default -> {
+                                    // Any other call (setDescription, ...) only returns the
+                                    // builder: nothing of it is recorded.
+                                }
                             }
                             return self;
                         }));

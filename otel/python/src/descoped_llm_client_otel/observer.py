@@ -22,6 +22,9 @@ from opentelemetry.util.types import AttributeValue
 _PACKAGE: Final = "descoped-llm-client-otel"
 _SCHEMA_URL: Final = "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev"
 _OWN: Final = "io.descoped.llm_client."
+_TOKEN_UNIT: Final = "{token}"
+# The conventions' attribute of the error kind on a failed call.
+_ERROR_TYPE: Final = "error.type"
 # The buckets of the GenAI conventions stop at a minute; ours go on to the client's ten.
 _GEN_AI_BUCKETS: Final = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0)
 _OWN_BUCKETS: Final = (*_GEN_AI_BUCKETS, 120.0, 300.0, 600.0)
@@ -72,17 +75,17 @@ class OpenTelemetryObserver:
         )
         self._input_tokens = meter.create_counter(
             "gen_ai.client.inference.usage.input_tokens",
-            unit="{token}",
+            unit=_TOKEN_UNIT,
             description="Input tokens used, cached tokens included.",
         )
         self._output_tokens = meter.create_counter(
             "gen_ai.client.inference.usage.output_tokens",
-            unit="{token}",
+            unit=_TOKEN_UNIT,
             description="Output tokens used, reasoning tokens included.",
         )
         self._cached_tokens = meter.create_counter(
             "gen_ai.client.inference.usage.cache_read.input_tokens",
-            unit="{token}",
+            unit=_TOKEN_UNIT,
             description="Input tokens served from the provider's cache.",
         )
         self._web_searches = meter.create_counter(
@@ -103,7 +106,7 @@ class OpenTelemetryObserver:
         )
         self._embeddings_tokens = meter.create_histogram(
             "gen_ai.client.embeddings.operation.input_tokens",
-            unit="{token}",
+            unit=_TOKEN_UNIT,
             description="Input tokens of an embeddings call.",
             explicit_bucket_boundaries_advisory=_TOKEN_BUCKETS,
         )
@@ -158,6 +161,7 @@ class OpenTelemetryObserver:
             case Operation.EMBED:
                 self._measure_embeddings(event, attributes)
             case Operation.LIST_MODELS:
+                # The conventions have no metric of listing the models: its span is all it gives.
                 pass
             case _ as unreachable:
                 assert_never(unreachable)
@@ -194,7 +198,7 @@ class OpenTelemetryObserver:
         if event.audio_seconds is not None:
             attributes[_OWN + "audio_seconds"] = event.audio_seconds
         if event.error_kind is not None:
-            attributes["error.type"] = event.error_kind
+            attributes[_ERROR_TYPE] = event.error_kind
         if event.timeout_phase is not None:
             attributes[_OWN + "timeout_phase"] = event.timeout_phase
         operation = str(common["gen_ai.operation.name"])
@@ -211,7 +215,7 @@ class OpenTelemetryObserver:
     def _measure_embeddings(self, event: CallEndEvent, common: _Attributes) -> None:
         attributes = dict(common)
         if event.error_kind is not None:
-            attributes["error.type"] = event.error_kind
+            attributes[_ERROR_TYPE] = event.error_kind
         self._embeddings_duration.record(event.duration_ms / 1000, attributes)
         self._embeddings_tokens.record(
             0 if event.usage is None else event.usage.input_tokens, attributes
@@ -220,7 +224,7 @@ class OpenTelemetryObserver:
     def _measure(self, event: CallEndEvent, attributes: _Attributes) -> None:
         ended = dict(attributes)
         if event.error_kind is not None:
-            ended["error.type"] = event.error_kind
+            ended[_ERROR_TYPE] = event.error_kind
         self._duration.record(event.duration_ms / 1000, ended)
         if event.ttft_ms is not None:
             self._first_chunk.record(event.ttft_ms / 1000, attributes)

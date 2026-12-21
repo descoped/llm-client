@@ -217,6 +217,60 @@ pub(crate) fn is_image_type(media_type: &str) -> bool {
     })
 }
 
+/// Pre-flight step 4 (`spec/v0.1.md` §2.5): every tool has a name of its own, and each kind of
+/// provider tool is given once.
+fn check_tool_definitions(request: &LlmRequest) -> Result<(), LlmProviderError> {
+    let mut seen_tools = HashSet::with_capacity(request.tools.len());
+    for tool in &request.tools {
+        if tool.name.trim().is_empty() {
+            return Err(LlmProviderError::configuration(
+                "tool name must not be empty",
+            ));
+        }
+        if !seen_tools.insert(tool.name.as_str()) {
+            return Err(LlmProviderError::configuration(format!(
+                "duplicate tool name '{}'",
+                tool.name
+            )));
+        }
+    }
+    let mut seen_kinds = BTreeSet::new();
+    for tool in &request.provider_tools {
+        if !seen_kinds.insert(tool.capability()) {
+            return Err(LlmProviderError::configuration(
+                "each kind of provider tool may be given once",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Pre-flight step 7 (`spec/v0.1.md` §2.5): the sampling values are finite, and `top_k` goes only to
+/// a provider kind that has it.
+fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
+    for (field, value) in [
+        ("temperature", request.sampling.temperature),
+        ("top_p", request.sampling.top_p),
+    ] {
+        if value.is_some_and(|v| !v.is_finite()) {
+            return Err(LlmProviderError::configuration(format!(
+                "sampling.{field} must be a finite number"
+            )));
+        }
+    }
+    match kind {
+        ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => {
+            if request.sampling.top_k.is_some() {
+                return Err(LlmProviderError::configuration(
+                    "sampling.top_k is not supported by OpenAI-family providers",
+                ));
+            }
+        }
+        ProviderKind::Gemini | ProviderKind::Anthropic => {}
+    }
+    Ok(())
+}
+
 /// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).
 pub fn preflight_check(
     provider: &dyn LlmProvider,
@@ -240,50 +294,22 @@ pub fn preflight_check(
             provider.name()
         )));
     }
-    let mut seen_tools = HashSet::with_capacity(request.tools.len());
-    for tool in &request.tools {
-        if tool.name.trim().is_empty() {
-            return Err(LlmProviderError::configuration(
-                "tool name must not be empty",
-            ));
-        }
-        if !seen_tools.insert(tool.name.as_str()) {
-            return Err(LlmProviderError::configuration(format!(
-                "duplicate tool name '{}'",
-                tool.name
-            )));
-        }
-    }
-    let mut seen_kinds = BTreeSet::new();
-    for tool in &request.provider_tools {
-        if !seen_kinds.insert(tool.capability()) {
-            return Err(LlmProviderError::configuration(
-                "each kind of provider tool may be given once",
-            ));
-        }
-    }
+    check_tool_definitions(request)?;
     let caps = provider.capabilities();
-    if !request.tools.is_empty() && !caps.contains(&ProviderCapability::ToolUse) {
-        return Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::ToolUse,
-        });
-    }
-    if let ResponseFormat::JsonSchema { .. } = &request.response_format
-        && !caps.contains(&ProviderCapability::StructuredOutputs)
+    let needed = [
+        (!request.tools.is_empty(), ProviderCapability::ToolUse),
+        (
+            matches!(request.response_format, ResponseFormat::JsonSchema { .. }),
+            ProviderCapability::StructuredOutputs,
+        ),
+        (streaming, ProviderCapability::Streaming),
+        (request.prompt_caching, ProviderCapability::PromptCaching),
+    ];
+    if let Some((_, capability)) = needed
+        .into_iter()
+        .find(|(used, capability)| *used && !caps.contains(capability))
     {
-        return Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::StructuredOutputs,
-        });
-    }
-    if streaming && !caps.contains(&ProviderCapability::Streaming) {
-        return Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::Streaming,
-        });
-    }
-    if request.prompt_caching && !caps.contains(&ProviderCapability::PromptCaching) {
-        return Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::PromptCaching,
-        });
+        return Err(LlmProviderError::CapabilityUnsupported { capability });
     }
     for tool in &request.provider_tools {
         let capability = tool.capability();
@@ -306,26 +332,7 @@ pub fn preflight_check(
             ))
         })?;
     }
-    for (field, value) in [
-        ("temperature", request.sampling.temperature),
-        ("top_p", request.sampling.top_p),
-    ] {
-        if value.is_some_and(|v| !v.is_finite()) {
-            return Err(LlmProviderError::configuration(format!(
-                "sampling.{field} must be a finite number"
-            )));
-        }
-    }
-    match provider.kind() {
-        ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => {
-            if request.sampling.top_k.is_some() {
-                return Err(LlmProviderError::configuration(
-                    "sampling.top_k is not supported by OpenAI-family providers",
-                ));
-            }
-        }
-        ProviderKind::Gemini | ProviderKind::Anthropic => {}
-    }
+    check_sampling(provider.kind(), request)?;
     match provider.kind() {
         ProviderKind::Gemini => {
             if request.reasoning == Some(ReasoningEffort::None) {

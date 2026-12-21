@@ -12,6 +12,7 @@ import pytest
 from descoped_llm_client import (
     ApiKeyCredential,
     GcpAdcCredential,
+    LlmProvider,
     LlmProviderError,
     LlmRequest,
     Message,
@@ -116,11 +117,10 @@ async def test_transport_failure_does_not_echo_the_request_url() -> None:
     from descoped_llm_client import LlmRequest, Message
 
     provider = openai_compatible("http://127.0.0.1:1")
+    request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
     try:
         with pytest.raises(LlmProviderError) as raised:
-            await provider.dispatch(
-                LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
-            )
+            await provider.dispatch(request)
     finally:
         await provider.aclose()
     assert "/v1/chat/completions" not in f"{raised.value} {raised.value!r}"
@@ -164,15 +164,18 @@ async def _break_off_stream(reader: asyncio.StreamReader, writer: asyncio.Stream
     writer.close()
 
 
+async def _read_stream(provider: LlmProvider, request: LlmRequest) -> None:
+    """Starts a stream and reads it to its end."""
+    async for _chunk in await provider.dispatch_stream(request):
+        pass
+
+
 async def _call(base_url: str, streaming: bool) -> LlmProviderError:
     request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
     async with openai_compatible(base_url, api_key=f"sk-{CANARY}") as provider:
+        call = _read_stream(provider, request) if streaming else provider.dispatch(request)
         with pytest.raises(LlmProviderError) as raised:
-            if streaming:
-                async for _chunk in await provider.dispatch_stream(request):
-                    pass
-            else:
-                await provider.dispatch(request)
+            await call
     return raised.value
 
 

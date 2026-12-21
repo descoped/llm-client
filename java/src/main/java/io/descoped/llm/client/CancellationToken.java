@@ -117,7 +117,7 @@ public final class CancellationToken {
             return;
         }
         CountDownLatch latch = new CountDownLatch(1);
-        try (Registration _ = onCancel(latch::countDown)) {
+        try (var _ = onCancel(latch::countDown)) {
             throwIfCancelled();
             boolean woken = latch.await(duration.toNanos(), TimeUnit.NANOSECONDS);
             if (woken || isCancelled()) {

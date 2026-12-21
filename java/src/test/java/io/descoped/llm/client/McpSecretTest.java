@@ -3,6 +3,7 @@ package io.descoped.llm.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,7 +79,7 @@ final class McpSecretTest {
     void deferLoadingIsPartOfEqualityAndFormatting() {
         McpServer plain = new McpServer("docs", "https://mcp.example.com/mcp");
         McpServer deferred = plain.withDeferLoading(true);
-        assertFalse(plain.equals(deferred));
+        assertNotEquals(plain, deferred);
         assertEquals(deferred, McpServer.fromJson(deferred.toJson()));
         assertEquals(deferred.hashCode(), McpServer.fromJson(deferred.toJson()).hashCode());
         assertTrue(deferred.toString().contains("deferLoading=true"), deferred.toString());
@@ -109,10 +110,9 @@ final class McpSecretTest {
                         "sk-ant-test",
                         "http://127.0.0.1:9",
                         ClientOptions.builder().observer(observer).build())) {
+            CancellationToken none = CancellationToken.none();
             LlmProviderException ex =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> provider.dispatch(request, CancellationToken.none()));
+                    assertThrows(LlmProviderException.class, () -> provider.dispatch(request, none));
             assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
             assertFalse(ex.getMessage().contains(TOKEN));
         }

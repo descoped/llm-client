@@ -56,7 +56,7 @@ func decodeStrictObjectRaw(data []byte) (map[string]json.RawMessage, error) {
 		return nil, fmt.Errorf("expected '}' closing JSON object, got %v", endTok)
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return raw, nil
@@ -132,7 +132,7 @@ func decodeJSONObjectMap(raw json.RawMessage) (map[string]any, error) {
 		return nil, fmt.Errorf("expected JSON object")
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return m, nil
@@ -146,7 +146,7 @@ func decodeAnyPreserveNumbers(raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return v, nil
@@ -381,7 +381,7 @@ type TextBlock struct {
 	Citations []Citation
 }
 
-func (TextBlock) isContentBlock()          {}
+func (TextBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (TextBlock) ContentBlockKind() string { return "text" }
 
 func (b TextBlock) MarshalJSON() ([]byte, error) {
@@ -407,7 +407,7 @@ type Base64Source struct {
 	Data string
 }
 
-func (Base64Source) isMediaSource()          {}
+func (Base64Source) isMediaSource()          { /* seals the MediaSource union */ }
 func (Base64Source) MediaSourceKind() string { return "base64" }
 
 func (s Base64Source) MarshalJSON() ([]byte, error) {
@@ -423,7 +423,7 @@ type URLSource struct {
 	URL string
 }
 
-func (URLSource) isMediaSource()          {}
+func (URLSource) isMediaSource()          { /* seals the MediaSource union */ }
 func (URLSource) MediaSourceKind() string { return "url" }
 
 func (s URLSource) MarshalJSON() ([]byte, error) {
@@ -485,8 +485,8 @@ type ImageBlock struct {
 	Source MediaSource
 }
 
-func (ImageBlock) isContentBlock()          {}
-func (ImageBlock) isMediaBlock()            {}
+func (ImageBlock) isContentBlock()          { /* seals the ContentBlock union */ }
+func (ImageBlock) isMediaBlock()            { /* seals the MediaBlock union */ }
 func (ImageBlock) ContentBlockKind() string { return "image" }
 
 func (b ImageBlock) MarshalJSON() ([]byte, error) {
@@ -502,8 +502,8 @@ type DocumentBlock struct {
 	Filename *string
 }
 
-func (DocumentBlock) isContentBlock()          {}
-func (DocumentBlock) isMediaBlock()            {}
+func (DocumentBlock) isContentBlock()          { /* seals the ContentBlock union */ }
+func (DocumentBlock) isMediaBlock()            { /* seals the MediaBlock union */ }
 func (DocumentBlock) ContentBlockKind() string { return "document" }
 
 func (b DocumentBlock) MarshalJSON() ([]byte, error) {
@@ -527,7 +527,7 @@ type ToolUseBlock struct {
 	Namespace *string
 }
 
-func (ToolUseBlock) isContentBlock()          {}
+func (ToolUseBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ToolUseBlock) ContentBlockKind() string { return "tool_use" }
 
 func (b ToolUseBlock) MarshalJSON() ([]byte, error) {
@@ -565,7 +565,7 @@ type ToolResultBlock struct {
 	Data map[string]any
 }
 
-func (ToolResultBlock) isContentBlock()          {}
+func (ToolResultBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ToolResultBlock) ContentBlockKind() string { return "tool_result" }
 
 func (b ToolResultBlock) MarshalJSON() ([]byte, error) {
@@ -592,7 +592,7 @@ type ThinkingBlock struct {
 	Encrypted *string
 }
 
-func (ThinkingBlock) isContentBlock()          {}
+func (ThinkingBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ThinkingBlock) ContentBlockKind() string { return "thinking" }
 
 func (b ThinkingBlock) MarshalJSON() ([]byte, error) {
@@ -613,7 +613,7 @@ type RedactedThinkingBlock struct {
 	Data string
 }
 
-func (RedactedThinkingBlock) isContentBlock()          {}
+func (RedactedThinkingBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (RedactedThinkingBlock) ContentBlockKind() string { return "redacted_thinking" }
 
 func (b RedactedThinkingBlock) MarshalJSON() ([]byte, error) {
@@ -630,7 +630,7 @@ type ProviderToolBlock struct {
 	Data     map[string]any
 }
 
-func (ProviderToolBlock) isContentBlock()          {}
+func (ProviderToolBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ProviderToolBlock) ContentBlockKind() string { return "provider_tool" }
 
 func (b ProviderToolBlock) MarshalJSON() ([]byte, error) {
@@ -669,185 +669,19 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 	}
 	switch kind {
 	case "text":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "citations")); err != nil {
-			return nil, err
-		}
-		textRaw, ok := raw["text"]
-		if !ok {
-			return nil, fmt.Errorf("text block missing required field \"text\"")
-		}
-		text, err := decodeExactString(textRaw)
-		if err != nil {
-			return nil, err
-		}
-		citations, err := decodeOptional[[]Citation](raw, "citations")
-		if err != nil {
-			return nil, err
-		}
-		if citations == nil || len(*citations) == 0 {
-			return TextBlock{Text: text}, nil
-		}
-		return TextBlock{Text: text, Citations: *citations}, nil
+		return unmarshalTextBlock(raw)
 	case "image":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "source")); err != nil {
-			return nil, err
-		}
-		sourceRaw, ok := raw["source"]
-		if !ok {
-			return nil, fmt.Errorf("image block missing required field \"source\"")
-		}
-		source, err := UnmarshalMediaSource(sourceRaw)
-		if err != nil {
-			return nil, err
-		}
-		return ImageBlock{Source: source}, nil
+		return unmarshalImageBlock(raw)
 	case "document":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "source", "filename")); err != nil {
-			return nil, err
-		}
-		sourceRaw, ok := raw["source"]
-		if !ok {
-			return nil, fmt.Errorf("document block missing required field \"source\"")
-		}
-		source, err := UnmarshalMediaSource(sourceRaw)
-		if err != nil {
-			return nil, err
-		}
-		var filename *string
-		if nameRaw, ok := raw["filename"]; ok && !isJSONNull(nameRaw) {
-			name, err := decodeExactString(nameRaw)
-			if err != nil {
-				return nil, err
-			}
-			filename = &name
-		}
-		return DocumentBlock{Source: source, Filename: filename}, nil
+		return unmarshalDocumentBlock(raw)
 	case "tool_use":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "toolset", "signature", "namespace")); err != nil {
-			return nil, err
-		}
-		idRaw, ok := raw["id"]
-		if !ok {
-			return nil, fmt.Errorf("tool_use block missing required field \"id\"")
-		}
-		id, err := decodeExactString(idRaw)
-		if err != nil {
-			return nil, err
-		}
-		nameRaw, ok := raw["name"]
-		if !ok {
-			return nil, fmt.Errorf("tool_use block missing required field \"name\"")
-		}
-		name, err := decodeExactString(nameRaw)
-		if err != nil {
-			return nil, err
-		}
-		inputRaw, ok := raw["input"]
-		if !ok {
-			return nil, fmt.Errorf("tool_use block missing required field \"input\"")
-		}
-		input, err := decodeJSONObjectMap(inputRaw)
-		if err != nil {
-			return nil, err
-		}
-		var sig *string
-		if sigRaw, ok := raw["signature"]; ok && !isJSONNull(sigRaw) {
-			s, err := decodeExactString(sigRaw)
-			if err != nil {
-				return nil, err
-			}
-			sig = &s
-		}
-		toolset, err := decodeOptional[string](raw, "toolset")
-		if err != nil {
-			return nil, err
-		}
-		namespace, err := decodeOptionalString(raw, "namespace")
-		if err != nil {
-			return nil, err
-		}
-		return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig, Toolset: toolset, Namespace: namespace}, nil
+		return unmarshalToolUseBlock(raw)
 	case "tool_result":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error", "media", "data")); err != nil {
-			return nil, err
-		}
-		tidRaw, ok := raw["tool_use_id"]
-		if !ok {
-			return nil, fmt.Errorf("tool_result block missing required field \"tool_use_id\"")
-		}
-		tid, err := decodeExactString(tidRaw)
-		if err != nil {
-			return nil, err
-		}
-		outRaw, ok := raw["output"]
-		if !ok {
-			return nil, fmt.Errorf("tool_result block missing required field \"output\"")
-		}
-		out, err := decodeExactString(outRaw)
-		if err != nil {
-			return nil, err
-		}
-		errRaw, ok := raw["is_error"]
-		if !ok || isJSONNull(errRaw) {
-			return nil, fmt.Errorf("tool_result block missing required field \"is_error\"")
-		}
-		var isErr bool
-		if err := json.Unmarshal(errRaw, &isErr); err != nil {
-			return nil, err
-		}
-		media, err := decodeMediaBlocks(raw["media"])
-		if err != nil {
-			return nil, err
-		}
-		var own map[string]any
-		if dataRaw, ok := raw["data"]; ok && !isJSONNull(dataRaw) {
-			own, err = decodeJSONObjectMap(dataRaw)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return ToolResultBlock{ToolUseID: tid, Output: out, IsError: isErr, Media: media, Data: own}, nil
+		return unmarshalToolResultBlock(raw)
 	case "thinking":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "signature", "encrypted")); err != nil {
-			return nil, err
-		}
-		textRaw, ok := raw["text"]
-		if !ok {
-			return nil, fmt.Errorf("thinking block missing required field \"text\"")
-		}
-		text, err := decodeExactString(textRaw)
-		if err != nil {
-			return nil, err
-		}
-		var sig, enc *string
-		if sigRaw, ok := raw["signature"]; ok && !isJSONNull(sigRaw) {
-			s, err := decodeExactString(sigRaw)
-			if err != nil {
-				return nil, err
-			}
-			sig = &s
-		}
-		if encRaw, ok := raw["encrypted"]; ok && !isJSONNull(encRaw) {
-			s, err := decodeExactString(encRaw)
-			if err != nil {
-				return nil, err
-			}
-			enc = &s
-		}
-		return ThinkingBlock{Text: text, Signature: sig, Encrypted: enc}, nil
+		return unmarshalThinkingBlock(raw)
 	case "redacted_thinking":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "data")); err != nil {
-			return nil, err
-		}
-		dataRaw, ok := raw["data"]
-		if !ok {
-			return nil, fmt.Errorf("redacted_thinking block missing required field \"data\"")
-		}
-		d, err := decodeExactString(dataRaw)
-		if err != nil {
-			return nil, err
-		}
-		return RedactedThinkingBlock{Data: d}, nil
+		return unmarshalRedactedThinkingBlock(raw)
 	case "provider_tool":
 		provider, data, err := decodeProviderToolData(raw)
 		if err != nil {
@@ -857,6 +691,207 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 	default:
 		return nil, fmt.Errorf("unknown content block kind %q", kind)
 	}
+}
+
+// unmarshalTextBlock decodes the fields of a text block.
+func unmarshalTextBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "citations")); err != nil {
+		return nil, err
+	}
+	textRaw, ok := raw["text"]
+	if !ok {
+		return nil, fmt.Errorf("text block missing required field \"text\"")
+	}
+	text, err := decodeExactString(textRaw)
+	if err != nil {
+		return nil, err
+	}
+	citations, err := decodeOptional[[]Citation](raw, "citations")
+	if err != nil {
+		return nil, err
+	}
+	if citations == nil || len(*citations) == 0 {
+		return TextBlock{Text: text}, nil
+	}
+	return TextBlock{Text: text, Citations: *citations}, nil
+}
+
+// unmarshalImageBlock decodes the fields of an image block.
+func unmarshalImageBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "source")); err != nil {
+		return nil, err
+	}
+	sourceRaw, ok := raw["source"]
+	if !ok {
+		return nil, fmt.Errorf("image block missing required field \"source\"")
+	}
+	source, err := UnmarshalMediaSource(sourceRaw)
+	if err != nil {
+		return nil, err
+	}
+	return ImageBlock{Source: source}, nil
+}
+
+// unmarshalDocumentBlock decodes the fields of a document block.
+func unmarshalDocumentBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "source", "filename")); err != nil {
+		return nil, err
+	}
+	sourceRaw, ok := raw["source"]
+	if !ok {
+		return nil, fmt.Errorf("document block missing required field \"source\"")
+	}
+	source, err := UnmarshalMediaSource(sourceRaw)
+	if err != nil {
+		return nil, err
+	}
+	var filename *string
+	if nameRaw, ok := raw["filename"]; ok && !isJSONNull(nameRaw) {
+		name, err := decodeExactString(nameRaw)
+		if err != nil {
+			return nil, err
+		}
+		filename = &name
+	}
+	return DocumentBlock{Source: source, Filename: filename}, nil
+}
+
+// unmarshalToolUseBlock decodes the fields of a tool_use block.
+func unmarshalToolUseBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "toolset", "signature", "namespace")); err != nil {
+		return nil, err
+	}
+	idRaw, ok := raw["id"]
+	if !ok {
+		return nil, fmt.Errorf("tool_use block missing required field \"id\"")
+	}
+	id, err := decodeExactString(idRaw)
+	if err != nil {
+		return nil, err
+	}
+	nameRaw, ok := raw["name"]
+	if !ok {
+		return nil, fmt.Errorf("tool_use block missing required field \"name\"")
+	}
+	name, err := decodeExactString(nameRaw)
+	if err != nil {
+		return nil, err
+	}
+	inputRaw, ok := raw["input"]
+	if !ok {
+		return nil, fmt.Errorf("tool_use block missing required field \"input\"")
+	}
+	input, err := decodeJSONObjectMap(inputRaw)
+	if err != nil {
+		return nil, err
+	}
+	var sig *string
+	if sigRaw, ok := raw["signature"]; ok && !isJSONNull(sigRaw) {
+		s, err := decodeExactString(sigRaw)
+		if err != nil {
+			return nil, err
+		}
+		sig = &s
+	}
+	toolset, err := decodeOptional[string](raw, "toolset")
+	if err != nil {
+		return nil, err
+	}
+	namespace, err := decodeOptionalString(raw, "namespace")
+	if err != nil {
+		return nil, err
+	}
+	return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig, Toolset: toolset, Namespace: namespace}, nil
+}
+
+// unmarshalToolResultBlock decodes the fields of a tool_result block.
+func unmarshalToolResultBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error", "media", "data")); err != nil {
+		return nil, err
+	}
+	tidRaw, ok := raw["tool_use_id"]
+	if !ok {
+		return nil, fmt.Errorf("tool_result block missing required field \"tool_use_id\"")
+	}
+	tid, err := decodeExactString(tidRaw)
+	if err != nil {
+		return nil, err
+	}
+	outRaw, ok := raw["output"]
+	if !ok {
+		return nil, fmt.Errorf("tool_result block missing required field \"output\"")
+	}
+	out, err := decodeExactString(outRaw)
+	if err != nil {
+		return nil, err
+	}
+	errRaw, ok := raw["is_error"]
+	if !ok || isJSONNull(errRaw) {
+		return nil, fmt.Errorf("tool_result block missing required field \"is_error\"")
+	}
+	var isErr bool
+	if err := json.Unmarshal(errRaw, &isErr); err != nil {
+		return nil, err
+	}
+	media, err := decodeMediaBlocks(raw["media"])
+	if err != nil {
+		return nil, err
+	}
+	var own map[string]any
+	if dataRaw, ok := raw["data"]; ok && !isJSONNull(dataRaw) {
+		own, err = decodeJSONObjectMap(dataRaw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ToolResultBlock{ToolUseID: tid, Output: out, IsError: isErr, Media: media, Data: own}, nil
+}
+
+// unmarshalThinkingBlock decodes the fields of a thinking block.
+func unmarshalThinkingBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "signature", "encrypted")); err != nil {
+		return nil, err
+	}
+	textRaw, ok := raw["text"]
+	if !ok {
+		return nil, fmt.Errorf("thinking block missing required field \"text\"")
+	}
+	text, err := decodeExactString(textRaw)
+	if err != nil {
+		return nil, err
+	}
+	var sig, enc *string
+	if sigRaw, ok := raw["signature"]; ok && !isJSONNull(sigRaw) {
+		s, err := decodeExactString(sigRaw)
+		if err != nil {
+			return nil, err
+		}
+		sig = &s
+	}
+	if encRaw, ok := raw["encrypted"]; ok && !isJSONNull(encRaw) {
+		s, err := decodeExactString(encRaw)
+		if err != nil {
+			return nil, err
+		}
+		enc = &s
+	}
+	return ThinkingBlock{Text: text, Signature: sig, Encrypted: enc}, nil
+}
+
+// unmarshalRedactedThinkingBlock decodes the fields of a redacted_thinking block.
+func unmarshalRedactedThinkingBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "data")); err != nil {
+		return nil, err
+	}
+	dataRaw, ok := raw["data"]
+	if !ok {
+		return nil, fmt.Errorf("redacted_thinking block missing required field \"data\"")
+	}
+	d, err := decodeExactString(dataRaw)
+	if err != nil {
+		return nil, err
+	}
+	return RedactedThinkingBlock{Data: d}, nil
 }
 
 // Message represents a single conversation turn.
@@ -1060,10 +1095,10 @@ type ToolChoiceTool struct {
 	Name string
 }
 
-func (ToolChoiceAuto) isToolChoice()     {}
-func (ToolChoiceNone) isToolChoice()     {}
-func (ToolChoiceRequired) isToolChoice() {}
-func (ToolChoiceTool) isToolChoice()     {}
+func (ToolChoiceAuto) isToolChoice()     { /* seals the ToolChoice union */ }
+func (ToolChoiceNone) isToolChoice()     { /* seals the ToolChoice union */ }
+func (ToolChoiceRequired) isToolChoice() { /* seals the ToolChoice union */ }
+func (ToolChoiceTool) isToolChoice()     { /* seals the ToolChoice union */ }
 
 func (ToolChoiceAuto) ToolChoiceKind() string     { return "auto" }
 func (ToolChoiceNone) ToolChoiceKind() string     { return "none" }
@@ -1131,8 +1166,8 @@ type ResponseFormatJSONSchema struct {
 	Schema any
 }
 
-func (ResponseFormatAuto) isResponseFormat()       {}
-func (ResponseFormatJSONSchema) isResponseFormat() {}
+func (ResponseFormatAuto) isResponseFormat()       { /* seals the ResponseFormat union */ }
+func (ResponseFormatJSONSchema) isResponseFormat() { /* seals the ResponseFormat union */ }
 
 func (ResponseFormatAuto) ResponseFormatKind() string       { return "auto" }
 func (ResponseFormatJSONSchema) ResponseFormatKind() string { return "json_schema" }
@@ -1345,33 +1380,33 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	tools := []ToolDefinition{}
-	if toolsRaw, ok := raw["tools"]; ok && string(bytes.TrimSpace(toolsRaw)) != "null" {
+	if toolsRaw, ok := nonNullField(raw, "tools"); ok {
 		if err := json.Unmarshal(toolsRaw, &tools); err != nil {
 			return err
 		}
 	}
 	var tc ToolChoice
-	if tcRaw, ok := raw["tool_choice"]; ok && string(bytes.TrimSpace(tcRaw)) != "null" {
+	if tcRaw, ok := nonNullField(raw, "tool_choice"); ok {
 		tc, err = UnmarshalToolChoice(tcRaw)
 		if err != nil {
 			return err
 		}
 	}
 	var rf ResponseFormat = ResponseFormatAuto{}
-	if rfRaw, ok := raw["response_format"]; ok && string(bytes.TrimSpace(rfRaw)) != "null" {
+	if rfRaw, ok := nonNullField(raw, "response_format"); ok {
 		rf, err = UnmarshalResponseFormat(rfRaw)
 		if err != nil {
 			return err
 		}
 	}
 	var sampling Sampling
-	if sRaw, ok := raw["sampling"]; ok && string(bytes.TrimSpace(sRaw)) != "null" {
+	if sRaw, ok := nonNullField(raw, "sampling"); ok {
 		if err := json.Unmarshal(sRaw, &sampling); err != nil {
 			return err
 		}
 	}
 	var reasoning *ReasoningEffort
-	if rRaw, ok := raw["reasoning"]; ok && string(bytes.TrimSpace(rRaw)) != "null" {
+	if rRaw, ok := nonNullField(raw, "reasoning"); ok {
 		var re ReasoningEffort
 		if err := json.Unmarshal(rRaw, &re); err != nil {
 			return err
@@ -1423,6 +1458,12 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// nonNullField returns the value of key when raw has it and it is not JSON null.
+func nonNullField(raw map[string]json.RawMessage, key string) (json.RawMessage, bool) {
+	value, ok := raw[key]
+	return value, ok && !isJSONNull(value)
+}
+
 // SafetyCategory is a closed sum type (11 variants) sealed by an unexported marker method.
 type SafetyCategory interface {
 	isSafetyCategory()
@@ -1443,17 +1484,17 @@ type SafetyCategoryOther struct {
 	Reason string
 }
 
-func (SafetyCategorySafety) isSafetyCategory()            {}
-func (SafetyCategoryRecitation) isSafetyCategory()        {}
-func (SafetyCategoryBlocklist) isSafetyCategory()         {}
-func (SafetyCategoryProhibitedContent) isSafetyCategory() {}
-func (SafetyCategorySensitivePII) isSafetyCategory()      {}
-func (SafetyCategoryMalformedToolCall) isSafetyCategory() {}
-func (SafetyCategoryCyber) isSafetyCategory()             {}
-func (SafetyCategoryBio) isSafetyCategory()               {}
-func (SafetyCategoryFrontierLLM) isSafetyCategory()       {}
-func (SafetyCategoryGeneralHarms) isSafetyCategory()      {}
-func (SafetyCategoryOther) isSafetyCategory()             {}
+func (SafetyCategorySafety) isSafetyCategory()            { /* seals the SafetyCategory union */ }
+func (SafetyCategoryRecitation) isSafetyCategory()        { /* seals the SafetyCategory union */ }
+func (SafetyCategoryBlocklist) isSafetyCategory()         { /* seals the SafetyCategory union */ }
+func (SafetyCategoryProhibitedContent) isSafetyCategory() { /* seals the SafetyCategory union */ }
+func (SafetyCategorySensitivePII) isSafetyCategory()      { /* seals the SafetyCategory union */ }
+func (SafetyCategoryMalformedToolCall) isSafetyCategory() { /* seals the SafetyCategory union */ }
+func (SafetyCategoryCyber) isSafetyCategory()             { /* seals the SafetyCategory union */ }
+func (SafetyCategoryBio) isSafetyCategory()               { /* seals the SafetyCategory union */ }
+func (SafetyCategoryFrontierLLM) isSafetyCategory()       { /* seals the SafetyCategory union */ }
+func (SafetyCategoryGeneralHarms) isSafetyCategory()      { /* seals the SafetyCategory union */ }
+func (SafetyCategoryOther) isSafetyCategory()             { /* seals the SafetyCategory union */ }
 
 func (SafetyCategorySafety) SafetyCategoryKind() string            { return "safety" }
 func (SafetyCategoryRecitation) SafetyCategoryKind() string        { return "recitation" }
@@ -1590,12 +1631,12 @@ type FinishReasonFiltered struct {
 	Reason SafetyCategory
 }
 
-func (FinishReasonEndTurn) isFinishReason()      {}
-func (FinishReasonMaxTokens) isFinishReason()    {}
-func (FinishReasonStopSequence) isFinishReason() {}
-func (FinishReasonToolUse) isFinishReason()      {}
-func (FinishReasonPaused) isFinishReason()       {}
-func (FinishReasonFiltered) isFinishReason()     {}
+func (FinishReasonEndTurn) isFinishReason()      { /* seals the FinishReason union */ }
+func (FinishReasonMaxTokens) isFinishReason()    { /* seals the FinishReason union */ }
+func (FinishReasonStopSequence) isFinishReason() { /* seals the FinishReason union */ }
+func (FinishReasonToolUse) isFinishReason()      { /* seals the FinishReason union */ }
+func (FinishReasonPaused) isFinishReason()       { /* seals the FinishReason union */ }
+func (FinishReasonFiltered) isFinishReason()     { /* seals the FinishReason union */ }
 
 func (FinishReasonEndTurn) FinishReasonKind() string      { return "end_turn" }
 func (FinishReasonMaxTokens) FinishReasonKind() string    { return "max_tokens" }
@@ -1979,34 +2020,24 @@ func (m *ModelSpec) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var out ModelSpec
-	if v, ok := raw["provider"]; ok {
-		if out.Provider, err = decodeExactString(v); err != nil {
-			return err
-		}
-	} else {
+	v, ok := raw["provider"]
+	if !ok {
 		return fmt.Errorf("model_spec missing required field \"provider\"")
 	}
-	if v, ok := raw["id"]; ok {
-		if out.ID, err = decodeExactString(v); err != nil {
-			return err
-		}
-	} else {
+	if out.Provider, err = decodeExactString(v); err != nil {
+		return err
+	}
+	v, ok = raw["id"]
+	if !ok {
 		return fmt.Errorf("model_spec missing required field \"id\"")
 	}
+	if out.ID, err = decodeExactString(v); err != nil {
+		return err
+	}
 	if v, ok := raw["aliases"]; ok && !isJSONNull(v) {
-		var rawItems []json.RawMessage
-		if err := json.Unmarshal(v, &rawItems); err != nil {
+		if out.Aliases, err = decodeModelSpecAliases(v); err != nil {
 			return err
 		}
-		aliases := make([]string, 0, len(rawItems))
-		for _, item := range rawItems {
-			s, err := decodeExactString(item)
-			if err != nil {
-				return fmt.Errorf("model_spec aliases entries must be strings: %w", err)
-			}
-			aliases = append(aliases, s)
-		}
-		out.Aliases = aliases
 	}
 	if v, ok := raw["display_name"]; ok && !isJSONNull(v) {
 		s, err := decodeExactString(v)
@@ -2015,44 +2046,68 @@ func (m *ModelSpec) UnmarshalJSON(data []byte) error {
 		}
 		out.DisplayName = &s
 	}
-	if v, ok := raw["context_window"]; ok && !isJSONNull(v) {
-		if err := json.Unmarshal(v, &out.ContextWindow); err != nil {
-			return err
-		}
-	} else {
+	v, ok = raw["context_window"]
+	if !ok || isJSONNull(v) {
 		return fmt.Errorf("model_spec missing required field \"context_window\"")
 	}
-	if v, ok := raw["max_output"]; ok && !isJSONNull(v) {
-		if err := json.Unmarshal(v, &out.MaxOutput); err != nil {
-			return err
-		}
-	} else {
+	if err := json.Unmarshal(v, &out.ContextWindow); err != nil {
+		return err
+	}
+	v, ok = raw["max_output"]
+	if !ok || isJSONNull(v) {
 		return fmt.Errorf("model_spec missing required field \"max_output\"")
 	}
-	if v, ok := raw["capabilities"]; ok {
-		if err := json.Unmarshal(v, &out.Capabilities); err != nil {
-			return err
-		}
-	} else {
+	if err := json.Unmarshal(v, &out.MaxOutput); err != nil {
+		return err
+	}
+	v, ok = raw["capabilities"]
+	if !ok {
 		return fmt.Errorf("model_spec missing required field \"capabilities\"")
 	}
+	if err := json.Unmarshal(v, &out.Capabilities); err != nil {
+		return err
+	}
 	if v, ok := raw["supported_reasoning"]; ok && !isJSONNull(v) {
-		var rawItems []json.RawMessage
-		if err := json.Unmarshal(v, &rawItems); err != nil {
+		if out.SupportedReasoning, err = decodeModelSpecReasoning(v); err != nil {
 			return err
 		}
-		efforts := make([]ReasoningEffort, 0, len(rawItems))
-		for _, item := range rawItems {
-			var re ReasoningEffort
-			if err := json.Unmarshal(item, &re); err != nil {
-				return err
-			}
-			efforts = append(efforts, re)
-		}
-		out.SupportedReasoning = efforts
 	}
 	*m = out
 	return nil
+}
+
+// decodeModelSpecAliases decodes the aliases of a model spec: a list of strings.
+func decodeModelSpecAliases(v json.RawMessage) ([]string, error) {
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(v, &rawItems); err != nil {
+		return nil, err
+	}
+	aliases := make([]string, 0, len(rawItems))
+	for _, item := range rawItems {
+		s, err := decodeExactString(item)
+		if err != nil {
+			return nil, fmt.Errorf("model_spec aliases entries must be strings: %w", err)
+		}
+		aliases = append(aliases, s)
+	}
+	return aliases, nil
+}
+
+// decodeModelSpecReasoning decodes the supported_reasoning of a model spec: a list of reasoning efforts.
+func decodeModelSpecReasoning(v json.RawMessage) ([]ReasoningEffort, error) {
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(v, &rawItems); err != nil {
+		return nil, err
+	}
+	efforts := make([]ReasoningEffort, 0, len(rawItems))
+	for _, item := range rawItems {
+		var re ReasoningEffort
+		if err := json.Unmarshal(item, &re); err != nil {
+			return nil, err
+		}
+		efforts = append(efforts, re)
+	}
+	return efforts, nil
 }
 
 // ModelInfo is one model as its provider publishes it in the model list (spec §2.5). A nil field
@@ -2140,21 +2195,21 @@ type UpstreamRouteChunk struct {
 	Route UpstreamRoute
 }
 
-func (TextDeltaChunk) isStreamingChunk()         {}
-func (TextStopChunk) isStreamingChunk()          {}
-func (CitationChunk) isStreamingChunk()          {}
-func (ProviderToolChunk) isStreamingChunk()      {}
-func (ThinkingDeltaChunk) isStreamingChunk()     {}
-func (ThinkingSignatureChunk) isStreamingChunk() {}
-func (ThinkingEncryptedChunk) isStreamingChunk() {}
-func (RedactedThinkingChunk) isStreamingChunk()  {}
-func (ToolUseStartChunk) isStreamingChunk()      {}
-func (ToolUseDeltaChunk) isStreamingChunk()      {}
-func (ToolUseSignatureChunk) isStreamingChunk()  {}
-func (ToolUseStopChunk) isStreamingChunk()       {}
-func (MessageDeltaChunk) isStreamingChunk()      {}
-func (ModelIDChunk) isStreamingChunk()           {}
-func (UpstreamRouteChunk) isStreamingChunk()     {}
+func (TextDeltaChunk) isStreamingChunk()         { /* seals the StreamingChunk union */ }
+func (TextStopChunk) isStreamingChunk()          { /* seals the StreamingChunk union */ }
+func (CitationChunk) isStreamingChunk()          { /* seals the StreamingChunk union */ }
+func (ProviderToolChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ThinkingDeltaChunk) isStreamingChunk()     { /* seals the StreamingChunk union */ }
+func (ThinkingSignatureChunk) isStreamingChunk() { /* seals the StreamingChunk union */ }
+func (ThinkingEncryptedChunk) isStreamingChunk() { /* seals the StreamingChunk union */ }
+func (RedactedThinkingChunk) isStreamingChunk()  { /* seals the StreamingChunk union */ }
+func (ToolUseStartChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ToolUseDeltaChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ToolUseSignatureChunk) isStreamingChunk()  { /* seals the StreamingChunk union */ }
+func (ToolUseStopChunk) isStreamingChunk()       { /* seals the StreamingChunk union */ }
+func (MessageDeltaChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ModelIDChunk) isStreamingChunk()           { /* seals the StreamingChunk union */ }
+func (UpstreamRouteChunk) isStreamingChunk()     { /* seals the StreamingChunk union */ }
 
 func (TextDeltaChunk) StreamingChunkKind() string         { return "text_delta" }
 func (TextStopChunk) StreamingChunkKind() string          { return "text_stop" }
@@ -2278,14 +2333,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 	}
 	switch kind {
 	case "text_delta":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["text"]
-		if !ok {
-			return nil, fmt.Errorf("text_delta missing \"text\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "text")
 		if err != nil {
 			return nil, err
 		}
@@ -2315,53 +2363,25 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ProviderToolChunk{Provider: provider, Data: data}, nil
 	case "thinking_delta":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["text"]
-		if !ok {
-			return nil, fmt.Errorf("thinking_delta missing \"text\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "text")
 		if err != nil {
 			return nil, err
 		}
 		return ThinkingDeltaChunk{Text: s}, nil
 	case "thinking_signature":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "signature")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["signature"]
-		if !ok {
-			return nil, fmt.Errorf("thinking_signature missing \"signature\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "signature")
 		if err != nil {
 			return nil, err
 		}
 		return ThinkingSignatureChunk{Signature: s}, nil
 	case "thinking_encrypted":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "encrypted")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["encrypted"]
-		if !ok {
-			return nil, fmt.Errorf("thinking_encrypted missing \"encrypted\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "encrypted")
 		if err != nil {
 			return nil, err
 		}
 		return ThinkingEncryptedChunk{Encrypted: s}, nil
 	case "redacted_thinking":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "data")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["data"]
-		if !ok {
-			return nil, fmt.Errorf("redacted_thinking missing \"data\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "data")
 		if err != nil {
 			return nil, err
 		}
@@ -2396,27 +2416,13 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ToolUseStartChunk{ID: id, Name: name, Toolset: toolset, Namespace: namespace}, nil
 	case "tool_use_delta":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "partial_args")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["partial_args"]
-		if !ok {
-			return nil, fmt.Errorf("tool_use_delta missing \"partial_args\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "partial_args")
 		if err != nil {
 			return nil, err
 		}
 		return ToolUseDeltaChunk{PartialArgs: s}, nil
 	case "tool_use_signature":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "signature")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["signature"]
-		if !ok {
-			return nil, fmt.Errorf("tool_use_signature missing \"signature\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "signature")
 		if err != nil {
 			return nil, err
 		}
@@ -2427,34 +2433,9 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ToolUseStopChunk{}, nil
 	case "message_delta":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "finish_reason", "usage")); err != nil {
-			return nil, err
-		}
-		var fr FinishReason
-		if v, ok := raw["finish_reason"]; ok && !isJSONNull(v) {
-			fr, err = UnmarshalFinishReason(v)
-			if err != nil {
-				return nil, err
-			}
-		}
-		var usage *TokenUsage
-		if v, ok := raw["usage"]; ok && !isJSONNull(v) {
-			var u TokenUsage
-			if err := json.Unmarshal(v, &u); err != nil {
-				return nil, err
-			}
-			usage = &u
-		}
-		return MessageDeltaChunk{FinishReason: fr, Usage: usage}, nil
+		return unmarshalMessageDeltaChunk(raw)
 	case "model_id":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "model")); err != nil {
-			return nil, err
-		}
-		v, ok := raw["model"]
-		if !ok {
-			return nil, fmt.Errorf("model_id missing \"model\"")
-		}
-		s, err := decodeExactString(v)
+		s, err := decodeChunkString(raw, kind, "model")
 		if err != nil {
 			return nil, err
 		}
@@ -2475,4 +2456,40 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 	default:
 		return nil, fmt.Errorf("unknown streaming chunk kind %q", kind)
 	}
+}
+
+// decodeChunkString decodes a chunk whose one field besides kind is the string field.
+func decodeChunkString(raw map[string]json.RawMessage, kind, field string) (string, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", field)); err != nil {
+		return "", err
+	}
+	v, ok := raw[field]
+	if !ok {
+		return "", fmt.Errorf("%s missing %q", kind, field)
+	}
+	return decodeExactString(v)
+}
+
+// unmarshalMessageDeltaChunk decodes the fields of a message_delta chunk: a finish reason and usage,
+// each optional.
+func unmarshalMessageDeltaChunk(raw map[string]json.RawMessage) (StreamingChunk, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "finish_reason", "usage")); err != nil {
+		return nil, err
+	}
+	var fr FinishReason
+	if v, ok := raw["finish_reason"]; ok && !isJSONNull(v) {
+		var err error
+		if fr, err = UnmarshalFinishReason(v); err != nil {
+			return nil, err
+		}
+	}
+	var usage *TokenUsage
+	if v, ok := raw["usage"]; ok && !isJSONNull(v) {
+		var u TokenUsage
+		if err := json.Unmarshal(v, &u); err != nil {
+			return nil, err
+		}
+		usage = &u
+	}
+	return MessageDeltaChunk{FinishReason: fr, Usage: usage}, nil
 }

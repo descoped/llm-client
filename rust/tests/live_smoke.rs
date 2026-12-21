@@ -331,15 +331,13 @@ fn weather_tool_definition() -> ToolDefinition {
     )
 }
 
-async fn run_smoke_target(
+/// `unary_text`: a one-word reply, with a model id, text, token usage and a text finish.
+async fn smoke_unary_text(
     provider: &dyn LlmProvider,
     target_name: &str,
     model: &str,
-    prompt_cache: Option<&EdgeVendor>,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
-    let cancel = CancellationToken::new();
-
-    // 1. unary_text
     let unary_req = LlmRequest::new(
         model,
         vec![
@@ -349,7 +347,7 @@ async fn run_smoke_target(
         1024,
     );
     let unary_resp = provider
-        .dispatch(unary_req, &cancel)
+        .dispatch(unary_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/unary_text dispatch failed: {e}"))?;
     if unary_resp.model_id.trim().is_empty() {
@@ -375,8 +373,16 @@ async fn run_smoke_target(
         "[smoke] target={target_name} model={model} check=unary_text ok input_tokens={} output_tokens={}",
         unary_resp.usage.input_tokens, unary_resp.usage.output_tokens
     );
+    Ok(())
+}
 
-    // 2. stream_text
+/// `stream_text`: the same reply streamed, in text deltas that aggregate to a whole reply.
+async fn smoke_stream_text(
+    provider: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
     let stream_req = LlmRequest::new(
         model,
         vec![
@@ -386,7 +392,7 @@ async fn run_smoke_target(
         1024,
     );
     let mut stream = provider
-        .dispatch_stream(stream_req, &cancel)
+        .dispatch_stream(stream_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/stream_text dispatch_stream failed: {e}"))?;
     let mut agg = StreamAggregator::new();
@@ -438,8 +444,16 @@ async fn run_smoke_target(
         "[smoke] target={target_name} model={model} check=stream_text ok input_tokens={} output_tokens={}",
         stream_resp.usage.input_tokens, stream_resp.usage.output_tokens
     );
+    Ok(())
+}
 
-    // 3. tool_roundtrip
+/// `tool_roundtrip`: a `get_weather` call with a city, then its result back for a final text.
+async fn smoke_tool_roundtrip(
+    provider: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
     let tool = weather_tool_definition();
     let tool_user_msg = Message::user("Use the get_weather tool to check the weather in Oslo.");
     let turn1_req = LlmRequest::new(
@@ -451,7 +465,7 @@ async fn run_smoke_target(
     // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
     .with_tool_choice(ToolChoice::Auto);
     let turn1_resp = provider
-        .dispatch(turn1_req, &cancel)
+        .dispatch(turn1_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/tool_roundtrip turn 1 failed: {e}"))?;
 
@@ -526,7 +540,7 @@ async fn run_smoke_target(
     .with_tools(vec![tool])
     .with_tool_choice(ToolChoice::None);
     let turn2_resp = provider
-        .dispatch(turn2_req, &cancel)
+        .dispatch(turn2_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/tool_roundtrip turn 2 failed: {e}"))?;
     let turn2_text = collect_text(&turn2_resp.content);
@@ -546,8 +560,16 @@ async fn run_smoke_target(
         turn1_resp.usage.input_tokens + turn2_resp.usage.input_tokens,
         turn1_resp.usage.output_tokens + turn2_resp.usage.output_tokens
     );
+    Ok(())
+}
 
-    // 4. structured_output
+/// `structured_output`: a reply that is the JSON the schema asks for.
+async fn smoke_structured_output(
+    provider: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
     let structured_req = LlmRequest::new(
         model,
         vec![
@@ -561,7 +583,7 @@ async fn run_smoke_target(
         schema: smoke_answer_schema(),
     });
     let structured_resp = provider
-        .dispatch(structured_req, &cancel)
+        .dispatch(structured_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/structured_output dispatch failed: {e}"))?;
     let structured_text = collect_text(&structured_resp.content);
@@ -584,48 +606,64 @@ async fn run_smoke_target(
         "[smoke] target={target_name} model={model} check=structured_output ok input_tokens={} output_tokens={}",
         structured_resp.usage.input_tokens, structured_resp.usage.output_tokens
     );
+    Ok(())
+}
 
-    // prompt_cache, for anthropic (whose wire the flag changes), openai and gemini (which cache a
-    // long prompt on their own). The same request twice; the second reads what the first cached.
-    // OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
-    // not_cached there.
-    if let Some(vendor) = prompt_cache.filter(|v| v.prompt_cache) {
-        let cache_req = LlmRequest::new(
-            model,
-            vec![
-                Message::system(SYSTEM_PROMPT),
-                Message::user(cache_prompt()),
-            ],
-            16,
-        )
-        .with_prompt_caching(true);
-        let first = provider
-            .dispatch(cache_req.clone(), &cancel)
-            .await
-            .map_err(|e| format!("{target_name}/prompt_cache call 1 failed: {e}"))?;
-        let second = provider
-            .dispatch(cache_req, &cancel)
-            .await
-            .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
-        let cached = second.usage.cached_tokens;
-        if (cached == 0 && vendor.cache_guaranteed) || cached > second.usage.input_tokens {
-            return Err(format!(
-                "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got cached={cached} input={}",
-                second.usage.input_tokens
-            ));
-        }
-        println!(
-            "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}{}",
-            first.usage.input_tokens + second.usage.input_tokens,
-            first.usage.output_tokens + second.usage.output_tokens,
-            first.usage.cached_tokens + cached,
-            if cached == 0 { " not_cached" } else { "" }
-        );
+/// `prompt_cache`, for anthropic (whose wire the flag changes), openai and gemini (which cache a
+/// long prompt on their own). The same request twice; the second reads what the first cached.
+/// OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
+/// not_cached there.
+async fn smoke_prompt_cache(
+    provider: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+    cancel: &CancellationToken,
+    vendor: &EdgeVendor,
+) -> Result<(), String> {
+    let cache_req = LlmRequest::new(
+        model,
+        vec![
+            Message::system(SYSTEM_PROMPT),
+            Message::user(cache_prompt()),
+        ],
+        16,
+    )
+    .with_prompt_caching(true);
+    let first = provider
+        .dispatch(cache_req.clone(), cancel)
+        .await
+        .map_err(|e| format!("{target_name}/prompt_cache call 1 failed: {e}"))?;
+    let second = provider
+        .dispatch(cache_req, cancel)
+        .await
+        .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
+    let cached = second.usage.cached_tokens;
+    if (cached == 0 && vendor.cache_guaranteed) || cached > second.usage.input_tokens {
+        return Err(format!(
+            "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got cached={cached} input={}",
+            second.usage.input_tokens
+        ));
     }
+    println!(
+        "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}{}",
+        first.usage.input_tokens + second.usage.input_tokens,
+        first.usage.output_tokens + second.usage.output_tokens,
+        first.usage.cached_tokens + cached,
+        if cached == 0 { " not_cached" } else { "" }
+    );
+    Ok(())
+}
 
-    // list_models
+/// `list_models`: the models, each with an id, and a published context window where the
+/// vendor publishes one.
+async fn smoke_list_models(
+    provider: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
     let models = provider
-        .list_models(&cancel)
+        .list_models(cancel)
         .await
         .map_err(|e| format!("{target_name}/list_models failed: {e}"))?;
     if models.is_empty() {
@@ -645,7 +683,25 @@ async fn run_smoke_target(
         "[smoke] target={target_name} model={model} check=list_models ok models={}",
         models.len()
     );
+    Ok(())
+}
 
+async fn run_smoke_target(
+    provider: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+    prompt_cache: Option<&EdgeVendor>,
+) -> Result<(), String> {
+    let cancel = CancellationToken::new();
+
+    smoke_unary_text(provider, target_name, model, &cancel).await?;
+    smoke_stream_text(provider, target_name, model, &cancel).await?;
+    smoke_tool_roundtrip(provider, target_name, model, &cancel).await?;
+    smoke_structured_output(provider, target_name, model, &cancel).await?;
+    if let Some(vendor) = prompt_cache.filter(|v| v.prompt_cache) {
+        smoke_prompt_cache(provider, target_name, model, &cancel, vendor).await?;
+    }
+    smoke_list_models(provider, target_name, model, &cancel).await?;
     Ok(())
 }
 
@@ -1100,575 +1156,728 @@ async fn speak_stream(
     }))
 }
 
-async fn run_edges(
-    vendor: &EdgeVendor,
-    recorded: &dyn LlmProvider,
-    direct: &dyn LlmProvider,
-    bad_key: &dyn LlmProvider,
-    target_name: &str,
-    model: &str,
-) -> Result<(), String> {
-    let cancel = CancellationToken::new();
-    let fail = |check: &str, msg: String| format!("{target_name}/{check} {msg}");
+/// What the edge checks share: the vendor's facts, its providers, and the media fixture.
+struct Edges<'a> {
+    vendor: &'a EdgeVendor,
+    /// The provider whose calls are recorded.
+    recorded: &'a dyn LlmProvider,
+    direct: &'a dyn LlmProvider,
+    /// A provider that holds a refused key.
+    bad_key: &'a dyn LlmProvider,
+    target_name: &'a str,
+    model: &'a str,
+    cancel: CancellationToken,
+    media: Value,
+}
 
-    // unicode: non-ASCII and escaped characters out and back.
-    let unicode_req = LlmRequest::new(
-        model,
-        vec![
-            Message::system(SYSTEM_PROMPT),
-            Message::user(UNICODE_PROMPT),
-        ],
-        // Room for a model that reasons by default before it answers.
-        1024,
-    );
-    let resp = recorded
-        .dispatch(unicode_req, &cancel)
-        .await
-        .map_err(|e| fail("unicode", format!("dispatch failed: {e}")))?;
-    let text = collect_text(&resp.content);
-    for needle in UNICODE_NEEDLES {
-        if !text.contains(needle) {
-            return Err(fail("unicode", format!("reply lacks {needle:?}: {text:?}")));
-        }
+impl Edges<'_> {
+    /// A check's failure, named by its target and check.
+    fn fail(&self, check: &str, msg: String) -> String {
+        format!("{}/{check} {msg}", self.target_name)
     }
-    report(target_name, model, "unicode", &[&resp.usage]);
 
-    // reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
-    // no thinking (Gemini refuses `none` before the network). A model may refuse any level.
-    let mut reasoning_usage = Vec::new();
-    let mut reasoning_seen = Vec::new();
-    for (name, level) in REASONING_LEVELS {
-        let req = LlmRequest::new(
+    /// A string of `smoke-media.json`.
+    fn field(&self, part: &str, key: &str) -> String {
+        self.media[part][key]
+            .as_str()
+            .expect("a string")
+            .to_string()
+    }
+
+    /// `unicode`: non-ASCII and escaped characters out and back.
+    async fn unicode(&self) -> Result<(), String> {
+        let Edges {
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let unicode_req = LlmRequest::new(
             model,
             vec![
                 Message::system(SYSTEM_PROMPT),
-                Message::user("Reply with exactly the single word PONG."),
+                Message::user(UNICODE_PROMPT),
             ],
-            256,
-        )
-        .with_reasoning(level);
-        let preflight = level == ReasoningEffort::None && vendor.none_preflight;
-        match recorded.dispatch(req, &cancel).await {
-            Err(LlmProviderError::Configuration { .. }) if preflight => {
-                reasoning_seen.push(format!("{name}:preflight"));
+            // Room for a model that reasons by default before it answers.
+            1024,
+        );
+        let resp = recorded
+            .dispatch(unicode_req, &self.cancel)
+            .await
+            .map_err(|e| self.fail("unicode", format!("dispatch failed: {e}")))?;
+        let text = collect_text(&resp.content);
+        for needle in UNICODE_NEEDLES {
+            if !text.contains(needle) {
+                return Err(self.fail("unicode", format!("reply lacks {needle:?}: {text:?}")));
             }
-            other if preflight => {
-                return Err(fail(
-                    "reasoning",
-                    format!("{name} expected a configuration refusal, got {other:?}"),
-                ));
-            }
-            Ok(resp) => {
-                if level == ReasoningEffort::None
-                    && resp
-                        .content
-                        .iter()
-                        .any(|b| matches!(b, ContentBlock::Thinking { .. }))
-                {
-                    return Err(fail("reasoning", "none returned thinking".into()));
+        }
+        report(target_name, model, "unicode", &[&resp.usage]);
+        Ok(())
+    }
+
+    /// `reasoning`: every level, one call each; `none` sends thinking disabled, so its reply holds
+    /// no thinking (Gemini refuses `none` before the network). A model may refuse any level.
+    async fn reasoning(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let mut reasoning_usage = Vec::new();
+        let mut reasoning_seen = Vec::new();
+        for (name, level) in REASONING_LEVELS {
+            let req = LlmRequest::new(
+                model,
+                vec![
+                    Message::system(SYSTEM_PROMPT),
+                    Message::user("Reply with exactly the single word PONG."),
+                ],
+                256,
+            )
+            .with_reasoning(level);
+            let preflight = level == ReasoningEffort::None && vendor.none_preflight;
+            match recorded.dispatch(req, &self.cancel).await {
+                Err(LlmProviderError::Configuration { .. }) if preflight => {
+                    reasoning_seen.push(format!("{name}:preflight"));
                 }
-                reasoning_seen.push(format!("{name}:ok"));
-                reasoning_usage.push(resp.usage);
+                other if preflight => {
+                    return Err(self.fail(
+                        "reasoning",
+                        format!("{name} expected a configuration refusal, got {other:?}"),
+                    ));
+                }
+                Ok(resp) => {
+                    if level == ReasoningEffort::None
+                        && resp
+                            .content
+                            .iter()
+                            .any(|b| matches!(b, ContentBlock::Thinking { .. }))
+                    {
+                        return Err(self.fail("reasoning", "none returned thinking".into()));
+                    }
+                    reasoning_seen.push(format!("{name}:ok"));
+                    reasoning_usage.push(resp.usage);
+                }
+                Err(e) if refused_by_model(&e) => reasoning_seen.push(format!("{name}:refused")),
+                Err(e) => {
+                    return Err(self.fail("reasoning", format!("{name} dispatch failed: {e}")));
+                }
             }
-            Err(e) if refused_by_model(&e) => reasoning_seen.push(format!("{name}:refused")),
-            Err(e) => return Err(fail("reasoning", format!("{name} dispatch failed: {e}"))),
         }
+        report_params(
+            target_name,
+            model,
+            "reasoning",
+            &reasoning_usage,
+            &reasoning_seen,
+        );
+        Ok(())
     }
-    report_params(
-        target_name,
-        model,
-        "reasoning",
-        &reasoning_usage,
-        &reasoning_seen,
-    );
 
-    // max_tokens: a reply cut at the caller's limit finishes as max_tokens.
-    let req = LlmRequest::new(
-        model,
-        vec![
-            Message::system(SYSTEM_PROMPT),
-            Message::user("Count from 1 to 50, separated by spaces."),
-        ],
-        vendor.min_tokens,
-    );
-    let resp = recorded
-        .dispatch(req, &cancel)
-        .await
-        .map_err(|e| fail("max_tokens", format!("dispatch failed: {e}")))?;
-    if resp.finish_reason != FinishReason::MaxTokens {
-        return Err(fail(
-            "max_tokens",
-            format!(
-                "expected finish_reason max_tokens, got {:?}",
-                resp.finish_reason
-            ),
-        ));
-    }
-    report(target_name, model, "max_tokens", &[&resp.usage]);
-
-    // sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
-    let mut sampling_usage = Vec::new();
-    let mut sampling_seen = Vec::new();
-    for (name, sampling) in [
-        (
-            "temperature",
-            Sampling {
-                temperature: Some(0.5),
-                top_p: None,
-                top_k: None,
-            },
-        ),
-        (
-            "top_p",
-            Sampling {
-                temperature: None,
-                top_p: Some(0.9),
-                top_k: None,
-            },
-        ),
-        (
-            "top_k",
-            Sampling {
-                temperature: None,
-                top_p: None,
-                top_k: Some(1),
-            },
-        ),
-    ] {
-        let preflight = name == "top_k" && vendor.top_k_preflight;
+    /// `max_tokens`: a reply cut at the caller's limit finishes as max_tokens.
+    async fn max_tokens(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
         let req = LlmRequest::new(
             model,
             vec![
                 Message::system(SYSTEM_PROMPT),
-                Message::user("Reply with exactly the single word PONG."),
+                Message::user("Count from 1 to 50, separated by spaces."),
             ],
-            // A thinking model spends output tokens on thoughts before it answers.
+            vendor.min_tokens,
+        );
+        let resp = recorded
+            .dispatch(req, &self.cancel)
+            .await
+            .map_err(|e| self.fail("max_tokens", format!("dispatch failed: {e}")))?;
+        if resp.finish_reason != FinishReason::MaxTokens {
+            return Err(self.fail(
+                "max_tokens",
+                format!(
+                    "expected finish_reason max_tokens, got {:?}",
+                    resp.finish_reason
+                ),
+            ));
+        }
+        report(target_name, model, "max_tokens", &[&resp.usage]);
+        Ok(())
+    }
+
+    /// `sampling`: temperature, top_p and top_k, one call each; a model may refuse any of them.
+    async fn sampling(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let mut sampling_usage = Vec::new();
+        let mut sampling_seen = Vec::new();
+        for (name, sampling) in [
+            (
+                "temperature",
+                Sampling {
+                    temperature: Some(0.5),
+                    top_p: None,
+                    top_k: None,
+                },
+            ),
+            (
+                "top_p",
+                Sampling {
+                    temperature: None,
+                    top_p: Some(0.9),
+                    top_k: None,
+                },
+            ),
+            (
+                "top_k",
+                Sampling {
+                    temperature: None,
+                    top_p: None,
+                    top_k: Some(1),
+                },
+            ),
+        ] {
+            let preflight = name == "top_k" && vendor.top_k_preflight;
+            let req = LlmRequest::new(
+                model,
+                vec![
+                    Message::system(SYSTEM_PROMPT),
+                    Message::user("Reply with exactly the single word PONG."),
+                ],
+                // A thinking model spends output tokens on thoughts before it answers.
+                1024,
+            )
+            .with_sampling(sampling);
+            match recorded.dispatch(req, &self.cancel).await {
+                Err(LlmProviderError::Configuration { .. }) if preflight => {
+                    sampling_seen.push(format!("{name}:preflight"));
+                }
+                other if preflight => {
+                    return Err(self.fail(
+                        "sampling",
+                        format!("{name} expected a configuration refusal, got {other:?}"),
+                    ));
+                }
+                Ok(resp) if !collect_text(&resp.content).trim().is_empty() => {
+                    sampling_seen.push(format!("{name}:ok"));
+                    sampling_usage.push(resp.usage);
+                }
+                Ok(_) => return Err(self.fail("sampling", format!("{name} returned empty text"))),
+                Err(e) if refused_by_model(&e) => sampling_seen.push(format!("{name}:refused")),
+                Err(e) => return Err(self.fail("sampling", format!("{name} dispatch failed: {e}"))),
+            }
+        }
+        report_params(
+            target_name,
+            model,
+            "sampling",
+            &sampling_usage,
+            &sampling_seen,
+        );
+        Ok(())
+    }
+
+    /// `structured_reasoning`: a JSON schema together with adaptive thinking, one output_config.
+    async fn structured_reasoning(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let req = LlmRequest::new(
+            model,
+            vec![
+                Message::system(SYSTEM_PROMPT),
+                Message::user("Return JSON with ok set to true and answer set to 42."),
+            ],
+            2048,
+        )
+        .with_reasoning(ReasoningEffort::Low)
+        .with_response_format(ResponseFormat::JsonSchema {
+            name: "smoke_answer".into(),
+            schema: smoke_answer_schema(),
+        });
+        match recorded.dispatch(req, &self.cancel).await {
+            Ok(resp) => {
+                let parsed: Value = serde_json::from_str(collect_text(&resp.content).trim())
+                    .map_err(|e| {
+                        self.fail("structured_reasoning", format!("reply is not JSON: {e}"))
+                    })?;
+                if parsed.get("ok") != Some(&Value::Bool(true))
+                    || parsed.get("answer").and_then(Value::as_i64) != Some(42)
+                {
+                    return Err(
+                        self.fail("structured_reasoning", format!("unexpected JSON {parsed}"))
+                    );
+                }
+                report(target_name, model, "structured_reasoning", &[&resp.usage]);
+            }
+            Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
+                report_refused(target_name, model, "structured_reasoning", &e);
+            }
+            Err(e) => {
+                return Err(self.fail("structured_reasoning", format!("dispatch failed: {e}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// `tool_choice_required`: the model must call a tool.
+    async fn tool_choice_required(&self) -> Result<(), String> {
+        let Edges {
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let req = weather_request(model, "What is the weather in Oslo right now?", 256)
+            .with_tool_choice(ToolChoice::Required);
+        match recorded.dispatch(req, &self.cancel).await {
+            Ok(resp) => {
+                if tool_uses(&resp).is_empty() || resp.finish_reason != FinishReason::ToolUse {
+                    return Err(self.fail("tool_choice_required", "returned no tool call".into()));
+                }
+                report(target_name, model, "tool_choice_required", &[&resp.usage]);
+            }
+            Err(e) if refused_by_model(&e) => {
+                report_refused(target_name, model, "tool_choice_required", &e);
+            }
+            Err(e) => {
+                return Err(self.fail("tool_choice_required", format!("dispatch failed: {e}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// `tool_choice_named`: the model must call the named tool, though the question asks for another.
+    async fn tool_choice_named(&self) -> Result<(), String> {
+        let Edges {
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let tool_doc = smoke_tools();
+        let req = LlmRequest::new(
+            model,
+            vec![
+                Message::system(SYSTEM_PROMPT),
+                Message::user(NAMED_TOOL_PROMPT),
+            ],
             1024,
         )
-        .with_sampling(sampling);
-        match recorded.dispatch(req, &cancel).await {
-            Err(LlmProviderError::Configuration { .. }) if preflight => {
-                sampling_seen.push(format!("{name}:preflight"));
+        .with_tools(smoke_tool_definitions(&tool_doc))
+        .with_tool_choice(ToolChoice::Tool {
+            name: "get-ticket".into(),
+        });
+        match recorded.dispatch(req, &self.cancel).await {
+            Ok(resp) => {
+                let names: Vec<String> = tool_uses(&resp).into_iter().map(|c| c.1).collect();
+                if !names.iter().any(|name| name == "get-ticket")
+                    || resp.finish_reason != FinishReason::ToolUse
+                {
+                    return Err(self.fail(
+                        "tool_choice_named",
+                        format!("expected a get-ticket call, got {names:?}"),
+                    ));
+                }
+                report(target_name, model, "tool_choice_named", &[&resp.usage]);
             }
-            other if preflight => {
-                return Err(fail(
-                    "sampling",
-                    format!("{name} expected a configuration refusal, got {other:?}"),
-                ));
+            Err(e) if refused_by_model(&e) => {
+                report_refused(target_name, model, "tool_choice_named", &e);
             }
-            Ok(resp) if !collect_text(&resp.content).trim().is_empty() => {
-                sampling_seen.push(format!("{name}:ok"));
-                sampling_usage.push(resp.usage);
+            Err(e) => {
+                return Err(self.fail("tool_choice_named", format!("dispatch failed: {e}")));
             }
-            Ok(_) => return Err(fail("sampling", format!("{name} returned empty text"))),
-            Err(e) if refused_by_model(&e) => sampling_seen.push(format!("{name}:refused")),
-            Err(e) => return Err(fail("sampling", format!("{name} dispatch failed: {e}"))),
         }
-    }
-    report_params(
-        target_name,
-        model,
-        "sampling",
-        &sampling_usage,
-        &sampling_seen,
-    );
-
-    // structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
-    let req = LlmRequest::new(
-        model,
-        vec![
-            Message::system(SYSTEM_PROMPT),
-            Message::user("Return JSON with ok set to true and answer set to 42."),
-        ],
-        2048,
-    )
-    .with_reasoning(ReasoningEffort::Low)
-    .with_response_format(ResponseFormat::JsonSchema {
-        name: "smoke_answer".into(),
-        schema: smoke_answer_schema(),
-    });
-    match recorded.dispatch(req, &cancel).await {
-        Ok(resp) => {
-            let parsed: Value = serde_json::from_str(collect_text(&resp.content).trim())
-                .map_err(|e| fail("structured_reasoning", format!("reply is not JSON: {e}")))?;
-            if parsed.get("ok") != Some(&Value::Bool(true))
-                || parsed.get("answer").and_then(Value::as_i64) != Some(42)
-            {
-                return Err(fail(
-                    "structured_reasoning",
-                    format!("unexpected JSON {parsed}"),
-                ));
-            }
-            report(target_name, model, "structured_reasoning", &[&resp.usage]);
-        }
-        Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
-            report_refused(target_name, model, "structured_reasoning", &e);
-        }
-        Err(e) => {
-            return Err(fail(
-                "structured_reasoning",
-                format!("dispatch failed: {e}"),
-            ));
-        }
+        Ok(())
     }
 
-    // tool_choice_required: the model must call a tool.
-    let req = weather_request(model, "What is the weather in Oslo right now?", 256)
-        .with_tool_choice(ToolChoice::Required);
-    match recorded.dispatch(req, &cancel).await {
-        Ok(resp) => {
-            if tool_uses(&resp).is_empty() || resp.finish_reason != FinishReason::ToolUse {
-                return Err(fail("tool_choice_required", "returned no tool call".into()));
-            }
-            report(target_name, model, "tool_choice_required", &[&resp.usage]);
-        }
-        Err(e) if refused_by_model(&e) => {
-            report_refused(target_name, model, "tool_choice_required", &e);
-        }
-        Err(e) => {
-            return Err(fail(
-                "tool_choice_required",
-                format!("dispatch failed: {e}"),
-            ));
-        }
-    }
-
-    // tool_choice_named: the model must call the named tool, though the question asks for another.
-    let tool_doc = smoke_tools();
-    let req = LlmRequest::new(
-        model,
-        vec![
-            Message::system(SYSTEM_PROMPT),
-            Message::user(NAMED_TOOL_PROMPT),
-        ],
-        1024,
-    )
-    .with_tools(smoke_tool_definitions(&tool_doc))
-    .with_tool_choice(ToolChoice::Tool {
-        name: "get-ticket".into(),
-    });
-    match recorded.dispatch(req, &cancel).await {
-        Ok(resp) => {
-            let names: Vec<String> = tool_uses(&resp).into_iter().map(|c| c.1).collect();
-            if !names.iter().any(|name| name == "get-ticket")
-                || resp.finish_reason != FinishReason::ToolUse
-            {
-                return Err(fail(
-                    "tool_choice_named",
-                    format!("expected a get-ticket call, got {names:?}"),
-                ));
-            }
-            report(target_name, model, "tool_choice_named", &[&resp.usage]);
-        }
-        Err(e) if refused_by_model(&e) => {
-            report_refused(target_name, model, "tool_choice_named", &e);
-        }
-        Err(e) => {
-            return Err(fail("tool_choice_named", format!("dispatch failed: {e}")));
-        }
-    }
-
-    // parallel_tools: two tool calls in one reply, answered in one message with one result and
-    // one error result.
-    let turn1 = weather_request(
-        model,
-        "Get the current weather for Oslo and for Bergen. Call get_weather once for each city, \
-         both calls in this one reply.",
-        512,
-    )
-    .with_tool_choice(ToolChoice::Auto);
-    let turn1_resp = recorded
-        .dispatch(turn1.clone(), &cancel)
-        .await
-        .map_err(|e| fail("parallel_tools", format!("turn 1 failed: {e}")))?;
-    let calls = tool_uses(&turn1_resp);
-    if calls.len() < 2 || calls[0].0 == calls[1].0 {
-        return Err(fail(
-            "parallel_tools",
-            format!(
-                "expected two tool calls with distinct ids, got {}",
-                calls.len()
-            ),
-        ));
-    }
-    let mut results = vec![ContentBlock::tool_result(
-        calls[0].0.clone(),
-        WEATHER_TOOL_OUTPUT,
-    )];
-    for call in &calls[1..] {
-        results.push(ContentBlock::tool_error(
-            call.0.clone(),
-            "weather service unavailable",
-        ));
-    }
-    let mut messages = turn1.messages.clone();
-    messages.push(turn1_resp.to_assistant_message());
-    messages
-        .push(Message::tool_results(results).map_err(|e| fail("parallel_tools", e.to_string()))?);
-    // Room for a model that reasons by default before it answers.
-    let turn2 = LlmRequest::new(model, messages, 1024)
-        .with_tools(vec![weather_tool_definition()])
-        .with_tool_choice(ToolChoice::None);
-    let turn2_resp = direct
-        .dispatch(turn2, &cancel)
-        .await
-        .map_err(|e| fail("parallel_tools", format!("turn 2 failed: {e}")))?;
-    if collect_text(&turn2_resp.content).trim().is_empty()
-        || !is_text_finish_reason(&turn2_resp.finish_reason)
-    {
-        return Err(fail(
-            "parallel_tools",
-            "turn 2 returned no final text".into(),
-        ));
-    }
-    report(
-        target_name,
-        model,
-        "parallel_tools",
-        &[&turn1_resp.usage, &turn2_resp.usage],
-    );
-
-    // stream_tool: a tool call whose arguments arrive as deltas.
-    let req = weather_request(
-        model,
-        "What is the weather in Oslo right now? Use the tool.",
-        256,
-    )
-    .with_tool_choice(ToolChoice::Auto);
-    let (resp, seen) = stream_collect(direct, req, &cancel)
-        .await
-        .map_err(|e| fail("stream_tool", format!("stream failed: {e}")))?;
-    let calls = tool_uses(&resp);
-    let city = calls
-        .first()
-        .and_then(|c| c.2.get("city"))
-        .and_then(Value::as_str);
-    if !seen.contains(&"tool_use_start")
-        || !seen.contains(&"tool_use_delta")
-        || city.is_none_or(str::is_empty)
-    {
-        return Err(fail(
-            "stream_tool",
-            format!("expected a streamed get_weather call with a city, saw {seen:?}"),
-        ));
-    }
-    if resp.finish_reason != FinishReason::ToolUse {
-        return Err(fail(
-            "stream_tool",
-            format!("unexpected finish_reason {:?}", resp.finish_reason),
-        ));
-    }
-    report(target_name, model, "stream_tool", &[&resp.usage]);
-
-    // tool_loop: streamed rounds over several tools, one of them without arguments, with a failed
-    // result among them, until the model answers.
-    let task = tool_doc["task"].as_str().expect("task");
-    let mut messages = vec![Message::system(SYSTEM_PROMPT), Message::user(task)];
-    let mut called = std::collections::BTreeSet::new();
-    let mut failed_results = 0;
-    let mut usages = Vec::new();
-    let answer = loop {
-        if usages.len() == MAX_LOOP_ROUNDS {
-            return Err(fail(
-                "tool_loop",
-                format!("no answer after {MAX_LOOP_ROUNDS} rounds"),
-            ));
-        }
-        let req = LlmRequest::new(model, messages.clone(), 4096)
-            .with_tools(smoke_tool_definitions(&tool_doc))
-            .with_tool_choice(ToolChoice::Auto);
-        let (resp, _) = stream_collect(direct, req, &cancel).await.map_err(|e| {
-            fail(
-                "tool_loop",
-                format!("round {} failed: {e}", usages.len() + 1),
-            )
-        })?;
-        usages.push(resp.usage);
-        let calls = tool_uses(&resp);
-        if calls.is_empty() {
-            break resp;
-        }
-        let mut results = Vec::new();
-        for (id, name, input) in calls {
-            let (text, is_error) = scripted_result(&tool_doc, &name, &input);
-            called.insert(name);
-            results.push(if is_error {
-                failed_results += 1;
-                ContentBlock::tool_error(id, text)
-            } else {
-                ContentBlock::tool_result(id, text)
-            });
-        }
-        messages.push(resp.to_assistant_message());
-        messages
-            .push(Message::tool_results(results).map_err(|e| fail("tool_loop", e.to_string()))?);
-    };
-    let advertised: std::collections::BTreeSet<_> = smoke_tool_definitions(&tool_doc)
-        .into_iter()
-        .map(|tool| tool.name)
-        .collect();
-    if called != advertised || failed_results == 0 {
-        return Err(fail(
-            "tool_loop",
-            format!("called only {called:?}, with {failed_results} failed results"),
-        ));
-    }
-    let text = collect_text(&answer.content);
-    if !text.contains("4101") || answer.finish_reason != FinishReason::EndTurn {
-        return Err(fail(
-            "tool_loop",
-            format!("unexpected answer {text:?} ({:?})", answer.finish_reason),
-        ));
-    }
-    report(
-        target_name,
-        model,
-        "tool_loop",
-        &usages.iter().collect::<Vec<_>>(),
-    );
-
-    // media_input: an image and a PDF as data, in one message with a question about both. A
-    // model that takes no images refuses it.
-    let media = smoke_media();
-    let field = |part: &str, key: &str| media[part][key].as_str().expect("a string").to_string();
-    let question = media["question"].as_str().expect("question");
-    let req = LlmRequest::new(
-        model,
-        vec![Message {
-            role: Role::User,
-            content: vec![
-                ContentBlock::image(MediaSource::base64(
-                    field("image", "media_type"),
-                    field("image", "data"),
-                )),
-                ContentBlock::document_with_filename(
-                    MediaSource::base64(field("document", "media_type"), field("document", "data")),
-                    field("document", "filename"),
+    /// `parallel_tools`: two tool calls in one reply, answered in one message with one result and
+    /// one error result.
+    async fn parallel_tools(&self) -> Result<(), String> {
+        let Edges {
+            recorded,
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let turn1 = weather_request(
+            model,
+            "Get the current weather for Oslo and for Bergen. Call get_weather once for each city, \
+             both calls in this one reply.",
+            512,
+        )
+        .with_tool_choice(ToolChoice::Auto);
+        let turn1_resp = recorded
+            .dispatch(turn1.clone(), &self.cancel)
+            .await
+            .map_err(|e| self.fail("parallel_tools", format!("turn 1 failed: {e}")))?;
+        let calls = tool_uses(&turn1_resp);
+        if calls.len() < 2 || calls[0].0 == calls[1].0 {
+            return Err(self.fail(
+                "parallel_tools",
+                format!(
+                    "expected two tool calls with distinct ids, got {}",
+                    calls.len()
                 ),
-                ContentBlock::text(question),
-            ],
-        }],
-        1024,
-    );
-    match direct.dispatch(req, &cancel).await {
-        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "media_input", &e),
-        Err(e) => return Err(fail("media_input", format!("dispatch failed: {e}"))),
-        Ok(resp) => {
-            let text = collect_text(&resp.content).to_lowercase();
-            let expected = media["answer_contains"]
-                .as_array()
-                .expect("answer_contains");
-            if !expected
-                .iter()
-                .all(|word| text.contains(word.as_str().expect("a word")))
-            {
-                return Err(fail("media_input", format!("unexpected answer {text:?}")));
-            }
-            report(target_name, model, "media_input", &[&resp.usage]);
+            ));
         }
-    }
-
-    // tool_media: a tool gives an image and no text. A model that takes no images refuses it.
-    let tool = ToolDefinition::new(
-        field("tool", "name"),
-        field("tool", "description"),
-        media["tool"]["input_schema"].clone(),
-    );
-    let question = media["tool_question"].as_str().expect("tool_question");
-    let mut messages = vec![Message::user(question)];
-    let look_request = |messages: &[Message]| {
-        LlmRequest::new(model, messages.to_vec(), 1024).with_tools(vec![tool.clone()])
-    };
-    let turn1 = direct
-        .dispatch(look_request(&messages), &cancel)
-        .await
-        .map_err(|e| fail("tool_media", format!("turn 1 dispatch failed: {e}")))?;
-    let results: Vec<ContentBlock> = turn1
-        .tool_uses()
-        .iter()
-        .map(|call| {
-            let image = MediaSource::base64(field("image", "media_type"), field("image", "data"));
-            ContentBlock::tool_result_with_media(call, "", vec![ContentBlock::image(image)])
-        })
-        .collect();
-    if results.is_empty() {
-        return Err(fail("tool_media", "turn 1 called no tool".into()));
-    }
-    messages.push(turn1.to_assistant_message());
-    messages.push(Message::tool_results(results).map_err(|e| fail("tool_media", e.to_string()))?);
-    match direct.dispatch(look_request(&messages), &cancel).await {
-        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "tool_media", &e),
-        Err(e) => return Err(fail("tool_media", format!("turn 2 dispatch failed: {e}"))),
-        Ok(turn2) => {
-            let text = collect_text(&turn2.content).to_lowercase();
-            let expected = media["tool_answer_contains"]
-                .as_array()
-                .expect("tool_answer_contains");
-            if !expected
-                .iter()
-                .all(|word| text.contains(word.as_str().expect("a word")))
-            {
-                return Err(fail("tool_media", format!("unexpected answer {text:?}")));
-            }
-            report(
-                target_name,
-                model,
-                "tool_media",
-                &[&turn1.usage, &turn2.usage],
-            );
+        let mut results = vec![ContentBlock::tool_result(
+            calls[0].0.clone(),
+            WEATHER_TOOL_OUTPUT,
+        )];
+        for call in &calls[1..] {
+            results.push(ContentBlock::tool_error(
+                call.0.clone(),
+                "weather service unavailable",
+            ));
         }
-    }
-
-    // web_search: the provider searches by itself, with a tool of the caller in the same request;
-    // the streamed answer then goes back whole, so the vendor checks its own blocks.
-    let mut messages = vec![Message::user(
-        "Search the web for the newest stable version of the Rust programming language. Answer in one sentence.",
-    )];
-    let search_request = |messages: &[Message]| {
-        LlmRequest::new(model, messages.to_vec(), 4096)
+        let mut messages = turn1.messages.clone();
+        messages.push(turn1_resp.to_assistant_message());
+        messages.push(
+            Message::tool_results(results)
+                .map_err(|e| self.fail("parallel_tools", e.to_string()))?,
+        );
+        // Room for a model that reasons by default before it answers.
+        let turn2 = LlmRequest::new(model, messages, 1024)
             .with_tools(vec![weather_tool_definition()])
-            .with_provider_tools(vec![ProviderTool::web_search()])
-    };
-    match stream_collect(direct, search_request(&messages), &cancel).await {
-        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "web_search", &e),
-        Err(e) => return Err(fail("web_search", format!("turn 1 stream failed: {e}"))),
-        Ok((turn1, _)) => {
-            let cited = check_citations(&turn1).map_err(|e| fail("web_search", e))?;
-            if cited && vendor.provider_tool_blocks && !has_provider_tool(&turn1) {
-                return Err(fail(
-                    "web_search",
-                    "sources without a provider_tool block".into(),
+            .with_tool_choice(ToolChoice::None);
+        let turn2_resp = direct
+            .dispatch(turn2, &self.cancel)
+            .await
+            .map_err(|e| self.fail("parallel_tools", format!("turn 2 failed: {e}")))?;
+        if collect_text(&turn2_resp.content).trim().is_empty()
+            || !is_text_finish_reason(&turn2_resp.finish_reason)
+        {
+            return Err(self.fail("parallel_tools", "turn 2 returned no final text".into()));
+        }
+        report(
+            target_name,
+            model,
+            "parallel_tools",
+            &[&turn1_resp.usage, &turn2_resp.usage],
+        );
+        Ok(())
+    }
+
+    /// `stream_tool`: a tool call whose arguments arrive as deltas.
+    async fn stream_tool(&self) -> Result<(), String> {
+        let Edges {
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let req = weather_request(
+            model,
+            "What is the weather in Oslo right now? Use the tool.",
+            256,
+        )
+        .with_tool_choice(ToolChoice::Auto);
+        let (resp, seen) = stream_collect(direct, req, &self.cancel)
+            .await
+            .map_err(|e| self.fail("stream_tool", format!("stream failed: {e}")))?;
+        let calls = tool_uses(&resp);
+        let city = calls
+            .first()
+            .and_then(|c| c.2.get("city"))
+            .and_then(Value::as_str);
+        if !seen.contains(&"tool_use_start")
+            || !seen.contains(&"tool_use_delta")
+            || city.is_none_or(str::is_empty)
+        {
+            return Err(self.fail(
+                "stream_tool",
+                format!("expected a streamed get_weather call with a city, saw {seen:?}"),
+            ));
+        }
+        if resp.finish_reason != FinishReason::ToolUse {
+            return Err(self.fail(
+                "stream_tool",
+                format!("unexpected finish_reason {:?}", resp.finish_reason),
+            ));
+        }
+        report(target_name, model, "stream_tool", &[&resp.usage]);
+        Ok(())
+    }
+
+    /// `tool_loop`: streamed rounds over several tools, one of them without arguments, with a failed
+    /// result among them, until the model answers.
+    async fn tool_loop(&self) -> Result<(), String> {
+        let Edges {
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let tool_doc = smoke_tools();
+        let task = tool_doc["task"].as_str().expect("task");
+        let mut messages = vec![Message::system(SYSTEM_PROMPT), Message::user(task)];
+        let mut called = std::collections::BTreeSet::new();
+        let mut failed_results = 0;
+        let mut usages = Vec::new();
+        let answer = loop {
+            if usages.len() == MAX_LOOP_ROUNDS {
+                return Err(self.fail(
+                    "tool_loop",
+                    format!("no answer after {MAX_LOOP_ROUNDS} rounds"),
                 ));
             }
-            if collect_text(&turn1.content).trim().is_empty() {
-                return Err(fail("web_search", "turn 1 returned empty text".into()));
-            }
-            messages.push(turn1.to_assistant_message());
-            messages.push(Message::user("Say that again in Norwegian."));
-            let turn2 = direct
-                .dispatch(search_request(&messages), &cancel)
+            let req = LlmRequest::new(model, messages.clone(), 4096)
+                .with_tools(smoke_tool_definitions(&tool_doc))
+                .with_tool_choice(ToolChoice::Auto);
+            let (resp, _) = stream_collect(direct, req, &self.cancel)
                 .await
-                .map_err(|e| fail("web_search", format!("turn 2 dispatch failed: {e}")))?;
-            if collect_text(&turn2.content).trim().is_empty() {
-                return Err(fail("web_search", "turn 2 returned empty text".into()));
+                .map_err(|e| {
+                    self.fail(
+                        "tool_loop",
+                        format!("round {} failed: {e}", usages.len() + 1),
+                    )
+                })?;
+            usages.push(resp.usage);
+            let calls = tool_uses(&resp);
+            if calls.is_empty() {
+                break resp;
             }
-            let usage = [turn1.usage, turn2.usage];
-            if cited {
-                report(target_name, model, "web_search", &[&usage[0], &usage[1]]);
-            } else {
-                report_params(
+            let mut results = Vec::new();
+            for (id, name, input) in calls {
+                let (text, is_error) = scripted_result(&tool_doc, &name, &input);
+                called.insert(name);
+                results.push(if is_error {
+                    failed_results += 1;
+                    ContentBlock::tool_error(id, text)
+                } else {
+                    ContentBlock::tool_result(id, text)
+                });
+            }
+            messages.push(resp.to_assistant_message());
+            messages.push(
+                Message::tool_results(results)
+                    .map_err(|e| self.fail("tool_loop", e.to_string()))?,
+            );
+        };
+        let advertised: std::collections::BTreeSet<_> = smoke_tool_definitions(&tool_doc)
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        if called != advertised || failed_results == 0 {
+            return Err(self.fail(
+                "tool_loop",
+                format!("called only {called:?}, with {failed_results} failed results"),
+            ));
+        }
+        let text = collect_text(&answer.content);
+        if !text.contains("4101") || answer.finish_reason != FinishReason::EndTurn {
+            return Err(self.fail(
+                "tool_loop",
+                format!("unexpected answer {text:?} ({:?})", answer.finish_reason),
+            ));
+        }
+        report(
+            target_name,
+            model,
+            "tool_loop",
+            &usages.iter().collect::<Vec<_>>(),
+        );
+        Ok(())
+    }
+
+    /// `media_input`: an image and a PDF as data, in one message with a question about both. A
+    /// model that takes no images refuses it.
+    async fn media_input(&self) -> Result<(), String> {
+        let Edges {
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let question = self.media["question"].as_str().expect("question");
+        let req = LlmRequest::new(
+            model,
+            vec![Message {
+                role: Role::User,
+                content: vec![
+                    ContentBlock::image(MediaSource::base64(
+                        self.field("image", "media_type"),
+                        self.field("image", "data"),
+                    )),
+                    ContentBlock::document_with_filename(
+                        MediaSource::base64(
+                            self.field("document", "media_type"),
+                            self.field("document", "data"),
+                        ),
+                        self.field("document", "filename"),
+                    ),
+                    ContentBlock::text(question),
+                ],
+            }],
+            1024,
+        );
+        match direct.dispatch(req, &self.cancel).await {
+            Err(e) if refused_by_model(&e) => report_refused(target_name, model, "media_input", &e),
+            Err(e) => return Err(self.fail("media_input", format!("dispatch failed: {e}"))),
+            Ok(resp) => {
+                let text = collect_text(&resp.content).to_lowercase();
+                let expected = self.media["answer_contains"]
+                    .as_array()
+                    .expect("answer_contains");
+                if !expected
+                    .iter()
+                    .all(|word| text.contains(word.as_str().expect("a word")))
+                {
+                    return Err(self.fail("media_input", format!("unexpected answer {text:?}")));
+                }
+                report(target_name, model, "media_input", &[&resp.usage]);
+            }
+        }
+        Ok(())
+    }
+
+    /// `tool_media`: a tool gives an image and no text. A model that takes no images refuses it.
+    async fn tool_media(&self) -> Result<(), String> {
+        let Edges {
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let tool = ToolDefinition::new(
+            self.field("tool", "name"),
+            self.field("tool", "description"),
+            self.media["tool"]["input_schema"].clone(),
+        );
+        let question = self.media["tool_question"].as_str().expect("tool_question");
+        let mut messages = vec![Message::user(question)];
+        let look_request = |messages: &[Message]| {
+            LlmRequest::new(model, messages.to_vec(), 1024).with_tools(vec![tool.clone()])
+        };
+        let turn1 = direct
+            .dispatch(look_request(&messages), &self.cancel)
+            .await
+            .map_err(|e| self.fail("tool_media", format!("turn 1 dispatch failed: {e}")))?;
+        let results: Vec<ContentBlock> = turn1
+            .tool_uses()
+            .iter()
+            .map(|call| {
+                let image = MediaSource::base64(
+                    self.field("image", "media_type"),
+                    self.field("image", "data"),
+                );
+                ContentBlock::tool_result_with_media(call, "", vec![ContentBlock::image(image)])
+            })
+            .collect();
+        if results.is_empty() {
+            return Err(self.fail("tool_media", "turn 1 called no tool".into()));
+        }
+        messages.push(turn1.to_assistant_message());
+        messages.push(
+            Message::tool_results(results).map_err(|e| self.fail("tool_media", e.to_string()))?,
+        );
+        match direct.dispatch(look_request(&messages), &self.cancel).await {
+            Err(e) if refused_by_model(&e) => report_refused(target_name, model, "tool_media", &e),
+            Err(e) => return Err(self.fail("tool_media", format!("turn 2 dispatch failed: {e}"))),
+            Ok(turn2) => {
+                let text = collect_text(&turn2.content).to_lowercase();
+                let expected = self.media["tool_answer_contains"]
+                    .as_array()
+                    .expect("tool_answer_contains");
+                if !expected
+                    .iter()
+                    .all(|word| text.contains(word.as_str().expect("a word")))
+                {
+                    return Err(self.fail("tool_media", format!("unexpected answer {text:?}")));
+                }
+                report(
                     target_name,
                     model,
-                    "web_search",
-                    &usage,
-                    &["not_cited".into()],
+                    "tool_media",
+                    &[&turn1.usage, &turn2.usage],
                 );
             }
         }
+        Ok(())
     }
 
-    // web_fetch: the provider reads a page by its address.
-    if vendor.web_fetch {
+    /// `web_search`: the provider searches by itself, with a tool of the caller in the same request;
+    /// the streamed answer then goes back whole, so the vendor checks its own blocks.
+    async fn web_search(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let mut messages = vec![Message::user(
+            "Search the web for the newest stable version of the Rust programming language. Answer in one sentence.",
+        )];
+        let search_request = |messages: &[Message]| {
+            LlmRequest::new(model, messages.to_vec(), 4096)
+                .with_tools(vec![weather_tool_definition()])
+                .with_provider_tools(vec![ProviderTool::web_search()])
+        };
+        match stream_collect(direct, search_request(&messages), &self.cancel).await {
+            Err(e) if refused_by_model(&e) => report_refused(target_name, model, "web_search", &e),
+            Err(e) => return Err(self.fail("web_search", format!("turn 1 stream failed: {e}"))),
+            Ok((turn1, _)) => {
+                let cited = check_citations(&turn1).map_err(|e| self.fail("web_search", e))?;
+                if cited && vendor.provider_tool_blocks && !has_provider_tool(&turn1) {
+                    return Err(
+                        self.fail("web_search", "sources without a provider_tool block".into())
+                    );
+                }
+                if collect_text(&turn1.content).trim().is_empty() {
+                    return Err(self.fail("web_search", "turn 1 returned empty text".into()));
+                }
+                messages.push(turn1.to_assistant_message());
+                messages.push(Message::user("Say that again in Norwegian."));
+                let turn2 = direct
+                    .dispatch(search_request(&messages), &self.cancel)
+                    .await
+                    .map_err(|e| self.fail("web_search", format!("turn 2 dispatch failed: {e}")))?;
+                if collect_text(&turn2.content).trim().is_empty() {
+                    return Err(self.fail("web_search", "turn 2 returned empty text".into()));
+                }
+                let usage = [turn1.usage, turn2.usage];
+                if cited {
+                    report(target_name, model, "web_search", &[&usage[0], &usage[1]]);
+                } else {
+                    report_params(
+                        target_name,
+                        model,
+                        "web_search",
+                        &usage,
+                        &["not_cited".into()],
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `web_fetch`: the provider reads a page by its address.
+    async fn web_fetch(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
         let req = LlmRequest::new(
             model,
             vec![Message::user(
@@ -1677,25 +1886,33 @@ async fn run_edges(
             4096,
         )
         .with_provider_tools(vec![ProviderTool::web_fetch()]);
-        match direct.dispatch(req, &cancel).await {
+        match direct.dispatch(req, &self.cancel).await {
             Err(e) if refused_by_model(&e) => report_refused(target_name, model, "web_fetch", &e),
-            Err(e) => return Err(fail("web_fetch", format!("dispatch failed: {e}"))),
+            Err(e) => return Err(self.fail("web_fetch", format!("dispatch failed: {e}"))),
             Ok(resp) => {
                 let text = collect_text(&resp.content);
                 if !text.to_lowercase().contains("example domain") {
-                    return Err(fail("web_fetch", format!("unexpected answer {text:?}")));
+                    return Err(self.fail("web_fetch", format!("unexpected answer {text:?}")));
                 }
                 if vendor.provider_tool_blocks && !has_provider_tool(&resp) {
-                    return Err(fail("web_fetch", "no provider_tool block".into()));
+                    return Err(self.fail("web_fetch", "no provider_tool block".into()));
                 }
                 report(target_name, model, "web_fetch", &[&resp.usage]);
             }
         }
+        Ok(())
     }
 
-    // code_execution: the provider runs code the model writes; the streamed answer then goes back
-    // whole, with its container where the provider names one.
-    if vendor.kind != ProviderKind::Openrouter {
+    /// `code_execution`: the provider runs code the model writes; the streamed answer then goes back
+    /// whole, with its container where the provider names one.
+    async fn code_execution(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
         let mut messages = vec![Message::user(
             "Use code execution to add up the first 20 prime numbers. Reply with only the number.",
         )];
@@ -1704,39 +1921,38 @@ async fn run_edges(
                 ProviderTool::CodeExecution(CodeExecution { container }),
             ])
         };
-        match stream_collect(direct, code_request(&messages, None), &cancel).await {
+        match stream_collect(direct, code_request(&messages, None), &self.cancel).await {
             Err(e) if refused_by_model(&e) => {
                 report_refused(target_name, model, "code_execution", &e);
             }
             Err(e) => {
-                return Err(fail("code_execution", format!("turn 1 stream failed: {e}")));
+                return Err(self.fail("code_execution", format!("turn 1 stream failed: {e}")));
             }
             Ok((turn1, _)) => {
                 let text = collect_text(&turn1.content);
                 if !text.contains("639") || !has_provider_tool(&turn1) {
-                    return Err(fail(
+                    return Err(self.fail(
                         "code_execution",
                         format!("expected 639 and a provider_tool block, got {text:?}"),
                     ));
                 }
                 let container = turn1.container_id().map(str::to_owned);
                 if container.is_none() && vendor.kind != ProviderKind::Gemini {
-                    return Err(fail("code_execution", "no container id".into()));
+                    return Err(self.fail("code_execution", "no container id".into()));
                 }
                 messages.push(turn1.to_assistant_message());
                 messages.push(Message::user(
                     "Now use code execution to subtract 39 from it. Reply with only the number.",
                 ));
                 let turn2 = direct
-                    .dispatch(code_request(&messages, container), &cancel)
+                    .dispatch(code_request(&messages, container), &self.cancel)
                     .await
-                    .map_err(|e| fail("code_execution", format!("turn 2 dispatch failed: {e}")))?;
+                    .map_err(|e| {
+                        self.fail("code_execution", format!("turn 2 dispatch failed: {e}"))
+                    })?;
                 let text = collect_text(&turn2.content);
                 if !text.contains("600") {
-                    return Err(fail(
-                        "code_execution",
-                        format!("expected 600, got {text:?}"),
-                    ));
+                    return Err(self.fail("code_execution", format!("expected 600, got {text:?}")));
                 }
                 report(
                     target_name,
@@ -1746,29 +1962,39 @@ async fn run_edges(
                 );
             }
         }
+        Ok(())
     }
 
-    // computer_use: the model asks for a screenshot by its provider's own tool, streamed; the call
-    // then goes back whole with a picture as the answer. Gemini wants the page's address beside it.
-    if vendor.kind != ProviderKind::Openrouter {
-        let question = media["screen_question"].as_str().expect("screen_question");
+    /// `computer_use`: the model asks for a screenshot by its provider's own tool, streamed; the call
+    /// then goes back whole with a picture as the answer. Gemini wants the page's address beside it.
+    async fn computer_use(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let question = self.media["screen_question"]
+            .as_str()
+            .expect("screen_question");
         let mut messages = vec![Message::user(question)];
         let screen_request = |messages: &[Message]| {
             LlmRequest::new(model, messages.to_vec(), 2048)
                 .with_computer_use(ComputerUse::new(ComputerEnvironment::Browser))
         };
-        match stream_collect(direct, screen_request(&messages), &cancel).await {
+        match stream_collect(direct, screen_request(&messages), &self.cancel).await {
             Err(e) if refused_by_model(&e) => {
                 report_refused(target_name, model, "computer_use", &e);
             }
             Err(e) => {
-                return Err(fail("computer_use", format!("turn 1 stream failed: {e}")));
+                return Err(self.fail("computer_use", format!("turn 1 stream failed: {e}")));
             }
             Ok((turn1, _)) => {
                 let calls = turn1.tool_uses();
                 let gemini = vendor.kind == ProviderKind::Gemini;
                 if calls.is_empty() || calls.iter().any(|c| c.toolset.is_none() != gemini) {
-                    return Err(fail(
+                    return Err(self.fail(
                         "computer_use",
                         format!("turn 1 made no marked call: {:?}", turn1.content),
                     ));
@@ -1780,8 +2006,8 @@ async fn run_edges(
                         output: String::new(),
                         is_error: false,
                         media: vec![ContentBlock::image(MediaSource::base64(
-                            field("image", "media_type"),
-                            field("image", "data"),
+                            self.field("image", "media_type"),
+                            self.field("image", "data"),
                         ))],
                         data: gemini.then(|| {
                             serde_json::Map::from_iter([(
@@ -1794,21 +2020,23 @@ async fn run_edges(
                 messages.push(turn1.to_assistant_message());
                 messages.push(
                     Message::tool_results(results)
-                        .map_err(|e| fail("computer_use", e.to_string()))?,
+                        .map_err(|e| self.fail("computer_use", e.to_string()))?,
                 );
                 let turn2 = direct
-                    .dispatch(screen_request(&messages), &cancel)
+                    .dispatch(screen_request(&messages), &self.cancel)
                     .await
-                    .map_err(|e| fail("computer_use", format!("turn 2 dispatch failed: {e}")))?;
+                    .map_err(|e| {
+                        self.fail("computer_use", format!("turn 2 dispatch failed: {e}"))
+                    })?;
                 let text = collect_text(&turn2.content).to_lowercase();
-                let expected = media["tool_answer_contains"]
+                let expected = self.media["tool_answer_contains"]
                     .as_array()
                     .expect("tool_answer_contains");
                 if !expected
                     .iter()
                     .all(|word| text.contains(word.as_str().expect("a word")))
                 {
-                    return Err(fail("computer_use", format!("unexpected answer {text:?}")));
+                    return Err(self.fail("computer_use", format!("unexpected answer {text:?}")));
                 }
                 report(
                     target_name,
@@ -1818,11 +2046,18 @@ async fn run_edges(
                 );
             }
         }
+        Ok(())
     }
 
-    // mcp: the provider lists a public MCP server's tools and calls them itself; the answer then
-    // goes back whole for a second turn, which the vendor must take.
-    if vendor.kind != ProviderKind::Openrouter {
+    /// `mcp`: the provider lists a public MCP server's tools and calls them itself; the answer then
+    /// goes back whole for a second turn, which the vendor must take.
+    async fn mcp(&self) -> Result<(), String> {
+        let Edges {
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
         let mcp = || {
             vec![ProviderTool::mcp(vec![McpServer::new(
                 MCP_SERVER_NAME,
@@ -1833,15 +2068,15 @@ async fn run_edges(
             "Use the docs server to find what the Responses API is. Answer in one sentence.",
         )];
         let turn1 = LlmRequest::new(model, messages.clone(), 4096).with_provider_tools(mcp());
-        match direct.dispatch(turn1, &cancel).await {
+        match direct.dispatch(turn1, &self.cancel).await {
             Err(e) if refused_by_model(&e) => report_refused(target_name, model, "mcp", &e),
-            Err(e) => return Err(fail("mcp", format!("turn 1 dispatch failed: {e}"))),
+            Err(e) => return Err(self.fail("mcp", format!("turn 1 dispatch failed: {e}"))),
             Ok(turn1) => {
                 if !has_provider_tool(&turn1) {
-                    return Err(fail("mcp", "turn 1 has no provider_tool block".into()));
+                    return Err(self.fail("mcp", "turn 1 has no provider_tool block".into()));
                 }
                 if collect_text(&turn1.content).trim().is_empty() {
-                    return Err(fail("mcp", "turn 1 has no text".into()));
+                    return Err(self.fail("mcp", "turn 1 has no text".into()));
                 }
                 messages.push(turn1.to_assistant_message());
                 messages.push(Message::user(
@@ -1849,21 +2084,28 @@ async fn run_edges(
                 ));
                 let turn2 = LlmRequest::new(model, messages, 4096).with_provider_tools(mcp());
                 let turn2 = direct
-                    .dispatch(turn2, &cancel)
+                    .dispatch(turn2, &self.cancel)
                     .await
-                    .map_err(|e| fail("mcp", format!("turn 2 dispatch failed: {e}")))?;
+                    .map_err(|e| self.fail("mcp", format!("turn 2 dispatch failed: {e}")))?;
                 if collect_text(&turn2.content).trim().is_empty() {
-                    return Err(fail("mcp", "turn 2 has no text".into()));
+                    return Err(self.fail("mcp", "turn 2 has no text".into()));
                 }
                 report(target_name, model, "mcp", &[&turn1.usage, &turn2.usage]);
             }
         }
+        Ok(())
     }
 
-    // tool_search: three deferred tools behind the provider's tool search; the model must find
-    // and call the weather tool, and the answer goes back whole with the result. OpenAI takes the
-    // call back only with its namespace.
-    if matches!(vendor.kind, ProviderKind::Anthropic | ProviderKind::Openai) {
+    /// `tool_search`: three deferred tools behind the provider's tool search; the model must find
+    /// and call the weather tool, and the answer goes back whole with the result. OpenAI takes the
+    /// call back only with its namespace.
+    async fn tool_search(&self) -> Result<(), String> {
+        let Edges {
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
         let deferred = |tool: ToolDefinition| ToolDefinition {
             defer_loading: Some(true),
             ..tool
@@ -1891,41 +2133,36 @@ async fn run_edges(
         let turn1 = LlmRequest::new(model, messages.clone(), 1024)
             .with_tools(tools.clone())
             .with_provider_tools(vec![ProviderTool::tool_search()]);
-        match direct.dispatch(turn1, &cancel).await {
+        match direct.dispatch(turn1, &self.cancel).await {
             Err(e) if refused_by_model(&e) => report_refused(target_name, model, "tool_search", &e),
-            Err(e) => return Err(fail("tool_search", format!("turn 1 dispatch failed: {e}"))),
+            Err(e) => return Err(self.fail("tool_search", format!("turn 1 dispatch failed: {e}"))),
             Ok(turn1) => {
                 if !has_provider_tool(&turn1) {
-                    return Err(fail(
-                        "tool_search",
-                        "turn 1 has no provider_tool block".into(),
-                    ));
+                    return Err(
+                        self.fail("tool_search", "turn 1 has no provider_tool block".into())
+                    );
                 }
                 let Some(call) = turn1
                     .tool_uses()
                     .into_iter()
                     .find(|call| call.name == WEATHER_TOOL_NAME)
                 else {
-                    return Err(fail(
-                        "tool_search",
-                        "turn 1 did not call get_weather".into(),
-                    ));
+                    return Err(self.fail("tool_search", "turn 1 did not call get_weather".into()));
                 };
                 let result = ContentBlock::tool_result(call.id, "Sunny, 3 C");
                 messages.push(turn1.to_assistant_message());
                 messages.push(
                     Message::tool_results(vec![result])
-                        .map_err(|e| fail("tool_search", e.to_string()))?,
+                        .map_err(|e| self.fail("tool_search", e.to_string()))?,
                 );
                 let turn2 = LlmRequest::new(model, messages, 1024)
                     .with_tools(tools)
                     .with_provider_tools(vec![ProviderTool::tool_search()]);
-                let turn2 = direct
-                    .dispatch(turn2, &cancel)
-                    .await
-                    .map_err(|e| fail("tool_search", format!("turn 2 dispatch failed: {e}")))?;
+                let turn2 = direct.dispatch(turn2, &self.cancel).await.map_err(|e| {
+                    self.fail("tool_search", format!("turn 2 dispatch failed: {e}"))
+                })?;
                 if collect_text(&turn2.content).trim().is_empty() {
-                    return Err(fail("tool_search", "turn 2 has no text".into()));
+                    return Err(self.fail("tool_search", "turn 2 has no text".into()));
                 }
                 report(
                     target_name,
@@ -1935,170 +2172,190 @@ async fn run_edges(
                 );
             }
         }
+        Ok(())
     }
 
-    // thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
-    // (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
-    // result; the vendor checks it. A model without reasoning refuses the level.
-    let turn1 = weather_request(
-        model,
-        "First count the prime numbers below 200, then call get_weather for Oslo.",
-        4096,
-    )
-    .with_tool_choice(ToolChoice::Auto)
-    .with_reasoning(ReasoningEffort::High);
-    match stream_collect(direct, turn1.clone(), &cancel).await {
-        Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
-            report_refused(target_name, model, "thinking_replay", &e);
-        }
-        Err(e) => {
-            return Err(fail(
-                "thinking_replay",
-                format!("turn 1 stream failed: {e}"),
-            ));
-        }
-        Ok((turn1_resp, seen)) => {
-            let (proof, chunk) = match vendor.thinking_proof {
-                ThinkingProof::Signature => (
-                    turn1_resp.content.iter().any(|b| {
-                        matches!(b, ContentBlock::Thinking { signature: Some(s), .. } if !s.is_empty())
-                    }),
-                    "thinking_signature",
-                ),
-                ThinkingProof::Encrypted => (
-                    turn1_resp.content.iter().any(|b| {
-                        matches!(b, ContentBlock::Thinking { encrypted: Some(e), .. } if !e.is_empty())
-                    }),
-                    "thinking_encrypted",
-                ),
-                ThinkingProof::ToolSignature => (
-                    turn1_resp.content.iter().any(|b| {
-                        matches!(b, ContentBlock::ToolUse { signature: Some(s), .. } if !s.is_empty())
-                    }),
-                    "tool_use_signature",
-                ),
-            };
-            let calls = tool_uses(&turn1_resp);
-            let not_reasoned = vendor.reasoning_optional
-                && !turn1_resp
-                    .content
-                    .iter()
-                    .any(|b| matches!(b, ContentBlock::Thinking { .. }));
-            if (!not_reasoned && (!proof || !seen.contains(&chunk))) || calls.is_empty() {
-                return Err(fail(
-                    "thinking_replay",
-                    format!(
-                        "expected replayable thinking ({chunk}) and a tool call, saw {seen:?} and {} calls",
-                        calls.len()
+    /// `thinking_replay`: streamed reasoning with its signature (Anthropic), encrypted content
+    /// (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
+    /// result; the vendor checks it. A model without reasoning refuses the level.
+    async fn thinking_replay(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let turn1 = weather_request(
+            model,
+            "First count the prime numbers below 200, then call get_weather for Oslo.",
+            4096,
+        )
+        .with_tool_choice(ToolChoice::Auto)
+        .with_reasoning(ReasoningEffort::High);
+        match stream_collect(direct, turn1.clone(), &self.cancel).await {
+            Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
+                report_refused(target_name, model, "thinking_replay", &e);
+            }
+            Err(e) => {
+                return Err(self.fail("thinking_replay", format!("turn 1 stream failed: {e}")));
+            }
+            Ok((turn1_resp, seen)) => {
+                let (proof, chunk) = match vendor.thinking_proof {
+                    ThinkingProof::Signature => (
+                        turn1_resp.content.iter().any(|b| {
+                            matches!(b, ContentBlock::Thinking { signature: Some(s), .. } if !s.is_empty())
+                        }),
+                        "thinking_signature",
                     ),
-                ));
-            }
-            let mut messages = turn1.messages.clone();
-            messages.push(turn1_resp.to_assistant_message());
-            messages.push(
-                Message::tool_results(
-                    calls
+                    ThinkingProof::Encrypted => (
+                        turn1_resp.content.iter().any(|b| {
+                            matches!(b, ContentBlock::Thinking { encrypted: Some(e), .. } if !e.is_empty())
+                        }),
+                        "thinking_encrypted",
+                    ),
+                    ThinkingProof::ToolSignature => (
+                        turn1_resp.content.iter().any(|b| {
+                            matches!(b, ContentBlock::ToolUse { signature: Some(s), .. } if !s.is_empty())
+                        }),
+                        "tool_use_signature",
+                    ),
+                };
+                let calls = tool_uses(&turn1_resp);
+                let not_reasoned = vendor.reasoning_optional
+                    && !turn1_resp
+                        .content
                         .iter()
-                        .map(|c| ContentBlock::tool_result(c.0.clone(), WEATHER_TOOL_OUTPUT))
-                        .collect(),
-                )
-                .map_err(|e| fail("thinking_replay", e.to_string()))?,
-            );
-            let turn2 = LlmRequest::new(model, messages, 4096)
-                .with_tools(vec![weather_tool_definition()])
-                .with_tool_choice(ToolChoice::Auto)
-                .with_reasoning(ReasoningEffort::High);
-            let turn2_resp = direct
-                .dispatch(turn2, &cancel)
-                .await
-                .map_err(|e| fail("thinking_replay", format!("turn 2 failed: {e}")))?;
-            if collect_text(&turn2_resp.content).trim().is_empty() {
-                return Err(fail("thinking_replay", "turn 2 returned no text".into()));
-            }
-            if not_reasoned {
-                report_params(
-                    target_name,
-                    model,
-                    "thinking_replay",
-                    &[turn1_resp.usage, turn2_resp.usage],
-                    &["not_reasoned".to_string()],
-                );
-            } else {
-                report(
-                    target_name,
-                    model,
-                    "thinking_replay",
-                    &[&turn1_resp.usage, &turn2_resp.usage],
-                );
-            }
-        }
-    }
-
-    // cancel_stream: cancelling after the first text delta ends the stream as cancelled.
-    let req = LlmRequest::new(
-        model,
-        vec![
-            Message::system(SYSTEM_PROMPT),
-            Message::user("Write the numbers from 1 to 300, one per line."),
-        ],
-        1024,
-    );
-    let call_cancel = CancellationToken::new();
-    let mut stream = direct
-        .dispatch_stream(req, &call_cancel)
-        .await
-        .map_err(|e| fail("cancel_stream", format!("dispatch_stream failed: {e}")))?;
-    let mut cancelled = false;
-    let outcome = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(StreamingChunk::TextDelta { .. }) if !call_cancel.is_cancelled() => {
-                    call_cancel.cancel()
+                        .any(|b| matches!(b, ContentBlock::Thinking { .. }));
+                if (!not_reasoned && (!proof || !seen.contains(&chunk))) || calls.is_empty() {
+                    return Err(self.fail(
+                        "thinking_replay",
+                        format!(
+                            "expected replayable thinking ({chunk}) and a tool call, saw {seen:?} and {} calls",
+                            calls.len()
+                        ),
+                    ));
                 }
-                Ok(_) => {}
-                Err(LlmProviderError::Cancelled) => {
-                    cancelled = true;
-                    break;
+                let mut messages = turn1.messages.clone();
+                messages.push(turn1_resp.to_assistant_message());
+                messages.push(
+                    Message::tool_results(
+                        calls
+                            .iter()
+                            .map(|c| ContentBlock::tool_result(c.0.clone(), WEATHER_TOOL_OUTPUT))
+                            .collect(),
+                    )
+                    .map_err(|e| self.fail("thinking_replay", e.to_string()))?,
+                );
+                let turn2 = LlmRequest::new(model, messages, 4096)
+                    .with_tools(vec![weather_tool_definition()])
+                    .with_tool_choice(ToolChoice::Auto)
+                    .with_reasoning(ReasoningEffort::High);
+                let turn2_resp = direct
+                    .dispatch(turn2, &self.cancel)
+                    .await
+                    .map_err(|e| self.fail("thinking_replay", format!("turn 2 failed: {e}")))?;
+                if collect_text(&turn2_resp.content).trim().is_empty() {
+                    return Err(self.fail("thinking_replay", "turn 2 returned no text".into()));
                 }
-                Err(e) => return Err(e.to_string()),
+                if not_reasoned {
+                    report_params(
+                        target_name,
+                        model,
+                        "thinking_replay",
+                        &[turn1_resp.usage, turn2_resp.usage],
+                        &["not_reasoned".to_string()],
+                    );
+                } else {
+                    report(
+                        target_name,
+                        model,
+                        "thinking_replay",
+                        &[&turn1_resp.usage, &turn2_resp.usage],
+                    );
+                }
             }
         }
         Ok(())
-    })
-    .await;
-    match outcome {
-        Ok(Ok(())) if cancelled => {}
-        Ok(Ok(())) => {
-            return Err(fail(
-                "cancel_stream",
-                "stream ended without cancelled".into(),
-            ));
-        }
-        Ok(Err(e)) => return Err(fail("cancel_stream", format!("unexpected error {e}"))),
-        Err(_) => return Err(fail("cancel_stream", "no cancelled within 30 s".into())),
     }
-    report(target_name, model, "cancel_stream", &[]);
 
-    // embeddings: texts that mean the same lie closer, and a text that is too long is refused.
-    if let Some(embedding_model) = vendor.embedding_model {
+    /// `cancel_stream`: cancelling after the first text delta ends the stream as cancelled.
+    async fn cancel_stream(&self) -> Result<(), String> {
+        let Edges {
+            direct,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let req = LlmRequest::new(
+            model,
+            vec![
+                Message::system(SYSTEM_PROMPT),
+                Message::user("Write the numbers from 1 to 300, one per line."),
+            ],
+            1024,
+        );
+        let call_cancel = CancellationToken::new();
+        let mut stream = direct
+            .dispatch_stream(req, &call_cancel)
+            .await
+            .map_err(|e| self.fail("cancel_stream", format!("dispatch_stream failed: {e}")))?;
+        let mut cancelled = false;
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(StreamingChunk::TextDelta { .. }) if !call_cancel.is_cancelled() => {
+                        call_cancel.cancel()
+                    }
+                    Ok(_) => {}
+                    Err(LlmProviderError::Cancelled) => {
+                        cancelled = true;
+                        break;
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            Ok(())
+        })
+        .await;
+        match outcome {
+            Ok(Ok(())) if cancelled => {}
+            Ok(Ok(())) => {
+                return Err(self.fail("cancel_stream", "stream ended without cancelled".into()));
+            }
+            Ok(Err(e)) => return Err(self.fail("cancel_stream", format!("unexpected error {e}"))),
+            Err(_) => return Err(self.fail("cancel_stream", "no cancelled within 30 s".into())),
+        }
+        report(target_name, model, "cancel_stream", &[]);
+        Ok(())
+    }
+
+    /// `embeddings`: texts that mean the same lie closer, and a text that is too long is refused.
+    async fn embeddings(&self, embedding_model: &str) -> Result<(), String> {
+        let Edges {
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
         let embedder = recorded
             .embedder()
-            .ok_or_else(|| fail("embeddings", "the provider gives out no embedder".into()))?;
+            .ok_or_else(|| self.fail("embeddings", "the provider gives out no embedder".into()))?;
         let req = EmbeddingRequest::new(embedding_model, EMBEDDING_TEXTS).with_dimensions(128);
         let resp = embedder
-            .embed(req, &cancel)
+            .embed(req, &self.cancel)
             .await
-            .map_err(|e| fail("embeddings", format!("embed failed: {e}")))?;
+            .map_err(|e| self.fail("embeddings", format!("embed failed: {e}")))?;
         let [cat, kitten, bank] = resp.embeddings.as_slice() else {
             let count = resp.embeddings.len();
-            return Err(fail("embeddings", format!("{count} vectors for 3 texts")));
+            return Err(self.fail("embeddings", format!("{count} vectors for 3 texts")));
         };
         if [cat, kitten, bank].iter().any(|v| v.len() != 128) {
-            return Err(fail("embeddings", "a vector is not 128 numbers".into()));
+            return Err(self.fail("embeddings", "a vector is not 128 numbers".into()));
         }
         let (near, far) = (cosine(cat, kitten), cosine(cat, bank));
         if near <= far {
-            return Err(fail(
+            return Err(self.fail(
                 "embeddings",
                 format!("the texts that mean the same are not closer: {near} and {far}"),
             ));
@@ -2106,48 +2363,57 @@ async fn run_edges(
         let usage = resp
             .usage
             .filter(|u| u.input_tokens > 0)
-            .ok_or_else(|| fail("embeddings", "no token count".into()))?;
+            .ok_or_else(|| self.fail("embeddings", "no token count".into()))?;
         let too_long = EmbeddingRequest::new(embedding_model, ["word ".repeat(10_000)]);
-        match embedder.embed(too_long, &cancel).await {
+        match embedder.embed(too_long, &self.cancel).await {
             Err(LlmProviderError::ContextExceeded { .. }) => {}
             other => {
-                return Err(fail(
+                return Err(self.fail(
                     "embeddings",
                     format!("expected context_exceeded for a long text, got {other:?}"),
                 ));
             }
         }
         report(target_name, model, "embeddings", &[&usage.into()]);
+        Ok(())
     }
 
-    // transcription: the recording comes back as text, with word times and a speaker where the
-    // provider has them.
-    if let Some(transcription_model) = vendor.transcription_model {
+    /// `transcription`: the recording comes back as text, with word times and a speaker where the
+    /// provider has them.
+    async fn transcription(&self, transcription_model: &str) -> Result<(), String> {
+        let Edges {
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
         let transcriber = recorded.transcriber().ok_or_else(|| {
-            fail(
+            self.fail(
                 "transcription",
                 "the provider gives out no transcriber".into(),
             )
         })?;
-        let audio =
-            MediaSource::base64(field("recording", "media_type"), field("recording", "data"));
+        let audio = MediaSource::base64(
+            self.field("recording", "media_type"),
+            self.field("recording", "data"),
+        );
         let mut req = TranscriptionRequest::new(transcription_model, audio)
-            .with_languages([field("recording", "language")])
-            .with_vocabulary([field("recording", "term")]);
+            .with_languages([self.field("recording", "language")])
+            .with_vocabulary([self.field("recording", "term")]);
         let detailed = recorded.kind() != ProviderKind::Openai;
         if detailed {
             req = req.with_word_timestamps().with_speakers();
         }
         let resp = transcriber
-            .transcribe(req, &cancel)
+            .transcribe(req, &self.cancel)
             .await
-            .map_err(|e| fail("transcription", format!("transcribe failed: {e}")))?;
+            .map_err(|e| self.fail("transcription", format!("transcribe failed: {e}")))?;
         if !resp
             .text
             .to_lowercase()
-            .contains(&field("recording", "says"))
+            .contains(&self.field("recording", "says"))
         {
-            return Err(fail(
+            return Err(self.fail(
                 "transcription",
                 format!("unexpected transcript {:?}", resp.text),
             ));
@@ -2157,28 +2423,35 @@ async fn run_edges(
             _ => !detailed,
         };
         if !in_order {
-            return Err(fail(
+            return Err(self.fail(
                 "transcription",
                 format!("the words are not in order: {:?}", resp.words),
             ));
         }
         let usage = resp
             .usage
-            .ok_or_else(|| fail("transcription", "no usage".into()))?;
+            .ok_or_else(|| self.fail("transcription", "no usage".into()))?;
         let tokens = TokenUsage {
             input_tokens: usage.input_tokens.unwrap_or(0),
             output_tokens: usage.output_tokens.unwrap_or(0),
             ..TokenUsage::default()
         };
         report(target_name, model, "transcription", &[&tokens]);
+        Ok(())
     }
 
-    // image: one image from a text, and that image changed.
-    if let Some(image_model) = vendor.image_model {
-        let generator = recorded
-            .image_generator()
-            .ok_or_else(|| fail("image", "the provider gives out no image generator".into()))?;
-        let text = |name: &str| media[name].as_str().unwrap_or_default().to_string();
+    /// `image`: one image from a text, and that image changed.
+    async fn image(&self, image_model: &str) -> Result<(), String> {
+        let Edges {
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let generator = recorded.image_generator().ok_or_else(|| {
+            self.fail("image", "the provider gives out no image generator".into())
+        })?;
+        let text = |name: &str| self.media[name].as_str().unwrap_or_default().to_string();
         let mut made = None;
         let mut usages = Vec::new();
         for prompt in ["image_prompt", "image_edit_prompt"] {
@@ -2189,18 +2462,20 @@ async fn run_edges(
                 req = req.with_quality("low");
             }
             let resp = generator
-                .generate_image(req, &cancel)
+                .generate_image(req, &self.cancel)
                 .await
-                .map_err(|e| fail("image", format!("{prompt} failed: {e}")))?;
+                .map_err(|e| self.fail("image", format!("{prompt} failed: {e}")))?;
             let image = &resp.images[0];
             if image.media_type != "image/jpeg" || !image.data.starts_with(b"\xff\xd8\xff") {
-                return Err(fail("image", format!("{prompt}: not a JPEG: {image:?}")));
+                return Err(self.fail("image", format!("{prompt}: not a JPEG: {image:?}")));
             }
             made = Some(MediaSource::base64(
                 &image.media_type,
                 BASE64.encode(&image.data),
             ));
-            let usage = resp.usage.ok_or_else(|| fail("image", "no usage".into()))?;
+            let usage = resp
+                .usage
+                .ok_or_else(|| self.fail("image", "no usage".into()))?;
             usages.push(TokenUsage {
                 input_tokens: usage.input_tokens.unwrap_or(0),
                 output_tokens: usage.output_tokens.unwrap_or(0),
@@ -2208,55 +2483,134 @@ async fn run_edges(
             });
         }
         report(target_name, model, "image", &[&usages[0], &usages[1]]);
+        Ok(())
     }
 
-    // speech: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
-    if let Some((speech_model, voice)) = vendor.speech {
-        let tokens = speak(recorded, speech_model, Some(voice), &cancel)
+    /// `speech`: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
+    async fn speech(&self, speech_model: &str, voice: &str) -> Result<(), String> {
+        let Edges {
+            recorded,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let tokens = speak(recorded, speech_model, Some(voice), &self.cancel)
             .await
-            .map_err(|e| fail("speech", e))?;
+            .map_err(|e| self.fail("speech", e))?;
         report(target_name, model, "speech", &[&tokens]);
-        let tokens = speak_stream(recorded, speech_model, Some(voice), &cancel)
+        let tokens = speak_stream(recorded, speech_model, Some(voice), &self.cancel)
             .await
-            .map_err(|e| fail("speech_stream", e))?;
+            .map_err(|e| self.fail("speech_stream", e))?;
         report(target_name, model, "speech_stream", &[&tokens]);
+        Ok(())
     }
 
-    // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
-    let req = LlmRequest::new(
-        vendor.unknown_model,
-        vec![Message::user("Reply with exactly the single word PONG.")],
-        16,
-    );
-    match direct.dispatch(req.clone(), &cancel).await {
-        Err(LlmProviderError::Status { status, .. }) if status == vendor.unknown_model_status => {}
-        other => {
-            return Err(fail(
-                "error_unknown_model",
-                format!(
-                    "expected status {}, got {other:?}",
-                    vendor.unknown_model_status
-                ),
-            ));
+    /// `error_unknown_model` and `error_bad_key`: vendor refusals surface as status errors.
+    async fn refusals(&self) -> Result<(), String> {
+        let Edges {
+            vendor,
+            direct,
+            bad_key,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let req = LlmRequest::new(
+            vendor.unknown_model,
+            vec![Message::user("Reply with exactly the single word PONG.")],
+            16,
+        );
+        match direct.dispatch(req.clone(), &self.cancel).await {
+            Err(LlmProviderError::Status { status, .. })
+                if status == vendor.unknown_model_status => {}
+            other => {
+                return Err(self.fail(
+                    "error_unknown_model",
+                    format!(
+                        "expected status {}, got {other:?}",
+                        vendor.unknown_model_status
+                    ),
+                ));
+            }
         }
+        report(target_name, model, "error_unknown_model", &[]);
+        let req = LlmRequest::new(
+            model,
+            vec![Message::user("Reply with exactly the single word PONG.")],
+            16,
+        );
+        match bad_key.dispatch(req, &self.cancel).await {
+            Err(LlmProviderError::Status { status, .. }) if status == vendor.bad_key_status => {}
+            other => {
+                return Err(self.fail(
+                    "error_bad_key",
+                    format!("expected status {}, got {other:?}", vendor.bad_key_status),
+                ));
+            }
+        }
+        report(target_name, model, "error_bad_key", &[]);
+        Ok(())
     }
-    report(target_name, model, "error_unknown_model", &[]);
-    let req = LlmRequest::new(
+}
+
+async fn run_edges(
+    vendor: &EdgeVendor,
+    recorded: &dyn LlmProvider,
+    direct: &dyn LlmProvider,
+    bad_key: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+) -> Result<(), String> {
+    let edges = Edges {
+        vendor,
+        recorded,
+        direct,
+        bad_key,
+        target_name,
         model,
-        vec![Message::user("Reply with exactly the single word PONG.")],
-        16,
-    );
-    match bad_key.dispatch(req, &cancel).await {
-        Err(LlmProviderError::Status { status, .. }) if status == vendor.bad_key_status => {}
-        other => {
-            return Err(fail(
-                "error_bad_key",
-                format!("expected status {}, got {other:?}", vendor.bad_key_status),
-            ));
-        }
+        cancel: CancellationToken::new(),
+        media: smoke_media(),
+    };
+    edges.unicode().await?;
+    edges.reasoning().await?;
+    edges.max_tokens().await?;
+    edges.sampling().await?;
+    edges.structured_reasoning().await?;
+    edges.tool_choice_required().await?;
+    edges.tool_choice_named().await?;
+    edges.parallel_tools().await?;
+    edges.stream_tool().await?;
+    edges.tool_loop().await?;
+    edges.media_input().await?;
+    edges.tool_media().await?;
+    edges.web_search().await?;
+    if vendor.web_fetch {
+        edges.web_fetch().await?;
     }
-    report(target_name, model, "error_bad_key", &[]);
-
+    // OpenRouter has no code execution, computer use or MCP servers.
+    if vendor.kind != ProviderKind::Openrouter {
+        edges.code_execution().await?;
+        edges.computer_use().await?;
+        edges.mcp().await?;
+    }
+    if matches!(vendor.kind, ProviderKind::Anthropic | ProviderKind::Openai) {
+        edges.tool_search().await?;
+    }
+    edges.thinking_replay().await?;
+    edges.cancel_stream().await?;
+    if let Some(embedding_model) = vendor.embedding_model {
+        edges.embeddings(embedding_model).await?;
+    }
+    if let Some(transcription_model) = vendor.transcription_model {
+        edges.transcription(transcription_model).await?;
+    }
+    if let Some(image_model) = vendor.image_model {
+        edges.image(image_model).await?;
+    }
+    if let Some((speech_model, voice)) = vendor.speech {
+        edges.speech(speech_model, voice).await?;
+    }
+    edges.refusals().await?;
     Ok(())
 }
 

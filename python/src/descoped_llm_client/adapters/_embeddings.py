@@ -18,7 +18,7 @@ from descoped_llm_client.adapters._common import (
 )
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import embed_call_usage
 from descoped_llm_client.provider import CancellationToken, Embedder, _is_blank
 from descoped_llm_client.types import (
@@ -87,7 +87,7 @@ def _preflight(
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise LlmProviderError.configuration("provider has been closed")
+        raise LlmProviderError.configuration(_PROVIDER_CLOSED)
     req = request if isinstance(request, EmbeddingRequest) else EmbeddingRequest.from_dict(request)
     if _is_blank(req.model):
         raise LlmProviderError.configuration("request.model must not be empty")

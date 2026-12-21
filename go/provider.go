@@ -87,20 +87,22 @@ func (o ClientOptions) validate() *LlmProviderError {
 		if h.value == nil {
 			continue
 		}
-		v := *h.value
-		blank := strings.TrimSpace(v) == ""
-		bad := false
-		for i := 0; i < len(v); i++ {
-			if v[i] < 0x20 || v[i] >= 0x7f {
-				bad = true
-				break
-			}
-		}
-		if blank || bad {
+		if strings.TrimSpace(*h.value) == "" || !isPrintableASCIILine(*h.value) {
 			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII")
 		}
 	}
 	return nil
+}
+
+// isPrintableASCIILine reports whether every byte of v is printable ASCII, so v is one line with no
+// control character.
+func isPrintableASCIILine(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (o ClientOptions) withDefaults() ClientOptions {
@@ -409,10 +411,48 @@ type LlmProvider interface {
 }
 
 // PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call.
+// Step 2, the closed provider, is each adapter's own; the Go-only refusal of values outside the closed
+// types runs last.
 func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, streaming bool) error {
 	if ctx != nil && ctx.Err() != nil {
 		return NewCancelledError()
 	}
+	if err := preflightModelAndBudget(provider, req); err != nil {
+		return err
+	}
+	if err := preflightToolDefinitions(req); err != nil {
+		return err
+	}
+	if err := preflightCapabilities(provider, req, streaming); err != nil {
+		return err
+	}
+	if err := preflightSchemaDialect(req); err != nil {
+		return err
+	}
+	if err := preflightSamplingAndReasoning(provider.Kind(), req); err != nil {
+		return err
+	}
+	if err := preflightMedia(provider, req); err != nil {
+		return err
+	}
+	if err := preflightProviderTools(provider, req); err != nil {
+		return err
+	}
+	if err := preflightStrictTools(provider.Kind(), req); err != nil {
+		return err
+	}
+	if err := checkComputerUse(provider.Kind(), req); err != nil {
+		return err
+	}
+	if err := checkResultData(provider.Kind(), req); err != nil {
+		return err
+	}
+	return refuseNonValueVariants(req)
+}
+
+// preflightModelAndBudget refuses a blank model or a max_tokens below the provider's minimum (spec
+// §2.5, step 3).
+func preflightModelAndBudget(provider LlmProvider, req LlmRequest) error {
 	if strings.TrimSpace(req.Model) == "" {
 		return NewConfigurationError("request.model must not be empty")
 	}
@@ -423,6 +463,12 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 			req.MaxTokens, minOut, provider.Name(),
 		))
 	}
+	return nil
+}
+
+// preflightToolDefinitions refuses a blank or repeated tool name, and two provider tools of one kind
+// (spec §2.5, step 4).
+func preflightToolDefinitions(req LlmRequest) error {
 	seenTools := make(map[string]struct{}, len(req.Tools))
 	for _, tool := range req.Tools {
 		if strings.TrimSpace(tool.Name) == "" {
@@ -445,6 +491,12 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 		seenKinds[kind] = struct{}{}
 	}
+	return nil
+}
+
+// preflightCapabilities refuses what the request asks of a capability the provider lacks, or that its
+// wire has no form for (spec §2.5, step 5).
+func preflightCapabilities(provider LlmProvider, req LlmRequest, streaming bool) error {
 	caps := provider.Capabilities()
 	if len(req.Tools) > 0 && !caps.Has(CapabilityToolUse) {
 		return NewCapabilityUnsupportedError(CapabilityToolUse)
@@ -466,21 +518,35 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 	if req.ComputerUse != nil && !(caps.Has(CapabilityComputerUse) && hasComputerUse(provider.Kind())) {
 		return NewCapabilityUnsupportedError(CapabilityComputerUse)
 	}
-	if js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema); isSchema {
-		if v := ValidateDialect(js.Schema); v != nil {
-			return NewConfigurationError(fmt.Sprintf(
-				"response_format schema violation at %q: %s",
-				v.Path, v.Reason,
-			))
-		}
+	return nil
+}
+
+// preflightSchemaDialect refuses a json_schema response format whose schema is outside the common
+// dialect (spec §2.5, step 6).
+func preflightSchemaDialect(req LlmRequest) error {
+	js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema)
+	if !isSchema {
+		return nil
 	}
+	if v := ValidateDialect(js.Schema); v != nil {
+		return NewConfigurationError(fmt.Sprintf(
+			"response_format schema violation at %q: %s",
+			v.Path, v.Reason,
+		))
+	}
+	return nil
+}
+
+// preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on the OpenAI
+// family and reasoning none on Gemini (spec §2.5, steps 7 and 8).
+func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 	if v := req.Sampling.Temperature; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 		return NewConfigurationError("sampling.temperature must be a finite number")
 	}
 	if v := req.Sampling.TopP; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 		return NewConfigurationError("sampling.top_p must be a finite number")
 	}
-	switch provider.Kind() {
+	switch kind {
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter:
 		if req.Sampling.TopK != nil {
 			return NewConfigurationError("sampling.top_k is not supported by OpenAI-family providers")
@@ -491,6 +557,12 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 	case ProviderKindAnthropic:
 	}
+	return nil
+}
+
+// preflightMedia refuses an image or a document of any message that the provider cannot be sent
+// (spec §2.5, step 9).
+func preflightMedia(provider LlmProvider, req LlmRequest) error {
 	for _, msg := range req.Messages {
 		for _, block := range msg.Content {
 			if err := checkMedia(provider, msg.Role, block); err != nil {
@@ -498,29 +570,29 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 			}
 		}
 	}
+	return nil
+}
+
+// preflightProviderTools refuses a provider tool whose options the provider cannot be sent, and a
+// deferred tool that nothing could load (spec §2.5, step 10).
+func preflightProviderTools(provider LlmProvider, req LlmRequest) error {
 	for _, tool := range req.ProviderTools {
 		if err := checkProviderTool(provider, req, tool); err != nil {
 			return err
 		}
 	}
-	if err := checkDeferred(req); err != nil {
-		return err
+	return checkDeferred(req)
+}
+
+// preflightStrictTools refuses a strict tool on Gemini, which has no such field (spec §2.5, step 11).
+func preflightStrictTools(kind ProviderKind, req LlmRequest) error {
+	if kind != ProviderKindGemini {
+		return nil
 	}
-	if provider.Kind() == ProviderKindGemini {
-		for _, tool := range req.Tools {
-			if tool.Strict != nil && *tool.Strict {
-				return NewConfigurationError("gemini has no strict tools: leave ToolDefinition.Strict unset")
-			}
+	for _, tool := range req.Tools {
+		if tool.Strict != nil && *tool.Strict {
+			return NewConfigurationError("gemini has no strict tools: leave ToolDefinition.Strict unset")
 		}
-	}
-	if err := checkComputerUse(provider.Kind(), req); err != nil {
-		return err
-	}
-	if err := checkResultData(provider.Kind(), req); err != nil {
-		return err
-	}
-	if err := refuseNonValueVariants(req); err != nil {
-		return err
 	}
 	return nil
 }
@@ -671,22 +743,31 @@ func checkMCP(provider LlmProvider, tool MCPTool) error {
 			return NewConfigurationError(fmt.Sprintf("two MCP servers are named %q", server.Name))
 		}
 		names[server.Name] = struct{}{}
-		if !isHTTPSURL(server.URL) {
-			return NewConfigurationError(fmt.Sprintf("MCP server %q needs an https:// URL with a host", server.Name))
+		if err := checkMCPServerAccess(provider.Kind(), server); err != nil {
+			return err
 		}
-		if server.AllowedTools != nil {
-			if !namesEachOnce(server.AllowedTools) {
-				return NewConfigurationError(fmt.Sprintf(
-					"allowed_tools of MCP server %q must name each tool once, and at least one", server.Name))
-			}
-			if provider.Kind() == ProviderKindGemini {
-				return NewConfigurationError("Gemini has no field for an MCP server's allowed tools")
-			}
-		}
-		if auth := server.Authorization; auth != nil && (auth.AuthMode() != AuthModeOAuthBearer || auth.isClosed()) {
+	}
+	return nil
+}
+
+// checkMCPServerAccess refuses an MCP server's url, allowed_tools or authorization that the provider
+// cannot be sent (spec §2.5, step 10).
+func checkMCPServerAccess(kind ProviderKind, server MCPServer) error {
+	if !isHTTPSURL(server.URL) {
+		return NewConfigurationError(fmt.Sprintf("MCP server %q needs an https:// URL with a host", server.Name))
+	}
+	if server.AllowedTools != nil {
+		if !namesEachOnce(server.AllowedTools) {
 			return NewConfigurationError(fmt.Sprintf(
-				"the authorization of MCP server %q must be an oauth_bearer credential that is not closed", server.Name))
+				"allowed_tools of MCP server %q must name each tool once, and at least one", server.Name))
 		}
+		if kind == ProviderKindGemini {
+			return NewConfigurationError("Gemini has no field for an MCP server's allowed tools")
+		}
+	}
+	if auth := server.Authorization; auth != nil && (auth.AuthMode() != AuthModeOAuthBearer || auth.isClosed()) {
+		return NewConfigurationError(fmt.Sprintf(
+			"the authorization of MCP server %q must be an oauth_bearer credential that is not closed", server.Name))
 	}
 	return nil
 }
@@ -778,33 +859,9 @@ var imageMediaType = regexp.MustCompile(`^image/[A-Za-z0-9!#$&^_.+-]+$`)
 func checkMedia(provider LlmProvider, role Role, block ContentBlock) error {
 	switch b := block.(type) {
 	case ImageBlock:
-		if role != RoleUser {
-			return errMediaOutsideUser()
-		}
-		switch s := b.Source.(type) {
-		case Base64Source:
-			if !imageMediaType.MatchString(s.MediaType) {
-				return NewConfigurationError("an image must have an image media type, such as image/png")
-			}
-		case URLSource:
-			if provider.AuthMode() == AuthModeGCPADC {
-				return NewConfigurationError("Agent Platform needs the media type of an image by URL; send the image as base64 data")
-			}
-		}
+		return checkMediaImage(provider, role, b)
 	case DocumentBlock:
-		if role != RoleUser {
-			return errMediaOutsideUser()
-		}
-		switch s := b.Source.(type) {
-		case Base64Source:
-			if s.MediaType != "application/pdf" {
-				return NewConfigurationError("a document must have the media type application/pdf")
-			}
-		case URLSource:
-			if provider.Kind() == ProviderKindOpenAICompatible {
-				return NewConfigurationError("Chat Completions takes a PDF only as base64 data, not by URL")
-			}
-		}
+		return checkMediaDocument(provider, role, b)
 	case ToolResultBlock:
 		for _, item := range b.Media {
 			if err := checkResultMedia(provider.Kind(), item, b.IsError); err != nil {
@@ -815,6 +872,44 @@ func checkMedia(provider LlmProvider, role Role, block ContentBlock) error {
 			}
 		}
 	case TextBlock, ToolUseBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+	}
+	return nil
+}
+
+// checkMediaImage refuses an image outside a user message, of a media type that is not an image,
+// or by URL through Agent Platform (spec §2.5, step 9).
+func checkMediaImage(provider LlmProvider, role Role, image ImageBlock) error {
+	if role != RoleUser {
+		return errMediaOutsideUser()
+	}
+	switch s := image.Source.(type) {
+	case Base64Source:
+		if !imageMediaType.MatchString(s.MediaType) {
+			return NewConfigurationError("an image must have an image media type, such as image/png")
+		}
+	case URLSource:
+		if provider.AuthMode() == AuthModeGCPADC {
+			return NewConfigurationError("Agent Platform needs the media type of an image by URL; send the image as base64 data")
+		}
+	}
+	return nil
+}
+
+// checkMediaDocument refuses a document outside a user message, that is not a PDF, or by URL to Chat
+// Completions (spec §2.5, step 9).
+func checkMediaDocument(provider LlmProvider, role Role, document DocumentBlock) error {
+	if role != RoleUser {
+		return errMediaOutsideUser()
+	}
+	switch s := document.Source.(type) {
+	case Base64Source:
+		if s.MediaType != "application/pdf" {
+			return NewConfigurationError("a document must have the media type application/pdf")
+		}
+	case URLSource:
+		if provider.Kind() == ProviderKindOpenAICompatible {
+			return NewConfigurationError("Chat Completions takes a PDF only as base64 data, not by URL")
+		}
 	}
 	return nil
 }
@@ -852,6 +947,9 @@ type visit struct {
 // credentialPointer is the type wellFormedText does not enter.
 var credentialPointer = reflect.TypeFor[*ProviderCredential]()
 
+// errProviderClosed is the configuration error for any operation on a closed provider (spec §2.5, step 2).
+const errProviderClosed = "provider has been closed"
+
 // errNotWellFormed is the configuration error for text that is not well-formed Unicode.
 const errNotWellFormed = "request is not encodable: a string is not well-formed Unicode"
 
@@ -867,19 +965,8 @@ func wellFormedText(v reflect.Value, seen map[visit]bool) bool {
 	if v.Kind() == reflect.Pointer && v.Type() == credentialPointer {
 		return true
 	}
-	switch v.Kind() {
-	case reflect.Map, reflect.Slice, reflect.Pointer:
-		if v.IsNil() {
-			return true
-		}
-		at := visit{typ: v.Type(), ptr: v.Pointer()}
-		if v.Kind() == reflect.Slice {
-			at.length = v.Len()
-		}
-		if seen[at] {
-			return true
-		}
-		seen[at] = true
+	if skipsWellFormedWalk(v, seen) {
+		return true
 	}
 	switch v.Kind() {
 	case reflect.String:
@@ -887,23 +974,9 @@ func wellFormedText(v reflect.Value, seen map[visit]bool) bool {
 	case reflect.Pointer, reflect.Interface:
 		return v.IsNil() || wellFormedText(v.Elem(), seen)
 	case reflect.Slice, reflect.Array:
-		if v.Type().Elem().Kind() == reflect.Uint8 {
-			return true
-		}
-		for i := range v.Len() {
-			if !wellFormedText(v.Index(i), seen) {
-				return false
-			}
-		}
-		return true
+		return wellFormedElements(v, seen)
 	case reflect.Map:
-		iter := v.MapRange()
-		for iter.Next() {
-			if !wellFormedText(iter.Key(), seen) || !wellFormedText(iter.Value(), seen) {
-				return false
-			}
-		}
-		return true
+		return wellFormedEntries(v, seen)
 	case reflect.Struct:
 		for i := range v.NumField() {
 			if !wellFormedText(v.Field(i), seen) {
@@ -915,6 +988,51 @@ func wellFormedText(v reflect.Value, seen map[visit]bool) bool {
 		// Numbers, booleans and the invalid zero Value hold no text.
 		return true
 	}
+}
+
+// skipsWellFormedWalk reports whether wellFormedText has nothing to read in v: a nil map, slice or
+// pointer, or one it has entered before. It records every other map, slice and pointer in seen.
+func skipsWellFormedWalk(v reflect.Value, seen map[visit]bool) bool {
+	if kind := v.Kind(); kind != reflect.Map && kind != reflect.Slice && kind != reflect.Pointer {
+		return false
+	}
+	if v.IsNil() {
+		return true
+	}
+	at := visit{typ: v.Type(), ptr: v.Pointer()}
+	if v.Kind() == reflect.Slice {
+		at.length = v.Len()
+	}
+	if seen[at] {
+		return true
+	}
+	seen[at] = true
+	return false
+}
+
+// wellFormedElements reports whether every element of the slice or array v is well-formed text; a
+// byte slice is an opaque value, not text.
+func wellFormedElements(v reflect.Value, seen map[visit]bool) bool {
+	if v.Type().Elem().Kind() == reflect.Uint8 {
+		return true
+	}
+	for i := range v.Len() {
+		if !wellFormedText(v.Index(i), seen) {
+			return false
+		}
+	}
+	return true
+}
+
+// wellFormedEntries reports whether every key and value of the map v is well-formed text.
+func wellFormedEntries(v reflect.Value, seen map[visit]bool) bool {
+	iter := v.MapRange()
+	for iter.Next() {
+		if !wellFormedText(iter.Key(), seen) || !wellFormedText(iter.Value(), seen) {
+			return false
+		}
+	}
+	return true
 }
 
 // refuseNonValueVariants fails closed on request values that satisfy a closed type but that no
@@ -941,22 +1059,33 @@ func refuseNonValueVariants(req LlmRequest) error {
 			return NewConfigurationError("message role must be system, user or assistant")
 		}
 		for _, block := range msg.Content {
-			if block == nil || isPointerVariant(block) {
-				return NewConfigurationError("message content must be ContentBlock values, not nil or pointers")
-			}
-			if err := checkMediaValue(block); err != nil {
+			if err := refuseNonValueBlock(block); err != nil {
 				return err
 			}
-			if result, ok := block.(ToolResultBlock); ok {
-				for _, item := range result.Media {
-					if item == nil || isPointerVariant(item) {
-						return NewConfigurationError("the media of a tool result must be MediaBlock values, not nil or pointers")
-					}
-					if err := checkMediaValue(item); err != nil {
-						return err
-					}
-				}
-			}
+		}
+	}
+	return nil
+}
+
+// refuseNonValueBlock fails closed on a content block, its media source or the media of a tool result
+// that is nil or a pointer.
+func refuseNonValueBlock(block ContentBlock) error {
+	if block == nil || isPointerVariant(block) {
+		return NewConfigurationError("message content must be ContentBlock values, not nil or pointers")
+	}
+	if err := checkMediaValue(block); err != nil {
+		return err
+	}
+	result, ok := block.(ToolResultBlock)
+	if !ok {
+		return nil
+	}
+	for _, item := range result.Media {
+		if item == nil || isPointerVariant(item) {
+			return NewConfigurationError("the media of a tool result must be MediaBlock values, not nil or pointers")
+		}
+		if err := checkMediaValue(item); err != nil {
+			return err
 		}
 	}
 	return nil

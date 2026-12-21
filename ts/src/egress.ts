@@ -23,6 +23,7 @@ import {
 import type { ProviderKind, ProviderProfile } from "./profile.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
 import type { RetryContext } from "./retry.js";
+import { compareCodeUnits } from "./routing.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
 import { requireSourceTextAccess, type StreamingChunk, type TokenUsage } from "./types.js";
 
@@ -67,13 +68,14 @@ const MONTHS: Readonly<Record<string, number>> = {
   Dec: 11,
 };
 
-// RFC 9110 §5.6.7 HTTP-date formats: IMF-fixdate, obsolete RFC 850, and ANSI C asctime().
+// RFC 9110 §5.6.7 HTTP-date formats: IMF-fixdate, obsolete RFC 850, and ANSI C asctime(). The month is
+// matched as three letters and checked against MONTHS, the one list of month names.
 const IMF_FIXDATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 const RFC850_DATE_RE =
-  /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+  /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 const ASCTIME_DATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
 
 function buildValidatedUtcMs(
   year: number,
@@ -153,10 +155,10 @@ function parseHttpDateMs(trimmed: string): number | null {
 function trimOws(value: string): string {
   let start = 0;
   let end = value.length;
-  while (start < end && (value.charCodeAt(start) === 0x20 || value.charCodeAt(start) === 0x09)) {
+  while (start < end && (value.codePointAt(start) === 0x20 || value.codePointAt(start) === 0x09)) {
     start += 1;
   }
-  while (end > start && (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)) {
+  while (end > start && (value.codePointAt(end - 1) === 0x20 || value.codePointAt(end - 1) === 0x09)) {
     end -= 1;
   }
   return value.slice(start, end);
@@ -168,7 +170,7 @@ const MAX_HINT_MS = BigInt(Number.MAX_SAFE_INTEGER);
 /** An unsigned decimal integer trimmed of OWS, times `scale`, saturating at `MAX_HINT_MS`. */
 export function parseUnsignedMs(value: string, scale: bigint): number | undefined {
   const trimmed = trimOws(value);
-  if (!/^[0-9]+$/.test(trimmed)) {
+  if (!/^\d+$/.test(trimmed)) {
     return undefined;
   }
   const ms = BigInt(trimmed) * scale;
@@ -177,7 +179,7 @@ export function parseUnsignedMs(value: string, scale: bigint): number | undefine
 
 function isAscii(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
-    if (value.charCodeAt(i) > 0x7f) {
+    if (value.codePointAt(i)! > 0x7f) {
       return false;
     }
   }
@@ -217,7 +219,7 @@ function ceilSeconds(hintMs: number): number {
 
 function isAsciiHeaderValue(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
+    const code = value.codePointAt(i)!;
     if ((code < 0x20 && code !== 0x09) || code > 0x7e) {
       return false;
     }
@@ -256,7 +258,7 @@ export function captureSafeHeaders(
       entries.push([lower, isAsciiHeaderValue(value) ? value : "<non-ascii>"]);
     }
   }
-  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  entries.sort(([a], [b]) => compareCodeUnits(a, b));
   for (const [k, v] of entries) {
     safe[k] = v;
   }
@@ -391,6 +393,64 @@ function extractRawRequestTarget(rawUrl: string, parsedUrl: URL): string {
   return hashIdx === -1 ? target : target.slice(0, hashIdx);
 }
 
+/** A transport failure as `http`, with the thrown value's message. */
+function transportFailure(err: unknown): LlmClientError {
+  return LlmClientError.http(err instanceof Error ? err.message : String(err));
+}
+
+/** Why a transport step failed: the caller cancelled, the step's clock fired, or the transport broke. */
+function transportStepFailure(
+  err: unknown,
+  signal: AbortSignal | undefined,
+  timedOut: boolean,
+  phase: UpstreamTimeoutPhase,
+): LlmClientError {
+  if (signal?.aborted) {
+    return LlmClientError.cancelled();
+  }
+  if (timedOut) {
+    return LlmClientError.upstreamTimeout(phase);
+  }
+  return transportFailure(err);
+}
+
+/** A Node response head as Web `Headers`; a header Node gives as a list keeps every value. */
+function toWebHeaders(raw: http.IncomingHttpHeaders): Headers {
+  const webHeaders = new Headers();
+  for (const [k, v] of Object.entries(raw)) {
+    if (Array.isArray(v)) {
+      for (const item of v) {
+        webHeaders.append(k, item);
+      }
+    } else if (v !== undefined) {
+      webHeaders.set(k, v);
+    }
+  }
+  return webHeaders;
+}
+
+/**
+ * A response's body: none for `204`, `205` and `304` (RFC 9110), the raw wire bytes for a `2xx`
+ * stream, and the decoded bytes otherwise, with the decompressors that decode them.
+ */
+function responseBody(
+  res: http.IncomingMessage,
+  status: number,
+  isStream: boolean,
+): { stream: Readable | null; decompressors: Transform[] } {
+  if (status === 204 || status === 205 || status === 304) {
+    res.on("error", () => {});
+    res.resume();
+    return { stream: null, decompressors: [] };
+  }
+  if (isStream && status >= 200 && status < 300) {
+    // Stream idle is measured on raw wire bytes: a stream is never decoded. One that is
+    // content-encoded all the same is refused after its head (`HttpEgress.stream`).
+    return { stream: res, decompressors: [] };
+  }
+  return createDecompressionPipeline(res);
+}
+
 function sendNodeHttpRequest(
   req: OutboundRequest,
   connectTimeoutMs: number,
@@ -409,7 +469,7 @@ function sendNodeHttpRequest(
     try {
       parsedUrl = new URL(req.url);
     } catch (err) {
-      reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+      reject(transportFailure(err));
       return;
     }
 
@@ -468,7 +528,7 @@ function sendNodeHttpRequest(
         headers,
       });
     } catch (err) {
-      reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+      reject(transportFailure(err));
       return;
     }
 
@@ -524,15 +584,7 @@ function sendNodeHttpRequest(
       }
       settled = true;
       cleanupPreResponse();
-      if (signal?.aborted) {
-        reject(LlmClientError.cancelled());
-        return;
-      }
-      if (timedOut) {
-        reject(LlmClientError.upstreamTimeout(timeoutPhase));
-        return;
-      }
-      reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+      reject(transportStepFailure(err, signal, timedOut, timeoutPhase));
     });
 
     clientReq.on("response", (res) => {
@@ -557,35 +609,11 @@ function sendNodeHttpRequest(
       }
 
       try {
-        const webHeaders = new Headers();
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (v === undefined) {
-            continue;
-          }
-          if (Array.isArray(v)) {
-            for (const item of v) {
-              webHeaders.append(k, item);
-            }
-          } else {
-            webHeaders.set(k, v);
-          }
-        }
-
+        const webHeaders = toWebHeaders(res.headers);
         const status = res.statusCode ?? 500;
-        let webBody: ReadableStream<Uint8Array> | null;
-        if (status === 204 || status === 205 || status === 304) {
-          res.on("error", () => {});
-          res.resume();
-          webBody = null;
-        } else if (isStream && status >= 200 && status < 300) {
-          // Stream idle is measured on raw wire bytes: a stream is never decoded. One that is
-          // content-encoded all the same is refused after its head (`HttpEgress.stream`).
-          webBody = Readable.toWeb(res) as ReadableStream<Uint8Array>;
-        } else {
-          const { stream, decompressors } = createDecompressionPipeline(res);
-          activeDecompressors = decompressors;
-          webBody = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
-        }
+        const { stream, decompressors } = responseBody(res, status, isStream);
+        activeDecompressors = decompressors;
+        const webBody = stream === null ? null : (Readable.toWeb(stream) as ReadableStream<Uint8Array>);
         resolve({
           response: { status, headers: webHeaders, body: webBody },
           controller,
@@ -597,7 +625,7 @@ function sendNodeHttpRequest(
           d.on("error", () => {});
           d.destroy();
         }
-        reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+        reject(transportFailure(err));
       }
     });
 
@@ -612,7 +640,7 @@ function sendNodeHttpRequest(
         settled = true;
         cleanupPreResponse();
         clientReq.destroy();
-        reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+        reject(transportFailure(err));
       }
     }
   });
@@ -912,15 +940,9 @@ function acquirePermit(
         Math.min(remaining, MAX_TIMER_MS),
       );
     }
-    let pending: Promise<unknown>;
-    try {
-      pending = Promise.resolve(limiter.acquire(info, controller.signal));
-    } catch {
-      giveUp(LlmClientError.internal("limiter acquire threw"));
-      return;
-    }
-    pending.then(
-      (permit) => {
+    // A synchronous throw is a rejection too, so both reach the caller alike (spec §6.2.5).
+    Promise.try(() => limiter.acquire(info, controller.signal)).then(
+      (permit: unknown) => {
         if (!isPermit(permit)) {
           if (finish()) {
             reject(LlmClientError.internal("limiter acquire returned no permit"));
@@ -1114,30 +1136,13 @@ export class HttpEgress {
           this.#onSuccess(call);
           return { response, controller, permit };
         }
-        let retryAfterMs = parseDelayHint(response.headers, Date.now());
-        const bodyTimeoutMs =
-          bounds.deadlineMs !== undefined
-            ? Math.max(0, bounds.deadlineMs - performance.now())
-            : this.#options.awaitingResponseMs;
-        let error: LlmClientError;
-        try {
-          const body = await readBodyBounded(
-            response,
-            controller,
-            signal,
-            bodyTimeoutMs,
-            bounds.phase,
-            MAX_ERROR_BODY_BYTES,
-          );
-          // A header hint wins; a 429's body may give one (spec §6.2.4).
-          if (status === 429) {
-            retryAfterMs ??= bodyDelayHint(this.#kind, body, Date.now());
-          }
-          error = classify({ status, body, retryAfterMs, kind: this.#kind });
-        } catch (err) {
-          error = asClientError(err, "error response handling failed");
-        }
-        failure = { error, status, headers: response.headers, retryAfterMs, durationMs };
+        failure = await this.#errorResponseFailure(
+          { response, controller },
+          signal,
+          bounds,
+          classify,
+          durationMs,
+        );
       } catch (err) {
         failure = {
           error: asClientError(err, "request failed"),
@@ -1181,6 +1186,44 @@ export class HttpEgress {
           assertNever(decided, "unhandled retry decision");
       }
     }
+  }
+
+  /**
+   * A non-`2xx` response as the attempt's failure: its bounded body read, its delay hint (the
+   * headers', else a `429`'s body's, spec §6.2.4) and the adapter's classification of both.
+   */
+  async #errorResponseFailure(
+    { response, controller }: StreamResponseHandle,
+    signal: AbortSignal | undefined,
+    bounds: Bounds,
+    classify: ClassifyError,
+    durationMs: number,
+  ): Promise<Failure> {
+    const status = response.status;
+    let retryAfterMs = parseDelayHint(response.headers, Date.now());
+    const bodyTimeoutMs =
+      bounds.deadlineMs !== undefined
+        ? Math.max(0, bounds.deadlineMs - performance.now())
+        : this.#options.awaitingResponseMs;
+    let error: LlmClientError;
+    try {
+      const body = await readBodyBounded(
+        response,
+        controller,
+        signal,
+        bodyTimeoutMs,
+        bounds.phase,
+        MAX_ERROR_BODY_BYTES,
+      );
+      // A header hint wins; a 429's body may give one (spec §6.2.4).
+      if (status === 429) {
+        retryAfterMs ??= bodyDelayHint(this.#kind, body, Date.now());
+      }
+      error = classify({ status, body, retryAfterMs, kind: this.#kind });
+    } catch (err) {
+      error = asClientError(err, "error response handling failed");
+    }
+    return { error, status, headers: response.headers, retryAfterMs, durationMs };
   }
 
   /**
@@ -1369,10 +1412,10 @@ export class HttpEgress {
     }
 
     /** Yields the chunks in order, noting the latest usage, then throws what decoding them threw. */
-    async function* deliver(
+    function* deliver(
       chunks: readonly C[],
       failure: { readonly error: unknown } | undefined,
-    ): AsyncGenerator<C, void, void> {
+    ): Generator<C, void, void> {
       for (const chunk of chunks) {
         if (signal?.aborted) {
           throw LlmClientError.cancelled();
@@ -1388,7 +1431,7 @@ export class HttpEgress {
     }
 
     /** Runs one step of the decoder, keeping the chunks it read before any error. */
-    function decode(step: (out: C[]) => void): AsyncGenerator<C, void, void> {
+    function decode(step: (out: C[]) => void): Generator<C, void, void> {
       const out: C[] = [];
       try {
         step(out);
@@ -1441,10 +1484,9 @@ export class HttpEgress {
         const inner = generate();
         let started = false;
         // The iterator keeps the stream reachable, so a stream is only collected when no iterator of it is.
-        const owner = stream;
-        return {
+        const iterator: AsyncIterator<C> & { readonly owner: AsyncIterable<C> } = {
+          owner: stream,
           next(): Promise<IteratorResult<C>> {
-            void owner;
             started = true;
             return inner.next();
           },
@@ -1461,6 +1503,7 @@ export class HttpEgress {
             return inner.throw(err);
           },
         };
+        return iterator;
       },
     };
     ABANDONED_STREAMS.register(stream, permit);
@@ -1473,7 +1516,6 @@ export class HttpEgress {
  * read up to one byte past its cap, so that a larger one can be refused; an error body is truncated.
  */
 async function readBodyBounded(
-
   response: RawHttpResponse,
   controller: AbortController,
   signal: AbortSignal | undefined,
@@ -1509,7 +1551,7 @@ async function readBodyBounded(
   let deadlineMs = performance.now() + timeoutMs;
 
   try {
-    while (true) {
+    while (total < maxBytes) {
       if (signal?.aborted) {
         throw LlmClientError.cancelled();
       }
@@ -1531,34 +1573,15 @@ async function readBodyBounded(
         break;
       }
 
-      const remainingBytes = maxBytes - total;
-      if (remainingBytes <= 0) {
-        break;
-      }
-      const slice =
-        result.value.length > remainingBytes
-          ? result.value.subarray(0, remainingBytes)
-          : result.value;
+      const slice = result.value.subarray(0, maxBytes - total);
       chunks.push(slice);
       total += slice.length;
-      if (total >= maxBytes) {
-        break;
-      }
       if (betweenBytes) {
         deadlineMs = performance.now() + timeoutMs;
       }
     }
   } catch (err) {
-    if (err instanceof LlmClientError) {
-      throw err;
-    }
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (timedOut) {
-      throw LlmClientError.upstreamTimeout(timeoutPhase);
-    }
-    throw LlmClientError.http(err instanceof Error ? err.message : String(err));
+    throw err instanceof LlmClientError ? err : transportStepFailure(err, signal, timedOut, timeoutPhase);
   } finally {
     signal?.removeEventListener("abort", onAbort);
     if (!readerDone) {
@@ -1636,13 +1659,7 @@ async function readChunkWithTimeout(
         }
         settled = true;
         cleanup();
-        if (signal?.aborted) {
-          reject(LlmClientError.cancelled());
-        } else if (timedOut) {
-          reject(LlmClientError.upstreamTimeout(timeoutPhase));
-        } else {
-          reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
-        }
+        reject(transportStepFailure(err, signal, timedOut, timeoutPhase));
       },
     );
   });

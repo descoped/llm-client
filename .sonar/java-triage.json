@@ -1,1 +1,415 @@
-[]
+[
+  {
+    "key": "AaKWJk1p9kD6lmq-FlDy",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/HeapSecretBox.java",
+    "resolution": "falsepositive",
+    "reason": "The HeapSecretBox built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
+  },
+  {
+    "key": "AaKWJk0h9kD6lmq-FlBv",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/LlmProviders.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest, which passes (char[]) null to geminiVertex)."
+  },
+  {
+    "key": "AaKWJk0h9kD6lmq-FlBw",
+    "rule": "java:S2589",
+    "file": "java/src/main/java/io/descoped/llm/client/LlmProviders.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed through geminiVertex(String) with null)."
+  },
+  {
+    "key": "AaKWJk1k9kD6lmq-FlDs",
+    "rule": "java:S2589",
+    "file": "java/src/main/java/io/descoped/llm/client/Message.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest, which calls Message.toolResults(null))."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCL",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "The AutoCloseable built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCM",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "The AutoCloseable built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCN",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "The AutoCloseable built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCO",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "The AutoCloseable built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCP",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "The AutoCloseable built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCC",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by SecretStorageTest, which passes a null storage)."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCD",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed)."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCE",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed)."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCF",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed)."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCG",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed)."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCH",
+    "rule": "java:S2589",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed through apiKey((String) null))."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCI",
+    "rule": "java:S9398",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "ApiKey is a permitted variant of the sealed ProviderCredential, nested as every closed vocabulary in the library is; it is a class because it owns mutable secret state."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCJ",
+    "rule": "java:S9398",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "OauthBearer is a permitted variant of the sealed ProviderCredential, nested as every closed vocabulary in the library is; it is a class because it owns mutable secret state."
+  },
+  {
+    "key": "AaKWJk0z9kD6lmq-FlCK",
+    "rule": "java:S9398",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderCredential.java",
+    "resolution": "falsepositive",
+    "reason": "GcpAdc is a permitted variant of the sealed ProviderCredential, nested as every closed vocabulary in the library is; it is a class because it owns mutable secret state."
+  },
+  {
+    "key": "AaKWJk1J9kD6lmq-FlC-",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderProfile.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented ProfileError (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed, null kind)."
+  },
+  {
+    "key": "AaKWJk1J9kD6lmq-FlDA",
+    "rule": "java:S2589",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderProfile.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented ProfileError (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed, null id)."
+  },
+  {
+    "key": "AaKWJk1J9kD6lmq-FlDS",
+    "rule": "java:S6916",
+    "file": "java/src/main/java/io/descoped/llm/client/ProviderProfile.java",
+    "resolution": "falsepositive",
+    "reason": "The label is a String constant (\"http\"); Java allows a when guard only on a pattern label (javac: guards are only allowed for case with a pattern)."
+  },
+  {
+    "key": "AaKWJk0q9kD6lmq-FlB6",
+    "rule": "java:S3077",
+    "file": "java/src/main/java/io/descoped/llm/client/SafeBuffersSecretBox.java",
+    "resolution": "falsepositive",
+    "reason": "Double-checked lazy initialisation: the field is assigned once under the class lock and volatile publishes it; a holder class could not retry after a failed load."
+  },
+  {
+    "key": "AaKWJk0v9kD6lmq-FlCB",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/cassette/ReplayProvider.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"cancel\" names the parameter of its own method in Objects.requireNonNull (dispatch, dispatchStream, listModels); they are three different parameters."
+  },
+  {
+    "key": "AaKWJk0S9kD6lmq-FlBp",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/error/LlmProviderError.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"detail\" names the component of its own error record in Objects.requireNonNull; they are four different records."
+  },
+  {
+    "key": "AaKWJk0U9kD6lmq-FlBq",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/error/ModelRouteError.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"model\" names the component of its own error record in Objects.requireNonNull; they are three different records."
+  },
+  {
+    "key": "AaKWJk0W9kD6lmq-FlBr",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/error/ProfileError.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"detail\" names the component of its own error record in Objects.requireNonNull; they are three different records."
+  },
+  {
+    "key": "AaKWJkzS9kD6lmq-Fk_9",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"cancel\" is the parameter name in its own method's Objects.requireNonNull (dispatch, dispatchStream, listModels); the names are independent, so one constant would tie unrelated parameters together."
+  },
+  {
+    "key": "AaKWJkzS9kD6lmq-FlAI",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"max_tokens\" means three different things here, once each: the models list's published output limit (listModels), the Messages request field (buildBody) and a stop_reason value (mapStopReason)."
+  },
+  {
+    "key": "AaKWJkzS9kD6lmq-FlAJ",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"error\" is two different things, neither used 3 times: the type of a stream event (translateEvent) and the error object of an error body (streamError, classifyError)."
+  },
+  {
+    "key": "AaKWJkzS9kD6lmq-FlAK",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"title\" is two different fields, neither used 3 times: a document block's title (mediaBlock) and a web_search_result_location's title (wireCitations, parseCitation)."
+  },
+  {
+    "key": "AaKWJkzS9kD6lmq-FlAM",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"server_tool_use\" is two different things, twice each: the usage object's count field (webSearches, addUsage) and a content block type (isServerToolCall, isProviderToolBlock)."
+  },
+  {
+    "key": "AaKWJkzS9kD6lmq-FlAN",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"message\" is two different fields, neither used 3 times: the message object of a message_start event (translateEvent) and the text of an error object (streamError, classifyError)."
+  },
+  {
+    "key": "AaKWJkzS9kD6lmq-Fk_5",
+    "rule": "java:S4449",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "cat cannot be null in the default branch: the switch on cat in mapStopReason has its own case null, so SafetyCategory.other only ever gets a non-null category."
+  },
+  {
+    "key": "AaKWJkzd9kD6lmq-FlAd",
+    "rule": "java:S6218",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/CallBody.java",
+    "resolution": "falsepositive",
+    "reason": "CallBody.File lives in a non-exported internal package and is only built and read to write a form part; it is never compared, hashed or printed."
+  },
+  {
+    "key": "AaKWJkzk9kD6lmq-FlAe",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/GeminiProvider.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"cancel\" is the parameter name in its own method's Objects.requireNonNull (dispatch, dispatchStream, listModels); the names are independent, so one constant would tie unrelated parameters together."
+  },
+  {
+    "key": "AaKWJkzk9kD6lmq-FlAl",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/GeminiProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"error\" is two different fields, neither used 3 times: the error key of a functionResponse's response (functionResponse) and Gemini's error object in a stream event or error body (GeminiStreamTranslator.translate, classifyError)."
+  },
+  {
+    "key": "AaKWJkza9kD6lmq-FlAY",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/Images.java",
+    "resolution": "falsepositive",
+    "reason": "\"image_url\" is three different things, once each: the field of an edit request image, a chat part type and that chat part field."
+  },
+  {
+    "key": "AaKWJkza9kD6lmq-FlAa",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/Images.java",
+    "resolution": "falsepositive",
+    "reason": "\"image\" is three different things: the multipart field name, the Gemini responseFormat key and, twice, the operation named in errors."
+  },
+  {
+    "key": "AaKWJkzn9kD6lmq-FlAz",
+    "rule": "java:S6218",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/Transcriptions.java",
+    "resolution": "falsepositive",
+    "reason": "Transcriptions.Recording lives in a non-exported internal package and is only built and destructured to send the audio; it is never compared, hashed or printed."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlA-",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "Spec section 6.5 contains every fault of a caller-supplied policy, limiter or observer (Java: catch Throwable except VirtualMachineError); rethrowIfFatal rethrows those."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlA9",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "Spec section 6.5 contains every fault of a caller-supplied policy, limiter or observer (Java: catch Throwable except VirtualMachineError); rethrowIfFatal rethrows those."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlBB",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "Spec section 6.5 contains every fault of a caller-supplied policy, limiter or observer (Java: catch Throwable except VirtualMachineError); rethrowIfFatal rethrows those."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlBD",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "Spec section 6.5 contains every fault of a caller-supplied policy, limiter or observer (Java: catch Throwable except VirtualMachineError); rethrowIfFatal rethrows those."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlBF",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "The catch only aborts the request in flight and rethrows the same RuntimeException or Error unchanged; nothing is swallowed."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlA5",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"cancel\" names the parameter of its own method in Objects.requireNonNull; they are five different parameters of five methods."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlA4",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "A caller's Limiter can return null from acquire; spec section 6.2.5 ends the call as internal then (RetryLimiterTest passes a limiter (_, _) -> null)."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlBC",
+    "rule": "java:S3077",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "safeHeaders only ever holds an unmodifiable map (SafeHeaders.capture or Map.of()); volatile publishes the reference, and nothing mutates the map."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlBK",
+    "rule": "java:S3077",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "The Flow.Subscription field is written once, in onSubscribe; volatile publishes it to the threads that read it."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlA6",
+    "rule": "java:S6218",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "HttpEgress.ErrorResponse lives in a non-exported internal package and is only built and read by the error classifiers; it is never compared, hashed or printed."
+  },
+  {
+    "key": "AaKWJkz19kD6lmq-FlBI",
+    "rule": "java:S6218",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
+    "resolution": "falsepositive",
+    "reason": "RawItem.Data is a private queue item that is only destructured to read its bytes; it is never compared, hashed or printed."
+  },
+  {
+    "key": "AaKWJkzr9kD6lmq-FlA1",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/observer/CallObservation.java",
+    "resolution": "falsepositive",
+    "reason": "Spec section 6.5 contains an observer's faults (Java: catch Throwable except VirtualMachineError); contain rethrows a VirtualMachineError."
+  },
+  {
+    "key": "AaKWJkzr9kD6lmq-FlA2",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/observer/CallObservation.java",
+    "resolution": "falsepositive",
+    "reason": "Spec section 6.5 contains an observer's faults (Java: catch Throwable except VirtualMachineError); contain rethrows a VirtualMachineError."
+  },
+  {
+    "key": "AaKWJkzs9kD6lmq-FlA3",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/observer/ObservedProvider.java",
+    "resolution": "falsepositive",
+    "reason": "The catch only ends the observed call as an error and rethrows the same RuntimeException or Error unchanged; spec section 6.5 reports exactly one call end on every path."
+  },
+  {
+    "key": "AaKWJkzp9kD6lmq-FlA0",
+    "rule": "java:S1181",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/observer/ObservedStream.java",
+    "resolution": "falsepositive",
+    "reason": "The catch only ends the observed stream as an error and rethrows the same RuntimeException or Error unchanged; spec section 6.5 reports exactly one call end on every path."
+  },
+  {
+    "key": "AaKWJkxq9kD6lmq-Fk_m",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/json/JsonValue.java",
+    "resolution": "falsepositive",
+    "reason": "Each \"value\" names the parameter of its own method in Objects.requireNonNull (JsonNumber.ofBigInteger, JsonNumber.ofBigDecimal, the JsonString record); three different parameters."
+  },
+  {
+    "key": "AaKWJkxq9kD6lmq-Fk_n",
+    "rule": "java:S9398",
+    "file": "java/src/main/java/io/descoped/llm/client/json/JsonValue.java",
+    "resolution": "falsepositive",
+    "reason": "JsonNumber is a permitted variant of the sealed JsonValue, nested beside the other JSON value records; it is a class because it keeps one of three exact representations."
+  },
+  {
+    "key": "AaKWJk0C9kD6lmq-FlBU",
+    "rule": "java:S899",
+    "file": "java/src/main/java/io/descoped/llm/client/limiter/AimdLimiter.java",
+    "resolution": "falsepositive",
+    "reason": "The loop recomputes the wait from the clock and the core state on every pass, so the time left that awaitNanos returns is not needed."
+  },
+  {
+    "key": "AaKWJk1x9kD6lmq-FlD-",
+    "rule": "java:S2925",
+    "file": "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java",
+    "resolution": "falsepositive",
+    "reason": "Thread.sleep paces a poll loop bounded by a 5 s deadline that waits for another thread to change the AimdLimiter's queue; the test asserts that state, not a timing, and the limiter has no event to wait on"
+  },
+  {
+    "key": "AaKWJk1x9kD6lmq-FlEC",
+    "rule": "java:S2925",
+    "file": "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java",
+    "resolution": "falsepositive",
+    "reason": "Thread.sleep paces a poll loop bounded by a 5 s deadline that waits for another thread to change the AimdLimiter's queue; the test asserts that state, not a timing, and the limiter has no event to wait on"
+  }
+]

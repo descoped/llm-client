@@ -166,9 +166,9 @@ type AdmissionRefused struct {
 	RetryAfterSeconds *uint64
 }
 
-func (AdmissionAdmitted) isAdmission() {}
-func (AdmissionQueued) isAdmission()   {}
-func (AdmissionRefused) isAdmission()  {}
+func (AdmissionAdmitted) isAdmission() { /* seals the Admission union */ }
+func (AdmissionQueued) isAdmission()   { /* seals the Admission union */ }
+func (AdmissionRefused) isAdmission()  { /* seals the Admission union */ }
 
 // Refusal is a waiting attempt that was refused.
 type Refusal struct {
@@ -254,6 +254,15 @@ func durationMs(d time.Duration) uint64 {
 	return uint64(d / time.Millisecond)
 }
 
+// addMsSaturating adds two millisecond times, saturating at the clock's end instead of wrapping.
+func addMsSaturating(a, b uint64) uint64 {
+	sum := a + b
+	if sum < a {
+		return math.MaxUint64
+	}
+	return sum
+}
+
 func ceilSeconds(ms uint64) uint64 {
 	return ms/1000 + min(ms%1000, 1)
 }
@@ -301,7 +310,7 @@ func (c *AimdCore) state(key aimdKeyID) *aimdKeyState {
 
 // TryAcquire admits id at once, queues it, or refuses it when the key's pause ends more than
 // MaxQueueWait after nowMs.
-func (c *AimdCore) TryAcquire(info CallInfo, id uint64, nowMs uint64) Admission {
+func (c *AimdCore) TryAcquire(info CallInfo, id, nowMs uint64) Admission {
 	key := c.keyOf(info)
 	s := c.state(key)
 	if until, paused := s.pausedAt(nowMs); paused {
@@ -358,40 +367,57 @@ func classifyAimdOutcome(o AttemptOutcome) aimdAnswer {
 func (c *AimdCore) Release(id uint64, outcome AttemptOutcome, nowMs uint64) Step {
 	if adm, ok := c.admitted[id]; ok {
 		delete(c.admitted, id)
-		if s, ok := c.keys[adm.key]; ok {
-			s.inFlight = max(s.inFlight-1, 0)
-			switch classifyAimdOutcome(outcome) {
-			case aimdGood:
-				s.good++
-				if s.good >= s.places() {
-					s.limit = math.Min(s.limit+1, float64(c.params.MaxLimit))
-					s.good = 0
-				}
-			case aimdBusy:
-				if adm.epoch == s.epoch {
-					factor := c.params.DecreaseFactor
-					if outcome.RetryAfter != nil {
-						factor = c.params.HintedDecreaseFactor
-					}
-					s.limit = math.Max(s.limit*factor, float64(c.params.MinLimit))
-					s.good = 0
-					s.epoch++
-				}
-				if outcome.RetryAfter != nil {
-					pause := min(durationMs(*outcome.RetryAfter), c.maxPauseMs)
-					until := nowMs + pause
-					if until < nowMs {
-						until = math.MaxUint64
-					}
-					if s.pausedUntil == nil || *s.pausedUntil < until {
-						s.pausedUntil = &until
-					}
-				}
-			case aimdNeutral:
-			}
-		}
+		c.applyOutcome(adm, outcome, nowMs)
 	}
 	return c.Advance(nowMs)
+}
+
+// applyOutcome frees the place of an admitted attempt and applies the answer it got (spec §6.2.6).
+func (c *AimdCore) applyOutcome(adm aimdAdmitted, outcome AttemptOutcome, nowMs uint64) {
+	s, ok := c.keys[adm.key]
+	if !ok {
+		return
+	}
+	s.inFlight = max(s.inFlight-1, 0)
+	switch classifyAimdOutcome(outcome) {
+	case aimdGood:
+		c.applyGoodAnswer(s)
+	case aimdBusy:
+		c.applyBusyAnswer(s, adm.epoch, outcome.RetryAfter, nowMs)
+	case aimdNeutral:
+	}
+}
+
+// applyGoodAnswer counts a good answer, whatever the epoch it was admitted in; when the count reaches
+// floor(limit), the limit grows by one up to MaxLimit and the count restarts.
+func (c *AimdCore) applyGoodAnswer(s *aimdKeyState) {
+	s.good++
+	if s.good >= s.places() {
+		s.limit = math.Min(s.limit+1, float64(c.params.MaxLimit))
+		s.good = 0
+	}
+}
+
+// applyBusyAnswer cuts the limit, once per epoch, by the hinted or the plain decrease factor down to
+// MinLimit, and with a delay hint pauses the key until now + min(hint, MaxPause), keeping a later pause
+// end, whatever the epoch.
+func (c *AimdCore) applyBusyAnswer(s *aimdKeyState, admittedEpoch uint64, retryAfter *time.Duration, nowMs uint64) {
+	if admittedEpoch == s.epoch {
+		factor := c.params.DecreaseFactor
+		if retryAfter != nil {
+			factor = c.params.HintedDecreaseFactor
+		}
+		s.limit = math.Max(s.limit*factor, float64(c.params.MinLimit))
+		s.good = 0
+		s.epoch++
+	}
+	if retryAfter == nil {
+		return
+	}
+	until := addMsSaturating(nowMs, min(durationMs(*retryAfter), c.maxPauseMs))
+	if s.pausedUntil == nil || *s.pausedUntil < until {
+		s.pausedUntil = &until
+	}
 }
 
 func (c *AimdCore) sortedKeys() []aimdKeyID {
@@ -426,32 +452,40 @@ func (c *AimdCore) Advance(nowMs uint64) Step {
 		}
 	}
 	for _, k := range keys {
-		s := c.keys[k]
-		var retryAfter *uint64
-		if until, paused := s.pausedAt(nowMs); paused {
-			secs := ceilSeconds(until - nowMs)
-			retryAfter = &secs
-		}
-		kept := s.waiting[:0]
-		for _, w := range s.waiting {
-			waited := uint64(0)
-			if nowMs > w.queuedAt {
-				waited = nowMs - w.queuedAt
-			}
-			if waited >= c.maxQueueWaitMs {
-				step.Refused = append(step.Refused, Refusal{ID: w.id, RetryAfterSeconds: retryAfter})
-			} else {
-				kept = append(kept, w)
-			}
-		}
-		s.waiting = kept
+		step.Refused = append(step.Refused, c.keys[k].refuseOverdue(nowMs, c.maxQueueWaitMs)...)
 	}
 	return step
 }
 
+// refuseOverdue removes and returns, in arrival order, each waiting attempt that has waited
+// maxQueueWaitMs or longer; each refusal carries the remaining pause rounded up to seconds when the key
+// is paused.
+func (s *aimdKeyState) refuseOverdue(nowMs, maxQueueWaitMs uint64) []Refusal {
+	var retryAfter *uint64
+	if until, paused := s.pausedAt(nowMs); paused {
+		secs := ceilSeconds(until - nowMs)
+		retryAfter = &secs
+	}
+	var refused []Refusal
+	kept := s.waiting[:0]
+	for _, w := range s.waiting {
+		waited := uint64(0)
+		if nowMs > w.queuedAt {
+			waited = nowMs - w.queuedAt
+		}
+		if waited >= maxQueueWaitMs {
+			refused = append(refused, Refusal{ID: w.id, RetryAfterSeconds: retryAfter})
+		} else {
+			kept = append(kept, w)
+		}
+	}
+	s.waiting = kept
+	return refused
+}
+
 // Withdraw removes a waiting id whose caller gave up (cancelled), then Advance(nowMs). An id that is not
 // waiting is ignored.
-func (c *AimdCore) Withdraw(id uint64, nowMs uint64) Step {
+func (c *AimdCore) Withdraw(id, nowMs uint64) Step {
 	for _, s := range c.keys {
 		s.waiting = slices.DeleteFunc(s.waiting, func(w aimdWaiter) bool { return w.id == id })
 	}
@@ -563,10 +597,7 @@ func (l *AimdLimiter) Acquire(ctx context.Context, info CallInfo) (Permit, error
 	case AdmissionQueued:
 		l.wakers[id] = wake
 	}
-	queueEnd := queuedAt + l.core.maxQueueWaitMs
-	if queueEnd < queuedAt {
-		queueEnd = math.MaxUint64
-	}
+	queueEnd := addMsSaturating(queuedAt, l.core.maxQueueWaitMs)
 	l.mu.Unlock()
 
 	timer := time.NewTimer(time.Hour)
@@ -592,11 +623,7 @@ func (l *AimdLimiter) Acquire(ctx context.Context, info CallInfo) (Permit, error
 		}
 		l.mu.Unlock()
 
-		wait := time.Duration(0)
-		if now := l.nowMs(); wakeMs > now {
-			wait = time.Duration(min(wakeMs-now, uint64(math.MaxInt64/int64(time.Millisecond)))) * time.Millisecond
-		}
-		timer.Reset(wait)
+		timer.Reset(l.timeUntil(wakeMs))
 		select {
 		case <-ctx.Done():
 		case <-wake:
@@ -607,6 +634,16 @@ func (l *AimdLimiter) Acquire(ctx context.Context, info CallInfo) (Permit, error
 			l.mu.Unlock()
 		}
 	}
+}
+
+// timeUntil is the time left on the limiter's clock until wakeMs: zero once it has passed, and at most
+// the longest time.Duration.
+func (l *AimdLimiter) timeUntil(wakeMs uint64) time.Duration {
+	now := l.nowMs()
+	if wakeMs <= now {
+		return 0
+	}
+	return time.Duration(min(wakeMs-now, uint64(math.MaxInt64/int64(time.Millisecond)))) * time.Millisecond
 }
 
 // giveUp withdraws a waiting attempt whose caller is gone, or releases as cancelled a place it was

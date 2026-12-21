@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -18,7 +19,11 @@ public record Sampling(
     /** Empty default sampling controls. */
     public static final Sampling EMPTY = new Sampling(null, null, null);
 
-    private static final Set<String> KNOWN_FIELDS = Set.of("temperature", "top_p", "top_k");
+    private static final String TEMPERATURE = "temperature";
+    private static final String TOP_P = "top_p";
+    private static final String TOP_K = "top_k";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(TEMPERATURE, TOP_P, TOP_K);
 
     /**
      * Validates the sampling controls: a JSON number is finite, and {@code top_k} is never
@@ -51,13 +56,13 @@ public record Sampling(
     public JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
         if (temperature != null) {
-            b.put("temperature", temperature);
+            b.put(TEMPERATURE, temperature);
         }
         if (topP != null) {
-            b.put("top_p", topP);
+            b.put(TOP_P, topP);
         }
         if (topK != null) {
-            b.put("top_k", topK.longValue());
+            b.put(TOP_K, topK.longValue());
         }
         return b.build();
     }
@@ -83,9 +88,9 @@ public record Sampling(
                         .toException();
             }
         }
-        Double temp = optDouble(obj.get("temperature"), "temperature");
-        Double topP = optDouble(obj.get("top_p"), "top_p");
-        Integer topK = optUnsignedInt(obj.get("top_k"), "top_k");
+        Double temp = optDouble(obj.get(TEMPERATURE), TEMPERATURE);
+        Double topP = optDouble(obj.get(TOP_P), TOP_P);
+        Integer topK = optUnsignedInt(obj.get(TOP_K), TOP_K);
         return new Sampling(temp, topP, topK);
     }
 
@@ -95,11 +100,7 @@ public record Sampling(
         }
         return v.asNumber()
                 .map(JsonValue.JsonNumber::doubleValue)
-                .orElseThrow(
-                        () ->
-                                new LlmProviderError.Configuration(
-                                                "field '" + field + "' must be a number")
-                                        .toException());
+                .orElseThrow(() -> invalidField(field, "must be a number"));
     }
 
     private static @Nullable Integer optUnsignedInt(@Nullable JsonValue v, String field) {
@@ -109,16 +110,14 @@ public record Sampling(
         long n =
                 v.asNumber()
                         .flatMap(JsonValue.JsonNumber::exactLong)
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Configuration(
-                                                        "field '" + field + "' must be an integer")
-                                                .toException());
+                        .orElseThrow(() -> invalidField(field, "must be an integer"));
         if (n < 0 || n > Integer.MAX_VALUE) {
-            throw new LlmProviderError.Configuration(
-                            "field '" + field + "' out of range: " + n)
-                    .toException();
+            throw invalidField(field, "out of range: " + n);
         }
         return (int) n;
+    }
+
+    private static LlmProviderException invalidField(String field, String problem) {
+        return new LlmProviderError.Configuration("field '" + field + "' " + problem).toException();
     }
 }

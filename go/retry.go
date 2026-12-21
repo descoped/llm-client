@@ -95,8 +95,8 @@ type RetryDecisionRetry struct {
 	Source RetrySource
 }
 
-func (RetryDecisionStop) isRetryDecision()  {}
-func (RetryDecisionRetry) isRetryDecision() {}
+func (RetryDecisionStop) isRetryDecision()  { /* seals the RetryDecision union */ }
+func (RetryDecisionRetry) isRetryDecision() { /* seals the RetryDecision union */ }
 
 // DefaultRandom is the ordinary non-cryptographic generator of math/rand/v2: a number in [0, 1).
 func DefaultRandom() float64 {
@@ -177,10 +177,7 @@ func (p RetryParams) equalJitter(attempt int) time.Duration {
 	baseMs := float64(p.BackoffBase) / float64(time.Millisecond)
 	ceilingMs := float64(p.BackoffCeiling) / float64(time.Millisecond)
 	exponent := min(max(attempt-1, 0), 1023)
-	capMs := 0.0
-	if baseMs != 0 {
-		capMs = math.Min(baseMs*math.Pow(2, float64(exponent)), ceilingMs)
-	}
+	capMs := math.Min(baseMs*math.Pow(2, float64(exponent)), ceilingMs)
 	r := p.Random()
 	if !(r >= 0 && r < 1) {
 		r = 0

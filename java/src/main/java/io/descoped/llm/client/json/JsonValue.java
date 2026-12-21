@@ -49,7 +49,7 @@ public sealed interface JsonValue
      * @return optional string
      */
     default Optional<String> asString() {
-        return this instanceof JsonString str ? Optional.of(str.value()) : Optional.empty();
+        return this instanceof JsonString(var text) ? Optional.of(text) : Optional.empty();
     }
 
     /**
@@ -58,7 +58,7 @@ public sealed interface JsonValue
      * @return optional boolean
      */
     default Optional<Boolean> asBoolean() {
-        return this instanceof JsonBool b ? Optional.of(b.value()) : Optional.empty();
+        return this instanceof JsonBool(var b) ? Optional.of(b) : Optional.empty();
     }
 
     /**
@@ -167,48 +167,40 @@ public sealed interface JsonValue
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     static JsonValue fromJava(@Nullable Object value) {
-        if (value == null) {
-            return NULL;
-        }
-        if (value instanceof JsonValue jv) {
-            return jv;
-        }
-        if (value instanceof Boolean b) {
-            return new JsonBool(b);
-        }
-        if (value instanceof String s) {
-            return new JsonString(s);
-        }
-        if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
-            return JsonNumber.ofLong(((Number) value).longValue());
-        }
-        if (value instanceof Float || value instanceof Double) {
-            return JsonNumber.ofDouble(((Number) value).doubleValue());
-        }
-        if (value instanceof BigInteger bi) {
-            return JsonNumber.ofBigInteger(bi);
-        }
-        if (value instanceof BigDecimal bd) {
-            return JsonNumber.ofBigDecimal(bd);
-        }
-        if (value instanceof List<?> list) {
-            List<JsonValue> out = new ArrayList<>(list.size());
-            for (Object item : list) {
-                out.add(fromJava(item));
-            }
-            return new JsonArray(out);
-        }
-        if (value instanceof Map<?, ?> map) {
-            LinkedHashMap<String, JsonValue> out = LinkedHashMap.newLinkedHashMap(map.size());
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (!(entry.getKey() instanceof String key)) {
-                    throw new IllegalArgumentException("JSON object keys must be strings");
+        return switch (value) {
+            case null -> NULL;
+            case JsonValue jv -> jv;
+            case Boolean b -> new JsonBool(b);
+            case String s -> new JsonString(s);
+            case Byte b -> JsonNumber.ofLong(b);
+            case Short s -> JsonNumber.ofLong(s);
+            case Integer i -> JsonNumber.ofLong(i);
+            case Long l -> JsonNumber.ofLong(l);
+            case Float f -> JsonNumber.ofDouble(f);
+            case Double d -> JsonNumber.ofDouble(d);
+            case BigInteger bi -> JsonNumber.ofBigInteger(bi);
+            case BigDecimal bd -> JsonNumber.ofBigDecimal(bd);
+            case List<?> list -> {
+                List<JsonValue> out = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    out.add(fromJava(item));
                 }
-                out.put(key, fromJava(entry.getValue()));
+                yield new JsonArray(out);
             }
-            return new JsonObject(out);
-        }
-        throw new IllegalArgumentException("Unsupported JSON value type: " + value.getClass().getName());
+            case Map<?, ?> map -> {
+                LinkedHashMap<String, JsonValue> out = LinkedHashMap.newLinkedHashMap(map.size());
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (!(entry.getKey() instanceof String key)) {
+                        throw new IllegalArgumentException("JSON object keys must be strings");
+                    }
+                    out.put(key, fromJava(entry.getValue()));
+                }
+                yield new JsonObject(out);
+            }
+            default ->
+                    throw new IllegalArgumentException(
+                            "Unsupported JSON value type: " + value.getClass().getName());
+        };
     }
 
     /** JSON {@code null}. */
@@ -531,7 +523,7 @@ public sealed interface JsonValue
          */
         public Optional<String> getString(String key) {
             JsonValue v = fields.get(key);
-            return v instanceof JsonString s ? Optional.of(s.value()) : Optional.empty();
+            return v instanceof JsonString(var text) ? Optional.of(text) : Optional.empty();
         }
 
         /**
@@ -564,7 +556,7 @@ public sealed interface JsonValue
          */
         public Optional<Boolean> getBoolean(String key) {
             JsonValue v = fields.get(key);
-            return v instanceof JsonBool b ? Optional.of(b.value()) : Optional.empty();
+            return v instanceof JsonBool(var b) ? Optional.of(b) : Optional.empty();
         }
 
         /**
@@ -593,7 +585,9 @@ public sealed interface JsonValue
             private final LinkedHashMap<String, JsonValue> map = new LinkedHashMap<>();
 
             /** Creates an empty builder. */
-            public Builder() {}
+            public Builder() {
+                // Starts with no field.
+            }
 
             /**
              * Puts a {@link JsonValue}.

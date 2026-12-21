@@ -159,11 +159,7 @@ impl RetryParams {
         let base_ms = self.backoff_base.as_secs_f64() * 1000.0;
         let ceiling_ms = self.backoff_ceiling.as_secs_f64() * 1000.0;
         let exponent = i32::try_from(attempt.saturating_sub(1).min(1023)).unwrap_or(1023);
-        let cap = if base_ms == 0.0 {
-            0.0
-        } else {
-            (base_ms * 2f64.powi(exponent)).min(ceiling_ms)
-        };
+        let cap = (base_ms * 2f64.powi(exponent)).min(ceiling_ms);
         let r = (self.random)();
         let r = if (0.0..1.0).contains(&r) { r } else { 0.0 };
         let delay_ms = (cap / 2.0 + r * cap / 2.0).floor();

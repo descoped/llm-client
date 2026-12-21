@@ -102,33 +102,23 @@ public sealed interface ProviderTool
         if (this instanceof WebTool web) {
             Integer uses = web.maxUses();
             if (uses != null) {
-                b.put("max_uses", uses.longValue());
+                b.put(SharedKeys.MAX_USES, uses.longValue());
             }
             List<String> allowed = web.allowedDomains();
             if (allowed != null) {
-                b.put("allowed_domains", JsonValue.fromJava(allowed));
+                b.put(SharedKeys.ALLOWED_DOMAINS, JsonValue.fromJava(allowed));
             }
             List<String> blocked = web.blockedDomains();
             if (blocked != null) {
-                b.put("blocked_domains", JsonValue.fromJava(blocked));
+                b.put(SharedKeys.BLOCKED_DOMAINS, JsonValue.fromJava(blocked));
             }
         }
         switch (this) {
-            case WebSearch(_, _, _, var userLocation) -> {
-                if (userLocation != null) {
+            case WebSearch(_, _, _, var userLocation) when userLocation != null ->
                     b.put("user_location", userLocation.toJson());
-                }
-            }
-            case WebFetch(_, _, _, var maxContentTokens) -> {
-                if (maxContentTokens != null) {
+            case WebFetch(_, _, _, var maxContentTokens) when maxContentTokens != null ->
                     b.put("max_content_tokens", maxContentTokens.longValue());
-                }
-            }
-            case CodeExecution(var container) -> {
-                if (container != null) {
-                    b.put("container", container);
-                }
-            }
+            case CodeExecution(var container) when container != null -> b.put("container", container);
             case FileSearch(var stores, var maxResults, var filter) -> {
                 b.put("stores", JsonValue.fromJava(stores));
                 if (maxResults != null) {
@@ -145,7 +135,18 @@ public sealed interface ProviderTool
                                     servers.stream()
                                             .<JsonValue>map(McpServer::toJson)
                                             .toList()));
-            case ToolSearch _ -> {}
+            case WebSearch _ -> {
+                // No user location: the kind and the web limits are all of it.
+            }
+            case WebFetch _ -> {
+                // No content limit: the kind and the web limits are all of it.
+            }
+            case CodeExecution _ -> {
+                // No container: the kind is all of it.
+            }
+            case ToolSearch _ -> {
+                // A tool search has no option: the kind is all of it.
+            }
         }
         return b.build();
     }
@@ -166,15 +167,15 @@ public sealed interface ProviderTool
                                 "ProviderTool.web_search",
                                 Set.of(
                                         "kind",
-                                        "max_uses",
-                                        "allowed_domains",
-                                        "blocked_domains",
+                                        SharedKeys.MAX_USES,
+                                        SharedKeys.ALLOWED_DOMAINS,
+                                        SharedKeys.BLOCKED_DOMAINS,
                                         "user_location"));
                 JsonValue location = fields.object().get("user_location");
                 yield new WebSearch(
-                        fields.optionalInt("max_uses"),
-                        fields.optionalStrings("allowed_domains"),
-                        fields.optionalStrings("blocked_domains"),
+                        fields.optionalInt(SharedKeys.MAX_USES),
+                        fields.optionalStrings(SharedKeys.ALLOWED_DOMAINS),
+                        fields.optionalStrings(SharedKeys.BLOCKED_DOMAINS),
                         location == null || location.isNull()
                                 ? null
                                 : UserLocation.fromJson(location));
@@ -186,14 +187,14 @@ public sealed interface ProviderTool
                                 "ProviderTool.web_fetch",
                                 Set.of(
                                         "kind",
-                                        "max_uses",
-                                        "allowed_domains",
-                                        "blocked_domains",
+                                        SharedKeys.MAX_USES,
+                                        SharedKeys.ALLOWED_DOMAINS,
+                                        SharedKeys.BLOCKED_DOMAINS,
                                         "max_content_tokens"));
                 yield new WebFetch(
-                        fields.optionalInt("max_uses"),
-                        fields.optionalStrings("allowed_domains"),
-                        fields.optionalStrings("blocked_domains"),
+                        fields.optionalInt(SharedKeys.MAX_USES),
+                        fields.optionalStrings(SharedKeys.ALLOWED_DOMAINS),
+                        fields.optionalStrings(SharedKeys.BLOCKED_DOMAINS),
                         fields.optionalInt("max_content_tokens"));
             }
             case "code_execution" ->

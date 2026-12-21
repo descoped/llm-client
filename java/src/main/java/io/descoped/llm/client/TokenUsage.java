@@ -22,8 +22,13 @@ public record TokenUsage(
     /** Zero token usage constant. */
     public static final TokenUsage ZERO = new TokenUsage(0L, 0L, 0L);
 
+    private static final String INPUT_TOKENS = "input_tokens";
+    private static final String OUTPUT_TOKENS = "output_tokens";
+    private static final String CACHED_TOKENS = "cached_tokens";
+    private static final String WEB_SEARCH_REQUESTS = "web_search_requests";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("input_tokens", "output_tokens", "cached_tokens", "web_search_requests");
+            Set.of(INPUT_TOKENS, OUTPUT_TOKENS, CACHED_TOKENS, WEB_SEARCH_REQUESTS);
 
     /**
      * Creates usage without a search count.
@@ -44,11 +49,11 @@ public record TokenUsage(
     public JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b =
                 JsonValue.objectBuilder()
-                        .put("input_tokens", inputTokens)
-                        .put("output_tokens", outputTokens)
-                        .put("cached_tokens", cachedTokens);
+                        .put(INPUT_TOKENS, inputTokens)
+                        .put(OUTPUT_TOKENS, outputTokens)
+                        .put(CACHED_TOKENS, cachedTokens);
         if (webSearchRequests != null) {
-            b.put("web_search_requests", webSearchRequests.longValue());
+            b.put(WEB_SEARCH_REQUESTS, webSearchRequests.longValue());
         }
         return b.build();
     }
@@ -75,21 +80,21 @@ public record TokenUsage(
             }
         }
         long in =
-                obj.getLong("input_tokens")
+                obj.getLong(INPUT_TOKENS)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "TokenUsage missing integer 'input_tokens'")
                                                 .toException());
         long out =
-                obj.getLong("output_tokens")
+                obj.getLong(OUTPUT_TOKENS)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "TokenUsage missing integer 'output_tokens'")
                                                 .toException());
         long cached =
-                obj.getLong("cached_tokens")
+                obj.getLong(CACHED_TOKENS)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -101,7 +106,7 @@ public record TokenUsage(
         }
         Long searches =
                 new JsonFields(obj, "TokenUsage")
-                        .optionalCount("web_search_requests", Long.MAX_VALUE);
+                        .optionalCount(WEB_SEARCH_REQUESTS, Long.MAX_VALUE);
         return new TokenUsage(in, out, cached, searches);
     }
 }

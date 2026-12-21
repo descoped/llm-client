@@ -36,6 +36,10 @@ import org.jspecify.annotations.Nullable;
  * streaming.
  */
 public final class HttpSpeechGenerator implements SpeechGenerator {
+    /** The operation, as the errors of an answer name it. */
+    private static final String OPERATION = "speech";
+
+    private static final String NO_AUDIO = "the answer has no audio";
 
     /**
      * What the speech generator uses of its provider, which keeps the only copy of the secret and
@@ -195,8 +199,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         if (request.instructions() != null) {
             body.put("instructions", request.instructions());
         }
-        if (request.speed() != null) {
-            body.put("speed", request.speed());
+        Double speed = request.speed();
+        if (speed != null) {
+            body.put("speed", speed);
         }
         if (preferences != null) {
             body.put("provider", preferences);
@@ -276,7 +281,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             throw malformed("the answer is " + essence + ", not audio");
         }
         if (body.length == 0) {
-            throw malformed("the answer has no audio");
+            throw malformed(NO_AUDIO);
         }
         return new SpeechResponse(body, mediaType, null, null);
     }
@@ -353,7 +358,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         @Override
         public void finish(List<SpeechChunk> out) {
             if (!heard) {
-                throw malformed("the answer has no audio");
+                throw malformed(NO_AUDIO);
             }
             out.add(new SpeechChunk.End(null, null));
         }
@@ -415,7 +420,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             }
             read(events, out);
             if (!heard) {
-                throw malformed("the answer has no audio");
+                throw malformed(NO_AUDIO);
             }
             out.add(new SpeechChunk.End(model, usage));
         }
@@ -428,44 +433,48 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         private void read(List<SseEvent> events, List<SpeechChunk> out) {
             for (SseEvent event : events) {
                 String data = event.data().strip();
-                if (data.isEmpty()) {
-                    continue;
+                if (!data.isEmpty()) {
+                    readFrame(data, out);
                 }
-                JsonValue.JsonObject answer;
-                try {
-                    answer =
-                            JsonCodec.parse(data)
-                                    .asObject()
-                                    .orElseThrow(
-                                            () ->
-                                                    malformed(
-                                                            "Gemini SSE frame must be a JSON"
-                                                                    + " object"));
-                } catch (IllegalArgumentException ex) {
-                    throw malformed("invalid Gemini SSE JSON: " + ex.getMessage());
-                }
-                Optional<JsonValue.JsonObject> error = answer.getObject("error");
-                if (error.isPresent()) {
-                    throw streamError.apply(error.get(), data).toException();
-                }
-                AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
-                if (answer.containsKey("usageMetadata")) {
-                    usage = speechUsage(answer);
-                }
-                if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
-                    continue;
-                }
-                JsonValue.JsonObject candidate =
-                        AdapterSupport.finishedGeminiCandidate(answer, "speech", finishReason);
-                inlineData(candidate)
-                        .forEach(
-                                file -> {
-                                    String mediaType = mediaTypeOf(file);
-                                    byte[] audio = audioOf(file);
-                                    heard = true;
-                                    out.add(new SpeechChunk.Audio(audio, mediaType));
-                                });
             }
+        }
+
+        /** Reads one frame of the stream: an error, the usage, the model, and the audio. */
+        private void readFrame(String data, List<SpeechChunk> out) {
+            JsonValue.JsonObject answer;
+            try {
+                answer =
+                        JsonCodec.parse(data)
+                                .asObject()
+                                .orElseThrow(
+                                        () ->
+                                                malformed(
+                                                        "Gemini SSE frame must be a JSON"
+                                                                + " object"));
+            } catch (IllegalArgumentException ex) {
+                throw malformed("invalid Gemini SSE JSON: " + ex.getMessage());
+            }
+            Optional<JsonValue.JsonObject> error = answer.getObject("error");
+            if (error.isPresent()) {
+                throw streamError.apply(error.get(), data).toException();
+            }
+            AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
+            if (answer.containsKey("usageMetadata")) {
+                usage = speechUsage(answer);
+            }
+            if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
+                return;
+            }
+            JsonValue.JsonObject candidate =
+                    AdapterSupport.finishedGeminiCandidate(answer, OPERATION, finishReason);
+            inlineData(candidate)
+                    .forEach(
+                            file -> {
+                                String mediaType = mediaTypeOf(file);
+                                byte[] audio = audioOf(file);
+                                heard = true;
+                                out.add(new SpeechChunk.Audio(audio, mediaType));
+                            });
         }
     }
 
@@ -473,7 +482,8 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     private static Optional<JsonValue.JsonObject> jsonObject(byte[] body) {
         try {
             return JsonCodec.parse(new String(body, StandardCharsets.UTF_8)).asObject();
-        } catch (IllegalArgumentException notJson) {
+        } catch (IllegalArgumentException _) {
+            // Not JSON.
             return Optional.empty();
         }
     }
@@ -485,9 +495,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
      */
     static SpeechResponse readGemini(
             byte[] body, Function<@Nullable String, FinishReason> finishReason) {
-        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "speech");
+        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, OPERATION);
         List<JsonValue.JsonObject> files =
-                inlineData(AdapterSupport.finishedGeminiCandidate(answer, "speech", finishReason))
+                inlineData(AdapterSupport.finishedGeminiCandidate(answer, OPERATION, finishReason))
                         .toList();
         if (files.size() != 1) {
             throw malformed("the answer has " + files.size() + " parts with audio, not one");

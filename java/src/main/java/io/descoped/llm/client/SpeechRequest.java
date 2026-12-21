@@ -29,11 +29,15 @@ public record SpeechRequest(
         @Nullable String instructions,
         @Nullable Double speed,
         JsonValue.JsonObject providerOptions) {
+    private static final String MODEL = "model";
+    private static final String INPUT = "input";
+    private static final String FORMAT = "format";
+
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    "model",
-                    "input",
-                    "format",
+                    MODEL,
+                    INPUT,
+                    FORMAT,
                     "voice",
                     "instructions",
                     "speed",
@@ -41,9 +45,9 @@ public record SpeechRequest(
 
     /** Compact constructor checking for {@code null}. */
     public SpeechRequest {
-        Objects.requireNonNull(model, "model");
-        Objects.requireNonNull(input, "input");
-        Objects.requireNonNull(format, "format");
+        Objects.requireNonNull(model, MODEL);
+        Objects.requireNonNull(input, INPUT);
+        Objects.requireNonNull(format, FORMAT);
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -162,18 +166,17 @@ public record SpeechRequest(
         JsonFields fields = JsonFields.of(value, "SpeechRequest", KNOWN_FIELDS);
         SpeechFormat format;
         try {
-            format = SpeechFormat.fromWireValue(fields.string("format"));
+            format = SpeechFormat.fromWireValue(fields.string(FORMAT));
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Configuration(ex.getMessage()).toException();
         }
         return new SpeechRequest(
-                fields.string("model"),
-                fields.string("input"),
+                fields.string(MODEL),
+                fields.string(INPUT),
                 format,
                 fields.optionalString("voice"),
                 fields.optionalString("instructions"),
                 fields.optionalNumber("speed"),
-                Objects.requireNonNullElse(
-                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
+                fields.objectOrEmpty("provider_options"));
     }
 }

@@ -65,9 +65,9 @@ public record AttemptEndEvent(
         if (model != null) {
             b.put("model", model);
         }
-        b.put("attempt", (long) attempt);
+        b.put("attempt", attempt);
         if (httpStatus != null) {
-            b.put("http_status", (long) httpStatus);
+            b.put("http_status", httpStatus);
         }
         b.put("duration_ms", durationMs).put("safe_headers", headers.build());
         if (retry != null) {

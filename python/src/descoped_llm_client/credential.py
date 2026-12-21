@@ -36,6 +36,12 @@ def _wipe_bytearray(buf: bytearray | None) -> None:
     buf.clear()
 
 
+# What every credential answers when asked to leave the process: its secret never does.
+_NO_DICT = "ProviderCredential cannot be serialized to dict or JSON"
+_NO_SERIALIZATION = "ProviderCredential cannot be serialized"
+_NO_PICKLE = "ProviderCredential cannot be pickled"
+
+
 class ApiKeyCredential:
     """Redacting API key credential backed by a wipeable bytearray."""
 
@@ -94,13 +100,13 @@ class ApiKeyCredential:
         return self.redacted_string()
 
     def to_dict(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be serialized to dict or JSON")
+        raise TypeError(_NO_DICT)
 
     def __getstate__(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be serialized")
+        raise TypeError(_NO_SERIALIZATION)
 
     def __reduce__(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be pickled")
+        raise TypeError(_NO_PICKLE)
 
 
 class OauthBearerCredential:
@@ -161,13 +167,13 @@ class OauthBearerCredential:
         return self.redacted_string()
 
     def to_dict(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be serialized to dict or JSON")
+        raise TypeError(_NO_DICT)
 
     def __getstate__(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be serialized")
+        raise TypeError(_NO_SERIALIZATION)
 
     def __reduce__(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be pickled")
+        raise TypeError(_NO_PICKLE)
 
 
 class GcpAdcCredential:
@@ -265,13 +271,13 @@ class GcpAdcCredential:
         return self.redacted_string()
 
     def to_dict(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be serialized to dict or JSON")
+        raise TypeError(_NO_DICT)
 
     def __getstate__(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be serialized")
+        raise TypeError(_NO_SERIALIZATION)
 
     def __reduce__(self) -> NoReturn:
-        raise TypeError("ProviderCredential cannot be pickled")
+        raise TypeError(_NO_PICKLE)
 
 
 ProviderCredential: TypeAlias = ApiKeyCredential | OauthBearerCredential | GcpAdcCredential
@@ -326,6 +332,13 @@ def credential_auth_mode(credential: ProviderCredential | None) -> ProviderAuthM
             assert_never(credential)
 
 
+def _refuse_unknown_fields(value: Mapping[str, Any], allowed: frozenset[str], kind: str) -> None:
+    """Strict unknown-key refusal for the credential of one kind."""
+    for k in value:
+        if k not in allowed:
+            raise LlmProviderError.configuration(f"unknown field '{k}' in {kind}")
+
+
 def credential_from_dict(value: Any) -> ProviderCredential:
     if not isinstance(value, Mapping):
         raise LlmProviderError.configuration("credential must be a mapping/object")
@@ -334,28 +347,21 @@ def credential_from_dict(value: Any) -> ProviderCredential:
         raise LlmProviderError.configuration("credential.kind must be a string")
     match kind:
         case "api_key":
-            allowed = frozenset({"kind", "key"})
-            for k in value:
-                if k not in allowed:
-                    raise LlmProviderError.configuration(f"unknown field '{k}' in api_key")
+            _refuse_unknown_fields(value, frozenset({"kind", "key"}), "api_key")
             key = value.get("key")
             if not isinstance(key, str):
                 raise LlmProviderError.configuration("api_key.key must be a string")
             return ApiKeyCredential(key=key)
         case "oauth_bearer":
-            allowed = frozenset({"kind", "token"})
-            for k in value:
-                if k not in allowed:
-                    raise LlmProviderError.configuration(f"unknown field '{k}' in oauth_bearer")
+            _refuse_unknown_fields(value, frozenset({"kind", "token"}), "oauth_bearer")
             token = value.get("token")
             if not isinstance(token, str):
                 raise LlmProviderError.configuration("oauth_bearer.token must be a string")
             return OauthBearerCredential(token=token)
         case "gcp_adc":
-            allowed = frozenset({"kind", "project", "location", "access_token"})
-            for k in value:
-                if k not in allowed:
-                    raise LlmProviderError.configuration(f"unknown field '{k}' in gcp_adc")
+            _refuse_unknown_fields(
+                value, frozenset({"kind", "project", "location", "access_token"}), "gcp_adc"
+            )
             project = value.get("project")
             location = value.get("location")
             access_token = value.get("access_token")

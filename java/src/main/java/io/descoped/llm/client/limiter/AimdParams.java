@@ -48,14 +48,18 @@ public record AimdParams(
     /** The largest duration the limiter can arm: it counts time in {@code long} nanoseconds. */
     private static final Duration MAX_DURATION = Duration.ofNanos(Long.MAX_VALUE);
 
+    // The names of the two durations, as the messages of a refusal give them.
+    private static final String MAX_PAUSE = "maxPause";
+    private static final String MAX_QUEUE_WAIT = "maxQueueWait";
+
     /** The defaults. */
     public static final AimdParams DEFAULTS = builder().build();
 
     /** Compact constructor validating every parameter fail-closed. */
     public AimdParams {
         Objects.requireNonNull(key, "key");
-        Objects.requireNonNull(maxPause, "maxPause");
-        Objects.requireNonNull(maxQueueWait, "maxQueueWait");
+        Objects.requireNonNull(maxPause, MAX_PAUSE);
+        Objects.requireNonNull(maxQueueWait, MAX_QUEUE_WAIT);
         if (minLimit < 1) {
             throw refuse("minLimit must be at least 1");
         }
@@ -72,8 +76,8 @@ public record AimdParams(
         if (!(hintedDecreaseFactor > 0.0 && hintedDecreaseFactor < 1.0)) {
             throw refuse("hintedDecreaseFactor must lie in (0, 1)");
         }
-        requireFiniteNonNegative(maxPause, "maxPause");
-        requireFiniteNonNegative(maxQueueWait, "maxQueueWait");
+        requireFiniteNonNegative(maxPause, MAX_PAUSE);
+        requireFiniteNonNegative(maxQueueWait, MAX_QUEUE_WAIT);
     }
 
     private static RuntimeException refuse(String rule) {
@@ -184,7 +188,7 @@ public record AimdParams(
          * @return this builder
          */
         public Builder maxPause(Duration maxPause) {
-            this.maxPause = Objects.requireNonNull(maxPause, "maxPause");
+            this.maxPause = Objects.requireNonNull(maxPause, MAX_PAUSE);
             return this;
         }
 
@@ -195,7 +199,7 @@ public record AimdParams(
          * @return this builder
          */
         public Builder maxQueueWait(Duration maxQueueWait) {
-            this.maxQueueWait = Objects.requireNonNull(maxQueueWait, "maxQueueWait");
+            this.maxQueueWait = Objects.requireNonNull(maxQueueWait, MAX_QUEUE_WAIT);
             return this;
         }
 

@@ -71,7 +71,7 @@ public record CallEndEvent(
         }
         b.put("outcome", outcome.wireValue())
                 .put("duration_ms", durationMs)
-                .put("attempts", (long) attempts);
+                .put("attempts", attempts);
         if (ttftMs != null) {
             b.put("ttft_ms", ttftMs);
         }

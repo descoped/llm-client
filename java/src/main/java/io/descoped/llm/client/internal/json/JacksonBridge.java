@@ -123,20 +123,7 @@ public final class JacksonBridge {
             return new JsonValue.JsonString(node.stringValue());
         }
         if (node.isNumber()) {
-            if (node.isIntegralNumber()) {
-                if (node.canConvertToLong()) {
-                    return JsonValue.JsonNumber.ofLong(node.longValue());
-                }
-                BigInteger value = node.bigIntegerValue();
-                if (!Double.isFinite(value.doubleValue())) {
-                    throw new IllegalArgumentException("JSON number must be finite");
-                }
-                return JsonValue.JsonNumber.ofBigInteger(value);
-            }
-            if (node.isBigDecimal()) {
-                return JsonValue.JsonNumber.ofBigDecimal(node.decimalValue());
-            }
-            return JsonValue.JsonNumber.ofDouble(node.doubleValue());
+            return toNumber(node);
         }
         if (node.isArray()) {
             List<JsonValue> items = new ArrayList<>(node.size());
@@ -149,6 +136,23 @@ public final class JacksonBridge {
             return toObject(node);
         }
         throw new IllegalArgumentException("Unsupported JSON node type: " + node.getNodeType());
+    }
+
+    private static JsonValue.JsonNumber toNumber(JsonNode node) {
+        if (node.isIntegralNumber()) {
+            if (node.canConvertToLong()) {
+                return JsonValue.JsonNumber.ofLong(node.longValue());
+            }
+            BigInteger value = node.bigIntegerValue();
+            if (!Double.isFinite(value.doubleValue())) {
+                throw new IllegalArgumentException("JSON number must be finite");
+            }
+            return JsonValue.JsonNumber.ofBigInteger(value);
+        }
+        if (node.isBigDecimal()) {
+            return JsonValue.JsonNumber.ofBigDecimal(node.decimalValue());
+        }
+        return JsonValue.JsonNumber.ofDouble(node.doubleValue());
     }
 
     private static JsonValue.JsonObject toObject(JsonNode node) {

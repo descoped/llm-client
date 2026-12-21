@@ -100,6 +100,12 @@ public final class GeminiProvider implements LlmProvider {
         }
     }
 
+    // Fields of a part, in a request and in an answer.
+    private static final String PARTS = "parts";
+    private static final String THOUGHT = "thought";
+    private static final String THOUGHT_SIGNATURE = "thoughtSignature";
+    private static final String FUNCTION_CALL = "functionCall";
+
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
     private final AdapterSupport.AuthHeaderApplier authApplier;
@@ -328,45 +334,7 @@ public final class GeminiProvider implements LlmProvider {
                                                     .toException());
 
             for (JsonValue item : items.elements()) {
-                JsonValue.JsonObject obj =
-                        item.asObject()
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Parse(
-                                                                "Gemini models entry must be an object")
-                                                        .toException());
-                String rawName =
-                        obj.getString("name")
-                                .filter(s -> !s.isEmpty())
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Parse(
-                                                                "Gemini models entry missing non-empty 'name'")
-                                                        .toException());
-                String id =
-                        rawName.startsWith("models/")
-                                ? rawName.substring("models/".length())
-                                : rawName;
-                if (id.isEmpty()) {
-                    throw new LlmProviderError.Parse(
-                                    "Gemini models entry 'name' resolves to empty id")
-                            .toException();
-                }
-                String displayName =
-                        obj.getString("displayName").filter(s -> !s.isEmpty()).orElse(null);
-                models.add(
-                        new ModelInfo(
-                                id,
-                                displayName,
-                                AdapterSupport.publishedLimit(obj, "inputTokenLimit"),
-                                AdapterSupport.publishedLimit(obj, "outputTokenLimit"),
-                                null,
-                                null,
-                                null,
-                                null,
-                                null,
-                                null,
-                                null));
+                models.add(modelInfo(item));
             }
 
             String next = root.getString("nextPageToken").filter(s -> !s.isEmpty()).orElse(null);
@@ -382,13 +350,6 @@ public final class GeminiProvider implements LlmProvider {
                 throw new LlmProviderError.Parse("Gemini models list repeated nextPageToken")
                         .toException();
             }
-            if (page >= LlmProvider.MAX_MODEL_LIST_PAGES) {
-                throw new LlmProviderError.Parse(
-                                "Gemini models list exceeded maximum of "
-                                        + LlmProvider.MAX_MODEL_LIST_PAGES
-                                        + " pages")
-                        .toException();
-            }
             pageToken = next;
         }
 
@@ -397,6 +358,43 @@ public final class GeminiProvider implements LlmProvider {
                                 + LlmProvider.MAX_MODEL_LIST_PAGES
                                 + " pages")
                 .toException();
+    }
+
+    /** One entry of the models list as a model (spec §7.1). */
+    private static ModelInfo modelInfo(JsonValue item) {
+        JsonValue.JsonObject obj =
+                item.asObject()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Parse(
+                                                        "Gemini models entry must be an object")
+                                                .toException());
+        String rawName =
+                obj.getString("name")
+                        .filter(s -> !s.isEmpty())
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Parse(
+                                                        "Gemini models entry missing non-empty 'name'")
+                                                .toException());
+        String id = rawName.startsWith("models/") ? rawName.substring("models/".length()) : rawName;
+        if (id.isEmpty()) {
+            throw new LlmProviderError.Parse("Gemini models entry 'name' resolves to empty id")
+                    .toException();
+        }
+        String displayName = obj.getString("displayName").filter(s -> !s.isEmpty()).orElse(null);
+        return new ModelInfo(
+                id,
+                displayName,
+                AdapterSupport.publishedLimit(obj, "inputTokenLimit"),
+                AdapterSupport.publishedLimit(obj, "outputTokenLimit"),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
     }
 
     /** {@inheritDoc} Empty when the credential is {@code gcp_adc}. */
@@ -649,18 +647,48 @@ public final class GeminiProvider implements LlmProvider {
 
     private static JsonValue.JsonObject buildBody(LlmRequest request, McpTokens.Slots tokens) {
         Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
+        JsonValue.JsonObject.Builder body =
+                JsonValue.objectBuilder()
+                        .put("contents", JsonValue.array(wireContents(request.messages())))
+                        .put("generationConfig", generationConfig(request));
+        systemText.ifPresent(
+                sys ->
+                        body.put(
+                                "systemInstruction",
+                                JsonValue.objectBuilder()
+                                        .put(
+                                                PARTS,
+                                                JsonValue.array(
+                                                        JsonValue.objectBuilder()
+                                                                .put("text", sys)
+                                                                .build()))
+                                        .build()));
 
-        Map<String, String> idToName = new HashMap<>();
-        for (Message msg : request.messages()) {
+        List<JsonValue> tools = wireTools(request, tokens);
+        if (!tools.isEmpty()) {
+            body.put("tools", JsonValue.array(tools));
+        }
+        JsonValue.JsonObject config = toolConfig(request, tools);
+        if (!config.isEmpty()) {
+            body.put("toolConfig", config);
+        }
+
+        return ProviderOptions.addTo(body.build(), request.providerOptions());
+    }
+
+    /** The conversation without its system text, one {@code contents} entry per message. */
+    private static List<JsonValue> wireContents(List<Message> messages) {
+        // A function response repeats the name of the call it answers.
+        Map<String, String> callNames = new HashMap<>();
+        for (Message msg : messages) {
             for (ContentBlock block : msg.content()) {
                 if (block instanceof ContentBlock.ToolUse(var id, var name, _, _, _, _)) {
-                    idToName.put(id, name);
+                    callNames.put(id, name);
                 }
             }
         }
-
         List<JsonValue> contents = new ArrayList<>();
-        for (Message msg : request.messages()) {
+        for (Message msg : messages) {
             if (msg.role() == Role.SYSTEM) {
                 continue;
             }
@@ -672,88 +700,107 @@ public final class GeminiProvider implements LlmProvider {
                     };
             List<JsonValue> parts = new ArrayList<>();
             for (ContentBlock block : msg.content()) {
-                switch (block) {
-                    case ContentBlock.Text(var text, _) ->
-                            parts.add(JsonValue.objectBuilder().put("text", text).build());
-                    case ContentBlock.Media media -> parts.add(blockMedia(media));
-                    case ContentBlock.Thinking(var text, var signature, _) -> {
-                        JsonValue.JsonObject.Builder p =
-                                JsonValue.objectBuilder()
-                                        .put("thought", true)
-                                        .put("text", text);
-                        if (signature != null && !signature.isEmpty()) {
-                            p.put("thoughtSignature", signature);
-                        }
-                        parts.add(p.build());
-                    }
-                    case ContentBlock.ToolUse(var id, var name, var input, var signature, _, _) -> {
-                        JsonValue.JsonObject.Builder fc = JsonValue.objectBuilder();
-                        String realId = outboundCallId(id);
-                        if (realId != null) {
-                            fc.put("id", realId);
-                        }
-                        fc.put("name", name).put("args", input);
-                        JsonValue.JsonObject.Builder p =
-                                JsonValue.objectBuilder().put("functionCall", fc.build());
-                        if (signature != null && !signature.isEmpty()) {
-                            p.put("thoughtSignature", signature);
-                        }
-                        parts.add(p.build());
-                    }
-                    case ContentBlock.ToolResult(
-                                    var toolUseId, var output, var isError, var media, var data) -> {
-                        String name = idToName.get(toolUseId);
-                        if (name == null) {
-                            throw new LlmProviderError.Internal(
-                                            "unknown tool_use_id '"
-                                                    + toolUseId
-                                                    + "' in tool_result")
-                                    .toException();
-                        }
-                        JsonValue.JsonObject.Builder fr = JsonValue.objectBuilder();
-                        String realId = outboundCallId(toolUseId);
-                        if (realId != null) {
-                            fr.put("id", realId);
-                        }
-                        fr.put("name", name);
-                        fr.put(
-                                "response",
-                                AdapterSupport.startingWith(data)
-                                        .put("name", name)
-                                        .put(isError ? "error" : "content", output)
-                                        .build());
-                        if (!media.isEmpty()) {
-                            fr.put(
-                                    "parts",
-                                    JsonValue.array(
-                                            media.stream()
-                                                    .map(GeminiProvider::blockMedia)
-                                                    .toList()));
-                        }
-                        parts.add(
-                                JsonValue.objectBuilder()
-                                        .put("functionResponse", fr.build())
-                                        .build());
-                    }
-                    case ContentBlock.RedactedThinking _ -> {}
-                    case ContentBlock.ProviderTool(var provider, var data) -> {
-                        // The metadata of an answer is not a part, and Gemini refuses an MCP call
-                        // back (spec §7), so neither is sent.
-                        if (provider == ProviderKind.GEMINI
-                                && isProviderToolPart(data)
-                                && !isUntypedToolPart(data)) {
-                            parts.add(data);
-                        }
-                    }
-                }
+                wirePart(block, callNames).ifPresent(parts::add);
             }
             contents.add(
                     JsonValue.objectBuilder()
                             .put("role", role)
-                            .put("parts", JsonValue.array(parts))
+                            .put(PARTS, JsonValue.array(parts))
                             .build());
         }
+        return contents;
+    }
 
+    /**
+     * One content block as a part; empty for what Gemini is not sent back: a redacted thinking,
+     * another provider's tool block, an answer's metadata and an MCP call (spec §7).
+     */
+    private static Optional<JsonValue> wirePart(
+            ContentBlock block, Map<String, String> callNames) {
+        return switch (block) {
+            case ContentBlock.Text(var text, _) ->
+                    Optional.of(JsonValue.objectBuilder().put("text", text).build());
+            case ContentBlock.Media media -> Optional.of(blockMedia(media));
+            case ContentBlock.Thinking(var text, var signature, _) ->
+                    Optional.of(
+                            withSignature(
+                                            JsonValue.objectBuilder()
+                                                    .put(THOUGHT, true)
+                                                    .put("text", text),
+                                            signature)
+                                    .build());
+            case ContentBlock.ToolUse(var id, var name, var input, var signature, _, _) -> {
+                JsonValue.JsonObject.Builder fc = JsonValue.objectBuilder();
+                String realId = outboundCallId(id);
+                if (realId != null) {
+                    fc.put("id", realId);
+                }
+                fc.put("name", name).put("args", input);
+                yield Optional.of(
+                        withSignature(
+                                        JsonValue.objectBuilder().put(FUNCTION_CALL, fc.build()),
+                                        signature)
+                                .build());
+            }
+            case ContentBlock.ToolResult(
+                            var toolUseId, var output, var isError, var media, var data) ->
+                    Optional.of(
+                            functionResponse(toolUseId, output, isError, media, data, callNames));
+            case ContentBlock.RedactedThinking _ -> Optional.empty();
+            // The metadata of an answer is not a part, and Gemini refuses an MCP call back
+            // (spec §7), so neither is sent.
+            case ContentBlock.ProviderTool(var provider, var data)
+                    when provider == ProviderKind.GEMINI
+                            && isProviderToolPart(data)
+                            && !isUntypedToolPart(data) ->
+                    Optional.of(data);
+            case ContentBlock.ProviderTool _ -> Optional.empty();
+        };
+    }
+
+    /** A part with the thought signature that goes with it, when there is one. */
+    private static JsonValue.JsonObject.Builder withSignature(
+            JsonValue.JsonObject.Builder part, @Nullable String signature) {
+        if (signature != null && !signature.isEmpty()) {
+            part.put(THOUGHT_SIGNATURE, signature);
+        }
+        return part;
+    }
+
+    /** A tool result as a {@code functionResponse} part, named as the call it answers. */
+    private static JsonValue functionResponse(
+            String toolUseId,
+            String output,
+            boolean isError,
+            List<ContentBlock.Media> media,
+            JsonValue.@Nullable JsonObject data,
+            Map<String, String> callNames) {
+        String name = callNames.get(toolUseId);
+        if (name == null) {
+            throw new LlmProviderError.Internal(
+                            "unknown tool_use_id '" + toolUseId + "' in tool_result")
+                    .toException();
+        }
+        JsonValue.JsonObject.Builder fr = JsonValue.objectBuilder();
+        String realId = outboundCallId(toolUseId);
+        if (realId != null) {
+            fr.put("id", realId);
+        }
+        fr.put("name", name);
+        fr.put(
+                "response",
+                AdapterSupport.startingWith(data)
+                        .put("name", name)
+                        .put(isError ? "error" : "content", output)
+                        .build());
+        if (!media.isEmpty()) {
+            fr.put(PARTS, JsonValue.array(media.stream().map(GeminiProvider::blockMedia).toList()));
+        }
+        return JsonValue.objectBuilder().put("functionResponse", fr.build()).build();
+    }
+
+    /** The sampling, the thinking level and the answer's format. */
+    private static JsonValue.JsonObject generationConfig(LlmRequest request) {
         JsonValue.JsonObject.Builder genCfg =
                 JsonValue.objectBuilder().put("maxOutputTokens", request.maxTokens());
         if (request.sampling().temperature() != null) {
@@ -766,73 +813,42 @@ public final class GeminiProvider implements LlmProvider {
             genCfg.put("topK", request.sampling().topK().longValue());
         }
         if (request.reasoning() != null) {
-            JsonValue.JsonObject tc =
+            String level =
                     switch (request.reasoning()) {
                         // Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
                         case NONE ->
                                 throw new LlmProviderError.Configuration(
                                                 "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
                                         .toException();
-                        case MINIMAL ->
-                                JsonValue.objectBuilder()
-                                        .put("includeThoughts", true)
-                                        .put("thinkingLevel", "MINIMAL")
-                                        .build();
-                        case LOW ->
-                                JsonValue.objectBuilder()
-                                        .put("includeThoughts", true)
-                                        .put("thinkingLevel", "LOW")
-                                        .build();
-                        case MEDIUM ->
-                                JsonValue.objectBuilder()
-                                        .put("includeThoughts", true)
-                                        .put("thinkingLevel", "MEDIUM")
-                                        .build();
-                        case HIGH ->
-                                JsonValue.objectBuilder()
-                                        .put("includeThoughts", true)
-                                        .put("thinkingLevel", "HIGH")
-                                        .build();
-                        case XHIGH ->
-                                JsonValue.objectBuilder()
-                                        .put("includeThoughts", true)
-                                        .put("thinkingLevel", "XHIGH")
-                                        .build();
-                        case MAX ->
-                                JsonValue.objectBuilder()
-                                        .put("includeThoughts", true)
-                                        .put("thinkingLevel", "MAX")
-                                        .build();
+                        case MINIMAL -> "MINIMAL";
+                        case LOW -> "LOW";
+                        case MEDIUM -> "MEDIUM";
+                        case HIGH -> "HIGH";
+                        case XHIGH -> "XHIGH";
+                        case MAX -> "MAX";
                     };
-            genCfg.put("thinkingConfig", tc);
+            genCfg.put(
+                    "thinkingConfig",
+                    JsonValue.objectBuilder()
+                            .put("includeThoughts", true)
+                            .put("thinkingLevel", level)
+                            .build());
         }
         switch (request.responseFormat()) {
-            case ResponseFormat.Auto _ -> {}
+            case ResponseFormat.Auto _ -> {
+                // Free text: no MIME type or schema is set.
+            }
             case ResponseFormat.JsonSchema(_, var schema) -> {
                 genCfg.put("responseMimeType", "application/json");
                 genCfg.put("responseJsonSchema", schema);
             }
         }
+        return genCfg.build();
+    }
 
-        JsonValue.JsonObject.Builder body =
-                JsonValue.objectBuilder()
-                        .put("contents", JsonValue.array(contents))
-                        .put("generationConfig", genCfg.build());
-        systemText.ifPresent(
-                sys ->
-                        body.put(
-                                "systemInstruction",
-                                JsonValue.objectBuilder()
-                                        .put(
-                                                "parts",
-                                                JsonValue.array(
-                                                        JsonValue.objectBuilder()
-                                                                .put("text", sys)
-                                                                .build()))
-                                        .build()));
-
+    /** The {@code tools}: the caller's functions, then the provider tools, then computer use. */
+    private static List<JsonValue> wireTools(LlmRequest request, McpTokens.Slots tokens) {
         List<JsonValue> tools = new ArrayList<>();
-        JsonValue.JsonObject.Builder toolConfig = JsonValue.objectBuilder();
         if (!request.tools().isEmpty()) {
             List<JsonValue> decls = new ArrayList<>(request.tools().size());
             for (ToolDefinition t : request.tools()) {
@@ -857,6 +873,12 @@ public final class GeminiProvider implements LlmProvider {
                             .put("computerUse", wireComputerUse(request.computerUse()))
                             .build());
         }
+        return tools;
+    }
+
+    /** The {@code toolConfig}: server-side tool invocations and the function calling mode. */
+    private static JsonValue.JsonObject toolConfig(LlmRequest request, List<JsonValue> tools) {
+        JsonValue.JsonObject.Builder toolConfig = JsonValue.objectBuilder();
         boolean hasMcp =
                 request.providerTools().stream().anyMatch(ProviderTool.Mcp.class::isInstance);
         if (!request.providerTools().isEmpty() && tools.size() > request.providerTools().size()
@@ -865,10 +887,6 @@ public final class GeminiProvider implements LlmProvider {
             // answers an MCP server's calls with text alone, without a record of them.
             toolConfig.put("includeServerSideToolInvocations", true);
         }
-        if (!tools.isEmpty()) {
-            body.put("tools", JsonValue.array(tools));
-        }
-
         if (request.toolChoice() != null) {
             JsonValue.JsonObject cfg =
                     switch (request.toolChoice()) {
@@ -886,12 +904,7 @@ public final class GeminiProvider implements LlmProvider {
                     };
             toolConfig.put("functionCallingConfig", cfg);
         }
-        JsonValue.JsonObject config = toolConfig.build();
-        if (!config.isEmpty()) {
-            body.put("toolConfig", config);
-        }
-
-        return ProviderOptions.addTo(body.build(), request.providerOptions());
+        return toolConfig.build();
     }
 
     private static FinishReason mapFinishReason(String raw) {
@@ -1053,54 +1066,8 @@ public final class GeminiProvider implements LlmProvider {
         JsonValue.JsonObject cand = candOpt.get();
         List<ContentBlock> content = new ArrayList<>();
         GeminiGrounding grounding = new GeminiGrounding();
-        boolean sawToolCall = false;
-
-        Optional<JsonValue.JsonArray> partsOpt =
-                cand.getObject("content").flatMap(c -> c.getArray("parts"));
-        if (partsOpt.isPresent()) {
-            for (JsonValue pVal : partsOpt.get().elements()) {
-                Optional<JsonValue.JsonObject> pOpt = pVal.asObject();
-                if (pOpt.isEmpty()) {
-                    continue;
-                }
-                JsonValue.JsonObject p = pOpt.get();
-                String sig = p.getString("thoughtSignature").filter(s -> !s.isEmpty()).orElse(null);
-                if (Boolean.TRUE.equals(p.getBoolean("thought").orElse(null))) {
-                    String text = p.getString("text").orElse("");
-                    if (!text.isEmpty() || sig != null) {
-                        content.add(new ContentBlock.Thinking(text, sig, null));
-                    }
-                } else if (p.getObject("functionCall").isPresent()) {
-                    sawToolCall = true;
-                    JsonValue.JsonObject fc = p.getObject("functionCall").get();
-                    String name = fc.getString("name").orElse("");
-                    String id =
-                            fc.getString("id")
-                                    .filter(s -> !s.isEmpty())
-                                    .orElseGet(() -> "gemini:" + name + ":" + UUID.randomUUID());
-                    JsonValue argsVal = fc.get("args");
-                    JsonValue.JsonObject input;
-                    if (argsVal == null || argsVal.isNull()) {
-                        input = JsonValue.emptyObject();
-                    } else if (argsVal instanceof JsonValue.JsonObject m) {
-                        input = m;
-                    } else {
-                        throw new LlmProviderError.Parse(
-                                        "Gemini functionCall.args must be a JSON object")
-                                .toException();
-                    }
-                    content.add(new ContentBlock.ToolUse(id, name, input, sig));
-                } else {
-                    String text = p.getString("text").orElse("");
-                    if (!text.isEmpty()) {
-                        grounding.closeText();
-                        grounding.addText(text);
-                        content.add(ContentBlock.text(text));
-                    } else if (isProviderToolPart(p)) {
-                        content.add(new ContentBlock.ProviderTool(ProviderKind.GEMINI, p));
-                    }
-                }
-            }
+        for (JsonValue.JsonObject p : candidateParts(cand)) {
+            parsePart(p, grounding).ifPresent(content::add);
         }
         grounding.add(cand);
         for (Citation citation : grounding.citations()) {
@@ -1115,10 +1082,71 @@ public final class GeminiProvider implements LlmProvider {
 
         FinishReason finishReason =
                 mapFinishReason(cand.getString("finishReason").orElse(null));
+        boolean sawToolCall = content.stream().anyMatch(ContentBlock.ToolUse.class::isInstance);
         if (sawToolCall && finishReason instanceof FinishReason.EndTurn) {
             finishReason = FinishReason.TOOL_USE;
         }
         return new LlmResponse(content, finishReason, usage, modelId, null);
+    }
+
+    /** The parts of a candidate's content that are objects, in order. */
+    private static List<JsonValue.JsonObject> candidateParts(JsonValue.JsonObject cand) {
+        return cand.getObject("content")
+                .flatMap(c -> c.getArray(PARTS))
+                .map(
+                        parts ->
+                                parts.elements().stream()
+                                        .flatMap(p -> p.asObject().stream())
+                                        .toList())
+                .orElse(List.of());
+    }
+
+    /** One part of an answer as a content block; empty for a part the client does not read. */
+    private static Optional<ContentBlock> parsePart(
+            JsonValue.JsonObject p, GeminiGrounding grounding) {
+        String sig = p.getString(THOUGHT_SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
+        if (Boolean.TRUE.equals(p.getBoolean(THOUGHT).orElse(null))) {
+            String text = p.getString("text").orElse("");
+            return text.isEmpty() && sig == null
+                    ? Optional.empty()
+                    : Optional.of(new ContentBlock.Thinking(text, sig, null));
+        }
+        Optional<JsonValue.JsonObject> call = p.getObject(FUNCTION_CALL);
+        if (call.isPresent()) {
+            JsonValue.JsonObject fc = call.get();
+            String name = fc.getString("name").orElse("");
+            return Optional.of(
+                    new ContentBlock.ToolUse(
+                            callId(fc, name), name, callArgs(fc.get("args")), sig));
+        }
+        String text = p.getString("text").orElse("");
+        if (!text.isEmpty()) {
+            grounding.closeText();
+            grounding.addText(text);
+            return Optional.of(ContentBlock.text(text));
+        }
+        return isProviderToolPart(p)
+                ? Optional.of(new ContentBlock.ProviderTool(ProviderKind.GEMINI, p))
+                : Optional.empty();
+    }
+
+    /** A {@code functionCall}'s id, or {@code gemini:<name>:<uuid>} when it has none (spec §7). */
+    private static String callId(JsonValue.JsonObject fc, String name) {
+        return fc.getString("id")
+                .filter(s -> !s.isEmpty())
+                .orElseGet(() -> "gemini:" + name + ":" + UUID.randomUUID());
+    }
+
+    /** The {@code args} of a {@code functionCall}: an object, or none for an empty one. */
+    private static JsonValue.JsonObject callArgs(@Nullable JsonValue argsVal) {
+        if (argsVal == null || argsVal.isNull()) {
+            return JsonValue.emptyObject();
+        }
+        if (argsVal instanceof JsonValue.JsonObject m) {
+            return m;
+        }
+        throw new LlmProviderError.Parse("Gemini functionCall.args must be a JSON object")
+                .toException();
     }
 
     /**
@@ -1181,98 +1209,95 @@ public final class GeminiProvider implements LlmProvider {
                     .filter(mv -> !mv.isEmpty())
                     .ifPresent(mv -> chunks.add(new StreamingChunk.ModelId(mv)));
 
-            FinishReason finishReason = null;
             Optional<JsonValue.JsonObject> candOpt =
                     val.getArray("candidates")
                             .filter(arr -> !arr.isEmpty())
                             .flatMap(arr -> arr.get(0).asObject());
-            if (candOpt.isPresent()) {
-                JsonValue.JsonObject cand = candOpt.get();
-                Optional<JsonValue.JsonArray> partsOpt =
-                        cand.getObject("content").flatMap(c -> c.getArray("parts"));
-                if (partsOpt.isPresent()) {
-                    for (JsonValue pVal : partsOpt.get().elements()) {
-                        Optional<JsonValue.JsonObject> pOpt = pVal.asObject();
-                        if (pOpt.isEmpty()) {
-                            continue;
-                        }
-                        JsonValue.JsonObject p = pOpt.get();
-                        String sig =
-                                p.getString("thoughtSignature").filter(s -> !s.isEmpty()).orElse(null);
-                        if (Boolean.TRUE.equals(p.getBoolean("thought").orElse(null))) {
-                            String t = p.getString("text").orElse("");
-                            if (!t.isEmpty()) {
-                                grounding.closeText();
-                                chunks.add(new StreamingChunk.ThinkingDelta(t));
-                            }
-                            if (sig != null) {
-                                grounding.closeText();
-                                chunks.add(new StreamingChunk.ThinkingSignature(sig));
-                            }
-                        } else if (p.getObject("functionCall").isPresent()) {
-                            JsonValue.JsonObject fc = p.getObject("functionCall").get();
-                            String name = fc.getString("name").orElse("");
-                            String id =
-                                    fc.getString("id")
-                                            .filter(s -> !s.isEmpty())
-                                            .orElseGet(
-                                                    () -> "gemini:" + name + ":" + UUID.randomUUID());
-                            JsonValue argsVal = fc.get("args");
-                            String argsStr =
-                                    (argsVal == null || argsVal.isNull())
-                                            ? "{}"
-                                            : AdapterSupport.jsonInString(argsVal);
-                            grounding.closeText();
-                            chunks.add(new StreamingChunk.ToolUseStart(id, name));
-                            chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
-                            if (sig != null) {
-                                chunks.add(new StreamingChunk.ToolUseSignature(sig));
-                            }
-                            chunks.add(StreamingChunk.TOOL_USE_STOP);
-                        } else {
-                            String text = p.getString("text").orElse("");
-                            if (!text.isEmpty()) {
-                                grounding.addText(text);
-                                chunks.add(new StreamingChunk.TextDelta(text));
-                            } else if (isProviderToolPart(p)) {
-                                grounding.closeText();
-                                chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));
-                            }
-                        }
-                    }
-                }
-                grounding.add(cand);
-                Optional<String> frOpt = cand.getString("finishReason");
-                if (frOpt.isPresent()) {
-                    for (Citation citation : grounding.citations()) {
-                        chunks.add(new StreamingChunk.CitationChunk(citation));
-                    }
-                    grounding
-                            .takeMetadata()
-                            .ifPresent(
-                                    metadata ->
-                                            chunks.add(
-                                                    new StreamingChunk.ProviderTool(
-                                                            ProviderKind.GEMINI, metadata)));
-                    finishReason = mapFinishReason(frOpt.get());
-                }
-            } else {
-                finishReason =
-                        val.getObject("promptFeedback")
-                                .flatMap(p -> p.getString("blockReason"))
-                                .map(GeminiProvider::mapFinishReason)
-                                .orElse(null);
-            }
+            FinishReason finishReason =
+                    candOpt.isPresent()
+                            ? translateCandidate(candOpt.get(), chunks)
+                            : val.getObject("promptFeedback")
+                                    .flatMap(p -> p.getString("blockReason"))
+                                    .map(GeminiProvider::mapFinishReason)
+                                    .orElse(null);
 
-            TokenUsage usage =
-                    val.optional("usageMetadata").isPresent()
-                            ? parseUsage(val.optional("usageMetadata"))
-                            : null;
+            Optional<JsonValue> metadata = val.optional("usageMetadata");
+            TokenUsage usage = metadata.isPresent() ? parseUsage(metadata) : null;
             if (finishReason != null || usage != null) {
                 chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
             }
 
             return chunks;
+        }
+
+        /**
+         * The chunks of a candidate's parts and, once it has its finish reason, of its citations
+         * and grounding metadata; returns the finish reason, or {@code null} while it goes on.
+         */
+        private @Nullable FinishReason translateCandidate(
+                JsonValue.JsonObject cand, List<StreamingChunk> chunks) {
+            for (JsonValue.JsonObject p : candidateParts(cand)) {
+                translatePart(p, chunks);
+            }
+            grounding.add(cand);
+            Optional<String> frOpt = cand.getString("finishReason");
+            if (frOpt.isEmpty()) {
+                return null;
+            }
+            for (Citation citation : grounding.citations()) {
+                chunks.add(new StreamingChunk.CitationChunk(citation));
+            }
+            grounding
+                    .takeMetadata()
+                    .ifPresent(
+                            metadata ->
+                                    chunks.add(
+                                            new StreamingChunk.ProviderTool(
+                                                    ProviderKind.GEMINI, metadata)));
+            return mapFinishReason(frOpt.get());
+        }
+
+        /** The chunks of one part: a thought, a whole function call, a text or a tool part. */
+        private void translatePart(JsonValue.JsonObject p, List<StreamingChunk> chunks) {
+            String sig = p.getString(THOUGHT_SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
+            if (Boolean.TRUE.equals(p.getBoolean(THOUGHT).orElse(null))) {
+                String t = p.getString("text").orElse("");
+                if (!t.isEmpty()) {
+                    grounding.closeText();
+                    chunks.add(new StreamingChunk.ThinkingDelta(t));
+                }
+                if (sig != null) {
+                    grounding.closeText();
+                    chunks.add(new StreamingChunk.ThinkingSignature(sig));
+                }
+                return;
+            }
+            Optional<JsonValue.JsonObject> call = p.getObject(FUNCTION_CALL);
+            if (call.isPresent()) {
+                JsonValue.JsonObject fc = call.get();
+                String name = fc.getString("name").orElse("");
+                JsonValue argsVal = fc.get("args");
+                String argsStr =
+                        (argsVal == null || argsVal.isNull())
+                                ? "{}"
+                                : AdapterSupport.jsonInString(argsVal);
+                grounding.closeText();
+                chunks.add(new StreamingChunk.ToolUseStart(callId(fc, name), name));
+                chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
+                if (sig != null) {
+                    chunks.add(new StreamingChunk.ToolUseSignature(sig));
+                }
+                chunks.add(StreamingChunk.TOOL_USE_STOP);
+                return;
+            }
+            String text = p.getString("text").orElse("");
+            if (!text.isEmpty()) {
+                grounding.addText(text);
+                chunks.add(new StreamingChunk.TextDelta(text));
+            } else if (isProviderToolPart(p)) {
+                grounding.closeText();
+                chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));
+            }
         }
     }
 

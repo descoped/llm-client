@@ -5,7 +5,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeAlias, assert_never
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeAlias, TypeVar, assert_never
 
 if TYPE_CHECKING:
     from descoped_llm_client.credential import ProviderCredential
@@ -78,6 +78,9 @@ class ProviderCapability(StrEnum):
     MCP = "mcp"
     TOOL_SEARCH = "tool_search"
     COMPUTER_USE = "computer_use"
+
+
+_E = TypeVar("_E", bound=StrEnum)
 
 
 def _config_error(message: str) -> LlmProviderError:
@@ -655,29 +658,21 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
         case ImageBlock(source=source):
             return {"kind": "image", "source": _media_source_to_dict(source)}
         case DocumentBlock(source=source, filename=filename):
-            document: dict[str, Any] = {
+            return {
                 "kind": "document",
                 "source": _media_source_to_dict(source),
+                **_present(filename=filename),
             }
-            if filename is not None:
-                document["filename"] = filename
-            return document
         case ToolUseBlock(
             id=id_, name=name, input=inp, signature=sig, toolset=toolset, namespace=namespace
         ):
-            out: dict[str, Any] = {
+            return {
                 "kind": "tool_use",
                 "id": id_,
                 "name": name,
                 "input": inp,
+                **_present(toolset=toolset, signature=sig, namespace=namespace),
             }
-            if toolset is not None:
-                out["toolset"] = toolset
-            if sig is not None:
-                out["signature"] = sig
-            if namespace is not None:
-                out["namespace"] = namespace
-            return out
         case ToolResultBlock(
             tool_use_id=tid, output=output, is_error=is_error, media=media, data=own
         ):
@@ -689,16 +684,9 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             }
             if media:
                 result["media"] = [content_block_to_dict(item) for item in media]
-            if own is not None:
-                result["data"] = own
-            return result
+            return result | _present(data=own)
         case ThinkingBlock(text=text, signature=sig, encrypted=enc):
-            out = {"kind": "thinking", "text": text}
-            if sig is not None:
-                out["signature"] = sig
-            if enc is not None:
-                out["encrypted"] = enc
-            return out
+            return {"kind": "thinking", "text": text, **_present(signature=sig, encrypted=enc)}
         case RedactedThinkingBlock(data=data):
             return {"kind": "redacted_thinking", "data": data}
         case ProviderToolBlock(provider=provider, data=tool_data):
@@ -1512,17 +1500,7 @@ class LlmRequest:
         raw_sampling = data.get("sampling")
         sampling = Sampling() if raw_sampling is None else Sampling.from_dict(raw_sampling)
 
-        raw_reasoning = data.get("reasoning")
-        reasoning: ReasoningEffort | None
-        if raw_reasoning is None:
-            reasoning = None
-        elif isinstance(raw_reasoning, str):
-            try:
-                reasoning = ReasoningEffort(raw_reasoning)
-            except ValueError as exc:
-                raise _config_error(f"invalid LlmRequest.reasoning '{raw_reasoning}'") from exc
-        else:
-            raise _config_error("LlmRequest.reasoning must be a string or null")
+        reasoning = _reasoning(data.get("reasoning"))
 
         prompt_caching = False
         if data.get("prompt_caching") is not None:
@@ -1549,6 +1527,18 @@ class LlmRequest:
             ),
             provider_options=_provider_options(data, "LlmRequest"),
         )
+
+
+def _reasoning(raw: Any) -> ReasoningEffort | None:
+    """``LlmRequest.reasoning``: null, or the name of a reasoning effort."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise _config_error("LlmRequest.reasoning must be a string or null")
+    try:
+        return ReasoningEffort(raw)
+    except ValueError as exc:
+        raise _config_error(f"invalid LlmRequest.reasoning '{raw}'") from exc
 
 
 # --- TokenUsage, UpstreamRoute, LlmResponse ---
@@ -2002,6 +1992,7 @@ class LlmResponse:
                     | RedactedThinkingBlock()
                     | ProviderToolBlock()
                 ):
+                    # Only a text block holds text of the answer.
                     pass
                 case _:
                     assert_never(block)
@@ -2024,6 +2015,7 @@ class LlmResponse:
                     | RedactedThinkingBlock()
                     | ProviderToolBlock()
                 ):
+                    # Only a thinking block holds readable thinking; redacted thinking is opaque.
                     pass
                 case _:
                     assert_never(block)
@@ -2046,6 +2038,7 @@ class LlmResponse:
                     | RedactedThinkingBlock()
                     | ProviderToolBlock()
                 ):
+                    # Only a tool_use block is a call of a caller's tool.
                     pass
                 case _:
                     assert_never(block)
@@ -2155,28 +2148,15 @@ class ModelSpec:
         raw_caps = data.get("capabilities")
         if not isinstance(raw_caps, Sequence) or isinstance(raw_caps, (str, bytes)):
             raise _config_error("ModelSpec.capabilities must be a list")
-        caps: set[ProviderCapability] = set()
-        for c in raw_caps:
-            if not isinstance(c, str):
-                raise _config_error("ModelSpec.capabilities entries must be strings")
-            try:
-                caps.add(ProviderCapability(c))
-            except ValueError as exc:
-                raise _config_error(f"unknown ProviderCapability '{c}'") from exc
+        caps = _enum_names(raw_caps, ProviderCapability, "capabilities")
 
         raw_reasoning = data.get("supported_reasoning")
         if raw_reasoning is None:
             supported_reasoning: tuple[ReasoningEffort, ...] = ()
         elif isinstance(raw_reasoning, Sequence) and not isinstance(raw_reasoning, (str, bytes)):
-            parsed_r: list[ReasoningEffort] = []
-            for r in raw_reasoning:
-                if not isinstance(r, str):
-                    raise _config_error("ModelSpec.supported_reasoning entries must be strings")
-                try:
-                    parsed_r.append(ReasoningEffort(r))
-                except ValueError as exc:
-                    raise _config_error(f"unknown ReasoningEffort '{r}'") from exc
-            supported_reasoning = tuple(parsed_r)
+            supported_reasoning = tuple(
+                _enum_names(raw_reasoning, ReasoningEffort, "supported_reasoning")
+            )
         else:
             raise _config_error("ModelSpec.supported_reasoning must be a list")
 
@@ -2190,6 +2170,19 @@ class ModelSpec:
             capabilities=frozenset(caps),
             supported_reasoning=supported_reasoning,
         )
+
+
+def _enum_names(raw: Sequence[Any], enum: type[_E], key: str) -> list[_E]:
+    """The members of the closed set ``enum`` that the list ``ModelSpec.<key>`` names."""
+    members: list[_E] = []
+    for name in raw:
+        if not isinstance(name, str):
+            raise _config_error(f"ModelSpec.{key} entries must be strings")
+        try:
+            members.append(enum(name))
+        except ValueError as exc:
+            raise _config_error(f"unknown {enum.__name__} '{name}'") from exc
+    return members
 
 
 @dataclass(frozen=True, slots=True)

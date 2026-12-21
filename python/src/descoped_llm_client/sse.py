@@ -96,13 +96,7 @@ class SseParser:
             if new_len > MAX_SSE_LINE_BYTES + 1:
                 raise SseParseError(LineTooLongDetail())
             self._line_buf.extend(segment)
-            if self._line_buf and self._line_buf[-1] == 0x0D:
-                self._line_buf.pop()
-            if len(self._line_buf) > MAX_SSE_LINE_BYTES:
-                raise SseParseError(LineTooLongDetail())
-            line = self._line_buf.decode("utf-8", errors="replace")
-            self._line_buf.clear()
-            ev = self._process_line(line)
+            ev = self._end_line()
             if ev is not None:
                 events.append(ev)
 
@@ -112,19 +106,24 @@ class SseParser:
         """Flush any buffered line and unterminated event at EOF."""
         events: list[SseEvent] = []
         if self._line_buf:
-            if self._line_buf[-1] == 0x0D:
-                self._line_buf.pop()
-            if len(self._line_buf) > MAX_SSE_LINE_BYTES:
-                raise SseParseError(LineTooLongDetail())
-            line = self._line_buf.decode("utf-8", errors="replace")
-            self._line_buf.clear()
-            ev = self._process_line(line)
+            ev = self._end_line()
             if ev is not None:
                 events.append(ev)
         ev = self._flush_event()
         if ev is not None:
             events.append(ev)
         return events
+
+    def _end_line(self) -> SseEvent | None:
+        """Ends the buffered line: the CR of a CRLF terminator is dropped, the content must fit
+        MAX_SSE_LINE_BYTES, and the line is processed."""
+        if self._line_buf and self._line_buf[-1] == 0x0D:
+            self._line_buf.pop()
+        if len(self._line_buf) > MAX_SSE_LINE_BYTES:
+            raise SseParseError(LineTooLongDetail())
+        line = self._line_buf.decode("utf-8", errors="replace")
+        self._line_buf.clear()
+        return self._process_line(line)
 
     def _process_line(self, line: str) -> SseEvent | None:
         # A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).

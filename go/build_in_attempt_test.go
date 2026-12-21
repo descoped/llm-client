@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,29 +37,90 @@ func (p admittedPermit) Release(outcome AttemptOutcome) {
 	p.limiter.released = append(p.limiter.released, outcome)
 }
 
-// illFormedCalls are the calls of an openai_compatible provider, each with text that is not UTF-8.
-func illFormedCalls(provider LlmProvider) map[string]func(context.Context) error {
-	const bad = "a\xffb"
-	embedder, _ := provider.Embedder()
-	images, _ := provider.ImageGenerator()
-	return map[string]func(context.Context) error{
-		"dispatch": func(ctx context.Context) error {
-			_, err := provider.Dispatch(ctx, wellFormedRequest("m", UserMessage(bad)))
-			return err
-		},
-		"dispatch_stream": func(ctx context.Context) error {
-			_, err := provider.DispatchStream(ctx, wellFormedRequest("m", UserMessage(bad)))
-			return err
-		},
-		"embed": func(ctx context.Context) error {
-			_, err := embedder.Embed(ctx, EmbeddingRequest{Model: "m", Inputs: []string{bad}})
-			return err
-		},
-		"generate_image": func(ctx context.Context) error {
-			_, err := images.GenerateImage(ctx, ImageRequest{Model: "m", Prompt: bad})
-			return err
-		},
+// illFormedCall is one operation of one provider kind, called with text that is not UTF-8. Every operation that
+// builds its request in the attempt is here: dispatch and dispatch_stream of each adapter, and each other operation.
+type illFormedCall struct {
+	name     string
+	provider func(t *testing.T, baseURL string, opts ClientOptions) LlmProvider
+	call     func(context.Context, LlmProvider) error
+}
+
+const illFormed = "a\xffb"
+
+// directProvider is a provider of a direct factory that sends to baseURL.
+func directProvider(
+	factory func(string, ...DirectOption) (LlmProvider, error), key string,
+) func(*testing.T, string, ClientOptions) LlmProvider {
+	return func(t *testing.T, baseURL string, opts ClientOptions) LlmProvider {
+		t.Helper()
+		provider := mustProvider(t)(factory(key, WithBaseURL(baseURL), WithClientOptions(opts)))
+		t.Cleanup(func() { _ = provider.Close() })
+		return provider
 	}
+}
+
+func illFormedDispatch(ctx context.Context, provider LlmProvider) error {
+	_, err := provider.Dispatch(ctx, wellFormedRequest("m", UserMessage(illFormed)))
+	return err
+}
+
+func illFormedDispatchStream(ctx context.Context, provider LlmProvider) error {
+	_, err := provider.DispatchStream(ctx, wellFormedRequest("m", UserMessage(illFormed)))
+	return err
+}
+
+func illFormedCalls() []illFormedCall {
+	compatible := loopbackProvider
+	calls := []illFormedCall{}
+	for _, kind := range []struct {
+		name     string
+		provider func(*testing.T, string, ClientOptions) LlmProvider
+	}{
+		{"openai_compatible", compatible},
+		{"openai", directProvider(OpenAI, "sk-test")},
+		{"anthropic", directProvider(Anthropic, "sk-ant-test")},
+		{"gemini", directProvider(Gemini, "key")},
+	} {
+		calls = append(calls,
+			illFormedCall{kind.name + " dispatch", kind.provider, illFormedDispatch},
+			illFormedCall{kind.name + " dispatch_stream", kind.provider, illFormedDispatchStream},
+		)
+	}
+	picture := Base64Source{MediaType: "image/png", Data: "iVBORw0KGgo="}
+	recording := Base64Source{MediaType: "audio/wav", Data: "UklGRg=="}
+	prompt := illFormed
+	return append(calls,
+		illFormedCall{"embed", compatible, func(ctx context.Context, provider LlmProvider) error {
+			embedder, _ := provider.Embedder()
+			_, err := embedder.Embed(ctx, EmbeddingRequest{Model: "m", Inputs: []string{illFormed}})
+			return err
+		}},
+		illFormedCall{"generate_image", compatible, func(ctx context.Context, provider LlmProvider) error {
+			images, _ := provider.ImageGenerator()
+			_, err := images.GenerateImage(ctx, ImageRequest{Model: "m", Prompt: illFormed})
+			return err
+		}},
+		illFormedCall{"edit_image", compatible, func(ctx context.Context, provider LlmProvider) error {
+			images, _ := provider.ImageGenerator()
+			_, err := images.GenerateImage(ctx, ImageRequest{Model: "m", Prompt: illFormed, Images: []MediaSource{picture}})
+			return err
+		}},
+		illFormedCall{"transcribe", compatible, func(ctx context.Context, provider LlmProvider) error {
+			transcriber, _ := provider.Transcriber()
+			_, err := transcriber.Transcribe(ctx, TranscriptionRequest{Model: "m", Audio: recording, Prompt: &prompt})
+			return err
+		}},
+		illFormedCall{"generate_speech", compatible, func(ctx context.Context, provider LlmProvider) error {
+			speech, _ := provider.SpeechGenerator()
+			_, err := speech.GenerateSpeech(ctx, SpeechRequest{Model: "m", Input: illFormed, Format: SpeechFormatMP3})
+			return err
+		}},
+		illFormedCall{"generate_speech_stream", compatible, func(ctx context.Context, provider LlmProvider) error {
+			speech, _ := provider.SpeechGenerator()
+			_, err := speech.GenerateSpeechStream(ctx, SpeechRequest{Model: "m", Input: illFormed, Format: SpeechFormatMP3})
+			return err
+		}},
+	)
 }
 
 func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
@@ -76,15 +138,14 @@ func TestIllFormedTextWaitsForTheLimitersRefusal(t *testing.T) {
 	server, hits := countingServer(t)
 	opts := DefaultClientOptions()
 	opts.Limiter = refusingLimiter{}
-	provider := loopbackProvider(t, server.URL, opts)
-	for name, call := range illFormedCalls(provider) {
-		err := call(context.Background())
+	for _, c := range illFormedCalls() {
+		err := c.call(context.Background(), c.provider(t, server.URL, opts))
 		if errorKind(t, err) != ErrKindRateLimited {
-			t.Errorf("%s: want rate_limited from the limiter, got %v", name, err)
+			t.Errorf("%s: want rate_limited from the limiter, got %v", c.name, err)
 			continue
 		}
 		if pe := asProviderError(err); pe.RateLimitReason != RateLimitReasonLimiter {
-			t.Errorf("%s: want reason limiter, got %v", name, err)
+			t.Errorf("%s: want reason limiter, got %v", c.name, err)
 		}
 	}
 	if n := hits.Load(); n != 0 {
@@ -94,11 +155,12 @@ func TestIllFormedTextWaitsForTheLimitersRefusal(t *testing.T) {
 
 func TestIllFormedTextFailsInTheAdmittedAttempt(t *testing.T) {
 	server, hits := countingServer(t)
-	for _, name := range []string{"dispatch", "dispatch_stream", "embed", "generate_image"} {
+	for _, c := range illFormedCalls() {
+		name := c.name
 		limiter := &admittingLimiter{}
 		opts := DefaultClientOptions()
 		opts.Limiter = limiter
-		err := illFormedCalls(loopbackProvider(t, server.URL, opts))[name](context.Background())
+		err := c.call(context.Background(), c.provider(t, server.URL, opts))
 		if errorKind(t, err) != ErrKindConfiguration {
 			t.Errorf("%s: want configuration, got %v", name, err)
 			continue
@@ -174,5 +236,34 @@ func TestProviderOptionsRefusalComesBeforeAdmission(t *testing.T) {
 	}
 	if n := limiter.acquired.Load(); n != 0 {
 		t.Fatalf("the limiter was asked %d times", n)
+	}
+}
+
+// attemptPost stops at its first failure: a URL it cannot write before the body is encoded, and a URL that
+// net/http cannot parse as configuration before any header is set.
+func TestAttemptPostStopsAtItsFirstFailure(t *testing.T) {
+	var encoded, headed bool
+	post := attemptPost{
+		request: wellFormedRequest("m", UserMessage("hi")),
+		encode: func() ([]byte, error) {
+			encoded = true
+			return []byte("{}"), nil
+		},
+		headers: func(*http.Request) error {
+			headed = true
+			return nil
+		},
+	}
+	post.url = func() (string, error) { return "", NewConfigurationError("no URL") }
+	if _, err := post.build(context.Background()); errorKind(t, err) != ErrKindConfiguration || encoded {
+		t.Fatalf("a URL that cannot be written: want configuration before the body, got %v (encoded %v)", err, encoded)
+	}
+	post.url = func() (string, error) { return "http://[::1", nil }
+	_, err := post.build(context.Background())
+	if errorKind(t, err) != ErrKindConfiguration || !strings.HasPrefix(asProviderError(err).Message, "build HTTP request") {
+		t.Fatalf("an unparsable URL: want configuration, got %v", err)
+	}
+	if !encoded || headed {
+		t.Fatalf("an unparsable URL: want the body encoded and no header set, got %v and %v", encoded, headed)
 	}
 }

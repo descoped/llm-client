@@ -55,13 +55,11 @@ public enum ProviderKind {
      */
     public static ProviderKind fromWireValue(String raw) {
         Objects.requireNonNull(raw, "raw");
-        return switch (raw) {
-            case "openai" -> OPENAI;
-            case "openai_compatible" -> OPENAI_COMPATIBLE;
-            case "gemini" -> GEMINI;
-            case "anthropic" -> ANTHROPIC;
-            case "openrouter" -> OPENROUTER;
-            default -> throw new IllegalArgumentException("Unknown ProviderKind: '" + raw + "'");
-        };
+        for (ProviderKind kind : values()) {
+            if (kind.wireValue.equals(raw)) {
+                return kind;
+            }
+        }
+        throw new IllegalArgumentException("Unknown ProviderKind: '" + raw + "'");
     }
 }

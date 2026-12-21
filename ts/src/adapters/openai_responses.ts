@@ -38,6 +38,7 @@ import {
   type ProviderTool,
   type StreamingChunk,
   type TokenUsage,
+  type ToolChoice,
   parseJson,
   parseWireJson,
   type MediaBlock,
@@ -446,107 +447,157 @@ function mediaPart(block: MediaBlock): Record<string, unknown> {
       };
 }
 
-function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
-  const instructions = extractSingleSystemText(request.messages);
+/**
+ * The input items of one user or assistant message: its text and media as message items, split
+ * where a call, a result, reasoning or a provider's tool item comes between them.
+ */
+function messageItems(
+  role: "user" | "assistant",
+  content: readonly ContentBlock[],
+  toolsets: ReadonlyMap<string, string>,
+): unknown[] {
   const inputItems: unknown[] = [];
-  const toolsets = toolsetsById(request.messages);
-
-  for (const msg of request.messages) {
-    if (msg.role === "system") {
-      continue;
+  const textPartType = role === "user" ? "input_text" : "output_text";
+  let pendingParts: unknown[] = [];
+  const flushParts = (): void => {
+    if (pendingParts.length > 0) {
+      inputItems.push({ type: "message", role, content: pendingParts });
+      pendingParts = [];
     }
-    let roleStr: "user" | "assistant";
-    switch (msg.role) {
-      case "user":
-        roleStr = "user";
+  };
+
+  for (const block of content) {
+    switch (block.kind) {
+      case "text":
+        pendingParts.push({ type: textPartType, text: block.text });
         break;
-      case "assistant":
-        roleStr = "assistant";
+      case "image":
+      case "document":
+        pendingParts.push(mediaPart(block));
+        break;
+      case "tool_use":
+        flushParts();
+        inputItems.push(callItem(block));
+        break;
+      case "tool_result":
+        flushParts();
+        inputItems.push(callOutputItem(block, toolsets));
+        break;
+      case "thinking": {
+        flushParts();
+        const item = reasoningItem(block);
+        if (item !== undefined) {
+          inputItems.push(item);
+        }
+        break;
+      }
+      case "redacted_thinking":
+        break;
+      case "provider_tool":
+        if (block.provider === "openai") {
+          flushParts();
+          inputItems.push(block.data);
+        }
         break;
       default:
-        assertNever(msg.role, "unhandled non-system Role");
+        assertNever(block, "unhandled ContentBlock");
     }
-    const textPartType = msg.role === "user" ? "input_text" : "output_text";
-    let pendingParts: unknown[] = [];
-    const flushParts = (): void => {
-      if (pendingParts.length > 0) {
-        inputItems.push({ type: "message", role: roleStr, content: pendingParts });
-        pendingParts = [];
-      }
-    };
-
-    for (const block of msg.content) {
-      switch (block.kind) {
-        case "text":
-          pendingParts.push({ type: textPartType, text: block.text });
-          break;
-        case "image":
-        case "document":
-          pendingParts.push(mediaPart(block));
-          break;
-        case "tool_use":
-          flushParts();
-          if (block.toolset === OPENAI_COMPUTER_CALL) {
-            inputItems.push({ ...block.input, type: OPENAI_COMPUTER_CALL, call_id: block.id });
-            break;
-          }
-          inputItems.push({
-            type: "function_call",
-            call_id: block.id,
-            name: block.name,
-            arguments: jsonInString(block.input),
-            // OpenAI refuses a loaded tool's call without its namespace (spec §7).
-            ...(block.namespace !== undefined ? { namespace: block.namespace } : {}),
-          });
-          break;
-        case "tool_result":
-          flushParts();
-          if (toolsets.get(block.tool_use_id) === OPENAI_COMPUTER_CALL) {
-            inputItems.push({
-              ...block.data,
-              type: "computer_call_output",
-              call_id: block.tool_use_id,
-              output: computerScreenshot(block.media ?? []),
-            });
-            break;
-          }
-          inputItems.push({
-            ...block.data,
-            type: "function_call_output",
-            call_id: block.tool_use_id,
-            output: toolResultOutput(block, "input_text", mediaPart),
-          });
-          break;
-        case "thinking": {
-          flushParts();
-          if (block.text.length === 0 && block.encrypted === undefined) {
-            break;
-          }
-          const item: Record<string, unknown> = {
-            type: "reasoning",
-            summary:
-              block.text.length > 0 ? [{ type: "summary_text", text: block.text }] : [],
-          };
-          if (block.encrypted !== undefined) {
-            item["encrypted_content"] = block.encrypted;
-          }
-          inputItems.push(item);
-          break;
-        }
-        case "redacted_thinking":
-          break;
-        case "provider_tool":
-          if (block.provider === "openai") {
-            flushParts();
-            inputItems.push(block.data);
-          }
-          break;
-        default:
-          assertNever(block, "unhandled ContentBlock");
-      }
-    }
-    flushParts();
   }
+  flushParts();
+  return inputItems;
+}
+
+/** A tool call as a `computer_call` item, or as a `function_call` item. */
+function callItem(block: Extract<ContentBlock, { kind: "tool_use" }>): Record<string, unknown> {
+  if (block.toolset === OPENAI_COMPUTER_CALL) {
+    return { ...block.input, type: OPENAI_COMPUTER_CALL, call_id: block.id };
+  }
+  return {
+    type: "function_call",
+    call_id: block.id,
+    name: block.name,
+    arguments: jsonInString(block.input),
+    // OpenAI refuses a loaded tool's call without its namespace (spec §7).
+    ...(block.namespace !== undefined ? { namespace: block.namespace } : {}),
+  };
+}
+
+/** A tool result as the output item of the call it answers: a computer call's or a function call's. */
+function callOutputItem(
+  block: Extract<ContentBlock, { kind: "tool_result" }>,
+  toolsets: ReadonlyMap<string, string>,
+): Record<string, unknown> {
+  if (toolsets.get(block.tool_use_id) === OPENAI_COMPUTER_CALL) {
+    return {
+      ...block.data,
+      type: "computer_call_output",
+      call_id: block.tool_use_id,
+      output: computerScreenshot(block.media ?? []),
+    };
+  }
+  return {
+    ...block.data,
+    type: "function_call_output",
+    call_id: block.tool_use_id,
+    output: toolResultOutput(block, "input_text", mediaPart),
+  };
+}
+
+/** A thinking block as a `reasoning` item, or `undefined` when it has neither text nor an encrypted value. */
+function reasoningItem(
+  block: Extract<ContentBlock, { kind: "thinking" }>,
+): Record<string, unknown> | undefined {
+  if (block.text.length === 0 && block.encrypted === undefined) {
+    return undefined;
+  }
+  const item: Record<string, unknown> = {
+    type: "reasoning",
+    summary: block.text.length > 0 ? [{ type: "summary_text", text: block.text }] : [],
+  };
+  if (block.encrypted !== undefined) {
+    item["encrypted_content"] = block.encrypted;
+  }
+  return item;
+}
+
+/** The `tools` of a Responses request: the caller's functions, OpenAI's own tools, then computer use. */
+function responsesTools(request: LlmRequest, providerTools: readonly ProviderTool[]): unknown[] {
+  return [
+    ...request.tools.map((t) => ({
+      type: "function",
+      name: t.name,
+      description: t.description,
+      parameters: t.input_schema,
+      strict: t.strict ?? isStrictConformant(t.input_schema),
+      ...(t.defer_loading === true ? { defer_loading: true } : {}),
+    })),
+    ...providerTools.flatMap(wireProviderTool),
+    ...(request.computer_use !== undefined ? [{ type: "computer" }] : []),
+  ];
+}
+
+/** The `tool_choice` value of a Responses request. */
+function responsesToolChoice(tc: ToolChoice): unknown {
+  switch (tc.kind) {
+    case "auto":
+      return "auto";
+    case "none":
+      return "none";
+    case "required":
+      return "required";
+    case "tool":
+      return { type: "function", name: tc.name };
+    default:
+      return assertNever(tc, "unhandled ToolChoice");
+  }
+}
+
+function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
+  const instructions = extractSingleSystemText(request.messages);
+  const toolsets = toolsetsById(request.messages);
+  const inputItems = request.messages.flatMap((msg) =>
+    msg.role === "system" ? [] : messageItems(msg.role, msg.content, toolsets),
+  );
 
   const body: Record<string, unknown> = {
     model: request.model,
@@ -562,18 +613,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
 
   const providerTools = request.provider_tools ?? [];
   if (request.tools.length > 0 || providerTools.length > 0 || request.computer_use !== undefined) {
-    body["tools"] = [
-      ...request.tools.map((t) => ({
-        type: "function",
-        name: t.name,
-        description: t.description,
-        parameters: t.input_schema,
-        strict: t.strict ?? isStrictConformant(t.input_schema),
-        ...(t.defer_loading === true ? { defer_loading: true } : {}),
-      })),
-      ...providerTools.flatMap(wireProviderTool),
-      ...(request.computer_use !== undefined ? [{ type: "computer" }] : []),
-    ];
+    body["tools"] = responsesTools(request, providerTools);
   }
   for (const tool of providerTools) {
     // OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
@@ -587,23 +627,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
   }
 
   if (request.tool_choice !== undefined) {
-    const tc = request.tool_choice;
-    switch (tc.kind) {
-      case "auto":
-        body["tool_choice"] = "auto";
-        break;
-      case "none":
-        body["tool_choice"] = "none";
-        break;
-      case "required":
-        body["tool_choice"] = "required";
-        break;
-      case "tool":
-        body["tool_choice"] = { type: "function", name: tc.name };
-        break;
-      default:
-        assertNever(tc, "unhandled ToolChoice");
-    }
+    body["tool_choice"] = responsesToolChoice(request.tool_choice);
   }
 
   switch (request.response_format.kind) {
@@ -727,6 +751,162 @@ function computerScreenshot(media: readonly MediaBlock[]): Record<string, unknow
   return { type: "computer_screenshot", image_url: mediaUrl(screenshot.source) };
 }
 
+/** A response's output items read in order, one method per item type; an item of another type is skipped. */
+class ResponsesOutput {
+  readonly content: ContentBlock[] = [];
+  sawRefusal = false;
+  sawToolCall = false;
+  // A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
+  sawCutCall = false;
+
+  add(item: Record<string, unknown>): void {
+    const ty = asString(item["type"]) ?? "";
+    switch (ty) {
+      case "message":
+        this.#message(item);
+        break;
+      case "reasoning":
+        this.#reasoning(item);
+        break;
+      case "function_call":
+        this.#functionCall(item);
+        break;
+      case OPENAI_COMPUTER_CALL:
+        this.#computerCall(item);
+        break;
+      case "refusal":
+        this.#refusal(item);
+        break;
+      default:
+        if (PROVIDER_TOOL_ITEMS.has(ty)) {
+          this.content.push(providerToolBlock("openai", item));
+        }
+    }
+  }
+
+  /** A `message` item: its output text with citations, and its refusals. */
+  #message(item: Record<string, unknown>): void {
+    const parts = item["content"];
+    if (!Array.isArray(parts)) {
+      return;
+    }
+    for (const rawPart of parts) {
+      const p = asRecord(rawPart);
+      if (p === undefined) {
+        continue;
+      }
+      const pType = asString(p["type"]);
+      if (pType === "output_text") {
+        const t = asNonEmptyString(p["text"]);
+        if (t !== undefined) {
+          this.content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation)));
+        }
+      } else if (pType === "refusal") {
+        this.#refusal(p);
+      }
+    }
+  }
+
+  /** A refusal, as an item or a message part: its text, and the answer counts as refused. */
+  #refusal(obj: Record<string, unknown>): void {
+    this.sawRefusal = true;
+    const t = asNonEmptyString(obj["refusal"]);
+    if (t !== undefined) {
+      this.content.push({ kind: "text", text: t });
+    }
+  }
+
+  /** A `reasoning` item: its summary's parts joined with a line break, and its encrypted value. */
+  #reasoning(item: Record<string, unknown>): void {
+    let summaryText = "";
+    const summary = item["summary"];
+    if (Array.isArray(summary)) {
+      const texts: string[] = [];
+      for (const s of summary) {
+        const t = asString(asRecord(s)?.["text"]);
+        if (t !== undefined) {
+          texts.push(t);
+        }
+      }
+      summaryText = texts.join("\n");
+    }
+    const encrypted = asNonEmptyString(item["encrypted_content"]);
+    if (summaryText.length > 0 || encrypted !== undefined) {
+      this.content.push({
+        kind: "thinking",
+        text: summaryText,
+        ...(encrypted !== undefined ? { encrypted } : {}),
+      });
+    }
+  }
+
+  /** A `function_call` item, unless it was cut off. */
+  #functionCall(item: Record<string, unknown>): void {
+    // A cut-off call can only be the last one: the stream fails a later start as
+    // overlapping_tool_use_start (spec §7).
+    if (this.sawCutCall) {
+      throw LlmClientError.parse("OpenAI function_call item after a cut-off function_call");
+    }
+    const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
+    const name = asString(item["name"]) ?? "";
+    const argsStr = asString(item["arguments"]) ?? "";
+    const input = toolArgsObject(argsStr);
+    if (asString(item["status"]) === "incomplete" || input === undefined) {
+      this.sawCutCall = true;
+      return;
+    }
+    this.sawToolCall = true;
+    const namespace = asNonEmptyString(item["namespace"]);
+    this.content.push({
+      kind: "tool_use",
+      id,
+      name,
+      input,
+      ...(namespace !== undefined ? { namespace } : {}),
+    });
+  }
+
+  /** A `computer_call` item, unless it was cut off. */
+  #computerCall(item: Record<string, unknown>): void {
+    if (this.sawCutCall) {
+      throw LlmClientError.parse("OpenAI computer_call item after a cut-off call");
+    }
+    const input = computerInput(item);
+    if (input === undefined) {
+      this.sawCutCall = true;
+      return;
+    }
+    this.sawToolCall = true;
+    this.content.push({
+      kind: "tool_use",
+      id: asString(item["call_id"]) ?? "",
+      name: COMPUTER,
+      input,
+      toolset: OPENAI_COMPUTER_CALL,
+    });
+  }
+}
+
+/**
+ * Refuses a cut-off call under a finish reason that cannot leave one, as the aggregator does with a
+ * call still open: dropped under max_tokens or filtered, refused otherwise, since a completed
+ * response with a cut-off call contradicts itself (spec §7).
+ */
+function checkCutCall(finishReason: FinishReason): void {
+  switch (finishReason.kind) {
+    case "max_tokens":
+    case "filtered":
+      break;
+    case "end_turn":
+    case "tool_use":
+    case "stop_sequence":
+    case "paused":
+      throw LlmClientError.parse("OpenAI function_call cut off in a completed response");
+    default:
+      assertNever(finishReason, "unhandled FinishReason");
+  }
+}
+
 function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   const root = asRecord(val);
   if (root === undefined) {
@@ -737,148 +917,37 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   if (respStatus === "failed") {
     throw failedResponseError(root, fallbackModel);
   }
-  const content: ContentBlock[] = [];
-  let sawRefusal = false;
-  let sawToolCall = false;
-  // A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
-  let sawCutCall = false;
 
+  const output = new ResponsesOutput();
   const outputs = root["output"];
   if (Array.isArray(outputs)) {
     for (const rawItem of outputs) {
       const item = asRecord(rawItem);
-      if (item === undefined) {
-        continue;
-      }
-      const ty = asString(item["type"]) ?? "";
-      if (ty === "message") {
-        const parts = item["content"];
-        if (Array.isArray(parts)) {
-          for (const rawPart of parts) {
-            const p = asRecord(rawPart);
-            if (p === undefined) {
-              continue;
-            }
-            const pType = asString(p["type"]);
-            if (pType === "output_text") {
-              const t = asNonEmptyString(p["text"]);
-              if (t !== undefined) {
-                content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation)));
-              }
-            } else if (pType === "refusal") {
-              sawRefusal = true;
-              const t = asNonEmptyString(p["refusal"]);
-              if (t !== undefined) {
-                content.push({ kind: "text", text: t });
-              }
-            }
-          }
-        }
-      } else if (ty === "reasoning") {
-        let summaryText = "";
-        const summary = item["summary"];
-        if (Array.isArray(summary)) {
-          const texts: string[] = [];
-          for (const s of summary) {
-            const t = asString(asRecord(s)?.["text"]);
-            if (t !== undefined) {
-              texts.push(t);
-            }
-          }
-          summaryText = texts.join("\n");
-        }
-        const encrypted = asNonEmptyString(item["encrypted_content"]);
-        if (summaryText.length > 0 || encrypted !== undefined) {
-          content.push({
-            kind: "thinking",
-            text: summaryText,
-            ...(encrypted !== undefined ? { encrypted } : {}),
-          });
-        }
-      } else if (ty === "function_call") {
-        // A cut-off call can only be the last one: the stream fails a later start as
-        // overlapping_tool_use_start (spec §7).
-        if (sawCutCall) {
-          throw LlmClientError.parse("OpenAI function_call item after a cut-off function_call");
-        }
-        const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
-        const name = asString(item["name"]) ?? "";
-        const argsStr = asString(item["arguments"]) ?? "";
-        const input = toolArgsObject(argsStr);
-        if (asString(item["status"]) === "incomplete" || input === undefined) {
-          sawCutCall = true;
-          continue;
-        }
-        sawToolCall = true;
-        const namespace = asNonEmptyString(item["namespace"]);
-        content.push({
-          kind: "tool_use",
-          id,
-          name,
-          input,
-          ...(namespace !== undefined ? { namespace } : {}),
-        });
-      } else if (ty === OPENAI_COMPUTER_CALL) {
-        if (sawCutCall) {
-          throw LlmClientError.parse("OpenAI computer_call item after a cut-off call");
-        }
-        const input = computerInput(item);
-        if (input === undefined) {
-          sawCutCall = true;
-          continue;
-        }
-        sawToolCall = true;
-        content.push({
-          kind: "tool_use",
-          id: asString(item["call_id"]) ?? "",
-          name: COMPUTER,
-          input,
-          toolset: OPENAI_COMPUTER_CALL,
-        });
-      } else if (PROVIDER_TOOL_ITEMS.has(ty)) {
-        content.push(providerToolBlock("openai", item));
-      } else if (ty === "refusal") {
-        sawRefusal = true;
-        const t = asNonEmptyString(item["refusal"]);
-        if (t !== undefined) {
-          content.push({ kind: "text", text: t });
-        }
+      if (item !== undefined) {
+        output.add(item);
       }
     }
   }
 
   let finishReason: FinishReason;
-  if (sawRefusal) {
+  if (output.sawRefusal) {
     finishReason = { kind: "filtered", reason: { kind: "safety" } };
   } else if (respStatus === "incomplete") {
     const details = asRecord(root["incomplete_details"]);
     finishReason = mapIncompleteReason(asString(details?.["reason"]));
-  } else if (sawToolCall) {
+  } else if (output.sawToolCall) {
     finishReason = { kind: "tool_use" };
   } else {
     finishReason = { kind: "end_turn" };
   }
-  // As the aggregator does with a call still open: dropped under max_tokens or filtered, refused
-  // otherwise, since a completed response with a cut-off call contradicts itself (spec §7).
-  if (sawCutCall) {
-    switch (finishReason.kind) {
-      case "max_tokens":
-      case "filtered":
-        break;
-      case "end_turn":
-      case "tool_use":
-      case "stop_sequence":
-      case "paused":
-        throw LlmClientError.parse("OpenAI function_call cut off in a completed response");
-      default:
-        assertNever(finishReason, "unhandled FinishReason");
-    }
+  if (output.sawCutCall) {
+    checkCutCall(finishReason);
   }
 
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
 
   return {
-    content,
+    content: output.content,
     finish_reason: finishReason,
     usage: parseResponsesUsage(root["usage"]),
     model_id: modelId,
@@ -940,159 +1009,42 @@ class ResponsesStreamTranslator {
 
     const chunks: StreamingChunk[] = [];
     switch (eventName) {
-      case "response.created": {
-        const m = asNonEmptyString(asRecord(root["response"])?.["model"]);
-        if (m !== undefined) {
-          chunks.push({ kind: "model_id", model: m });
-        }
+      case "response.created":
+        this.#modelId(asRecord(root["response"]), chunks);
         break;
-      }
-      case "response.output_item.added": {
-        const idx = nonNegIntField(root, "output_index") ?? 0;
-        const item = asRecord(root["item"]);
-        if (item !== undefined) {
-          const ty = asString(item["type"]) ?? "";
-          if (ty === "function_call") {
-            const id =
-              asNonEmptyString(item["call_id"]) ??
-              asNonEmptyString(item["id"]) ??
-              `openai-call:${randomUUID()}`;
-            const name = asString(item["name"]) ?? "";
-            const namespace = asNonEmptyString(item["namespace"]);
-            chunks.push({
-              kind: "tool_use_start",
-              id,
-              name,
-              ...(namespace !== undefined ? { namespace } : {}),
-            });
-          }
-          this.#openItems.set(idx, { kind: ty, args: "" });
-        }
+      case "response.output_item.added":
+        this.#outputItemAdded(root, chunks);
         break;
-      }
-      case "response.output_item.done": {
-        const idx = nonNegIntField(root, "output_index") ?? 0;
-        const open = this.#openItems.get(idx);
-        this.#openItems.delete(idx);
-        const item = asRecord(root["item"]);
-        const itemStatus = asString(item?.["status"]);
-        if (open?.kind === "function_call") {
-          // An incomplete or cut-off call stays open: the aggregator discards it under max_tokens
-          // or filtered and fails closed otherwise (spec §7).
-          if (itemStatus !== "incomplete" && toolArgsObject(open.args) !== undefined) {
-            this.#sawToolCall = true;
-            chunks.push({ kind: "tool_use_stop" });
-          }
-        } else if (open?.kind === OPENAI_COMPUTER_CALL && item !== undefined) {
-          chunks.push({
-            kind: "tool_use_start",
-            id: asString(item["call_id"]) ?? "",
-            name: COMPUTER,
-            toolset: OPENAI_COMPUTER_CALL,
-          });
-          const input = computerInput(item);
-          if (input !== undefined) {
-            this.#sawToolCall = true;
-            chunks.push(
-              { kind: "tool_use_delta", partial_args: jsonInString(input) },
-              { kind: "tool_use_stop" },
-            );
-          }
-        } else if (open?.kind === "reasoning") {
-          const enc = asNonEmptyString(item?.["encrypted_content"]);
-          if (enc !== undefined) {
-            chunks.push({ kind: "thinking_encrypted", encrypted: enc });
-          }
-        } else if (item !== undefined && PROVIDER_TOOL_ITEMS.has(item["type"])) {
-          chunks.push(providerToolBlock("openai", item));
-        }
+      case "response.output_item.done":
+        this.#outputItemDone(root, chunks);
         break;
-      }
-      case "response.output_text.delta": {
-        const delta = asNonEmptyString(root["delta"]);
-        if (delta !== undefined) {
-          this.#text.push(chunks, partKey(root), delta);
-        }
+      case "response.output_text.delta":
+        this.#textDelta(root, chunks);
         break;
-      }
-      case "response.output_text.annotation.added": {
-        if (this.#text.isOpen(partKey(root))) {
-          for (const found of citationsIn([root["annotation"]], parseAnnotation)) {
-            chunks.push({ kind: "citation", citation: found });
-          }
-        }
+      case "response.output_text.annotation.added":
+        this.#annotationAdded(root, chunks);
         break;
-      }
-      case "response.refusal.delta": {
+      case "response.refusal.delta":
         this.#sawRefusal = true;
-        const delta = asNonEmptyString(root["delta"]);
-        if (delta !== undefined) {
-          this.#text.push(chunks, partKey(root), delta);
-        }
+        this.#textDelta(root, chunks);
         break;
-      }
-      case "response.function_call_arguments.delta": {
-        const idx = nonNegIntField(root, "output_index") ?? 0;
-        const delta = asNonEmptyString(root["delta"]);
-        if (delta !== undefined) {
-          const open = this.#openItems.get(idx);
-          if (open?.kind === "function_call") {
-            open.args += delta;
-          }
-          chunks.push({ kind: "tool_use_delta", partial_args: delta });
-        }
+      case "response.function_call_arguments.delta":
+        this.#argumentsDelta(root, chunks);
         break;
-      }
       // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
-      case "response.reasoning_summary_part.added": {
+      case "response.reasoning_summary_part.added":
         if ((nonNegIntField(root, "summary_index") ?? 0) > 0) {
           chunks.push({ kind: "thinking_delta", text: "\n" });
         }
         break;
-      }
-      case "response.reasoning_summary_text.delta": {
-        const delta = asNonEmptyString(root["delta"]);
-        if (delta !== undefined) {
-          chunks.push({ kind: "thinking_delta", text: delta });
-        }
+      case "response.reasoning_summary_text.delta":
+        this.#summaryTextDelta(root, chunks);
         break;
-      }
       case "response.completed":
       case "response.incomplete":
-      case "response.failed": {
-        const resp = asRecord(root["response"]) ?? root;
-        const status = asString(resp["status"]) ?? "";
-        if (status === "failed" || eventName === "response.failed") {
-          throw failedResponseError(resp, this.#model);
-        }
-        const m = asNonEmptyString(resp["model"]);
-        if (m !== undefined) {
-          chunks.push({ kind: "model_id", model: m });
-        }
-        const incomplete = status === "incomplete" || eventName === "response.incomplete";
-        this.#openItems.clear();
-        let finishReason: FinishReason;
-        if (this.#sawRefusal) {
-          finishReason = { kind: "filtered", reason: { kind: "safety" } };
-        } else if (incomplete) {
-          const details = asRecord(resp["incomplete_details"]);
-          finishReason = mapIncompleteReason(asString(details?.["reason"]));
-        } else if (this.#sawToolCall && status === "completed") {
-          finishReason = { kind: "tool_use" };
-        } else {
-          finishReason = { kind: "end_turn" };
-        }
-        const usage =
-          resp["usage"] !== undefined && resp["usage"] !== null
-            ? parseResponsesUsage(resp["usage"])
-            : undefined;
-        chunks.push({
-          kind: "message_delta",
-          finish_reason: finishReason,
-          ...(usage !== undefined ? { usage } : {}),
-        });
+      case "response.failed":
+        this.#responseEnded(eventName, root, chunks);
         break;
-      }
       case "error": {
         throw classifyErrorObject(asRecord(root["error"]) ?? root, this.#model);
       }
@@ -1102,6 +1054,161 @@ class ResponsesStreamTranslator {
 
     this.#text.after(chunks);
     return chunks;
+  }
+
+  /** The model a response names, when it names one. */
+  #modelId(resp: Record<string, unknown> | undefined, chunks: StreamingChunk[]): void {
+    const m = asNonEmptyString(resp?.["model"]);
+    if (m !== undefined) {
+      chunks.push({ kind: "model_id", model: m });
+    }
+  }
+
+  /** `response.output_item.added`: a function call starts; every item is held open by its index. */
+  #outputItemAdded(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const idx = nonNegIntField(root, "output_index") ?? 0;
+    const item = asRecord(root["item"]);
+    if (item === undefined) {
+      return;
+    }
+    const ty = asString(item["type"]) ?? "";
+    if (ty === "function_call") {
+      const id =
+        asNonEmptyString(item["call_id"]) ??
+        asNonEmptyString(item["id"]) ??
+        `openai-call:${randomUUID()}`;
+      const name = asString(item["name"]) ?? "";
+      const namespace = asNonEmptyString(item["namespace"]);
+      chunks.push({
+        kind: "tool_use_start",
+        id,
+        name,
+        ...(namespace !== undefined ? { namespace } : {}),
+      });
+    }
+    this.#openItems.set(idx, { kind: ty, args: "" });
+  }
+
+  /**
+   * `response.output_item.done`: ends the open item at its index: a function call, a computer call
+   * (sent whole here), a reasoning item's encrypted value, or a provider's tool item.
+   */
+  #outputItemDone(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const idx = nonNegIntField(root, "output_index") ?? 0;
+    const open = this.#openItems.get(idx);
+    this.#openItems.delete(idx);
+    const item = asRecord(root["item"]);
+    const itemStatus = asString(item?.["status"]);
+    if (open?.kind === "function_call") {
+      // An incomplete or cut-off call stays open: the aggregator discards it under max_tokens
+      // or filtered and fails closed otherwise (spec §7).
+      if (itemStatus !== "incomplete" && toolArgsObject(open.args) !== undefined) {
+        this.#sawToolCall = true;
+        chunks.push({ kind: "tool_use_stop" });
+      }
+    } else if (open?.kind === OPENAI_COMPUTER_CALL && item !== undefined) {
+      this.#computerCallDone(item, chunks);
+    } else if (open?.kind === "reasoning") {
+      const enc = asNonEmptyString(item?.["encrypted_content"]);
+      if (enc !== undefined) {
+        chunks.push({ kind: "thinking_encrypted", encrypted: enc });
+      }
+    } else if (item !== undefined && PROVIDER_TOOL_ITEMS.has(item["type"])) {
+      chunks.push(providerToolBlock("openai", item));
+    }
+  }
+
+  /** A finished computer call: its start, then what it asks for and its end, unless it was cut off. */
+  #computerCallDone(item: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    chunks.push({
+      kind: "tool_use_start",
+      id: asString(item["call_id"]) ?? "",
+      name: COMPUTER,
+      toolset: OPENAI_COMPUTER_CALL,
+    });
+    const input = computerInput(item);
+    if (input !== undefined) {
+      this.#sawToolCall = true;
+      chunks.push(
+        { kind: "tool_use_delta", partial_args: jsonInString(input) },
+        { kind: "tool_use_stop" },
+      );
+    }
+  }
+
+  /** A piece of output text or of a refusal, into the text block of its part. */
+  #textDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const delta = asNonEmptyString(root["delta"]);
+    if (delta !== undefined) {
+      this.#text.push(chunks, partKey(root), delta);
+    }
+  }
+
+  /** `response.output_text.annotation.added`: a citation of the text block still open for its part. */
+  #annotationAdded(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    if (!this.#text.isOpen(partKey(root))) {
+      return;
+    }
+    for (const found of citationsIn([root["annotation"]], parseAnnotation)) {
+      chunks.push({ kind: "citation", citation: found });
+    }
+  }
+
+  /** `response.function_call_arguments.delta`: a piece of a function call's arguments. */
+  #argumentsDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const idx = nonNegIntField(root, "output_index") ?? 0;
+    const delta = asNonEmptyString(root["delta"]);
+    if (delta === undefined) {
+      return;
+    }
+    const open = this.#openItems.get(idx);
+    if (open?.kind === "function_call") {
+      open.args += delta;
+    }
+    chunks.push({ kind: "tool_use_delta", partial_args: delta });
+  }
+
+  /** `response.reasoning_summary_text.delta`: a piece of the reasoning summary. */
+  #summaryTextDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const delta = asNonEmptyString(root["delta"]);
+    if (delta !== undefined) {
+      chunks.push({ kind: "thinking_delta", text: delta });
+    }
+  }
+
+  /**
+   * `response.completed`, `response.incomplete` or `response.failed`: a failed response is its
+   * error; any other ends the answer with its model, finish reason and usage.
+   */
+  #responseEnded(eventName: string, root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const resp = asRecord(root["response"]) ?? root;
+    const status = asString(resp["status"]) ?? "";
+    if (status === "failed" || eventName === "response.failed") {
+      throw failedResponseError(resp, this.#model);
+    }
+    this.#modelId(resp, chunks);
+    const incomplete = status === "incomplete" || eventName === "response.incomplete";
+    this.#openItems.clear();
+    let finishReason: FinishReason;
+    if (this.#sawRefusal) {
+      finishReason = { kind: "filtered", reason: { kind: "safety" } };
+    } else if (incomplete) {
+      const details = asRecord(resp["incomplete_details"]);
+      finishReason = mapIncompleteReason(asString(details?.["reason"]));
+    } else if (this.#sawToolCall && status === "completed") {
+      finishReason = { kind: "tool_use" };
+    } else {
+      finishReason = { kind: "end_turn" };
+    }
+    const usage =
+      resp["usage"] !== undefined && resp["usage"] !== null
+        ? parseResponsesUsage(resp["usage"])
+        : undefined;
+    chunks.push({
+      kind: "message_delta",
+      finish_reason: finishReason,
+      ...(usage !== undefined ? { usage } : {}),
+    });
   }
 }
 

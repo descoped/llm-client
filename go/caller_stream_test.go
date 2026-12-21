@@ -220,7 +220,7 @@ func TestCallerChunkStreamPanicReachesTheConsumer(t *testing.T) {
 	if _, ok, err := stream.Next(); !ok || err != nil {
 		t.Fatalf("Next: %v, %v", ok, err)
 	}
-	if p := recovered(func() { _ = stream.Close() }); p == nil {
+	if recovered(func() { _ = stream.Close() }) == nil {
 		t.Fatal("Close did not raise the sequence's panic")
 	}
 }
@@ -293,10 +293,15 @@ func TestCallerSpeechStream(t *testing.T) {
 	if !slices.Equal(data, []byte{1, 2, 3}) || !ended {
 		t.Errorf("audio %v, ended %v", data, ended)
 	}
+}
 
+// speechStreamFirstChunk is the chunk the speech stream tests that stop early begin with.
+var speechStreamFirstChunk = llmclient.SpeechAudioChunk{Data: []byte{1, 2}, MediaType: "audio/pcm"}
+
+func TestCallerSpeechStreamCloseStopsTheSequence(t *testing.T) {
 	// Close after the first chunk stops the sequence.
 	returned := make(chan struct{})
-	stream = llmclient.NewSpeechStream(ctx, endless[llmclient.SpeechChunk](audio[0], returned))
+	stream := llmclient.NewSpeechStream(context.Background(), endless[llmclient.SpeechChunk](speechStreamFirstChunk, returned))
 	if _, ok, err := stream.Next(); !ok || err != nil {
 		t.Fatalf("Next: %v, %v", ok, err)
 	}
@@ -308,11 +313,13 @@ func TestCallerSpeechStream(t *testing.T) {
 	default:
 		t.Fatal("Close returned before the sequence did")
 	}
+}
 
+func TestCallerSpeechStreamCancelled(t *testing.T) {
 	// Cancelled while the sequence waits.
-	cctx, cancel := context.WithCancel(ctx)
-	returned = make(chan struct{})
-	stream = llmclient.NewSpeechStream(cctx, blocked[llmclient.SpeechChunk](cctx, audio[0], returned))
+	cctx, cancel := context.WithCancel(context.Background())
+	returned := make(chan struct{})
+	stream := llmclient.NewSpeechStream(cctx, blocked[llmclient.SpeechChunk](cctx, speechStreamFirstChunk, returned))
 	if _, ok, err := stream.Next(); !ok || err != nil {
 		t.Fatalf("Next: %v, %v", ok, err)
 	}
@@ -324,12 +331,11 @@ func TestCallerSpeechStream(t *testing.T) {
 }
 
 // The zero value is not a stream: every method fails closed with configuration instead of panicking.
-func TestZeroValueStreamsFailClosed(t *testing.T) {
-	ctx := context.Background()
+func TestZeroValueChunkStreamsFailClosed(t *testing.T) {
 	chats := map[string]*llmclient.ChunkStream{
 		"zero ChunkStream":       {},
 		"nil ChunkStream":        nil,
-		"ChunkStream of nothing": llmclient.NewChunkStream(ctx, nil),
+		"ChunkStream of nothing": llmclient.NewChunkStream(context.Background(), nil),
 	}
 	for name, stream := range chats {
 		if _, ok, err := stream.Next(); ok || !isKind(err, llmclient.ErrKindConfiguration) {
@@ -347,10 +353,14 @@ func TestZeroValueStreamsFailClosed(t *testing.T) {
 			t.Errorf("%s: CollectStream gave %v", name, err)
 		}
 	}
+}
+
+// The zero value is not a stream: every method fails closed with configuration instead of panicking.
+func TestZeroValueSpeechStreamsFailClosed(t *testing.T) {
 	speeches := map[string]*llmclient.SpeechStream{
 		"zero SpeechStream":       {},
 		"nil SpeechStream":        nil,
-		"SpeechStream of nothing": llmclient.NewSpeechStream(ctx, nil),
+		"SpeechStream of nothing": llmclient.NewSpeechStream(context.Background(), nil),
 	}
 	for name, stream := range speeches {
 		if _, ok, err := stream.Next(); ok || !isKind(err, llmclient.ErrKindConfiguration) {

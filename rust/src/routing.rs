@@ -136,11 +136,13 @@ pub fn reconcile_catalog(
     CatalogReconciliation {
         uncataloged: listed
             .difference(&cataloged)
-            .map(|s| s.to_string())
+            .copied()
+            .map(String::from)
             .collect(),
         unlisted: cataloged
             .difference(&listed)
-            .map(|s| s.to_string())
+            .copied()
+            .map(String::from)
             .collect(),
     }
 }

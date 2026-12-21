@@ -114,11 +114,9 @@ async def test_a_closed_authorization_is_refused_before_any_call(
     credential.close()
     async with _counting_server() as (base_url, connections):
         async with make(base_url) as provider:
+            call = provider.dispatch_stream(request) if streaming else provider.dispatch(request)
             with pytest.raises(LlmProviderError) as exc:
-                if streaming:
-                    await provider.dispatch_stream(request)
-                else:
-                    await provider.dispatch(request)
+                await call
         assert exc.value.kind == "configuration"
         assert connections == []
 
@@ -178,11 +176,10 @@ async def test_no_frame_on_an_error_holds_the_token(
         _answering_server(_bad_request) as (base_url, requests),
         make(base_url) as provider,
     ):
+        request = _request(OauthBearerCredential(TOKEN))
+        call = provider.dispatch_stream(request) if streaming else provider.dispatch(request)
         with pytest.raises(LlmProviderError) as exc:
-            if streaming:
-                await provider.dispatch_stream(_request(OauthBearerCredential(TOKEN)))
-            else:
-                await provider.dispatch(_request(OauthBearerCredential(TOKEN)))
+            await call
     assert exc.value.kind == "status"
     # The token still goes on the wire, in the body.
     assert len(requests) == 1
@@ -207,11 +204,10 @@ async def test_an_authorization_closed_after_pre_flight_fails_as_configuration(
         _answering_server(close_then_rate_limit) as (base_url, requests),
         make(base_url) as provider,
     ):
+        request = _request(credential)
+        call = provider.dispatch_stream(request) if streaming else provider.dispatch(request)
         with pytest.raises(LlmProviderError) as exc:
-            if streaming:
-                await provider.dispatch_stream(_request(credential))
-            else:
-                await provider.dispatch(_request(credential))
+            await call
     assert exc.value.kind == "configuration"
     assert exc.value.__cause__ is None
     assert exc.value.__context__ is None

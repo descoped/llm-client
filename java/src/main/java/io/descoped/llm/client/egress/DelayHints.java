@@ -121,7 +121,8 @@ final class DelayHints {
     private static Optional<JsonValue.JsonObject> errorObject(byte[] body) {
         try {
             return JsonCodec.parse(body).asObject().flatMap(root -> root.getObject("error"));
-        } catch (IllegalArgumentException notJson) {
+        } catch (IllegalArgumentException _) {
+            // Not JSON: no hint in it.
             return Optional.empty();
         }
     }
@@ -175,7 +176,8 @@ final class DelayHints {
         long seconds;
         try {
             seconds = Long.parseLong(whole);
-        } catch (NumberFormatException overflow) {
+        } catch (NumberFormatException _) {
+            // All digits, so the only failure is overflow.
             return Optional.empty();
         }
         if (seconds > MAX_PROTO_DURATION_SECONDS) {
@@ -239,7 +241,7 @@ final class DelayHints {
         }
         try {
             return Long.parseLong(trimmed);
-        } catch (NumberFormatException overflow) {
+        } catch (NumberFormatException _) {
             // All digits, so the only failure is overflow.
             return Long.MAX_VALUE;
         }

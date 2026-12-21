@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
@@ -22,19 +23,27 @@ public final class ProviderProfile {
     private static final Pattern WHITE_SPACE = Pattern.compile("\\p{IsWhite_Space}");
 
     private static final Pattern WHITE_SPACE_EDGES =
-            Pattern.compile("^\\p{IsWhite_Space}+|\\p{IsWhite_Space}+$");
+            Pattern.compile("(?:^\\p{IsWhite_Space}+)|(?:\\p{IsWhite_Space}+$)");
+
+    private static final String BASE_URL = "base_url";
+    private static final String API_VERSION = "api_version";
+    private static final String DEPLOYMENT = "deployment";
+    private static final String REASONING_FIELD = "reasoning_field";
+    private static final String SERVES = "serves";
+    private static final String DEFAULT_MODEL = "default_model";
+    private static final String DEFAULT_REASONING = "default_reasoning";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     "id",
                     "kind",
-                    "base_url",
-                    "api_version",
-                    "deployment",
-                    "reasoning_field",
-                    "serves",
-                    "default_model",
-                    "default_reasoning");
+                    BASE_URL,
+                    API_VERSION,
+                    DEPLOYMENT,
+                    REASONING_FIELD,
+                    SERVES,
+                    DEFAULT_MODEL,
+                    DEFAULT_REASONING);
 
     private final String id;
     private final ProviderKind kind;
@@ -47,26 +56,18 @@ public final class ProviderProfile {
     private final @Nullable String defaultModel;
     private final @Nullable ReasoningEffort defaultReasoning;
 
+    /** A profile of {@code params}, which {@link #of} has validated. */
     private ProviderProfile(
-            String id,
-            ProviderKind kind,
-            @Nullable String baseUrl,
-            @Nullable String apiVersion,
-            @Nullable String deployment,
-            @Nullable ReasoningField reasoningField,
-            List<String> serves,
-            @Nullable String defaultModel,
-            @Nullable ReasoningEffort defaultReasoning,
-            boolean allowsAuthless) {
-        this.id = id;
-        this.kind = kind;
+            ProviderProfileParams params, @Nullable String baseUrl, boolean allowsAuthless) {
+        this.id = params.id();
+        this.kind = params.kind();
         this.baseUrl = baseUrl;
-        this.apiVersion = apiVersion;
-        this.deployment = deployment;
-        this.reasoningField = reasoningField;
-        this.serves = List.copyOf(serves);
-        this.defaultModel = defaultModel;
-        this.defaultReasoning = defaultReasoning;
+        this.apiVersion = params.apiVersion();
+        this.deployment = params.deployment();
+        this.reasoningField = params.reasoningField();
+        this.serves = params.serves().stream().distinct().toList();
+        this.defaultModel = params.defaultModel();
+        this.defaultReasoning = params.defaultReasoning();
         this.allowsAuthless = allowsAuthless;
     }
 
@@ -87,50 +88,14 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidId("missing field 'kind'").toException();
         }
 
-        if (params.kind() != ProviderKind.OPENAI_COMPATIBLE) {
-            if (params.apiVersion() != null) {
-                throw new ProfileError.FieldNotHonoured("api_version", params.kind()).toException();
-            }
-            if (params.deployment() != null) {
-                throw new ProfileError.FieldNotHonoured("deployment", params.kind()).toException();
-            }
-            if (params.reasoningField() != null) {
-                throw new ProfileError.FieldNotHonoured("reasoning_field", params.kind())
-                        .toException();
-            }
-        }
+        requireHonouredFields(params);
+        requireAzurePair(params);
 
-        String apiVersion = null;
-        String deployment = null;
-        if (params.apiVersion() != null && params.deployment() != null) {
-            if (stripWhiteSpace(params.apiVersion()).isEmpty()
-                    || stripWhiteSpace(params.deployment()).isEmpty()) {
-                throw new ProfileError.InvalidAzureConfig(
-                                "api_version and deployment must be non-empty")
-                        .toException();
-            }
-            String trimmedDeployment = stripWhiteSpace(params.deployment());
-            if (trimmedDeployment.equals(".") || trimmedDeployment.equals("..")) {
-                throw new ProfileError.InvalidAzureConfig("deployment must not be '.' or '..'")
-                        .toException();
-            }
-            if (params.reasoningField() != null) {
-                throw new ProfileError.InvalidAzureConfig(
-                                "reasoning_field cannot be set with the Azure fields")
-                        .toException();
-            }
-            apiVersion = params.apiVersion();
-            deployment = params.deployment();
-        } else if (params.apiVersion() != null || params.deployment() != null) {
-            throw new ProfileError.InvalidAzureConfig(
-                            "api_version and deployment must both be set or both omitted")
-                    .toException();
-        }
-
+        String baseUrl = params.baseUrl();
         String normalizedBaseUrl = null;
         boolean loopback = false;
-        if (params.baseUrl() != null) {
-            ValidatedUrl validated = validateAndNormalizeBaseUrl(params.baseUrl());
+        if (baseUrl != null) {
+            ValidatedUrl validated = validateAndNormalizeBaseUrl(baseUrl);
             normalizedBaseUrl = validated.normalized();
             loopback = validated.loopback();
         } else if (params.kind() == ProviderKind.OPENAI_COMPATIBLE) {
@@ -138,19 +103,57 @@ public final class ProviderProfile {
         }
 
         boolean allowsAuthless =
-                params.kind() == ProviderKind.OPENAI_COMPATIBLE && loopback && apiVersion == null;
+                params.kind() == ProviderKind.OPENAI_COMPATIBLE
+                        && loopback
+                        && params.apiVersion() == null;
+        return new ProviderProfile(params, normalizedBaseUrl, allowsAuthless);
+    }
 
-        return new ProviderProfile(
-                params.id(),
-                params.kind(),
-                normalizedBaseUrl,
-                apiVersion,
-                deployment,
-                params.reasoningField(),
-                params.serves().stream().distinct().toList(),
-                params.defaultModel(),
-                params.defaultReasoning(),
-                allowsAuthless);
+    /** The Azure fields and {@code reasoning_field} are honoured by {@code openai_compatible} only. */
+    private static void requireHonouredFields(ProviderProfileParams params) {
+        if (params.kind() == ProviderKind.OPENAI_COMPATIBLE) {
+            return;
+        }
+        if (params.apiVersion() != null) {
+            throw new ProfileError.FieldNotHonoured(API_VERSION, params.kind()).toException();
+        }
+        if (params.deployment() != null) {
+            throw new ProfileError.FieldNotHonoured(DEPLOYMENT, params.kind()).toException();
+        }
+        if (params.reasoningField() != null) {
+            throw new ProfileError.FieldNotHonoured(REASONING_FIELD, params.kind()).toException();
+        }
+    }
+
+    /**
+     * Azure takes {@code api_version} and {@code deployment} together, both non-empty, a deployment
+     * that is no dot segment, and no {@code reasoning_field}.
+     */
+    private static void requireAzurePair(ProviderProfileParams params) {
+        String apiVersion = params.apiVersion();
+        String deployment = params.deployment();
+        if (apiVersion == null && deployment == null) {
+            return;
+        }
+        if (apiVersion == null || deployment == null) {
+            throw new ProfileError.InvalidAzureConfig(
+                            "api_version and deployment must both be set or both omitted")
+                    .toException();
+        }
+        String trimmedDeployment = stripWhiteSpace(deployment);
+        if (stripWhiteSpace(apiVersion).isEmpty() || trimmedDeployment.isEmpty()) {
+            throw new ProfileError.InvalidAzureConfig("api_version and deployment must be non-empty")
+                    .toException();
+        }
+        if (trimmedDeployment.equals(".") || trimmedDeployment.equals("..")) {
+            throw new ProfileError.InvalidAzureConfig("deployment must not be '.' or '..'")
+                    .toException();
+        }
+        if (params.reasoningField() != null) {
+            throw new ProfileError.InvalidAzureConfig(
+                            "reasoning_field cannot be set with the Azure fields")
+                    .toException();
+        }
     }
 
     /**
@@ -205,13 +208,13 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidId("invalid kind").toException();
         }
 
-        String baseUrl = optString(obj.get("base_url"), "base_url");
-        String apiVersion = optString(obj.get("api_version"), "api_version");
-        String deployment = optString(obj.get("deployment"), "deployment");
-        String defaultModel = optString(obj.get("default_model"), "default_model");
+        String baseUrl = optString(obj.get(BASE_URL), BASE_URL);
+        String apiVersion = optString(obj.get(API_VERSION), API_VERSION);
+        String deployment = optString(obj.get(DEPLOYMENT), DEPLOYMENT);
+        String defaultModel = optString(obj.get(DEFAULT_MODEL), DEFAULT_MODEL);
 
         List<String> serves = List.of();
-        JsonValue servesVal = obj.get("serves");
+        JsonValue servesVal = obj.get(SERVES);
         if (servesVal != null && !servesVal.isNull()) {
             JsonValue.JsonArray arr =
                     servesVal
@@ -234,39 +237,10 @@ public final class ProviderProfile {
             serves = out;
         }
 
-        ReasoningField reasoningField = null;
-        JsonValue rfVal = obj.get("reasoning_field");
-        if (rfVal != null && !rfVal.isNull()) {
-            String rfStr =
-                    rfVal.asString()
-                            .orElseThrow(
-                                    () ->
-                                            new ProfileError.InvalidId(
-                                                            "reasoning_field must be a string")
-                                                    .toException());
-            try {
-                reasoningField = ReasoningField.fromWireValue(rfStr);
-            } catch (IllegalArgumentException _) {
-                throw new ProfileError.InvalidId("invalid reasoning_field").toException();
-            }
-        }
-
-        ReasoningEffort defaultReasoning = null;
-        JsonValue drVal = obj.get("default_reasoning");
-        if (drVal != null && !drVal.isNull()) {
-            String drStr =
-                    drVal.asString()
-                            .orElseThrow(
-                                    () ->
-                                            new ProfileError.InvalidId(
-                                                            "default_reasoning must be a string")
-                                                    .toException());
-            try {
-                defaultReasoning = ReasoningEffort.fromWireValue(drStr);
-            } catch (IllegalArgumentException _) {
-                throw new ProfileError.InvalidId("invalid default_reasoning").toException();
-            }
-        }
+        ReasoningField reasoningField =
+                optionalWireValue(obj, REASONING_FIELD, ReasoningField::fromWireValue);
+        ReasoningEffort defaultReasoning =
+                optionalWireValue(obj, DEFAULT_REASONING, ReasoningEffort::fromWireValue);
 
         return of(
                 new ProviderProfileParams(
@@ -290,17 +264,17 @@ public final class ProviderProfile {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
         b.put("id", id);
         b.put("kind", kind.wireValue());
-        b.put("base_url", baseUrl);
-        b.put("api_version", apiVersion);
-        b.put("deployment", deployment);
-        b.put("reasoning_field", reasoningField == null ? null : reasoningField.wireValue());
+        b.put(BASE_URL, baseUrl);
+        b.put(API_VERSION, apiVersion);
+        b.put(DEPLOYMENT, deployment);
+        b.put(REASONING_FIELD, reasoningField == null ? null : reasoningField.wireValue());
         List<JsonValue> servesJson = new ArrayList<>(serves.size());
         for (String s : serves) {
             servesJson.add(JsonValue.of(s));
         }
-        b.put("serves", JsonValue.array(servesJson));
-        b.put("default_model", defaultModel);
-        b.put("default_reasoning", defaultReasoning == null ? null : defaultReasoning.wireValue());
+        b.put(SERVES, JsonValue.array(servesJson));
+        b.put(DEFAULT_MODEL, defaultModel);
+        b.put(DEFAULT_REASONING, defaultReasoning == null ? null : defaultReasoning.wireValue());
         return b.build();
     }
 
@@ -418,6 +392,26 @@ public final class ProviderProfile {
                                         .toException());
     }
 
+    /** The optional string field {@code field}, read as a wire value with {@code parse}. */
+    private static <T> @Nullable T optionalWireValue(
+            JsonValue.JsonObject obj, String field, Function<String, T> parse) {
+        JsonValue value = obj.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        String raw =
+                value.asString()
+                        .orElseThrow(
+                                () ->
+                                        new ProfileError.InvalidId(field + " must be a string")
+                                                .toException());
+        try {
+            return parse.apply(raw);
+        } catch (IllegalArgumentException _) {
+            throw new ProfileError.InvalidId("invalid " + field).toException();
+        }
+    }
+
     /** {@code s} without surrounding Unicode White_Space (spec §2.5), unlike {@code trim}. */
     private static String stripWhiteSpace(String s) {
         return WHITE_SPACE_EDGES.matcher(s).replaceAll("");
@@ -426,32 +420,7 @@ public final class ProviderProfile {
     private record ValidatedUrl(String normalized, boolean loopback) {}
 
     private static ValidatedUrl validateAndNormalizeBaseUrl(String raw) {
-        if (raw.isEmpty()) {
-            // Messages never echo raw: it may carry user:password@ userinfo.
-            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
-        }
-        if (WHITE_SPACE.matcher(raw).find()) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain whitespace")
-                    .toException();
-        }
-        if (raw.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain control characters")
-                    .toException();
-        }
-        // The authority is judged as written, so it must be what the request connects to (spec
-        // §2.3): ASCII only, since an IDNA mapping would turn it into another host, and no '\' or
-        // '%', which URL parsers read as a path delimiter or decode into the host.
-        String writtenAuthority = writtenAuthority(raw);
-        if (writtenAuthority.chars().anyMatch(c -> c > 0x7F)) {
-            throw new ProfileError.InvalidBaseUrl(
-                            "base_url host must be ASCII; write an internationalized host in its"
-                                    + " IDNA form (xn--)")
-                    .toException();
-        }
-        if (writtenAuthority.indexOf('\\') >= 0 || writtenAuthority.indexOf('%') >= 0) {
-            throw new ProfileError.InvalidBaseUrl("base_url authority must not contain '\\' or '%'")
-                    .toException();
-        }
+        requireWrittenForm(raw);
         URI uri;
         try {
             uri = new URI(raw);
@@ -462,29 +431,12 @@ public final class ProviderProfile {
         if (scheme == null) {
             throw new ProfileError.InvalidBaseUrl("base_url must have a scheme").toException();
         }
-        String lowerScheme = scheme.toLowerCase(Locale.ROOT);
-        if (uri.getRawUserInfo() != null) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
-                    .toException();
-        }
-        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain query or fragment")
-                    .toException();
-        }
-        String authority = uri.getRawAuthority();
-        if (authority == null || authority.isEmpty() || authority.startsWith(":")) {
-            throw new ProfileError.InvalidBaseUrl("base_url must have a host").toException();
-        }
-        if (authority.indexOf('@') >= 0) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
-                    .toException();
-        }
-        if (!hasValidPortSuffix(authority)) {
-            throw new ProfileError.InvalidBaseUrl("base_url has an invalid port").toException();
-        }
+        String authority = requireServerParts(uri);
         boolean loopback = isLoopbackAuthority(authority);
-        switch (lowerScheme) {
-            case "https" -> {}
+        switch (scheme.toLowerCase(Locale.ROOT)) {
+            case "https" -> {
+                // TLS reaches any host.
+            }
             case "http" -> {
                 if (!loopback) {
                     throw new ProfileError.InsecureBaseUrl(raw).toException();
@@ -506,6 +458,65 @@ public final class ProviderProfile {
             end--;
         }
         return new ValidatedUrl(url.substring(0, end), loopback);
+    }
+
+    /**
+     * The text of a base URL as written, before it is parsed: not empty, no whitespace or control
+     * characters, and an authority that is what the request connects to (spec §2.3): ASCII only,
+     * since an IDNA mapping would turn it into another host, and no '\' or '%', which URL parsers
+     * read as a path delimiter or decode into the host. Messages never echo {@code raw}: it may
+     * carry user:password@ userinfo.
+     */
+    private static void requireWrittenForm(String raw) {
+        if (raw.isEmpty()) {
+            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
+        }
+        if (WHITE_SPACE.matcher(raw).find()) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain whitespace")
+                    .toException();
+        }
+        if (raw.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain control characters")
+                    .toException();
+        }
+        String writtenAuthority = writtenAuthority(raw);
+        if (writtenAuthority.chars().anyMatch(c -> c > 0x7F)) {
+            throw new ProfileError.InvalidBaseUrl(
+                            "base_url host must be ASCII; write an internationalized host in its"
+                                    + " IDNA form (xn--)")
+                    .toException();
+        }
+        if (writtenAuthority.indexOf('\\') >= 0 || writtenAuthority.indexOf('%') >= 0) {
+            throw new ProfileError.InvalidBaseUrl("base_url authority must not contain '\\' or '%'")
+                    .toException();
+        }
+    }
+
+    /**
+     * The authority of a parsed base URL, which must be a host and an optional port with no
+     * userinfo, and no query or fragment after the path.
+     */
+    private static String requireServerParts(URI uri) {
+        if (uri.getRawUserInfo() != null) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
+                    .toException();
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain query or fragment")
+                    .toException();
+        }
+        String authority = uri.getRawAuthority();
+        if (authority == null || authority.isEmpty() || authority.startsWith(":")) {
+            throw new ProfileError.InvalidBaseUrl("base_url must have a host").toException();
+        }
+        if (authority.indexOf('@') >= 0) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
+                    .toException();
+        }
+        if (!hasValidPortSuffix(authority)) {
+            throw new ProfileError.InvalidBaseUrl("base_url has an invalid port").toException();
+        }
+        return authority;
     }
 
     /** The authority of {@code raw} as written: between {@code ://} and the first /, ? or #. */
@@ -562,7 +573,7 @@ public final class ProviderProfile {
     }
 
     private static boolean isValidIdentifier(String s) {
-        if (s == null || s.isEmpty() || s.length() > 64) {
+        if (s.isEmpty() || s.length() > 64) {
             return false;
         }
         if (!isAsciiAlphanumeric(s.charAt(0))) {

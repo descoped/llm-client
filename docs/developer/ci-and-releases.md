@@ -97,18 +97,27 @@ fails on the quality gate: `.github/scripts/sonar-issues.py` waits for SonarClou
 language's triage file, and writes the quality gate status and the issues still open, most severe first, under a heading
 that names the language, to the run's summary.
 
-A finding is fixed in the code, and one that recommends a newer language feature or API is always fixed. Only when the
-code is right as it is does a finding go into `.sonar/<language>-triage.json`, one entry per issue:
+Every finding is fixed in the code, one at a time, with the smallest change that removes it where it stands; one that
+recommends a newer language feature or API is always fixed. Nothing is accepted and no rule is ignored. The only
+finding left in the code is a false positive: what the rule warns of cannot happen there, and the code shows why (the
+specification requires the construct and handles the case the rule fears, a resource is returned open to its caller,
+or a repeated literal names different things). It goes into `.sonar/<language>-triage.json` with that proof, one entry
+per issue:
 
 ```json
-{"key": "<issue key>", "rule": "<rule>", "file": "<path>", "resolution": "accept", "reason": "<one line>"}
+{"key": "<issue key>", "rule": "<rule>", "file": "<path>", "resolution": "falsepositive", "reason": "<one line>"}
 ```
 
-`resolution` is `accept` or `falsepositive`. On each run the scan job marks every listed issue that is still open and
-adds the reason as its comment. It refuses an entry whose rule or file differs from the open issue's, so a stale entry
-never marks another issue. Marking an issue needs the token's user to hold "Administer Issues" on the project; without
-it the run says so and still writes the table. The settings files ignore one rule: `go:S1186` in the Go modules, whose
-every hit is the empty marker method that closes a sealed sum type.
+On each run the scan job marks every listed issue that is still open as a false positive and adds the reason as its
+comment. It refuses any other resolution, and an entry whose rule or file differs from the open issue's, so a stale
+entry never marks another issue. Marking an issue needs the token's user to hold "Administer Issues" on the project;
+without it the run says so and still writes the table.
+
+Not finished: SonarCloud's Java analyser (SonarJava 9.0) drops, without a log line, every file with a case label that
+matches several patterns (`case A _, B _ ->`, Java 22), so those files have no measures and no findings. The Java code
+is right as it is and stays so; SonarJava's fix (sonar-java commit `4f92809a62`, "add support for multiple case
+patterns") is merged upstream and ships with its next release. Once SonarCloud runs it, the Java scan's log reports a
+full analysis of every main and test file.
 
 ## Dependency updates
 

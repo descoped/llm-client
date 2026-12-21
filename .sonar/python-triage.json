@@ -1,1 +1,65 @@
-[]
+[
+  {
+    "key": "AaKWJhVad-j9UU8pVKyw",
+    "rule": "python:S5655",
+    "file": "python/src/descoped_llm_client/adapters/__init__.py",
+    "resolution": "falsepositive",
+    "reason": "dataclasses.replace is typed (obj: _DataclassT, /, **changes) -> _DataclassT in typeshed, so replace(options, observer=None) is a ClientOptions; ty check accepts the call"
+  },
+  {
+    "key": "AaKWJhVUd-j9UU8pVKyr",
+    "rule": "python:S8495",
+    "file": "python/src/descoped_llm_client/adapters/_images.py",
+    "resolution": "falsepositive",
+    "reason": "_missing_fields returns a variable-length sequence of field names, annotated tuple[str, ...]; its only caller iterates it in order and never unpacks it"
+  },
+  {
+    "key": "AaKWJhVUd-j9UU8pVKyt",
+    "rule": "pythonbugs:S2583",
+    "file": "python/src/descoped_llm_client/adapters/_images.py",
+    "resolution": "falsepositive",
+    "reason": "ImageUsage is a frozen dataclass with field equality, so usage == ImageUsage() is true when the answer gives no count; dropping the test fails 11 TCK cases (wire/images/azure-deployment among them)"
+  },
+  {
+    "key": "AaKWJhVdd-j9UU8pVKyy",
+    "rule": "pythonbugs:S2583",
+    "file": "python/src/descoped_llm_client/adapters/_transcription.py",
+    "resolution": "falsepositive",
+    "reason": "TranscriptionUsage is a frozen dataclass with field equality, so usage == TranscriptionUsage() is true when the answer gives no count; dropping the test fails TCK cases such as wire/transcription/azure-deployment"
+  },
+  {
+    "key": "AaKWJhVpd-j9UU8pVKy-",
+    "rule": "python:S5886",
+    "file": "python/src/descoped_llm_client/adapters/openai_chat.py",
+    "resolution": "falsepositive",
+    "reason": "dataclasses.replace is typed (obj: _DataclassT, /, **changes) -> _DataclassT in typeshed, so it returns the TranscriptionResponse it is given; ty check accepts it"
+  },
+  {
+    "key": "AaKWJhVpd-j9UU8pVKy_",
+    "rule": "python:S5886",
+    "file": "python/src/descoped_llm_client/adapters/openai_chat.py",
+    "resolution": "falsepositive",
+    "reason": "dataclasses.replace is typed (obj: _DataclassT, /, **changes) -> _DataclassT in typeshed, so it returns the ImageResponse it is given; ty check accepts it"
+  },
+  {
+    "key": "AaKWJhVzd-j9UU8pVKzE",
+    "rule": "python:S7503",
+    "file": "python/src/descoped_llm_client/egress.py",
+    "resolution": "falsepositive",
+    "reason": "_discard_permit is passed as cancel_or's on_discard, typed Callable[[T], Awaitable[None]] and awaited there (as lambda r: r.aclose() is), so it must be a coroutine function though its body has no await"
+  },
+  {
+    "key": "AaKWJhU8d-j9UU8pVKyC",
+    "rule": "python:S7503",
+    "file": "python/src/descoped_llm_client/provider.py",
+    "resolution": "falsepositive",
+    "reason": "LlmProvider.dispatch_stream is an async interface method that every adapter, ObservedProvider and the cassette providers override with async def and callers await; this is its refusing default"
+  },
+  {
+    "key": "AaKWJhUmd-j9UU8pVKxo",
+    "rule": "python:S5779",
+    "file": "python/tests/test_tck.py",
+    "resolution": "falsepositive",
+    "reason": "the AssertionError is not swallowed: the handler records the case in failed, and test_tck_conformance_100_percent ends with assert not failed, so a wrong result fails the test"
+  }
+]

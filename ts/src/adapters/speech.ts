@@ -15,6 +15,7 @@ import type { ProviderKind } from "../profile.js";
 import { isBlank, type SpeechGenerator, type SpeechStream } from "../provider.js";
 import { SseParser, type SseEvent } from "../sse.js";
 import {
+  defined,
   parseSpeechRequest,
   parseWireJson,
   type FinishReason,
@@ -29,7 +30,6 @@ import { jsonCallBody, type CallBody } from "./call_body.js";
 import {
   asNonEmptyString,
   asRecord,
-  defined,
   entries,
   finishedGeminiCandidate,
   geminiTokenCounts,
@@ -419,38 +419,42 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
   #events(events: readonly SseEvent[], out: SpeechChunk[]): void {
     for (const event of events) {
       const data = event.data.trim();
-      if (data.length === 0) {
-        continue;
+      if (data.length > 0) {
+        this.#event(data, out);
       }
-      let val: unknown;
-      try {
-        val = parseWireJson(data);
-      } catch (err) {
-        throw LlmClientError.parse(
-          `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-      const root = asRecord(val);
-      if (root === undefined) {
-        continue;
-      }
-      const error = asRecord(root["error"]);
-      if (error !== undefined) {
-        throw this.#upstreamError(error, data);
-      }
-      this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
-      if (root["usageMetadata"] !== undefined) {
-        this.#usage = speechUsage(root);
-      }
-      if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
-        continue;
-      }
-      const candidate = finishedGeminiCandidate(root, "speech", this.#finishReason);
-      for (const file of inlineData(candidate)) {
-        const { mediaType, audio } = readAudioPart(file);
-        this.#heard = true;
-        out.push({ type: "audio", data: audio, media_type: mediaType });
-      }
+    }
+  }
+
+  /** One event's JSON: an error ends the stream; else its model, usage and audio are taken. */
+  #event(data: string, out: SpeechChunk[]): void {
+    let val: unknown;
+    try {
+      val = parseWireJson(data);
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const root = asRecord(val);
+    if (root === undefined) {
+      return;
+    }
+    const error = asRecord(root["error"]);
+    if (error !== undefined) {
+      throw this.#upstreamError(error, data);
+    }
+    this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
+    if (root["usageMetadata"] !== undefined) {
+      this.#usage = speechUsage(root);
+    }
+    if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
+      return;
+    }
+    const candidate = finishedGeminiCandidate(root, "speech", this.#finishReason);
+    for (const file of inlineData(candidate)) {
+      const { mediaType, audio } = readAudioPart(file);
+      this.#heard = true;
+      out.push({ type: "audio", data: audio, media_type: mediaType });
     }
   }
 }

@@ -86,7 +86,7 @@ const LONE_SURROGATE_ESCAPES = new RegExp(LONE_SURROGATE_ESCAPE.source, "g");
  */
 export function jsonInString(value: unknown): string {
   return writeInString(value).replace(LONE_SURROGATE_ESCAPES, (_escape, hex: string) =>
-    String.fromCharCode(Number.parseInt(hex, 16)),
+    String.fromCodePoint(Number.parseInt(hex, 16)),
   );
 }
 
@@ -96,7 +96,8 @@ function writeInString(value: unknown): string {
   }
   if (isPlainObject(value)) {
     const keys = Object.keys(value).sort(compareCodePoints);
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${writeInString(value[k])}`).join(",")}}`;
+    const members = keys.map((k) => `${JSON.stringify(k)}:${writeInString(value[k])}`);
+    return `{${members.join(",")}}`;
   }
   const text: string | undefined = JSON.stringify(value);
   if (text === undefined) {
@@ -472,7 +473,7 @@ export function encodePathSegment(segment: string): string {
       byte === 0x5f || // _
       byte === 0x7e; // ~
     if (isUnreserved) {
-      out += String.fromCharCode(byte);
+      out += String.fromCodePoint(byte);
     } else {
       out += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
     }
@@ -541,7 +542,7 @@ const GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo";
 /** The largest protobuf `Duration`, in seconds. */
 const MAX_PROTO_DURATION_SECONDS = 315_576_000_000n;
 /** A protobuf JSON duration: ASCII digits of whole seconds, optionally `.` and 1–9 digits, `s`. */
-const PROTO_DURATION = /^([0-9]+)(?:\.([0-9]{1,9}))?s$/;
+const PROTO_DURATION = /^(\d+)(?:\.(\d{1,9}))?s$/;
 
 /** The entries of a Google error body's `error.details[]` with this `@type`. */
 function googleDetails(body: unknown, typeUrl: string): Record<string, unknown>[] {
@@ -551,7 +552,7 @@ function googleDetails(body: unknown, typeUrl: string): Record<string, unknown>[
   }
   return details
     .map(asRecord)
-    .filter((d): d is Record<string, unknown> => d !== undefined && d["@type"] === typeUrl);
+    .filter((d): d is Record<string, unknown> => d?.["@type"] === typeUrl);
 }
 
 /**
@@ -638,7 +639,7 @@ function parseProtoDuration(text: string): number | undefined {
     return undefined;
   }
   // The range has 12 digits: a longer number is refused before it is parsed.
-  const digits = (m[1] as string).replace(/^0+(?=[0-9])/, "");
+  const digits = (m[1] as string).replace(/^0+(?=\d)/, "");
   if (digits.length > 12) {
     return undefined;
   }
@@ -719,11 +720,6 @@ export function parseOpenAiError(
 /** The objects of a list; another entry is an object without fields, so what it lacks is refused. */
 export function entries(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value) ? value.map((entry) => asRecord(entry) ?? {}) : [];
-}
-
-/** The entry for an object literal, or nothing when there is no value. */
-export function defined<K extends string, V>(key: K, value: V | undefined): { readonly [P in K]?: V } {
-  return (value === undefined ? {} : { [key]: value }) as { readonly [P in K]?: V };
 }
 
 /** The sum of the named counts, or `undefined` when there is none of them. */

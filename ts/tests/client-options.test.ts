@@ -68,6 +68,42 @@ describe("resolveClientOptions", () => {
     expect(resolved.retryPolicy).toBeInstanceOf(NoRetry);
     expect(resolved.limiter).toBe(limiter);
   });
+
+  // Untyped code may pass anything; every adapter reads the override as a Set, so nothing else is taken.
+  it.each([
+    ["null", null],
+    ["a plain array", ["streaming"]],
+  ])("refuses a capabilitiesOverride that is %s, on every kind of provider", (_name, value) => {
+    const options = { capabilitiesOverride: value } as unknown as ClientOptions;
+    const kinds = ["openai", "openai_compatible", "gemini", "anthropic", "openrouter"] as const;
+    for (const kind of [undefined, ...kinds]) {
+      let error: unknown;
+      try {
+        if (kind === undefined) {
+          resolveClientOptions(options);
+        } else {
+          const profile = ProviderProfile.create({
+            id: "p",
+            kind,
+            ...(kind === "openai_compatible" ? { base_url: "http://127.0.0.1:1/v1" } : {}),
+          });
+          createProvider(profile, ProviderCredential.apiKey("sk-test-key"), options);
+        }
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(LlmClientError);
+      expect((error as LlmClientError).error.kind).toBe("configuration");
+      expect((error as LlmClientError).message).toContain("capabilitiesOverride");
+    }
+  });
+
+  it("takes a Set as capabilitiesOverride", () => {
+    const capabilities = new Set(["streaming"] as const);
+    expect(resolveClientOptions({ capabilitiesOverride: capabilities }).capabilitiesOverride).toBe(
+      capabilities,
+    );
+  });
 });
 
 // Spec §6.5: only the provider factory attaches an observer; a concrete adapter refuses one.
@@ -148,7 +184,7 @@ describe("observer on a concrete adapter", () => {
         ProviderProfile.create({ id: "a", kind: "anthropic" }),
         cred,
       );
-      expect(clones.length).toBe(1);
+      expect(clones).toHaveLength(1);
     });
   });
 

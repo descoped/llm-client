@@ -24,7 +24,7 @@ from descoped_llm_client.adapters._common import (
     read_answer,
 )
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress, parse_proto_seconds
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import CancellationToken, Transcriber, _is_blank
 from descoped_llm_client.types import (
@@ -135,16 +135,24 @@ def _preflight(
     cancel: CancellationToken | None,
 ) -> tuple[TranscriptionRequest, Recording | UrlSource]:
     """The checks before any HTTP call, in the spec's order."""
-    refuse = LlmProviderError.configuration
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise refuse("provider has been closed")
+        raise LlmProviderError.configuration(_PROVIDER_CLOSED)
     req = (
         request
         if isinstance(request, TranscriptionRequest)
         else TranscriptionRequest.from_dict(request)
     )
+    _check_request(req)
+    fields = _fields_of(connection.kind)
+    _check_fields(fields, req)
+    return req, _recording(connection.kind, fields, req.audio)
+
+
+def _check_request(req: TranscriptionRequest) -> None:
+    """The fields of the request, whatever the provider."""
+    refuse = LlmProviderError.configuration
     if _is_blank(req.model):
         raise refuse("request.model must not be empty")
     for name, texts in (("languages", req.languages), ("vocabulary", req.vocabulary)):
@@ -156,7 +164,11 @@ def _preflight(
         raise refuse("request.prompt must be a text")
     if req.prompt == "":
         raise refuse("request.prompt must not be empty")
-    fields = _fields_of(connection.kind)
+
+
+def _check_fields(fields: _Fields, req: TranscriptionRequest) -> None:
+    """Refuses a field the provider does not take."""
+    refuse = LlmProviderError.configuration
     if fields.one_language and len(req.languages) > 1:
         raise refuse("this provider takes one language")
     if not fields.vocabulary and req.vocabulary:
@@ -165,7 +177,11 @@ def _preflight(
         raise refuse("this provider has no field for request.prompt")
     if not fields.speakers and req.speakers:
         raise refuse("this provider has no field for request.speakers")
-    audio = req.audio
+
+
+def _recording(kind: ProviderKind, fields: _Fields, audio: Any) -> Recording | UrlSource:
+    """The recording to send: a URL the provider takes, or base64 data."""
+    refuse = LlmProviderError.configuration
     if not isinstance(audio, (Base64Source, UrlSource)):
         raise refuse("request.audio must be a Base64Source or a UrlSource")
     match audio:
@@ -174,23 +190,29 @@ def _preflight(
                 raise refuse("this provider takes a recording only as base64 data, not by URL")
             if _is_blank(url):
                 raise refuse("the url of a recording must not be empty")
-            return req, audio
+            return audio
         case Base64Source(media_type=media_type, data=data):
-            if not isinstance(media_type, str) or not isinstance(data, str):
-                raise refuse("the media_type and the data of a recording must be texts")
-            if _AUDIO_TYPE.fullmatch(media_type) is None:
-                raise refuse("a recording must have an audio media type, such as audio/wav")
-            if connection.kind is not ProviderKind.GEMINI and _audio_format(media_type) is None:
-                raise refuse(
-                    "this provider reads the format from the file name, and the recording's media "
-                    "type has none"
-                )
-            decoded = decode_base64(data)
-            if decoded is None:
-                raise refuse("the data of a recording must be base64 and not empty")
-            return req, Recording(media_type, data, decoded)
+            return _base64_recording(kind, media_type, data)
         case _:
             assert_never(audio)
+
+
+def _base64_recording(kind: ProviderKind, media_type: Any, data: Any) -> Recording:
+    """A recording sent as base64 data: audio of a type the provider can name."""
+    refuse = LlmProviderError.configuration
+    if not isinstance(media_type, str) or not isinstance(data, str):
+        raise refuse("the media_type and the data of a recording must be texts")
+    if _AUDIO_TYPE.fullmatch(media_type) is None:
+        raise refuse("a recording must have an audio media type, such as audio/wav")
+    if kind is not ProviderKind.GEMINI and _audio_format(media_type) is None:
+        raise refuse(
+            "this provider reads the format from the file name, and the recording's media "
+            "type has none"
+        )
+    decoded = decode_base64(data)
+    if decoded is None:
+        raise refuse("the data of a recording must be base64 and not empty")
+    return Recording(media_type, data, decoded)
 
 
 def _audio_format(media_type: str) -> str | None:

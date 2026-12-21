@@ -115,7 +115,9 @@ public final class HttpImageGenerator implements ImageGenerator {
                 refuseField("seed", seed != null);
             }
             case OPENAI_COMPATIBLE -> refuseShape(request);
-            case OPENROUTER -> {}
+            case OPENROUTER -> {
+                // OpenRouter takes every field (spec §7.4): nothing to refuse.
+            }
             case GEMINI -> {
                 refuseField("size", size != null);
                 refuseField("quality", request.quality() != null);

@@ -13,12 +13,15 @@ import java.util.Set;
  * @param response recorded provider response
  */
 public record CassetteEntry(String requestDigest, LlmResponse response) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("request_digest", "response");
+    private static final String REQUEST_DIGEST = "request_digest";
+    private static final String RESPONSE = "response";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(REQUEST_DIGEST, RESPONSE);
 
     /** Compact constructor checking non-null fields. */
     public CassetteEntry {
         Objects.requireNonNull(requestDigest, "requestDigest");
-        Objects.requireNonNull(response, "response");
+        Objects.requireNonNull(response, RESPONSE);
     }
 
     /**
@@ -28,8 +31,8 @@ public record CassetteEntry(String requestDigest, LlmResponse response) {
      */
     public JsonValue.JsonObject toJson() {
         return JsonValue.objectBuilder()
-                .put("request_digest", requestDigest)
-                .put("response", response.toJson())
+                .put(REQUEST_DIGEST, requestDigest)
+                .put(RESPONSE, response.toJson())
                 .build();
     }
 
@@ -55,13 +58,13 @@ public record CassetteEntry(String requestDigest, LlmResponse response) {
             }
         }
         String digest =
-                obj.getString("request_digest")
+                obj.getString(REQUEST_DIGEST)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "CassetteEntry missing 'request_digest'")
                                                 .toException());
-        JsonValue respVal = obj.get("response");
+        JsonValue respVal = obj.get(RESPONSE);
         if (respVal == null || respVal.isNull()) {
             throw new LlmProviderError.Configuration("CassetteEntry missing 'response'")
                     .toException();

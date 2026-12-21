@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -52,46 +51,28 @@ func NewAnthropicProvider(
 		return nil, NewConfigurationError("anthropic provider requires a credential")
 	}
 
-	var authHeaderName string
-	var authHeaderVal []byte
-	sendOAuthBeta := false
-
-	if keyBytes, ok := cred.exposeAPIKey(); ok {
-		defer clear(keyBytes)
-		authHeaderName = "x-api-key"
-		authHeaderVal = make([]byte, len(keyBytes))
-		copy(authHeaderVal, keyBytes)
-	} else if tokBytes, ok := cred.exposeOAuthBearer(); ok {
-		defer clear(tokBytes)
-		authHeaderName = "Authorization"
-		authHeaderVal = make([]byte, 0, len("Bearer ")+len(tokBytes))
-		authHeaderVal = append(authHeaderVal, "Bearer "...)
-		authHeaderVal = append(authHeaderVal, tokBytes...)
-		sendOAuthBeta = true
-	} else {
+	authHeaderName, authHeaderVal, sendOAuthBeta, ok := vendorKeyOrBearer(cred, "x-api-key")
+	if !ok {
 		return nil, NewConfigurationError(fmt.Sprintf(
 			"anthropic provider rejects credential auth mode %q",
 			cred.AuthMode(),
 		))
 	}
 
-	caps := options.CapabilitiesOverride.Clone()
-	if caps == nil {
-		caps = NewCapabilitySet(
-			CapabilityBasicCompletion,
-			CapabilityStreaming,
-			CapabilityToolUse,
-			CapabilityStructuredOutputs,
-			CapabilityMultiTurnReasoning,
-			CapabilityPromptCaching,
-			CapabilityWebSearch,
-			CapabilityWebFetch,
-			CapabilityCodeExecution,
-			CapabilityMCP,
-			CapabilityToolSearch,
-			CapabilityComputerUse,
-		)
-	}
+	caps := providerCapabilities(options,
+		CapabilityBasicCompletion,
+		CapabilityStreaming,
+		CapabilityToolUse,
+		CapabilityStructuredOutputs,
+		CapabilityMultiTurnReasoning,
+		CapabilityPromptCaching,
+		CapabilityWebSearch,
+		CapabilityWebFetch,
+		CapabilityCodeExecution,
+		CapabilityMCP,
+		CapabilityToolSearch,
+		CapabilityComputerUse,
+	)
 
 	return &AnthropicProvider{
 		profile:        profile,
@@ -177,7 +158,7 @@ func (p *AnthropicProvider) checkOpen(ctx context.Context) error {
 	closed := p.closed
 	p.mu.RUnlock()
 	if closed {
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	return nil
 }
@@ -186,7 +167,7 @@ func (p *AnthropicProvider) applyAuthAndVersionHeaders(req *http.Request, mcp bo
 	p.mu.RLock()
 	if p.closed || p.authHeaderVal == nil {
 		p.mu.RUnlock()
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	val := string(p.authHeaderVal.b)
 	p.mu.RUnlock()
@@ -210,7 +191,7 @@ func (p *AnthropicProvider) applyHeaders(req *http.Request, stream, mcp bool) er
 	if err := p.applyAuthAndVersionHeaders(req, mcp); err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(headerContentType, "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -231,28 +212,8 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 	if err != nil {
 		return nil, err
 	}
-	mcp := hasMCP(req)
-
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Anthropic request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, false, mcp); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := decodeJSONMap(rawBody)
@@ -263,6 +224,21 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 		},
 		responseUsage,
 	)
+}
+
+// attemptRequest builds the request of a dispatch, streamed or not, at each attempt (spec §6.2.1).
+func (p *AnthropicProvider) attemptRequest(req LlmRequest, body map[string]any, stream bool) func(context.Context) (*http.Request, error) {
+	what := "Anthropic request"
+	if stream {
+		what = "Anthropic stream request"
+	}
+	mcp := hasMCP(req)
+	return attemptPost{
+		request: req,
+		url:     func() (string, error) { return p.endpointURL(), nil },
+		encode:  func() ([]byte, error) { return attemptBody(body, what) },
+		headers: func(r *http.Request) error { return p.applyHeaders(r, stream, mcp) },
+	}.build
 }
 
 func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -279,28 +255,8 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 	if err != nil {
 		return nil, err
 	}
-	mcp := hasMCP(req)
-
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Anthropic stream request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, true, mcp); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 	)
 	if err != nil {
@@ -350,39 +306,11 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 			return nil, err
 		}
 		val, rawBody := pageBody.val, pageBody.raw
-		items, ok := jsonSlice(val, "data")
-		if !ok {
-			return nil, NewParseError("Anthropic models response missing 'data' array")
+		pageModels, err := anthropicPageModels(val)
+		if err != nil {
+			return nil, err
 		}
-
-		for _, item := range items {
-			obj, ok := item.(map[string]any)
-			if !ok {
-				return nil, NewParseError("Anthropic models entry must be an object")
-			}
-			id, ok := jsonString(obj, "id")
-			if !ok || id == "" {
-				return nil, NewParseError("Anthropic models entry missing non-empty 'id'")
-			}
-			var displayName *string
-			if dn, ok := jsonString(obj, "display_name"); ok && dn != "" {
-				d := dn
-				displayName = &d
-			}
-			capabilities, _ := jsonMap(obj, "capabilities")
-			serverTools, _ := jsonMap(capabilities, "server_tools")
-			models = append(models, ModelInfo{
-				ID:                id,
-				DisplayName:       displayName,
-				ContextWindow:     publishedLimit(obj, "max_input_tokens"),
-				MaxOutput:         publishedLimit(obj, "max_tokens"),
-				InputModalities:   publishedInput(capabilities),
-				ReasoningEfforts:  publishedEfforts(capabilities),
-				StructuredOutputs: capabilitySupported(capabilities, "structured_outputs"),
-				WebSearch:         capabilitySupported(serverTools, "web_search"),
-				CodeExecution:     capabilitySupported(serverTools, "code_execution"),
-			})
-		}
+		models = append(models, pageModels...)
 
 		hasMore, _ := jsonBool(val, "has_more")
 		if !hasMore {
@@ -407,6 +335,48 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	}
 
 	return nil, NewParseError(fmt.Sprintf("Anthropic models list exceeded maximum of %d pages", MaxModelListPages))
+}
+
+// anthropicPageModels reads the models of one page of the models list.
+func anthropicPageModels(val map[string]any) ([]ModelInfo, error) {
+	items, ok := jsonSlice(val, "data")
+	if !ok {
+		return nil, NewParseError("Anthropic models response missing 'data' array")
+	}
+	models := make([]ModelInfo, 0, len(items))
+	for _, item := range items {
+		model, err := anthropicModelInfo(item)
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, model)
+	}
+	return models, nil
+}
+
+// anthropicModelInfo reads one entry of the models list, with only what Anthropic publishes.
+func anthropicModelInfo(item any) (ModelInfo, error) {
+	obj, ok := item.(map[string]any)
+	if !ok {
+		return ModelInfo{}, NewParseError("Anthropic models entry must be an object")
+	}
+	id, ok := jsonString(obj, "id")
+	if !ok || id == "" {
+		return ModelInfo{}, NewParseError("Anthropic models entry missing non-empty 'id'")
+	}
+	capabilities, _ := jsonMap(obj, "capabilities")
+	serverTools, _ := jsonMap(capabilities, "server_tools")
+	return ModelInfo{
+		ID:                id,
+		DisplayName:       nonEmptyString(obj, "display_name"),
+		ContextWindow:     publishedLimit(obj, "max_input_tokens"),
+		MaxOutput:         publishedLimit(obj, "max_tokens"),
+		InputModalities:   publishedInput(capabilities),
+		ReasoningEfforts:  publishedEfforts(capabilities),
+		StructuredOutputs: capabilitySupported(capabilities, "structured_outputs"),
+		WebSearch:         capabilitySupported(serverTools, "web_search"),
+		CodeExecution:     capabilitySupported(serverTools, "code_execution"),
+	}, nil
 }
 
 // anthropicMediaBlock is an image or a document as one block.
@@ -604,91 +574,13 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	nonSystem := make([]Message, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		if m.Role != RoleSystem {
-			nonSystem = append(nonSystem, m)
-		}
+	conversation, err := anthropicConversation(req.Messages)
+	if err != nil {
+		return nil, err
 	}
-	if len(nonSystem) == 0 ||
-		(nonSystem[len(nonSystem)-1].Role != RoleUser && !continuesPausedAnswer(nonSystem[len(nonSystem)-1])) {
-		return nil, NewInternalError("Anthropic conversation must end on a user turn or a paused answer")
-	}
-
-	toolsets := toolsetsByID(req.Messages)
-	messages := make([]any, 0, len(nonSystem))
-	for _, msg := range nonSystem {
-		role := "user"
-		if msg.Role == RoleAssistant {
-			role = "assistant"
-		}
-		blocks := make([]any, 0, len(msg.Content))
-		for _, block := range msg.Content {
-			switch b := block.(type) {
-			case TextBlock:
-				wire := map[string]any{"type": "text", "text": b.Text}
-				if citations := anthropicCitations(b.Citations); len(citations) > 0 {
-					wire["citations"] = citations
-				}
-				blocks = append(blocks, wire)
-			case ProviderToolBlock:
-				if b.Provider == ProviderKindAnthropic && isAnthropicMessageBlock(b.Data) {
-					blocks = append(blocks, b.Data)
-				}
-			case ImageBlock, DocumentBlock:
-				wire, err := anthropicMediaBlock(block)
-				if err != nil {
-					return nil, err
-				}
-				blocks = append(blocks, wire)
-			case ToolUseBlock:
-				inp := b.Input
-				if inp == nil {
-					inp = map[string]any{}
-				}
-				wire := map[string]any{
-					"type":  "tool_use",
-					"id":    b.ID,
-					"name":  b.Name,
-					"input": inp,
-				}
-				if b.Toolset != nil {
-					setToolset(wire, *b.Toolset)
-				}
-				blocks = append(blocks, wire)
-			case ToolResultBlock:
-				content, err := textAndMedia(b.Output, "text", b.Media, anthropicMediaBlock)
-				if err != nil {
-					return nil, err
-				}
-				if b.Data != nil {
-					content = withData(content, b)
-				}
-				wire := map[string]any{
-					"type":        "tool_result",
-					"tool_use_id": b.ToolUseID,
-					"content":     content,
-					"is_error":    b.IsError,
-				}
-				setToolset(wire, toolsets[b.ToolUseID])
-				blocks = append(blocks, wire)
-			case ThinkingBlock:
-				if b.Signature == nil || *b.Signature == "" {
-					return nil, NewConfigurationError("replayed Anthropic thinking block requires a non-empty signature")
-				}
-				blocks = append(blocks, map[string]any{
-					"type":      "thinking",
-					"thinking":  b.Text,
-					"signature": *b.Signature,
-				})
-			case RedactedThinkingBlock:
-				blocks = append(blocks, map[string]any{
-					"type": "redacted_thinking",
-					"data": b.Data,
-				})
-			}
-		}
-		messages = append(messages, map[string]any{"role": role, "content": blocks})
+	messages, err := anthropicMessages(conversation, toolsetsByID(req.Messages))
+	if err != nil {
+		return nil, err
 	}
 
 	body := map[string]any{
@@ -706,48 +598,14 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		body["cache_control"] = map[string]any{"type": "ephemeral"}
 	}
 	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 || req.ComputerUse != nil {
-		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
-		for _, t := range req.Tools {
-			tool := map[string]any{
-				"name":         t.Name,
-				"description":  t.Description,
-				"input_schema": t.InputSchema,
-			}
-			if t.Strict != nil {
-				tool["strict"] = *t.Strict
-			}
-			if isTrue(t.DeferLoading) {
-				tool["defer_loading"] = true
-			}
-			tools = append(tools, tool)
-		}
-		for _, t := range req.ProviderTools {
-			wire, err := anthropicProviderTool(t, body)
-			if err != nil {
-				return nil, err
-			}
-			tools = append(tools, wire...)
-		}
-		if req.ComputerUse != nil {
-			wire, err := anthropicComputerUse(*req.ComputerUse)
-			if err != nil {
-				return nil, err
-			}
-			tools = append(tools, wire)
+		tools, err := anthropicTools(req, body)
+		if err != nil {
+			return nil, err
 		}
 		body["tools"] = tools
 	}
 	if req.ToolChoice != nil {
-		switch tc := req.ToolChoice.(type) {
-		case ToolChoiceAuto:
-			body["tool_choice"] = map[string]any{"type": "auto"}
-		case ToolChoiceNone:
-			body["tool_choice"] = map[string]any{"type": "none"}
-		case ToolChoiceRequired:
-			body["tool_choice"] = map[string]any{"type": "any"}
-		case ToolChoiceTool:
-			body["tool_choice"] = map[string]any{"type": "tool", "name": tc.Name}
-		}
+		body["tool_choice"] = anthropicToolChoice(req.ToolChoice)
 	}
 	outputConfig := map[string]any{}
 	switch rf := req.ResponseFormat.(type) {
@@ -759,40 +617,220 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		}
 	}
 	if req.Reasoning != nil {
-		// Budget-free controls: budget_tokens is deprecated on Claude 4.6 and rejected from 4.7.
-		switch *req.Reasoning {
-		case ReasoningNone:
-			body["thinking"] = map[string]any{"type": "disabled"}
-		case ReasoningMinimal, ReasoningLow:
-			body["thinking"] = map[string]any{"type": "adaptive"}
-			outputConfig["effort"] = "low"
-		case ReasoningMedium:
-			body["thinking"] = map[string]any{"type": "adaptive"}
-			outputConfig["effort"] = "medium"
-		case ReasoningHigh:
-			body["thinking"] = map[string]any{"type": "adaptive"}
-			outputConfig["effort"] = "high"
-		case ReasoningXhigh:
-			body["thinking"] = map[string]any{"type": "adaptive"}
-			outputConfig["effort"] = "xhigh"
-		case ReasoningMax:
-			body["thinking"] = map[string]any{"type": "adaptive"}
-			outputConfig["effort"] = "max"
+		thinking, effort := anthropicThinking(*req.Reasoning)
+		if thinking != nil {
+			body["thinking"] = thinking
+		}
+		if effort != "" {
+			outputConfig["effort"] = effort
 		}
 	}
 	if len(outputConfig) > 0 {
 		body["output_config"] = outputConfig
 	}
-	if req.Sampling.Temperature != nil {
-		body["temperature"] = *req.Sampling.Temperature
-	}
-	if req.Sampling.TopP != nil {
-		body["top_p"] = *req.Sampling.TopP
-	}
-	if req.Sampling.TopK != nil {
-		body["top_k"] = *req.Sampling.TopK
-	}
+	setAnthropicSampling(body, req.Sampling)
 	return withProviderOptions(body, req.ProviderOptions)
+}
+
+// anthropicConversation is the messages other than the system prompt, which must end on a user turn or on an
+// answer Anthropic paused.
+func anthropicConversation(all []Message) ([]Message, error) {
+	conversation := make([]Message, 0, len(all))
+	for _, m := range all {
+		if m.Role != RoleSystem {
+			conversation = append(conversation, m)
+		}
+	}
+	if len(conversation) == 0 ||
+		(conversation[len(conversation)-1].Role != RoleUser && !continuesPausedAnswer(conversation[len(conversation)-1])) {
+		return nil, NewInternalError("Anthropic conversation must end on a user turn or a paused answer")
+	}
+	return conversation, nil
+}
+
+// anthropicMessages is the messages of a request; a tool result goes in the toolset of its call.
+func anthropicMessages(conversation []Message, toolsets map[string]string) ([]any, error) {
+	messages := make([]any, 0, len(conversation))
+	for _, msg := range conversation {
+		role := "user"
+		if msg.Role == RoleAssistant {
+			role = "assistant"
+		}
+		blocks, err := anthropicMessageContent(msg, toolsets)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, map[string]any{"role": role, "content": blocks})
+	}
+	return messages, nil
+}
+
+// setAnthropicSampling sets the sampling parameters the caller gave.
+func setAnthropicSampling(body map[string]any, sampling Sampling) {
+	if sampling.Temperature != nil {
+		body["temperature"] = *sampling.Temperature
+	}
+	if sampling.TopP != nil {
+		body["top_p"] = *sampling.TopP
+	}
+	if sampling.TopK != nil {
+		body["top_k"] = *sampling.TopK
+	}
+}
+
+// anthropicMessageContent is the content of one message as Anthropic's blocks.
+func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, error) {
+	blocks := make([]any, 0, len(msg.Content))
+	for _, block := range msg.Content {
+		switch b := block.(type) {
+		case TextBlock:
+			wire := map[string]any{"type": "text", "text": b.Text}
+			if citations := anthropicCitations(b.Citations); len(citations) > 0 {
+				wire["citations"] = citations
+			}
+			blocks = append(blocks, wire)
+		case ProviderToolBlock:
+			if b.Provider == ProviderKindAnthropic && isAnthropicMessageBlock(b.Data) {
+				blocks = append(blocks, b.Data)
+			}
+		case ImageBlock, DocumentBlock:
+			wire, err := anthropicMediaBlock(block)
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, wire)
+		case ToolUseBlock:
+			blocks = append(blocks, anthropicToolUse(b))
+		case ToolResultBlock:
+			wire, err := anthropicToolResult(b, toolsets[b.ToolUseID])
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, wire)
+		case ThinkingBlock:
+			if b.Signature == nil || *b.Signature == "" {
+				return nil, NewConfigurationError("replayed Anthropic thinking block requires a non-empty signature")
+			}
+			blocks = append(blocks, map[string]any{
+				"type":      "thinking",
+				"thinking":  b.Text,
+				"signature": *b.Signature,
+			})
+		case RedactedThinkingBlock:
+			blocks = append(blocks, map[string]any{
+				"type": "redacted_thinking",
+				"data": b.Data,
+			})
+		}
+	}
+	return blocks, nil
+}
+
+// anthropicToolUse is a call of a caller's tool as a tool_use block; a call without input has an empty one.
+func anthropicToolUse(b ToolUseBlock) map[string]any {
+	inp := b.Input
+	if inp == nil {
+		inp = map[string]any{}
+	}
+	wire := map[string]any{
+		"type":  "tool_use",
+		"id":    b.ID,
+		"name":  b.Name,
+		"input": inp,
+	}
+	if b.Toolset != nil {
+		setToolset(wire, *b.Toolset)
+	}
+	return wire
+}
+
+// anthropicToolResult is the result of a call as a tool_result block, in the toolset of its call.
+func anthropicToolResult(b ToolResultBlock, toolset string) (map[string]any, error) {
+	content, err := textAndMedia(b.Output, "text", b.Media, anthropicMediaBlock)
+	if err != nil {
+		return nil, err
+	}
+	if b.Data != nil {
+		content = withData(content, b)
+	}
+	wire := map[string]any{
+		"type":        "tool_result",
+		"tool_use_id": b.ToolUseID,
+		"content":     content,
+		"is_error":    b.IsError,
+	}
+	setToolset(wire, toolset)
+	return wire, nil
+}
+
+// anthropicTools is the tools of a request: the caller's own, then the provider tools, then computer use.
+func anthropicTools(req LlmRequest, body map[string]any) ([]any, error) {
+	tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
+	for _, t := range req.Tools {
+		tool := map[string]any{
+			"name":         t.Name,
+			"description":  t.Description,
+			"input_schema": t.InputSchema,
+		}
+		if t.Strict != nil {
+			tool["strict"] = *t.Strict
+		}
+		if isTrue(t.DeferLoading) {
+			tool["defer_loading"] = true
+		}
+		tools = append(tools, tool)
+	}
+	for _, t := range req.ProviderTools {
+		wire, err := anthropicProviderTool(t, body)
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, wire...)
+	}
+	if req.ComputerUse != nil {
+		wire, err := anthropicComputerUse(*req.ComputerUse)
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, wire)
+	}
+	return tools, nil
+}
+
+// anthropicToolChoice is the tool_choice of a request.
+func anthropicToolChoice(choice ToolChoice) map[string]any {
+	switch tc := choice.(type) {
+	case ToolChoiceAuto:
+		return map[string]any{"type": "auto"}
+	case ToolChoiceNone:
+		return map[string]any{"type": "none"}
+	case ToolChoiceRequired:
+		return map[string]any{"type": "any"}
+	case ToolChoiceTool:
+		return map[string]any{"type": "tool", "name": tc.Name}
+	}
+	return nil
+}
+
+// anthropicThinking is the thinking of a request and the effort that goes with it in output_config, empty
+// when there is none. Budget-free controls: budget_tokens is deprecated on Claude 4.6 and rejected from 4.7.
+func anthropicThinking(level ReasoningEffort) (thinking map[string]any, effort string) {
+	adaptive := map[string]any{"type": "adaptive"}
+	switch level {
+	case ReasoningNone:
+		return map[string]any{"type": "disabled"}, ""
+	case ReasoningMinimal, ReasoningLow:
+		return adaptive, "low"
+	case ReasoningMedium:
+		return adaptive, "medium"
+	case ReasoningHigh:
+		return adaptive, "high"
+	case ReasoningXhigh:
+		return adaptive, "xhigh"
+	case ReasoningMax:
+		return adaptive, "max"
+	}
+	return nil, ""
 }
 
 func parseAnthropicUsage(usageVal map[string]any) TokenUsage {
@@ -884,58 +922,18 @@ func mapAnthropicStopReason(stopReason string, hasReason bool, stopDetails map[s
 
 func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
 	content := []ContentBlock{}
-	if blocks, ok := jsonSlice(val, "content"); ok {
-		for _, rawBlock := range blocks {
-			b, ok := rawBlock.(map[string]any)
-			if !ok {
-				continue
-			}
-			ty, _ := jsonString(b, "type")
-			switch ty {
-			case "text":
-				if t, ok := jsonString(b, "text"); ok && t != "" {
-					content = append(content, TextBlock{
-						Text:      t,
-						Citations: citationsIn(b, "citations", parseAnthropicCitation),
-					})
-				}
-			case "thinking":
-				text, _ := jsonString(b, "thinking")
-				var sig *string
-				if s, ok := jsonString(b, "signature"); ok && s != "" {
-					cp := s
-					sig = &cp
-				}
-				content = append(content, ThinkingBlock{
-					Text:      text,
-					Signature: sig,
-				})
-			case "redacted_thinking":
-				if data, ok := jsonString(b, "data"); ok {
-					content = append(content, RedactedThinkingBlock{Data: data})
-				}
-			case "tool_use":
-				id, _ := jsonString(b, "id")
-				name, _ := jsonString(b, "name")
-				var input map[string]any
-				if inpVal, exists := b["input"]; !exists || inpVal == nil {
-					input = map[string]any{}
-				} else if m, ok := inpVal.(map[string]any); ok {
-					input = m
-				} else {
-					return nil, NewParseError("Anthropic tool_use.input must be a JSON object")
-				}
-				content = append(content, ToolUseBlock{
-					ID:      id,
-					Name:    name,
-					Input:   input,
-					Toolset: toolsetOf(b),
-				})
-			default:
-				if isAnthropicProviderTool(ty) {
-					content = append(content, ProviderToolBlock{Provider: ProviderKindAnthropic, Data: b})
-				}
-			}
+	blocks, _ := jsonSlice(val, "content")
+	for _, rawBlock := range blocks {
+		b, ok := rawBlock.(map[string]any)
+		if !ok {
+			continue
+		}
+		block, err := parseAnthropicContentBlock(b)
+		if err != nil {
+			return nil, err
+		}
+		if block != nil {
+			content = append(content, block)
 		}
 	}
 
@@ -943,13 +941,8 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	stopDetails, _ := jsonMap(val, "stop_details")
 	finishReason := mapAnthropicStopReason(stopReason, hasSR, stopDetails)
 
-	// A call cut off by the token limit: a stream never closes its block (spec §7).
-	if _, cut := finishReason.(FinishReasonMaxTokens); cut && len(content) > 0 {
-		last := content[len(content)-1]
-		_, ownCall := last.(ToolUseBlock)
-		if tool, ok := last.(ProviderToolBlock); ownCall || ok && (tool.Data["type"] == "server_tool_use" || tool.Data["type"] == "mcp_tool_use") {
-			content = content[:len(content)-1]
-		}
+	if _, cut := finishReason.(FinishReasonMaxTokens); cut {
+		content = withoutAnthropicCutOffCall(content)
 	}
 	if container, ok := jsonMap(val, "container"); ok {
 		content = append(content, ProviderToolBlock{
@@ -969,6 +962,74 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 		Usage:        parseAnthropicUsage(usageMap),
 		ModelID:      modelID,
 	}, nil
+}
+
+// parseAnthropicContentBlock reads one block of an answer's content, nil for one that is not kept.
+func parseAnthropicContentBlock(b map[string]any) (ContentBlock, error) {
+	ty, _ := jsonString(b, "type")
+	switch ty {
+	case "text":
+		if t, ok := jsonString(b, "text"); ok && t != "" {
+			return TextBlock{
+				Text:      t,
+				Citations: citationsIn(b, "citations", parseAnthropicCitation),
+			}, nil
+		}
+	case "thinking":
+		text, _ := jsonString(b, "thinking")
+		return ThinkingBlock{
+			Text:      text,
+			Signature: nonEmptyString(b, "signature"),
+		}, nil
+	case "redacted_thinking":
+		if data, ok := jsonString(b, "data"); ok {
+			return RedactedThinkingBlock{Data: data}, nil
+		}
+	case "tool_use":
+		return parseAnthropicToolUse(b)
+	default:
+		if isAnthropicProviderTool(ty) {
+			return ProviderToolBlock{Provider: ProviderKindAnthropic, Data: b}, nil
+		}
+	}
+	return nil, nil
+}
+
+// parseAnthropicToolUse reads a call of a caller's tool; a call without input has an empty one.
+func parseAnthropicToolUse(b map[string]any) (ContentBlock, error) {
+	id, _ := jsonString(b, "id")
+	name, _ := jsonString(b, "name")
+	input := map[string]any{}
+	if inpVal, exists := b["input"]; exists && inpVal != nil {
+		m, ok := inpVal.(map[string]any)
+		if !ok {
+			return nil, NewParseError("Anthropic tool_use.input must be a JSON object")
+		}
+		input = m
+	}
+	return ToolUseBlock{
+		ID:      id,
+		Name:    name,
+		Input:   input,
+		Toolset: toolsetOf(b),
+	}, nil
+}
+
+// withoutAnthropicCutOffCall drops a call cut off by the token limit, which a stream never closes the block
+// of (spec §7): the caller's own, or one of a tool Anthropic runs.
+func withoutAnthropicCutOffCall(content []ContentBlock) []ContentBlock {
+	if len(content) == 0 {
+		return content
+	}
+	switch last := content[len(content)-1].(type) {
+	case ToolUseBlock:
+		return content[:len(content)-1]
+	case ProviderToolBlock:
+		if last.Data["type"] == "server_tool_use" || last.Data["type"] == "mcp_tool_use" {
+			return content[:len(content)-1]
+		}
+	}
+	return content
 }
 
 type anthropicStreamTranslator struct {
@@ -1033,133 +1094,185 @@ func (t *anthropicStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 		ty = *ev.Event
 	}
 
-	var chunks []StreamingChunk
 	switch ty {
 	case "message_start":
-		if msg, ok := jsonMap(val, "message"); ok {
-			if m, ok := jsonString(msg, "model"); ok && m != "" {
-				chunks = append(chunks, ModelIDChunk{Model: m})
-			}
-			usageMap, _ := jsonMap(msg, "usage")
-			t.addUsage(usageMap)
-		}
+		return t.messageStart(val), nil
 	case "content_block_start":
-		idx, _ := jsonUint64(val, "index")
-		if cb, ok := jsonMap(val, "content_block"); ok {
-			kind, _ := jsonString(cb, "type")
-			t.blockKinds[idx] = kind
-			switch kind {
-			case "tool_use":
-				id, _ := jsonString(cb, "id")
-				name, _ := jsonString(cb, "name")
-				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name, Toolset: toolsetOf(cb)})
-			case "redacted_thinking":
-				if d, ok := jsonString(cb, "data"); ok {
-					chunks = append(chunks, RedactedThinkingChunk{Data: d})
-				}
-			default:
-				if isAnthropicProviderTool(kind) {
-					t.providerTool = cb
-					t.providerToolInput.Reset()
-				}
-			}
-		}
+		return t.contentBlockStart(val), nil
 	case "content_block_delta":
-		if delta, ok := jsonMap(val, "delta"); ok {
-			dt, _ := jsonString(delta, "type")
-			switch dt {
-			case "text_delta":
-				if text, ok := jsonString(delta, "text"); ok && text != "" {
-					idx, _ := jsonUint64(val, "index")
-					chunks = t.text.push(chunks, textBlockKey{idx}, text)
-				}
-			case "citations_delta":
-				location, _ := jsonMap(delta, "citation")
-				if citation, ok := parseAnthropicCitation(location); ok {
-					t.citations = append(t.citations, citation)
-				}
-			case "thinking_delta":
-				if text, ok := jsonString(delta, "thinking"); ok && text != "" {
-					chunks = append(chunks, ThinkingDeltaChunk{Text: text})
-				}
-			case "signature_delta":
-				if sig, ok := jsonString(delta, "signature"); ok && sig != "" {
-					chunks = append(chunks, ThinkingSignatureChunk{Signature: sig})
-				}
-			case "input_json_delta":
-				if partial, ok := jsonString(delta, "partial_json"); ok && partial != "" {
-					if t.providerTool != nil {
-						t.providerToolInput.WriteString(partial)
-					} else {
-						chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: partial})
-					}
-				}
-			}
-		}
+		return t.contentBlockDelta(val), nil
 	case "content_block_stop":
-		idx, _ := jsonUint64(val, "index")
-		if kind, exists := t.blockKinds[idx]; exists {
-			delete(t.blockKinds, idx)
-			if kind == "tool_use" {
-				chunks = append(chunks, ToolUseStopChunk{})
-			}
-		}
-		if t.text.isOpen(textBlockKey{idx}) {
-			for _, citation := range t.citations {
-				chunks = append(chunks, CitationChunk{Citation: citation})
-			}
-		}
-		t.citations = nil
-		return t.closeProviderTool(chunks)
+		return t.contentBlockStop(val)
 	case "message_delta":
-		delta, _ := jsonMap(val, "delta")
-		if container, ok := jsonMap(delta, "container"); ok {
-			chunks = append(chunks, ProviderToolChunk{
-				Provider: ProviderKindAnthropic, Data: map[string]any{"container": container},
-			})
-		}
-		var finishReason FinishReason
-		if sr, ok := jsonString(delta, "stop_reason"); ok && sr != "" {
-			stopDetails, _ := jsonMap(delta, "stop_details")
-			finishReason = mapAnthropicStopReason(sr, true, stopDetails)
-		}
-		var usage *TokenUsage
-		if uMap, ok := jsonMap(val, "usage"); ok {
-			t.addUsage(uMap)
-			combined := parseAnthropicUsage(t.usage)
-			usage = &combined
-		}
-		chunks = append(chunks, MessageDeltaChunk{
-			FinishReason: finishReason,
-			Usage:        usage,
-		})
+		return t.messageDelta(val), nil
 	case "error":
-		errObj, _ := jsonMap(val, "error")
-		errType, _ := jsonString(errObj, "type")
-		msg, _ := jsonString(errObj, "message")
-		if msg == "" {
-			msg = data
+		return nil, t.streamError(val, data)
+	}
+	return nil, nil
+}
+
+// messageStart tells the model and takes the first counts.
+func (t *anthropicStreamTranslator) messageStart(val map[string]any) []StreamingChunk {
+	msg, ok := jsonMap(val, "message")
+	if !ok {
+		return nil
+	}
+	var chunks []StreamingChunk
+	if m, ok := jsonString(msg, "model"); ok && m != "" {
+		chunks = append(chunks, ModelIDChunk{Model: m})
+	}
+	usageMap, _ := jsonMap(msg, "usage")
+	t.addUsage(usageMap)
+	return chunks
+}
+
+// contentBlockStart opens a block: a call of a caller's tool starts, redacted thinking comes whole, and a
+// block of a tool Anthropic runs is kept until it closes.
+func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) []StreamingChunk {
+	idx, _ := jsonUint64(val, "index")
+	cb, ok := jsonMap(val, "content_block")
+	if !ok {
+		return nil
+	}
+	kind, _ := jsonString(cb, "type")
+	t.blockKinds[idx] = kind
+	switch kind {
+	case "tool_use":
+		id, _ := jsonString(cb, "id")
+		name, _ := jsonString(cb, "name")
+		return []StreamingChunk{ToolUseStartChunk{ID: id, Name: name, Toolset: toolsetOf(cb)}}
+	case "redacted_thinking":
+		if d, ok := jsonString(cb, "data"); ok {
+			return []StreamingChunk{RedactedThinkingChunk{Data: d}}
 		}
-		switch errType {
-		case "overloaded_error":
-			return nil, NewTransientError(529, fmt.Sprintf("%s: %s", errType, msg))
-		case "api_error":
-			return nil, NewTransientError(500, fmt.Sprintf("%s: %s", errType, msg))
-		case "rate_limit_error":
-			return nil, NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, []byte(data)), nil)
-		case "invalid_request_error":
-			if isAnthropicContextOverflow(msg) {
-				return nil, NewContextExceededError(t.model, nil, nil)
-			}
-			return nil, NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
-		default:
-			if errType != "" {
-				return nil, NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
-			}
-			return nil, NewStatusError(400, msg)
+	default:
+		if isAnthropicProviderTool(kind) {
+			t.providerTool = cb
+			t.providerToolInput.Reset()
 		}
 	}
-	return chunks, nil
+	return nil
+}
+
+// contentBlockDelta adds to the open block: text, a citation of it, thinking, its signature, or a fragment
+// of a call's input.
+func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) []StreamingChunk {
+	delta, ok := jsonMap(val, "delta")
+	if !ok {
+		return nil
+	}
+	dt, _ := jsonString(delta, "type")
+	switch dt {
+	case "text_delta":
+		if text, ok := jsonString(delta, "text"); ok && text != "" {
+			idx, _ := jsonUint64(val, "index")
+			return t.text.push(nil, textBlockKey{idx}, text)
+		}
+	case "citations_delta":
+		location, _ := jsonMap(delta, "citation")
+		if citation, ok := parseAnthropicCitation(location); ok {
+			t.citations = append(t.citations, citation)
+		}
+	case "thinking_delta":
+		if text, ok := jsonString(delta, "thinking"); ok && text != "" {
+			return []StreamingChunk{ThinkingDeltaChunk{Text: text}}
+		}
+	case "signature_delta":
+		if sig, ok := jsonString(delta, "signature"); ok && sig != "" {
+			return []StreamingChunk{ThinkingSignatureChunk{Signature: sig}}
+		}
+	case "input_json_delta":
+		return t.inputJSONDelta(delta)
+	}
+	return nil
+}
+
+// inputJSONDelta is a fragment of a call's input: one of a tool Anthropic runs is kept until its block
+// closes.
+func (t *anthropicStreamTranslator) inputJSONDelta(delta map[string]any) []StreamingChunk {
+	partial, ok := jsonString(delta, "partial_json")
+	if !ok || partial == "" {
+		return nil
+	}
+	if t.providerTool != nil {
+		t.providerToolInput.WriteString(partial)
+		return nil
+	}
+	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: partial}}
+}
+
+// contentBlockStop closes a block: a call of a caller's tool stops, a text block gives its citations, and a
+// block of a tool Anthropic runs comes whole.
+func (t *anthropicStreamTranslator) contentBlockStop(val map[string]any) ([]StreamingChunk, error) {
+	var chunks []StreamingChunk
+	idx, _ := jsonUint64(val, "index")
+	if kind, exists := t.blockKinds[idx]; exists {
+		delete(t.blockKinds, idx)
+		if kind == "tool_use" {
+			chunks = append(chunks, ToolUseStopChunk{})
+		}
+	}
+	if t.text.isOpen(textBlockKey{idx}) {
+		for _, citation := range t.citations {
+			chunks = append(chunks, CitationChunk{Citation: citation})
+		}
+	}
+	t.citations = nil
+	return t.closeProviderTool(chunks)
+}
+
+// messageDelta tells the container, why the answer ended, and the counts so far.
+func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []StreamingChunk {
+	var chunks []StreamingChunk
+	delta, _ := jsonMap(val, "delta")
+	if container, ok := jsonMap(delta, "container"); ok {
+		chunks = append(chunks, ProviderToolChunk{
+			Provider: ProviderKindAnthropic, Data: map[string]any{"container": container},
+		})
+	}
+	var finishReason FinishReason
+	if sr, ok := jsonString(delta, "stop_reason"); ok && sr != "" {
+		stopDetails, _ := jsonMap(delta, "stop_details")
+		finishReason = mapAnthropicStopReason(sr, true, stopDetails)
+	}
+	var usage *TokenUsage
+	if uMap, ok := jsonMap(val, "usage"); ok {
+		t.addUsage(uMap)
+		combined := parseAnthropicUsage(t.usage)
+		usage = &combined
+	}
+	return append(chunks, MessageDeltaChunk{
+		FinishReason: finishReason,
+		Usage:        usage,
+	})
+}
+
+// streamError is the error an error event ends the stream with, as the status of its type would.
+func (t *anthropicStreamTranslator) streamError(val map[string]any, data string) error {
+	errObj, _ := jsonMap(val, "error")
+	errType, _ := jsonString(errObj, "type")
+	msg, _ := jsonString(errObj, "message")
+	if msg == "" {
+		msg = data
+	}
+	switch errType {
+	case "overloaded_error":
+		return NewTransientError(529, fmt.Sprintf("%s: %s", errType, msg))
+	case "api_error":
+		return NewTransientError(500, fmt.Sprintf("%s: %s", errType, msg))
+	case "rate_limit_error":
+		return NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, []byte(data)), nil)
+	case "invalid_request_error":
+		if isAnthropicContextOverflow(msg) {
+			return NewContextExceededError(t.model, nil, nil)
+		}
+		return NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
+	default:
+		if errType != "" {
+			return NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
+		}
+		return NewStatusError(400, msg)
+	}
 }
 
 func isAnthropicContextOverflow(msg string) bool {

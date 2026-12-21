@@ -14,12 +14,14 @@ import java.util.Set;
  * @param content ordered list of content blocks
  */
 public record Message(Role role, List<ContentBlock> content) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("role", "content");
+    private static final String CONTENT = "content";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of("role", CONTENT);
 
     /** Compact constructor checking non-null role and copying content defensively. */
     public Message {
         Objects.requireNonNull(role, "role");
-        content = List.copyOf(Objects.requireNonNull(content, "content"));
+        content = List.copyOf(Objects.requireNonNull(content, CONTENT));
     }
 
     /**
@@ -140,7 +142,7 @@ public record Message(Role role, List<ContentBlock> content) {
         }
         return JsonValue.objectBuilder()
                 .put("role", role.wireValue())
-                .put("content", JsonValue.array(blocks))
+                .put(CONTENT, JsonValue.array(blocks))
                 .build();
     }
 
@@ -179,7 +181,7 @@ public record Message(Role role, List<ContentBlock> content) {
             throw new LlmProviderError.Configuration(ex.getMessage()).toException();
         }
         JsonValue.JsonArray arr =
-                obj.getArray("content")
+                obj.getArray(CONTENT)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(

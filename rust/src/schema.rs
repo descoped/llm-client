@@ -128,48 +128,50 @@ fn collect_refs<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
+/// The state of a definition in the depth-first search for `$ref` cycles; one not in the map is unvisited.
+#[derive(Clone, Copy)]
+enum Visit {
+    /// On the current path: reaching it again closes a cycle.
+    Open,
+    /// Done, with no cycle through it.
+    Closed,
+}
+
 fn check_ref_cycles(defs: &BTreeMap<String, &Value>) -> Result<(), DialectViolation> {
-    // 0 = unvisited, 1 = visiting, 2 = visited
-    let mut color: BTreeMap<&str, u8> = BTreeMap::new();
-    for start_key in defs.keys() {
-        let start = start_key.as_str();
-        if color.get(start).copied().unwrap_or(0) != 0 {
-            continue;
-        }
-        let mut stack: Vec<(&str, bool)> = vec![(start, false)];
+    let mut visits: BTreeMap<&str, Visit> = BTreeMap::new();
+    for start in defs.keys() {
+        let mut stack: Vec<(&str, bool)> = vec![(start.as_str(), false)];
         while let Some((node, expanded)) = stack.pop() {
             if expanded {
-                color.insert(node, 2);
+                visits.insert(node, Visit::Closed);
                 continue;
             }
-            match color.get(node).copied().unwrap_or(0) {
-                1 => {
+            match visits.get(node) {
+                Some(Visit::Open) => {
                     return Err(DialectViolation::new(
                         node.trim_start_matches('#'),
                         format!("recursive $ref cycle detected involving '{node}'"),
                     ));
                 }
-                2 => continue,
-                _ => {
-                    color.insert(node, 1);
-                    stack.push((node, true));
-                    if let Some(val) = defs.get(node) {
-                        let mut refs = Vec::new();
-                        collect_refs(val, &mut refs);
-                        for target in refs {
-                            if color.get(target).copied().unwrap_or(0) == 1 {
-                                return Err(DialectViolation::new(
-                                    node.trim_start_matches('#'),
-                                    format!("recursive $ref cycle detected at '{target}'"),
-                                ));
-                            }
-                            if defs.contains_key(target)
-                                && color.get(target).copied().unwrap_or(0) == 0
-                            {
-                                stack.push((target, false));
-                            }
-                        }
+                Some(Visit::Closed) => continue,
+                None => {}
+            }
+            visits.insert(node, Visit::Open);
+            stack.push((node, true));
+            let mut refs = Vec::new();
+            if let Some(val) = defs.get(node) {
+                collect_refs(val, &mut refs);
+            }
+            for target in refs {
+                match visits.get(target) {
+                    Some(Visit::Open) => {
+                        return Err(DialectViolation::new(
+                            node.trim_start_matches('#'),
+                            format!("recursive $ref cycle detected at '{target}'"),
+                        ));
                     }
+                    None if defs.contains_key(target) => stack.push((target, false)),
+                    Some(Visit::Closed) | None => {}
                 }
             }
         }
@@ -177,17 +179,12 @@ fn check_ref_cycles(defs: &BTreeMap<String, &Value>) -> Result<(), DialectViolat
     Ok(())
 }
 
-fn walk_dialect(
-    node: &Value,
+/// A node's own keywords, which the traversal checks before it walks the node's children (`spec/v0.1.md` §5.2).
+fn check_dialect_keywords(
+    obj: &Map<String, Value>,
     path: &str,
     defs: &BTreeMap<String, &Value>,
-    optional_count: &mut usize,
-    any_of_count: &mut usize,
 ) -> Result<(), DialectViolation> {
-    let obj = node
-        .as_object()
-        .ok_or_else(|| DialectViolation::new(path, "schema node must be an object"))?;
-
     for kw in DISALLOWED_DIALECT_KEYWORDS {
         if obj.contains_key(*kw) {
             return Err(DialectViolation::new(
@@ -260,6 +257,21 @@ fn walk_dialect(
         }
     }
 
+    Ok(())
+}
+
+fn walk_dialect(
+    node: &Value,
+    path: &str,
+    defs: &BTreeMap<String, &Value>,
+    optional_count: &mut usize,
+    any_of_count: &mut usize,
+) -> Result<(), DialectViolation> {
+    let obj = node
+        .as_object()
+        .ok_or_else(|| DialectViolation::new(path, "schema node must be an object"))?;
+    check_dialect_keywords(obj, path, defs)?;
+
     // `properties` holds schema nodes whatever the node's `type` (or its absence).
     if let Some(props) = obj.get("properties").and_then(Value::as_object) {
         let required: HashSet<&str> = obj
@@ -319,11 +331,8 @@ pub fn is_strict_conformant(schema: &Value) -> bool {
     check_openai_strict_node(schema)
 }
 
-fn check_openai_strict_node(node: &Value) -> bool {
-    let Some(obj) = node.as_object() else {
-        return false;
-    };
-
+/// A keyword OpenAI allows in a strict schema node of type `ty` (`spec/v0.1.md` §5.3).
+fn is_strict_keyword(ty: Option<&str>, key: &str) -> bool {
     const ANY_KEYS: &[&str] = &[
         "type",
         "description",
@@ -333,28 +342,26 @@ fn check_openai_strict_node(node: &Value) -> bool {
         "$ref",
         "$defs",
     ];
-    let ty = obj.get("type").and_then(Value::as_str);
-
-    for key in obj.keys() {
-        let allowed = ANY_KEYS.contains(&key.as_str())
-            || match ty {
-                Some("object") => {
-                    matches!(
-                        key.as_str(),
-                        "properties" | "required" | "additionalProperties"
-                    )
-                }
-                Some("array") => matches!(key.as_str(), "items" | "minItems" | "maxItems"),
-                Some("string") => matches!(key.as_str(), "pattern" | "format"),
-                Some("number" | "integer") => matches!(
-                    key.as_str(),
-                    "multipleOf" | "maximum" | "exclusiveMaximum" | "minimum" | "exclusiveMinimum"
-                ),
-                _ => false,
-            };
-        if !allowed {
-            return false;
+    ANY_KEYS.contains(&key)
+        || match ty {
+            Some("object") => matches!(key, "properties" | "required" | "additionalProperties"),
+            Some("array") => matches!(key, "items" | "minItems" | "maxItems"),
+            Some("string") => matches!(key, "pattern" | "format"),
+            Some("number" | "integer") => matches!(
+                key,
+                "multipleOf" | "maximum" | "exclusiveMaximum" | "minimum" | "exclusiveMinimum"
+            ),
+            _ => false,
         }
+}
+
+fn check_openai_strict_node(node: &Value) -> bool {
+    let Some(obj) = node.as_object() else {
+        return false;
+    };
+    let ty = obj.get("type").and_then(Value::as_str);
+    if !obj.keys().all(|key| is_strict_keyword(ty, key)) {
+        return false;
     }
 
     if let Some(fmt) = obj.get("format") {
@@ -377,10 +384,11 @@ fn check_openai_strict_node(node: &Value) -> bool {
                 return false;
             };
             let req: HashSet<&str> = req_arr.iter().filter_map(Value::as_str).collect();
-            for (k, v) in props {
-                if !req.contains(k.as_str()) || !check_openai_strict_node(v) {
-                    return false;
-                }
+            if !props
+                .iter()
+                .all(|(k, v)| req.contains(k.as_str()) && check_openai_strict_node(v))
+            {
+                return false;
             }
         }
     }

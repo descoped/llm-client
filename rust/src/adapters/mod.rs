@@ -401,7 +401,7 @@ pub(crate) fn wire_location(location: &UserLocation) -> Value {
     Value::Object(wire)
 }
 
-/// Adds `name` to a wire tool when the option is set.
+/// Adds `name` to a wire object when the option is set.
 pub(crate) fn put<T: Into<Value> + Clone>(
     tool: &mut Map<String, Value>,
     name: &str,

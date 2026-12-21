@@ -24,11 +24,12 @@ public record SpeechResponse(
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof SpeechResponse that
-                && Arrays.equals(audio, that.audio)
-                && mediaType.equals(that.mediaType)
-                && Objects.equals(model, that.model)
-                && Objects.equals(usage, that.usage);
+        return other instanceof SpeechResponse(
+                        var otherAudio, var otherMediaType, var otherModel, var otherUsage)
+                && Arrays.equals(audio, otherAudio)
+                && mediaType.equals(otherMediaType)
+                && Objects.equals(model, otherModel)
+                && Objects.equals(usage, otherUsage);
     }
 
     @Override

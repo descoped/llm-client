@@ -352,7 +352,7 @@ final class SecretStorageTest {
             try {
                 Class.forName("io.descoped.safe.Secret");
                 throw new AssertionError("io.descoped.safe.Secret should be absent from classpath");
-            } catch (ClassNotFoundException expected) {
+            } catch (ClassNotFoundException _) {
                 // Expected: optional dependency is not present.
             }
             ProviderProfile profile =
@@ -377,7 +377,7 @@ final class SecretStorageTest {
             try {
                 Class.forName("io.descoped.safe.Secret");
                 throw new AssertionError("io.descoped.safe.Secret should be absent from classpath");
-            } catch (ClassNotFoundException expected) {
+            } catch (ClassNotFoundException _) {
                 // Expected.
             }
             // Both defaultStorage() (via -D...=true) and explicit SecretStorage.SAFE_BUFFERS must fail closed.

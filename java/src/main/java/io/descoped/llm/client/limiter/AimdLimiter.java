@@ -81,7 +81,9 @@ public final class AimdLimiter implements Limiter {
                     return new AimdPermit(id);
                 }
                 case Admission.Refused(var retryAfterSeconds) -> throw refused(retryAfterSeconds);
-                case Admission.Queued _ -> {}
+                case Admission.Queued _ -> {
+                    // Waits below for the core to admit or refuse it.
+                }
             }
             Waiter waiter = new Waiter(lock.newCondition());
             waiters.put(id, waiter);
@@ -96,7 +98,7 @@ public final class AimdLimiter implements Limiter {
             CallInfo info, long id, Waiter waiter, long queuedAt, CancellationToken cancel) {
         boolean decided = false;
         long queueEnd = AimdCore.saturatingAdd(queuedAt, core.maxQueueWaitMs());
-        try (CancellationToken.Registration _ = cancel.onCancel(() -> wake(waiter))) {
+        try (var _ = cancel.onCancel(() -> wake(waiter))) {
             while (true) {
                 cancel.throwIfCancelled();
                 Delivery delivery = waiter.delivery;
@@ -147,7 +149,9 @@ public final class AimdLimiter implements Limiter {
                                     id,
                                     AttemptOutcome.of(null, new LlmProviderError.Cancelled(), null),
                                     now));
-            case Delivery.Refused _ -> {}
+            case Delivery.Refused _ -> {
+                // A refused attempt holds no place to give back.
+            }
         }
     }
 

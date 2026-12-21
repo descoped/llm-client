@@ -26,18 +26,16 @@ import org.junit.jupiter.api.Test;
 class ClientOptionsTest {
     @Test
     void zeroOrNegativeTimeoutsAreRefused() {
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().connectTimeout(Duration.ZERO).build());
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().unaryDeadline(Duration.ofSeconds(-1)).build());
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().awaitingResponse(Duration.ZERO).build());
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().streamIdle(Duration.ZERO).build());
+        ClientOptions.Builder zeroConnect = ClientOptions.builder().connectTimeout(Duration.ZERO);
+        assertThrows(LlmProviderException.class, zeroConnect::build);
+        ClientOptions.Builder negativeDeadline =
+                ClientOptions.builder().unaryDeadline(Duration.ofSeconds(-1));
+        assertThrows(LlmProviderException.class, negativeDeadline::build);
+        ClientOptions.Builder zeroAwaiting =
+                ClientOptions.builder().awaitingResponse(Duration.ZERO);
+        assertThrows(LlmProviderException.class, zeroAwaiting::build);
+        ClientOptions.Builder zeroIdle = ClientOptions.builder().streamIdle(Duration.ZERO);
+        assertThrows(LlmProviderException.class, zeroIdle::build);
     }
 
     @Test
@@ -60,17 +58,18 @@ class ClientOptionsTest {
                                         .backoffCeiling(Duration.ofSeconds(1)),
                         () -> RetryParams.builder().maxRetryAfter(ChronoUnit.FOREVER.getDuration()));
         for (Supplier<RetryParams.Builder> params : invalid) {
-            LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> params.get().build());
+            RetryParams.Builder builder = params.get();
+            LlmProviderException ex = assertThrows(LlmProviderException.class, builder::build);
             assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
         }
+        Duration negativeMaxElapsed = Duration.ofMillis(-1);
         LlmProviderException ex =
                 assertThrows(
                         LlmProviderException.class,
                         () ->
                                 new ResilientRetry(
                                         RetryParams.DEFAULTS,
-                                        Duration.ofMillis(-1),
+                                        negativeMaxElapsed,
                                         RetryBudgetParams.DEFAULTS));
         assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
         List<Supplier<RetryBudgetParams>> invalidBudgets =
@@ -103,8 +102,8 @@ class ClientOptionsTest {
                         () -> AimdParams.builder().maxPause(Duration.ofMillis(-1)),
                         () -> AimdParams.builder().maxQueueWait(ChronoUnit.FOREVER.getDuration()));
         for (Supplier<AimdParams.Builder> params : invalid) {
-            LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> params.get().build());
+            AimdParams.Builder builder = params.get();
+            LlmProviderException ex = assertThrows(LlmProviderException.class, builder::build);
             assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
         }
     }
@@ -112,29 +111,33 @@ class ClientOptionsTest {
     @Test
     void blankOrMultilineOpenRouterHeadersAreRefused() {
         for (String bad : new String[] {"", "   ", "a\nb", "café"}) {
-            assertThrows(
-                    LlmProviderException.class,
-                    () -> ClientOptions.builder().openrouterReferer(bad).build());
-            assertThrows(
-                    LlmProviderException.class,
-                    () -> ClientOptions.builder().openrouterTitle(bad).build());
+            ClientOptions.Builder badReferer = ClientOptions.builder().openrouterReferer(bad);
+            assertThrows(LlmProviderException.class, badReferer::build);
+            ClientOptions.Builder badTitle = ClientOptions.builder().openrouterTitle(bad);
+            assertThrows(LlmProviderException.class, badTitle::build);
         }
     }
 
     @Test
     void zeroBackoffAndRetriesAreAccepted() {
-        ClientOptions.builder()
-                .retryPolicy(
-                        new RateLimitRetry(
-                                RetryParams.builder()
-                                        .backoffBase(Duration.ZERO)
-                                        .backoffCeiling(Duration.ZERO)
-                                        .maxRetryAfter(Duration.ZERO)
-                                        .maxRetries(0)
-                                        .build()))
-                .openrouterReferer("https://example.test/app")
-                .openrouterTitle("My App")
-                .build();
+        RetryParams zero =
+                RetryParams.builder()
+                        .backoffBase(Duration.ZERO)
+                        .backoffCeiling(Duration.ZERO)
+                        .maxRetryAfter(Duration.ZERO)
+                        .maxRetries(0)
+                        .build();
+        ClientOptions options =
+                ClientOptions.builder()
+                        .retryPolicy(new RateLimitRetry(zero))
+                        .openrouterReferer("https://example.test/app")
+                        .openrouterTitle("My App")
+                        .build();
+        assertEquals(0, zero.maxRetries());
+        assertEquals(Duration.ZERO, zero.backoffCeiling());
+        assertInstanceOf(RateLimitRetry.class, options.retryPolicy());
+        assertEquals("https://example.test/app", options.openrouterReferer());
+        assertEquals("My App", options.openrouterTitle());
     }
 
     @Test
@@ -148,10 +151,8 @@ class ClientOptionsTest {
         for (Duration value :
                 List.of(Duration.ofSeconds(Long.MAX_VALUE), ChronoUnit.FOREVER.getDuration())) {
             for (var set : setters) {
-                LlmProviderException ex =
-                        assertThrows(
-                                LlmProviderException.class,
-                                () -> set.apply(ClientOptions.builder(), value).build());
+                ClientOptions.Builder builder = set.apply(ClientOptions.builder(), value);
+                LlmProviderException ex = assertThrows(LlmProviderException.class, builder::build);
                 assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
             }
         }

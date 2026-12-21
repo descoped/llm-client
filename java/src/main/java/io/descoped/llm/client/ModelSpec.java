@@ -8,6 +8,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,20 +34,26 @@ public record ModelSpec(
         Set<ProviderCapability> capabilities,
         List<ReasoningEffort> supportedReasoning) {
 
+    private static final String PROVIDER = "provider";
+
+    private static final String ALIASES = "aliases";
+    private static final String CAPABILITIES = "capabilities";
+    private static final String SUPPORTED_REASONING = "supported_reasoning";
+
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    "provider",
+                    PROVIDER,
                     "id",
-                    "aliases",
+                    ALIASES,
                     "display_name",
                     "context_window",
                     "max_output",
-                    "capabilities",
-                    "supported_reasoning");
+                    CAPABILITIES,
+                    SUPPORTED_REASONING);
 
     /** Compact constructor creating defensive immutable collections. */
     public ModelSpec {
-        Objects.requireNonNull(provider, "provider");
+        Objects.requireNonNull(provider, PROVIDER);
         Objects.requireNonNull(id, "id");
         aliases = aliases == null ? List.of() : List.copyOf(aliases);
         capabilities =
@@ -79,7 +86,7 @@ public record ModelSpec(
             }
         }
         String provider =
-                obj.getString("provider")
+                obj.getString(PROVIDER)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -93,29 +100,9 @@ public record ModelSpec(
                                                         "ModelSpec missing string 'id'")
                                                 .toException());
 
-        List<String> aliases = List.of();
-        JsonValue aliasVal = obj.get("aliases");
-        if (aliasVal != null && !aliasVal.isNull()) {
-            JsonValue.JsonArray arr =
-                    aliasVal
-                            .asArray()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Configuration(
-                                                            "ModelSpec.aliases must be an array")
-                                                    .toException());
-            List<String> list = new ArrayList<>(arr.size());
-            for (JsonValue item : arr.elements()) {
-                list.add(
-                        item.asString()
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Configuration(
-                                                                "ModelSpec.aliases entries must be strings")
-                                                        .toException()));
-            }
-            aliases = list;
-        }
+        JsonValue.JsonArray aliasArr = optionalArray(obj, ALIASES);
+        List<String> aliases =
+                aliasArr == null ? List.of() : stringArray(aliasArr, ALIASES, alias -> alias);
 
         String displayName = null;
         JsonValue dnVal = obj.get("display_name");
@@ -145,57 +132,61 @@ public record ModelSpec(
                                                 .toException());
 
         JsonValue.JsonArray capsArr =
-                obj.getArray("capabilities")
+                obj.getArray(CAPABILITIES)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "ModelSpec missing array 'capabilities'")
                                                 .toException());
         EnumSet<ProviderCapability> caps = EnumSet.noneOf(ProviderCapability.class);
-        for (JsonValue item : capsArr.elements()) {
-            String s =
+        caps.addAll(stringArray(capsArr, CAPABILITIES, ProviderCapability::fromWireValue));
+
+        JsonValue.JsonArray reasoningArr = optionalArray(obj, SUPPORTED_REASONING);
+        List<ReasoningEffort> reasoning =
+                reasoningArr == null
+                        ? List.of()
+                        : stringArray(
+                                reasoningArr, SUPPORTED_REASONING, ReasoningEffort::fromWireValue);
+
+        return new ModelSpec(
+                provider, id, aliases, displayName, contextWindow, maxOutput, caps, reasoning);
+    }
+
+    /** The array {@code field}, or {@code null} when it is absent or null. */
+    private static JsonValue.@Nullable JsonArray optionalArray(
+            JsonValue.JsonObject obj, String field) {
+        JsonValue value = obj.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        return value.asArray()
+                .orElseThrow(
+                        () ->
+                                new LlmProviderError.Configuration(
+                                                "ModelSpec." + field + " must be an array")
+                                        .toException());
+    }
+
+    /** The entries of the array {@code field}, strings each read with {@code parse}. */
+    private static <T> List<T> stringArray(
+            JsonValue.JsonArray arr, String field, Function<String, T> parse) {
+        List<T> list = new ArrayList<>(arr.size());
+        for (JsonValue item : arr.elements()) {
+            String entry =
                     item.asString()
                             .orElseThrow(
                                     () ->
                                             new LlmProviderError.Configuration(
-                                                            "ModelSpec.capabilities entries must be strings")
+                                                            "ModelSpec."
+                                                                    + field
+                                                                    + " entries must be strings")
                                                     .toException());
             try {
-                caps.add(ProviderCapability.fromWireValue(s));
+                list.add(parse.apply(entry));
             } catch (IllegalArgumentException ex) {
                 throw new LlmProviderError.Configuration(ex.getMessage()).toException();
             }
         }
-
-        List<ReasoningEffort> reasoning = List.of();
-        JsonValue rVal = obj.get("supported_reasoning");
-        if (rVal != null && !rVal.isNull()) {
-            JsonValue.JsonArray arr =
-                    rVal.asArray()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Configuration(
-                                                            "ModelSpec.supported_reasoning must be an array")
-                                                    .toException());
-            List<ReasoningEffort> list = new ArrayList<>(arr.size());
-            for (JsonValue item : arr.elements()) {
-                String s =
-                        item.asString()
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Configuration(
-                                                                "ModelSpec.supported_reasoning entries must be strings")
-                                                        .toException());
-                try {
-                    list.add(ReasoningEffort.fromWireValue(s));
-                } catch (IllegalArgumentException ex) {
-                    throw new LlmProviderError.Configuration(ex.getMessage()).toException();
-                }
-            }
-            reasoning = list;
-        }
-
-        return new ModelSpec(
-                provider, id, aliases, displayName, contextWindow, maxOutput, caps, reasoning);
+        return list;
     }
 }

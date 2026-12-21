@@ -109,22 +109,21 @@ func ValidateDialect(schema any) *DialectViolation {
 		return v
 	}
 
-	optionalCount := 0
-	anyOfCount := 0
-	if v := walkDialect(schema, "", defs, &optionalCount, &anyOfCount); v != nil {
+	walk := &dialectWalk{defs: defs}
+	if v := walk.node(schema, ""); v != nil {
 		return v
 	}
 
-	if optionalCount > MaxOptionalParameters {
+	if walk.optionalCount > MaxOptionalParameters {
 		return &DialectViolation{
 			Path:   "",
-			Reason: fmt.Sprintf("optional parameter count %d exceeds limit %d", optionalCount, MaxOptionalParameters),
+			Reason: fmt.Sprintf("optional parameter count %d exceeds limit %d", walk.optionalCount, MaxOptionalParameters),
 		}
 	}
-	if anyOfCount > MaxAnyOfParameters {
+	if walk.anyOfCount > MaxAnyOfParameters {
 		return &DialectViolation{
 			Path:   "",
-			Reason: fmt.Sprintf("anyOf branch count %d exceeds limit %d", anyOfCount, MaxAnyOfParameters),
+			Reason: fmt.Sprintf("anyOf branch count %d exceeds limit %d", walk.anyOfCount, MaxAnyOfParameters),
 		}
 	}
 	return nil
@@ -149,70 +148,133 @@ func collectRefs(node any, out *[]string) {
 	}
 }
 
+// The colours of the iterative depth-first search for recursive $ref cycles.
+const (
+	dialectRefUnvisited uint8 = iota
+	dialectRefVisiting
+	dialectRefVisited
+)
+
+type dialectRefFrame struct {
+	node     string
+	expanded bool
+}
+
+// checkRefCycles finds a recursive $ref cycle among the root's definitions with an iterative
+// 3-colour depth-first search, taking the definitions in code-point order (spec §5.2).
 func checkRefCycles(defs map[string]any) *DialectViolation {
-	// 0 = unvisited, 1 = visiting, 2 = visited
 	color := make(map[string]uint8, len(defs))
-	keys := sortedMapKeys(defs)
-	type frame struct {
-		node     string
-		expanded bool
-	}
-	for _, start := range keys {
-		if color[start] != 0 {
+	for _, start := range sortedMapKeys(defs) {
+		if color[start] != dialectRefUnvisited {
 			continue
 		}
-		stack := []frame{{node: start, expanded: false}}
+		stack := []dialectRefFrame{{node: start, expanded: false}}
 		for len(stack) > 0 {
 			top := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if top.expanded {
-				color[top.node] = 2
-				continue
-			}
-			switch color[top.node] {
-			case 1:
+			switch {
+			case top.expanded:
+				color[top.node] = dialectRefVisited
+			case color[top.node] == dialectRefVisiting:
 				return &DialectViolation{
 					Path:   strings.TrimPrefix(top.node, "#"),
 					Reason: fmt.Sprintf("recursive $ref cycle detected involving %q", top.node),
 				}
-			case 2:
-				continue
+			case color[top.node] == dialectRefVisited:
 			default:
-				color[top.node] = 1
-				stack = append(stack, frame{node: top.node, expanded: true})
-				if val, ok := defs[top.node]; ok {
-					var refs []string
-					collectRefs(val, &refs)
-					for _, target := range refs {
-						if color[target] == 1 {
-							return &DialectViolation{
-								Path:   strings.TrimPrefix(top.node, "#"),
-								Reason: fmt.Sprintf("recursive $ref cycle detected at %q", target),
-							}
-						}
-						if _, exists := defs[target]; exists && color[target] == 0 {
-							stack = append(stack, frame{node: target, expanded: false})
-						}
-					}
+				color[top.node] = dialectRefVisiting
+				stack = append(stack, dialectRefFrame{node: top.node, expanded: true})
+				targets, v := enterRefDefinition(defs, color, top.node)
+				if v != nil {
+					return v
 				}
+				stack = append(stack, targets...)
 			}
 		}
 	}
 	return nil
 }
 
-func walkDialect(
-	node any,
-	path string,
-	defs map[string]any,
-	optionalCount *int,
-	anyOfCount *int,
-) *DialectViolation {
+// enterRefDefinition reads the $ref targets of the definition node, which the search has just
+// marked visiting: a target still being visited is a cycle, and each unvisited definition among
+// them is returned, in the order they appear, to be visited next.
+func enterRefDefinition(defs map[string]any, color map[string]uint8, node string) ([]dialectRefFrame, *DialectViolation) {
+	val, ok := defs[node]
+	if !ok {
+		return nil, nil
+	}
+	var refs []string
+	collectRefs(val, &refs)
+	var targets []dialectRefFrame
+	for _, target := range refs {
+		if color[target] == dialectRefVisiting {
+			return nil, &DialectViolation{
+				Path:   strings.TrimPrefix(node, "#"),
+				Reason: fmt.Sprintf("recursive $ref cycle detected at %q", target),
+			}
+		}
+		if _, exists := defs[target]; exists && color[target] == dialectRefUnvisited {
+			targets = append(targets, dialectRefFrame{node: target, expanded: false})
+		}
+	}
+	return targets, nil
+}
+
+// dialectWalk is the depth-first traversal of validate_dialect: the root's definitions that an
+// internal $ref resolves into, and the totals of optional properties and anyOf branches that the
+// limits are checked against after it (spec §5.2).
+type dialectWalk struct {
+	defs          map[string]any
+	optionalCount int
+	anyOfCount    int
+}
+
+// node checks a schema node's own keywords, then walks its properties in code-point order of their
+// names, then items, then the anyOf branches in array order, and at the root the $defs and
+// definitions entries in code-point order of their names.
+func (w *dialectWalk) node(node any, path string) *DialectViolation {
 	obj, ok := node.(map[string]any)
 	if !ok || obj == nil {
 		return &DialectViolation{Path: path, Reason: "schema node must be an object"}
 	}
+	if v := w.checkOwnKeywords(obj, path); v != nil {
+		return v
+	}
+	if v := w.properties(obj, path); v != nil {
+		return v
+	}
+	if items, exists := obj["items"]; exists {
+		if v := w.node(items, childPointer(path, "items")); v != nil {
+			return v
+		}
+	}
+	if v := w.anyOf(obj, path); v != nil {
+		return v
+	}
+	if path == "" {
+		return w.rootDefinitions(obj)
+	}
+	return nil
+}
 
+// checkOwnKeywords checks the keywords of one node, without its subschemas.
+func (w *dialectWalk) checkOwnKeywords(obj map[string]any, path string) *DialectViolation {
+	if v := checkDialectDisallowedKeywords(obj, path); v != nil {
+		return v
+	}
+	if v := w.checkRef(obj, path); v != nil {
+		return v
+	}
+	if v := checkDialectFormat(obj, path); v != nil {
+		return v
+	}
+	if v := checkDialectMinItems(obj, path); v != nil {
+		return v
+	}
+	return checkDialectType(obj, path)
+}
+
+func checkDialectDisallowedKeywords(obj map[string]any, path string) *DialectViolation {
 	for _, kw := range disallowedDialectKeywords {
 		if _, exists := obj[kw]; exists {
 			return &DialectViolation{
@@ -221,107 +283,129 @@ func walkDialect(
 			}
 		}
 	}
+	return nil
+}
 
-	if refVal, exists := obj["$ref"]; exists {
-		r, ok := refVal.(string)
-		if !ok {
-			return &DialectViolation{Path: path, Reason: "$ref must be a string"}
-		}
-		if !strings.HasPrefix(r, "#/") {
-			return &DialectViolation{Path: path, Reason: fmt.Sprintf("external $ref %q is not allowed", r)}
-		}
-		if _, found := defs[r]; !found {
-			return &DialectViolation{Path: path, Reason: fmt.Sprintf("unresolved internal $ref %q", r)}
+// checkRef allows only an internal $ref that resolves into the root's $defs or definitions.
+func (w *dialectWalk) checkRef(obj map[string]any, path string) *DialectViolation {
+	refVal, exists := obj["$ref"]
+	if !exists {
+		return nil
+	}
+	r, ok := refVal.(string)
+	if !ok {
+		return &DialectViolation{Path: path, Reason: "$ref must be a string"}
+	}
+	if !strings.HasPrefix(r, "#/") {
+		return &DialectViolation{Path: path, Reason: fmt.Sprintf("external $ref %q is not allowed", r)}
+	}
+	if _, found := w.defs[r]; !found {
+		return &DialectViolation{Path: path, Reason: fmt.Sprintf("unresolved internal $ref %q", r)}
+	}
+	return nil
+}
+
+func checkDialectFormat(obj map[string]any, path string) *DialectViolation {
+	fmtVal, exists := obj["format"]
+	if !exists {
+		return nil
+	}
+	fmtStr, ok := fmtVal.(string)
+	if !ok {
+		return &DialectViolation{Path: path, Reason: "format must be a string"}
+	}
+	if _, allowed := allowedDialectFormats[fmtStr]; !allowed {
+		return &DialectViolation{Path: path, Reason: fmt.Sprintf("unsupported string format %q", fmtStr)}
+	}
+	return nil
+}
+
+func checkDialectMinItems(obj map[string]any, path string) *DialectViolation {
+	minItemsVal, exists := obj["minItems"]
+	if !exists {
+		return nil
+	}
+	if n, ok := asNonNegInt(minItemsVal); !ok || (n != 0 && n != 1) {
+		return &DialectViolation{Path: path, Reason: "minItems must be 0 or 1 in cross-provider dialect"}
+	}
+	return nil
+}
+
+// checkDialectType allows the seven JSON Schema types, and requires additionalProperties: false on
+// an object.
+func checkDialectType(obj map[string]any, path string) *DialectViolation {
+	tyVal, exists := obj["type"]
+	if !exists {
+		return nil
+	}
+	tyStr, ok := tyVal.(string)
+	if !ok {
+		return &DialectViolation{Path: path, Reason: "type must be a string"}
+	}
+	switch tyStr {
+	case "object", "array", "string", "integer", "number", "boolean", "null":
+	default:
+		return &DialectViolation{Path: path, Reason: fmt.Sprintf("unsupported JSON Schema type %q", tyStr)}
+	}
+	if tyStr != "object" {
+		return nil
+	}
+	if b, isBool := obj["additionalProperties"].(bool); !isBool || b {
+		return &DialectViolation{
+			Path:   path,
+			Reason: "object schema must specify additionalProperties: false",
 		}
 	}
+	return nil
+}
 
-	if fmtVal, exists := obj["format"]; exists {
-		fmtStr, ok := fmtVal.(string)
-		if !ok {
-			return &DialectViolation{Path: path, Reason: "format must be a string"}
-		}
-		if _, allowed := allowedDialectFormats[fmtStr]; !allowed {
-			return &DialectViolation{Path: path, Reason: fmt.Sprintf("unsupported string format %q", fmtStr)}
-		}
+// properties walks the node's properties in code-point order of their names, counting each one that
+// required does not list as optional. They are schema nodes whatever the node's type (or its absence).
+func (w *dialectWalk) properties(obj map[string]any, path string) *DialectViolation {
+	props, ok := obj["properties"].(map[string]any)
+	if !ok {
+		return nil
 	}
-
-	if minItemsVal, exists := obj["minItems"]; exists {
-		n, ok := asNonNegInt(minItemsVal)
-		if !ok || (n != 0 && n != 1) {
-			return &DialectViolation{Path: path, Reason: "minItems must be 0 or 1 in cross-provider dialect"}
+	required, _ := asStringSlice(obj["required"])
+	for _, propName := range sortedMapKeys(props) {
+		if !slices.Contains(required, propName) {
+			w.optionalCount++
 		}
-	}
-
-	if tyVal, exists := obj["type"]; exists {
-		tyStr, ok := tyVal.(string)
-		if !ok {
-			return &DialectViolation{Path: path, Reason: "type must be a string"}
-		}
-		switch tyStr {
-		case "object", "array", "string", "integer", "number", "boolean", "null":
-		default:
-			return &DialectViolation{Path: path, Reason: fmt.Sprintf("unsupported JSON Schema type %q", tyStr)}
-		}
-		if tyStr == "object" {
-			addProps, hasAddProps := obj["additionalProperties"]
-			b, isBool := addProps.(bool)
-			if !hasAddProps || !isBool || b {
-				return &DialectViolation{
-					Path:   path,
-					Reason: "object schema must specify additionalProperties: false",
-				}
-			}
-		}
-	}
-
-	// `properties` holds schema nodes whatever the node's `type` (or its absence).
-	if props, ok := obj["properties"].(map[string]any); ok {
-		required := make(map[string]struct{})
-		if reqArr, ok := asStringSlice(obj["required"]); ok {
-			for _, s := range reqArr {
-				required[s] = struct{}{}
-			}
-		}
-		for _, propName := range sortedMapKeys(props) {
-			if _, isReq := required[propName]; !isReq {
-				*optionalCount++
-			}
-			propPath := childPointer(childPointer(path, "properties"), propName)
-			if v := walkDialect(props[propName], propPath, defs, optionalCount, anyOfCount); v != nil {
-				return v
-			}
-		}
-	}
-
-	if items, exists := obj["items"]; exists {
-		if v := walkDialect(items, childPointer(path, "items"), defs, optionalCount, anyOfCount); v != nil {
+		if v := w.node(props[propName], childPointer(childPointer(path, "properties"), propName)); v != nil {
 			return v
 		}
 	}
+	return nil
+}
 
-	if anyOf, ok := obj["anyOf"].([]any); ok {
-		*anyOfCount += len(anyOf)
-		for idx, branch := range anyOf {
-			bPath := childPointer(childPointer(path, "anyOf"), strconv.Itoa(idx))
-			if v := walkDialect(branch, bPath, defs, optionalCount, anyOfCount); v != nil {
+// anyOf counts the node's anyOf branches and walks them in array order.
+func (w *dialectWalk) anyOf(obj map[string]any, path string) *DialectViolation {
+	anyOf, ok := obj["anyOf"].([]any)
+	if !ok {
+		return nil
+	}
+	w.anyOfCount += len(anyOf)
+	for idx, branch := range anyOf {
+		if v := w.node(branch, childPointer(childPointer(path, "anyOf"), strconv.Itoa(idx))); v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+// rootDefinitions walks the root's $defs, then its definitions, each in code-point order of the names.
+func (w *dialectWalk) rootDefinitions(root map[string]any) *DialectViolation {
+	for _, container := range []string{"$defs", "definitions"} {
+		m, ok := root[container].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, name := range sortedMapKeys(m) {
+			if v := w.node(m[name], childPointer(childPointer("", container), name)); v != nil {
 				return v
 			}
 		}
 	}
-
-	if path == "" {
-		for _, container := range []string{"$defs", "definitions"} {
-			if m, ok := obj[container].(map[string]any); ok {
-				for _, name := range sortedMapKeys(m) {
-					dPath := childPointer(childPointer(path, container), name)
-					if v := walkDialect(m[name], dPath, defs, optionalCount, anyOfCount); v != nil {
-						return v
-					}
-				}
-			}
-		}
-	}
-
 	return nil
 }
 
@@ -344,82 +428,105 @@ func IsStrictConformant(schema any) bool {
 	return checkOpenAIStrictNode(schema)
 }
 
+// checkOpenAIStrictNode reports whether one schema node and its subschemas meet OpenAI's strict
+// subset (spec §5.3).
 func checkOpenAIStrictNode(node any) bool {
 	obj, ok := node.(map[string]any)
 	if !ok || obj == nil {
 		return false
 	}
-
 	ty, _ := obj["type"].(string)
 	for key := range obj {
 		if !isOpenAIStrictAllowedKey(ty, key) {
 			return false
 		}
 	}
+	return openAIStrictFormatAllowed(obj) &&
+		(ty != "object" || openAIStrictObjectConformant(obj)) &&
+		openAIStrictItemsConformant(obj) &&
+		openAIStrictAnyOfConformant(obj) &&
+		openAIStrictDefsConformant(obj)
+}
 
-	if fmtVal, exists := obj["format"]; exists {
-		s, ok := fmtVal.(string)
-		if !ok {
-			return false
-		}
-		if _, ok := openaiStrictFormats[s]; !ok {
+// openAIStrictFormatAllowed: a format, when present, is one of OpenAI's strict string formats.
+func openAIStrictFormatAllowed(obj map[string]any) bool {
+	fmtVal, exists := obj["format"]
+	if !exists {
+		return true
+	}
+	s, ok := fmtVal.(string)
+	if !ok {
+		return false
+	}
+	_, allowed := openaiStrictFormats[s]
+	return allowed
+}
+
+// openAIStrictObjectConformant: an object sets additionalProperties: false and lists every key of a
+// non-empty properties in required, and each property is conformant.
+func openAIStrictObjectConformant(obj map[string]any) bool {
+	if b, isBool := obj["additionalProperties"].(bool); !isBool || b {
+		return false
+	}
+	props, ok := obj["properties"].(map[string]any)
+	if !ok || len(props) == 0 {
+		return true
+	}
+	required, ok := asStringSlice(obj["required"])
+	if !ok {
+		return false
+	}
+	for k, v := range props {
+		if !slices.Contains(required, k) || !checkOpenAIStrictNode(v) {
 			return false
 		}
 	}
+	return true
+}
 
-	if ty == "object" {
-		addProps, hasAddProps := obj["additionalProperties"]
-		b, isBool := addProps.(bool)
-		if !hasAddProps || !isBool || b {
+// openAIStrictItemsConformant: items, when present, is a single conformant schema.
+func openAIStrictItemsConformant(obj map[string]any) bool {
+	items, exists := obj["items"]
+	if !exists {
+		return true
+	}
+	_, isObj := items.(map[string]any)
+	return isObj && checkOpenAIStrictNode(items)
+}
+
+// openAIStrictAnyOfConformant: anyOf, when present, is an array of conformant branches.
+func openAIStrictAnyOfConformant(obj map[string]any) bool {
+	anyOf, exists := obj["anyOf"]
+	if !exists {
+		return true
+	}
+	arr, ok := anyOf.([]any)
+	if !ok {
+		return false
+	}
+	for _, branch := range arr {
+		if !checkOpenAIStrictNode(branch) {
 			return false
 		}
-		if props, ok := obj["properties"].(map[string]any); ok && len(props) > 0 {
-			reqArr, ok := asStringSlice(obj["required"])
-			if !ok {
-				return false
-			}
-			req := make(map[string]struct{}, len(reqArr))
-			for _, s := range reqArr {
-				req[s] = struct{}{}
-			}
-			for k, v := range props {
-				if _, isReq := req[k]; !isReq || !checkOpenAIStrictNode(v) {
-					return false
-				}
-			}
-		}
 	}
+	return true
+}
 
-	if items, exists := obj["items"]; exists {
-		if _, isObj := items.(map[string]any); !isObj || !checkOpenAIStrictNode(items) {
+// openAIStrictDefsConformant: $defs, when present, is an object of conformant definitions.
+func openAIStrictDefsConformant(obj map[string]any) bool {
+	defsVal, exists := obj["$defs"]
+	if !exists {
+		return true
+	}
+	m, ok := defsVal.(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, v := range m {
+		if !checkOpenAIStrictNode(v) {
 			return false
 		}
 	}
-
-	if anyOf, exists := obj["anyOf"]; exists {
-		arr, ok := anyOf.([]any)
-		if !ok {
-			return false
-		}
-		for _, branch := range arr {
-			if !checkOpenAIStrictNode(branch) {
-				return false
-			}
-		}
-	}
-
-	if defsVal, exists := obj["$defs"]; exists {
-		m, ok := defsVal.(map[string]any)
-		if !ok {
-			return false
-		}
-		for _, v := range m {
-			if !checkOpenAIStrictNode(v) {
-				return false
-			}
-		}
-	}
-
 	return true
 }
 

@@ -10,6 +10,7 @@ import io.descoped.llm.client.cassette.LlmCassette;
 import io.descoped.llm.client.cassette.ReplayProvider;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.ProfileException;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -43,10 +44,13 @@ final class FacadeErgonomicsTest {
     }
 
     @Test
-    void directVendorFactoriesConstructAndWipeCharArrays() {
+    void listModelsFollowsAtMostTwentyPages() {
         assertEquals(20, LlmProvider.MAX_MODEL_LIST_PAGES);
+    }
 
-        // 1. OpenAI (String and char[])
+    @Test
+    void openaiFactoryConstructsAndWipesCharArrays() {
+        // OpenAI (String and char[])
         try (LlmProvider p = LlmProviders.openai("sk-openai-direct")) {
             assertEquals(ProviderKind.OPENAI, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
@@ -57,8 +61,11 @@ final class FacadeErgonomicsTest {
             assertEquals(ProviderKind.OPENAI, p.kind());
             assertWiped(openaiChars, "openai(char[])");
         }
+    }
 
-        // 2. Gemini Developer API (String and char[])
+    @Test
+    void geminiFactoryConstructsAndWipesCharArrays() {
+        // Gemini Developer API (String and char[])
         try (LlmProvider p = LlmProviders.gemini("gem-direct-key")) {
             assertEquals(ProviderKind.GEMINI, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
@@ -69,8 +76,11 @@ final class FacadeErgonomicsTest {
             assertEquals(ProviderKind.GEMINI, p.kind());
             assertWiped(geminiChars, "gemini(char[])");
         }
+    }
 
-        // 3. Gemini Vertex (String and char[], eager non-empty accessToken)
+    @Test
+    void geminiVertexFactoryConstructsRefusesBlankTokensAndWipesCharArrays() {
+        // Gemini Vertex (String and char[], eager non-empty accessToken)
         try (LlmProvider p = LlmProviders.geminiVertex("demo-proj", "europe-west4", "ya29.tok")) {
             assertEquals(ProviderKind.GEMINI, p.kind());
             assertEquals(ProviderAuthMode.GCP_ADC, p.authMode());
@@ -105,7 +115,60 @@ final class FacadeErgonomicsTest {
         assertInstanceOf(LlmProviderError.Configuration.class, blankVertexErr.error());
         assertWiped(blankVertexChars, "geminiVertex blank char[]");
 
-        // 4. Anthropic (String and char[])
+        // geminiVertex(char[]) rejects null and blank arrays fail-closed and wipes blank arrays.
+        LlmProviderException nullVertexErr =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> LlmProviders.geminiVertex("demo-proj", "europe-west4", (char[]) null));
+        assertInstanceOf(LlmProviderError.Configuration.class, nullVertexErr.error());
+
+        char[] blankVertexTok = "   ".toCharArray();
+        LlmProviderException blankVertexCharErr =
+                assertThrows(
+                        LlmProviderException.class,
+                        () ->
+                                LlmProviders.geminiVertex(
+                                        "demo-proj", "europe-west4", blankVertexTok));
+        assertInstanceOf(LlmProviderError.Configuration.class, blankVertexCharErr.error());
+        assertWiped(blankVertexTok, "geminiVertex(char[]) on blank token");
+    }
+
+    @Test
+    void nullSecretsAndProfileFieldsFromJavaCallersFailClosed() {
+        // @NullMarked is not checked at run time: a Java caller can still pass null, and each
+        // guard turns it into the documented error rather than a NullPointerException.
+        List<Runnable> configuration =
+                List.of(
+                        () -> ProviderCredential.apiKey((String) null),
+                        () -> ProviderCredential.apiKey((char[]) null),
+                        () -> ProviderCredential.apiKey((char[]) null, SecretStorage.HEAP),
+                        () -> ProviderCredential.oauthBearer((char[]) null),
+                        () -> ProviderCredential.oauthBearer((char[]) null, SecretStorage.HEAP),
+                        () -> LlmProviders.geminiVertex("demo-proj", "europe-west4", (String) null));
+        for (Runnable call : configuration) {
+            LlmProviderException ex = assertThrows(LlmProviderException.class, call::run);
+            assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        }
+        List<Runnable> profiles =
+                List.of(
+                        () ->
+                                ProviderProfile.of(
+                                        new ProviderProfileParams(
+                                                null, ProviderKind.OPENAI, null, null, null, null,
+                                                List.of(), null, null)),
+                        () ->
+                                ProviderProfile.of(
+                                        new ProviderProfileParams(
+                                                "p", null, null, null, null, null, List.of(), null,
+                                                null)));
+        for (Runnable call : profiles) {
+            assertThrows(ProfileException.class, call::run);
+        }
+    }
+
+    @Test
+    void anthropicFactoryConstructsAndWipesCharArrays() {
+        // Anthropic (String and char[])
         try (LlmProvider p = LlmProviders.anthropic("sk-ant-direct")) {
             assertEquals(ProviderKind.ANTHROPIC, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
@@ -115,8 +178,11 @@ final class FacadeErgonomicsTest {
             assertEquals(ProviderKind.ANTHROPIC, p.kind());
             assertWiped(anthropicChars, "anthropic(char[])");
         }
+    }
 
-        // 5. OpenRouter (String and char[])
+    @Test
+    void openrouterFactoryConstructsAndWipesCharArrays() {
+        // OpenRouter (String and char[])
         try (LlmProvider p = LlmProviders.openrouter("sk-or-direct")) {
             assertEquals(ProviderKind.OPENROUTER, p.kind());
             assertEquals(ProviderAuthMode.API_KEY, p.authMode());
@@ -126,8 +192,11 @@ final class FacadeErgonomicsTest {
             assertEquals(ProviderKind.OPENROUTER, p.kind());
             assertWiped(openrouterChars, "openrouter(char[])");
         }
+    }
 
-        // 6. OpenAI-compatible (keyless loopback, keyed String, keyed char[], fail-closed remote)
+    @Test
+    void openaiCompatibleFactoryConstructsAndRefusesARemoteWithoutKey() {
+        // OpenAI-compatible (keyless loopback, keyed String, keyed char[], fail-closed remote)
         try (LlmProvider p = LlmProviders.openaiCompatible("http://127.0.0.1:11434")) {
             assertEquals(ProviderKind.OPENAI_COMPATIBLE, p.kind());
             assertEquals(ProviderAuthMode.UNSPECIFIED, p.authMode());
@@ -162,8 +231,11 @@ final class FacadeErgonomicsTest {
                                 LlmProviders.openaiCompatible(
                                         "http://remote.example.test", "sk-compat"));
         assertInstanceOf(LlmProviderError.Configuration.class, insecureRemote.error());
+    }
 
-        // 7. Azure OpenAI (String and char[])
+    @Test
+    void azureOpenaiFactoryConstructsAndWipesCharArrays() {
+        // Azure OpenAI (String and char[])
         try (LlmProvider p =
                 LlmProviders.azureOpenai(
                         "https://my-azure.openai.azure.com",
@@ -183,7 +255,10 @@ final class FacadeErgonomicsTest {
             assertEquals(ProviderKind.OPENAI_COMPATIBLE, p.kind());
             assertWiped(azureChars, "azureOpenai(char[])");
         }
+    }
 
+    @Test
+    void charArraysAreWipedWhenTheProfileIsRefused() {
         // Error-path char[] wiping when profile validation fails before credential creation.
         char[] badUrlSecret = "sk-canary-bad-url".toCharArray();
         LlmProviderException badUrlErr =
@@ -227,23 +302,6 @@ final class FacadeErgonomicsTest {
         assertInstanceOf(LlmProviderError.Configuration.class, badAzureErr.error());
         assertFalse(badAzureErr.getMessage().contains("az-canary-dot-deploy"));
         assertWiped(badAzureSecret, "azureOpenai(char[]) on dot-segment deployment");
-
-        // geminiVertex(char[]) rejects null and blank arrays fail-closed and wipes blank arrays.
-        LlmProviderException nullVertexErr =
-                assertThrows(
-                        LlmProviderException.class,
-                        () -> LlmProviders.geminiVertex("demo-proj", "europe-west4", (char[]) null));
-        assertInstanceOf(LlmProviderError.Configuration.class, nullVertexErr.error());
-
-        char[] blankVertexTok = "   ".toCharArray();
-        LlmProviderException blankVertexCharErr =
-                assertThrows(
-                        LlmProviderException.class,
-                        () ->
-                                LlmProviders.geminiVertex(
-                                        "demo-proj", "europe-west4", blankVertexTok));
-        assertInstanceOf(LlmProviderError.Configuration.class, blankVertexCharErr.error());
-        assertWiped(blankVertexTok, "geminiVertex(char[]) on blank token");
     }
 
     @Test
@@ -521,13 +579,10 @@ final class FacadeErgonomicsTest {
                 LlmProviderError.Configuration.class,
                 assertThrows(LlmProviderException.class, () -> Message.toolResults(List.of()))
                         .error());
+        List<ContentBlock.ToolResult> nullElement = Arrays.asList((ContentBlock.ToolResult) null);
         assertInstanceOf(
                 LlmProviderError.Configuration.class,
-                assertThrows(
-                                LlmProviderException.class,
-                                () ->
-                                        Message.toolResults(
-                                                Arrays.asList((ContentBlock.ToolResult) null)))
+                assertThrows(LlmProviderException.class, () -> Message.toolResults(nullElement))
                         .error());
 
         // parseJson rejects whitespace-only and trailing tokens, accepts JSON primitives.

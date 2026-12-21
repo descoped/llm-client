@@ -40,11 +40,13 @@ import {
   type JsonValue,
   type LlmRequest,
   type LlmResponse,
+  type Message,
   type ModelInfo,
   type ProviderCapability,
   type ProviderTool,
   type StreamingChunk,
   type TokenUsage,
+  type ToolChoice,
   type UpstreamRoute,
   parseJson,
   parseWireJson,
@@ -150,10 +152,9 @@ export class OpenAiChatProvider implements LlmProvider {
     this.#credential = credential === undefined ? undefined : cloneCredential(credential);
     this.#authMode = authMode;
     this.#dialect = dialect;
-    this.#capabilities =
-      options.capabilitiesOverride !== undefined
-        ? new Set(options.capabilitiesOverride)
-        : new Set(dialect === "openrouter" ? OPENROUTER_CAPABILITIES : DEFAULT_CHAT_CAPABILITIES);
+    const dialectCapabilities =
+      dialect === "openrouter" ? OPENROUTER_CAPABILITIES : DEFAULT_CHAT_CAPABILITIES;
+    this.#capabilities = new Set(options.capabilitiesOverride ?? dialectCapabilities);
     this.embedder = new HttpEmbedder({
       kind: profile.kind,
       egress: this.#egress,
@@ -704,6 +705,203 @@ function mediaPart(block: MediaBlock, dialect: ChatDialect): Record<string, unkn
   };
 }
 
+/**
+ * The wire messages of one message: a user message's tool results go first, each a `tool`
+ * message of its own.
+ */
+function chatMessages(
+  msg: Message,
+  dialect: ChatDialect,
+  profile: ProviderProfile,
+): Record<string, unknown>[] {
+  switch (msg.role) {
+    case "system":
+      return [systemMessage(msg.content)];
+    case "user":
+      return userMessages(msg.content, dialect);
+    case "assistant":
+      return [assistantMessage(msg.content, dialect, profile)];
+    default:
+      return assertNever(msg.role, "unhandled Role");
+  }
+}
+
+/** A system message: its text blocks joined into one string. */
+function systemMessage(content: readonly ContentBlock[]): Record<string, unknown> {
+  let text = "";
+  for (const block of content) {
+    switch (block.kind) {
+      case "text":
+        text += block.text;
+        break;
+      case "image":
+      case "document":
+      case "tool_use":
+      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+      case "provider_tool":
+        throw LlmClientError.internal("system message may contain only text content blocks");
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  return { role: "system", content: text };
+}
+
+/**
+ * A user message: each tool result as a `tool` message, then the text as one string, or as parts
+ * when there is an image or a document; no user message without either.
+ */
+function userMessages(
+  content: readonly ContentBlock[],
+  dialect: ChatDialect,
+): Record<string, unknown>[] {
+  const wireMessages: Record<string, unknown>[] = [];
+  let textParts = "";
+  const parts: unknown[] = [];
+  let hasMedia = false;
+  for (const block of content) {
+    switch (block.kind) {
+      case "tool_result":
+        wireMessages.push({
+          role: "tool",
+          tool_call_id: block.tool_use_id,
+          content: toolResultOutput(block, "text", (item) => mediaPart(item, dialect)),
+        });
+        break;
+      case "text":
+        textParts += block.text;
+        parts.push({ type: "text", text: block.text });
+        break;
+      case "image":
+      case "document":
+        hasMedia = true;
+        parts.push(mediaPart(block, dialect));
+        break;
+      case "tool_use":
+      case "thinking":
+      case "redacted_thinking":
+      case "provider_tool":
+        throw LlmClientError.internal(
+          "user message may contain only text, image, document or tool_result blocks",
+        );
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  if (hasMedia) {
+    wireMessages.push({ role: "user", content: parts });
+  } else if (textParts.length > 0) {
+    wireMessages.push({ role: "user", content: textParts });
+  }
+  return wireMessages;
+}
+
+/** An assistant message: its text, its tool calls, and its reasoning where the dialect takes it back. */
+function assistantMessage(
+  content: readonly ContentBlock[],
+  dialect: ChatDialect,
+  profile: ProviderProfile,
+): Record<string, unknown> {
+  let textParts = "";
+  const toolCalls: unknown[] = [];
+  let reasoning = "";
+  const reasoningDetails: unknown[] = [];
+  for (const block of content) {
+    switch (block.kind) {
+      case "text":
+        textParts += block.text;
+        break;
+      case "tool_use":
+        toolCalls.push({
+          id: block.id,
+          type: "function",
+          function: { name: block.name, arguments: jsonInString(block.input) },
+        });
+        break;
+      // Never into the visible `content`. A block with another vendor's signature or
+      // encrypted value means nothing to this one, so it is left out.
+      case "thinking":
+        if (block.encrypted !== undefined) {
+          reasoningDetails.push(...parseReasoningDetails(block.encrypted));
+        } else if (block.signature === undefined) {
+          reasoning += block.text;
+        }
+        break;
+      case "redacted_thinking":
+        break;
+      // Chat Completions has no block of its own for a provider's tools.
+      case "provider_tool":
+        break;
+      case "image":
+      case "document":
+      case "tool_result":
+        throw LlmClientError.internal(
+          "assistant message cannot contain image, document or tool_result blocks",
+        );
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  const obj: Record<string, unknown> = { role: "assistant" };
+  if (textParts.length > 0 || toolCalls.length === 0) {
+    obj["content"] = textParts;
+  }
+  if (toolCalls.length > 0) {
+    obj["tool_calls"] = toolCalls;
+  }
+  replayReasoning(obj, dialect, profile, reasoning, reasoningDetails);
+  return obj;
+}
+
+/**
+ * Sets the reasoning an assistant message replays, in the dialect's own field: OpenRouter's
+ * `reasoning_details` (else `reasoning`), a compatible server's configured field.
+ */
+function replayReasoning(
+  obj: Record<string, unknown>,
+  dialect: ChatDialect,
+  profile: ProviderProfile,
+  reasoning: string,
+  reasoningDetails: unknown[],
+): void {
+  switch (dialect) {
+    case "openrouter":
+      if (reasoningDetails.length > 0) {
+        obj["reasoning_details"] = reasoningDetails;
+      } else if (reasoning.length > 0) {
+        obj["reasoning"] = reasoning;
+      }
+      break;
+    case "generic_compat":
+    case "azure":
+      // Never set on an Azure profile, so Azure is sent none.
+      if (profile.reasoningField !== undefined && reasoning.length > 0) {
+        obj[profile.reasoningField] = reasoning;
+      }
+      break;
+    default:
+      assertNever(dialect, "unhandled ChatDialect");
+  }
+}
+
+/** The `tool_choice` value of a Chat Completions request. */
+function chatToolChoice(tc: ToolChoice): unknown {
+  switch (tc.kind) {
+    case "auto":
+      return "auto";
+    case "none":
+      return "none";
+    case "required":
+      return "required";
+    case "tool":
+      return { type: "function", function: { name: tc.name } };
+    default:
+      return assertNever(tc, "unhandled ToolChoice");
+  }
+}
+
 function buildChatBody(
   request: LlmRequest,
   stream: boolean,
@@ -711,149 +909,9 @@ function buildChatBody(
   profile: ProviderProfile,
   options: ResolvedClientOptions,
 ): Record<string, unknown> {
-  const wireMessages: unknown[] = [];
-
-  for (const msg of request.messages) {
-    switch (msg.role) {
-      case "system": {
-        let text = "";
-        for (const block of msg.content) {
-          switch (block.kind) {
-            case "text":
-              text += block.text;
-              break;
-            case "image":
-            case "document":
-            case "tool_use":
-            case "tool_result":
-            case "thinking":
-            case "redacted_thinking":
-            case "provider_tool":
-              throw LlmClientError.internal("system message may contain only text content blocks");
-            default:
-              assertNever(block, "unhandled ContentBlock");
-          }
-        }
-        wireMessages.push({ role: "system", content: text });
-        break;
-      }
-      case "user": {
-        let textParts = "";
-        const parts: unknown[] = [];
-        let hasMedia = false;
-        for (const block of msg.content) {
-          switch (block.kind) {
-            case "tool_result":
-              wireMessages.push({
-                role: "tool",
-                tool_call_id: block.tool_use_id,
-                content: toolResultOutput(block, "text", (item) => mediaPart(item, dialect)),
-              });
-              break;
-            case "text":
-              textParts += block.text;
-              parts.push({ type: "text", text: block.text });
-              break;
-            case "image":
-            case "document":
-              hasMedia = true;
-              parts.push(mediaPart(block, dialect));
-              break;
-            case "tool_use":
-            case "thinking":
-            case "redacted_thinking":
-            case "provider_tool":
-              throw LlmClientError.internal(
-                "user message may contain only text, image, document or tool_result blocks",
-              );
-            default:
-              assertNever(block, "unhandled ContentBlock");
-          }
-        }
-        if (hasMedia) {
-          wireMessages.push({ role: "user", content: parts });
-        } else if (textParts.length > 0) {
-          wireMessages.push({ role: "user", content: textParts });
-        }
-        break;
-      }
-      case "assistant": {
-        let textParts = "";
-        const toolCalls: unknown[] = [];
-        let reasoning = "";
-        const reasoningDetails: unknown[] = [];
-        for (const block of msg.content) {
-          switch (block.kind) {
-            case "text":
-              textParts += block.text;
-              break;
-            case "tool_use":
-              toolCalls.push({
-                id: block.id,
-                type: "function",
-                function: { name: block.name, arguments: jsonInString(block.input) },
-              });
-              break;
-            // Never into the visible `content`. A block with another vendor's signature or
-            // encrypted value means nothing to this one, so it is left out.
-            case "thinking":
-              if (block.encrypted !== undefined) {
-                reasoningDetails.push(...parseReasoningDetails(block.encrypted));
-              } else if (block.signature === undefined) {
-                reasoning += block.text;
-              }
-              break;
-            case "redacted_thinking":
-              break;
-            // Chat Completions has no block of its own for a provider's tools.
-            case "provider_tool":
-              break;
-            case "image":
-            case "document":
-            case "tool_result":
-              throw LlmClientError.internal(
-                "assistant message cannot contain image, document or tool_result blocks",
-              );
-            default:
-              assertNever(block, "unhandled ContentBlock");
-          }
-        }
-        const obj: Record<string, unknown> = { role: "assistant" };
-        if (textParts.length > 0 || toolCalls.length === 0) {
-          obj["content"] = textParts;
-        }
-        if (toolCalls.length > 0) {
-          obj["tool_calls"] = toolCalls;
-        }
-        switch (dialect) {
-          case "openrouter":
-            if (reasoningDetails.length > 0) {
-              obj["reasoning_details"] = reasoningDetails;
-            } else if (reasoning.length > 0) {
-              obj["reasoning"] = reasoning;
-            }
-            break;
-          case "generic_compat":
-          case "azure":
-            // Never set on an Azure profile, so Azure is sent none.
-            if (profile.reasoningField !== undefined && reasoning.length > 0) {
-              obj[profile.reasoningField] = reasoning;
-            }
-            break;
-          default:
-            assertNever(dialect, "unhandled ChatDialect");
-        }
-        wireMessages.push(obj);
-        break;
-      }
-      default:
-        assertNever(msg.role, "unhandled Role");
-    }
-  }
-
   const body: Record<string, unknown> = {
     model: request.model,
-    messages: wireMessages,
+    messages: request.messages.flatMap((msg) => chatMessages(msg, dialect, profile)),
   };
 
   switch (dialect) {
@@ -890,23 +948,7 @@ function buildChatBody(
   }
 
   if (request.tool_choice !== undefined) {
-    const tc = request.tool_choice;
-    switch (tc.kind) {
-      case "auto":
-        body["tool_choice"] = "auto";
-        break;
-      case "none":
-        body["tool_choice"] = "none";
-        break;
-      case "required":
-        body["tool_choice"] = "required";
-        break;
-      case "tool":
-        body["tool_choice"] = { type: "function", function: { name: tc.name } };
-        break;
-      default:
-        assertNever(tc, "unhandled ToolChoice");
-    }
+    body["tool_choice"] = chatToolChoice(request.tool_choice);
   }
 
   switch (request.response_format.kind) {
@@ -1143,88 +1185,13 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
     throw LlmClientError.parse("Chat Completions body must be a JSON object");
   }
 
-  const content: ContentBlock[] = [];
-  let sawRefusal = false;
-  let sawToolCall = false;
-
   const choices = root["choices"];
   const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
   const rawFinishReason = asString(choice?.["finish_reason"]);
   const msg = asRecord(choice?.["message"]);
-
-  if (msg !== undefined) {
-    const reasoning = reasoningText(msg);
-    if (reasoning !== undefined) {
-      content.push({ kind: "thinking", text: reasoning });
-    }
-    const refusal = asNonEmptyString(msg["refusal"]);
-    if (refusal !== undefined) {
-      sawRefusal = true;
-      content.push({ kind: "text", text: refusal });
-    } else {
-      const text = asNonEmptyString(msg["content"]);
-      if (text !== undefined) {
-        content.push(citedText(text, annotationCitations(msg)));
-      }
-      const tcs = msg["tool_calls"];
-      if (Array.isArray(tcs)) {
-        for (const [i, rawTc] of tcs.entries()) {
-          const tc = asRecord(rawTc);
-          if (tc === undefined) {
-            continue;
-          }
-          // Only the last call can be cut off (spec §7).
-          const cutOff = endsMidCall(rawFinishReason) && i === tcs.length - 1;
-          const id = asString(tc["id"]) ?? "";
-          const func = asRecord(tc["function"]);
-          const name = asString(func?.["name"]) ?? "";
-          const argsStr = asString(func?.["arguments"]) ?? "";
-          let input: JsonObject;
-          if (argsStr === "" && !cutOff) {
-            input = {};
-          } else {
-            let parsed: unknown;
-            try {
-              parsed = parseJson(argsStr);
-            } catch {
-              if (cutOff) {
-                continue;
-              }
-              throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
-            }
-            if (parsed === null && !cutOff) {
-              // A tool without arguments (spec §7).
-              parsed = {};
-            }
-            if (!isPlainObject(parsed)) {
-              if (cutOff) {
-                continue;
-              }
-              throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
-            }
-            input = parsed as JsonObject;
-          }
-          sawToolCall = true;
-          content.push({ kind: "tool_use", id, name, input });
-        }
-      }
-    }
-    if (isOpenRouter) {
-      const encrypted = encodeReasoningDetails(reasoningDetailItems(msg));
-      if (encrypted !== undefined) {
-        // As the stream aggregator does (spec §4.2): the value joins the thinking block it follows,
-        // and a tool call ends that block even when it is dropped as truncated.
-        const toolCalls = msg["tool_calls"];
-        const called = Array.isArray(toolCalls) && toolCalls.length > 0;
-        const last = content.at(-1);
-        if (last?.kind === "thinking" && !called) {
-          content[content.length - 1] = { ...last, encrypted };
-        } else {
-          content.push({ kind: "thinking", text: "", encrypted });
-        }
-      }
-    }
-  }
+  const content = msg === undefined ? [] : chatMessageContent(msg, rawFinishReason, isOpenRouter);
+  const sawRefusal = msg !== undefined && asNonEmptyString(msg["refusal"]) !== undefined;
+  const sawToolCall = content.some((block) => block.kind === "tool_use");
 
   let finishReason: FinishReason = sawRefusal
     ? { kind: "filtered", reason: { kind: "safety" } }
@@ -1244,6 +1211,106 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
     model_id: modelId,
     ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
   };
+}
+
+/** The content of an answer's message: its reasoning, then its refusal, or else its text and tool calls. */
+function chatMessageContent(
+  msg: Record<string, unknown>,
+  rawFinishReason: string | undefined,
+  isOpenRouter: boolean,
+): ContentBlock[] {
+  const content: ContentBlock[] = [];
+  const reasoning = reasoningText(msg);
+  if (reasoning !== undefined) {
+    content.push({ kind: "thinking", text: reasoning });
+  }
+  const refusal = asNonEmptyString(msg["refusal"]);
+  if (refusal !== undefined) {
+    content.push({ kind: "text", text: refusal });
+  } else {
+    const text = asNonEmptyString(msg["content"]);
+    if (text !== undefined) {
+      content.push(citedText(text, annotationCitations(msg)));
+    }
+    content.push(...chatToolCalls(msg["tool_calls"], rawFinishReason));
+  }
+  if (isOpenRouter) {
+    addReasoningDetails(content, msg);
+  }
+  return content;
+}
+
+/** The tool calls of an answer's message, without a last call that was cut off (spec §7). */
+function chatToolCalls(tcs: unknown, rawFinishReason: string | undefined): ContentBlock[] {
+  if (!Array.isArray(tcs)) {
+    return [];
+  }
+  const calls: ContentBlock[] = [];
+  for (const [i, rawTc] of tcs.entries()) {
+    const tc = asRecord(rawTc);
+    if (tc === undefined) {
+      continue;
+    }
+    // Only the last call can be cut off (spec §7).
+    const cutOff = endsMidCall(rawFinishReason) && i === tcs.length - 1;
+    const id = asString(tc["id"]) ?? "";
+    const func = asRecord(tc["function"]);
+    const name = asString(func?.["name"]) ?? "";
+    const input = toolCallInput(asString(func?.["arguments"]) ?? "", cutOff);
+    if (input === undefined) {
+      continue;
+    }
+    calls.push({ kind: "tool_use", id, name, input });
+  }
+  return calls;
+}
+
+/**
+ * A tool call's arguments as an object, or `undefined` for a cut-off call whose arguments are not
+ * one, which is dropped; a call that was not cut off must have them.
+ */
+function toolCallInput(argsStr: string, cutOff: boolean): JsonObject | undefined {
+  if (argsStr === "" && !cutOff) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseJson(argsStr);
+  } catch {
+    if (cutOff) {
+      return undefined;
+    }
+    throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
+  }
+  if (parsed === null && !cutOff) {
+    // A tool without arguments (spec §7).
+    parsed = {};
+  }
+  if (!isPlainObject(parsed)) {
+    if (cutOff) {
+      return undefined;
+    }
+    throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
+  }
+  return parsed as JsonObject;
+}
+
+/** Adds an OpenRouter message's `reasoning_details` as the encrypted value of a thinking block. */
+function addReasoningDetails(content: ContentBlock[], msg: Record<string, unknown>): void {
+  const encrypted = encodeReasoningDetails(reasoningDetailItems(msg));
+  if (encrypted === undefined) {
+    return;
+  }
+  // As the stream aggregator does (spec §4.2): the value joins the thinking block it follows,
+  // and a tool call ends that block even when it is dropped as truncated.
+  const toolCalls = msg["tool_calls"];
+  const called = Array.isArray(toolCalls) && toolCalls.length > 0;
+  const last = content.at(-1);
+  if (last?.kind === "thinking" && !called) {
+    content[content.length - 1] = { ...last, encrypted };
+  } else {
+    content.push({ kind: "thinking", text: "", encrypted });
+  }
 }
 
 /** Reads a `transcribe` answer of OpenAI's dialect (spec §7.3). */
@@ -1344,6 +1411,20 @@ function classifyChatErrorObject(
   ) {
     return LlmClientError.rateLimited(quota ? "quota" : "rate");
   }
+  const failure = serverFailure(statusNum, ty, msg);
+  if (failure !== undefined) {
+    return failure;
+  }
+  const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
+  return LlmClientError.status(statusNum ?? 400, formatted);
+}
+
+/** A failure on the provider's side, as a `5xx` code or the vendor's server error type, is transient. */
+function serverFailure(
+  statusNum: number | undefined,
+  ty: string | undefined,
+  msg: string,
+): LlmClientError | undefined {
   // The detail names the vendor's error type, never the HTTP status (a field of its own, spec §2.6).
   if (statusNum !== undefined && statusNum >= 500 && statusNum <= 599) {
     return LlmClientError.transient(statusNum, ty !== undefined ? `${ty}: ${msg}` : msg);
@@ -1351,8 +1432,7 @@ function classifyChatErrorObject(
   if (ty === "server_error" || ty === "api_error" || ty === "overloaded_error") {
     return LlmClientError.transient(ty === "overloaded_error" ? 529 : 500, `${ty}: ${msg}`);
   }
-  const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
-  return LlmClientError.status(statusNum ?? 400, formatted);
+  return undefined;
 }
 
 class ChatStreamTranslator {
@@ -1373,23 +1453,8 @@ class ChatStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    const chunks: StreamingChunk[] = [];
     if (data === "[DONE]") {
-      if (this.#openTool !== undefined) {
-        this.#openTool = undefined;
-        chunks.push({ kind: "tool_use_stop" });
-      }
-      this.#pushReasoningDetails(chunks);
-      if (!this.#finishEmitted) {
-        this.#finishEmitted = true;
-        chunks.push({
-          kind: "message_delta",
-          finish_reason: this.#sawRefusal
-            ? { kind: "filtered", reason: { kind: "safety" } }
-            : { kind: "end_turn" },
-        });
-      }
-      return chunks;
+      return this.#done();
     }
 
     let val: unknown;
@@ -1415,95 +1480,20 @@ class ChatStreamTranslator {
       );
     }
 
+    const chunks: StreamingChunk[] = [];
     const m = asNonEmptyString(root["model"]);
     if (m !== undefined) {
       chunks.push({ kind: "model_id", model: m });
     }
-    if (this.#isOpenRouter) {
-      const route = parseOpenRouterRoute(root);
-      if (route !== undefined) {
-        chunks.push({ kind: "upstream_route", route });
-      }
+    const route = this.#isOpenRouter ? parseOpenRouterRoute(root) : undefined;
+    if (route !== undefined) {
+      chunks.push({ kind: "upstream_route", route });
     }
 
     const choices = root["choices"];
     const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
     if (choice !== undefined) {
-      const delta = asRecord(choice["delta"]);
-      if (delta !== undefined) {
-        const reasoning = reasoningText(delta);
-        if (reasoning !== undefined) {
-          chunks.push({ kind: "thinking_delta", text: reasoning });
-        }
-        if (this.#isOpenRouter && !this.#finishEmitted) {
-          this.#reasoningDetails.add(delta);
-        }
-        const refusal = asNonEmptyString(delta["refusal"]);
-        if (refusal !== undefined) {
-          this.#sawRefusal = true;
-          chunks.push({ kind: "text_delta", text: refusal });
-        }
-        const text = asNonEmptyString(delta["content"]);
-        if (text !== undefined) {
-          chunks.push({ kind: "text_delta", text });
-        }
-        for (const found of annotationCitations(delta)) {
-          chunks.push({ kind: "citation", citation: found });
-        }
-        const tcs = delta["tool_calls"];
-        if (Array.isArray(tcs)) {
-          for (const rawTc of tcs) {
-            const tc = asRecord(rawTc);
-            if (tc === undefined) {
-              continue;
-            }
-            const idx = nonNegIntField(tc, "index") ?? 0;
-            const rawId = asNonEmptyString(tc["id"]);
-            const func = asRecord(tc["function"]);
-            const name = asNonEmptyString(func?.["name"]);
-            const isSameOpenTool =
-              this.#openTool !== undefined &&
-              this.#openTool.index === idx &&
-              (rawId === undefined || rawId === this.#openTool.id);
-
-            if (!isSameOpenTool && name !== undefined) {
-              if (this.#openTool !== undefined) {
-                chunks.push({ kind: "tool_use_stop" });
-                this.#openTool = undefined;
-              }
-              const id = rawId ?? `chat-call:${randomUUID()}`;
-              this.#openTool = { index: idx, id, args: "" };
-              chunks.push({ kind: "tool_use_start", id, name });
-            }
-            if (this.#openTool !== undefined && this.#openTool.index === idx) {
-              const args = asNonEmptyString(func?.["arguments"]);
-              if (args !== undefined) {
-                this.#openTool.args += args;
-                chunks.push({ kind: "tool_use_delta", partial_args: args });
-              }
-            }
-          }
-        }
-      }
-
-      const frStr = asString(choice["finish_reason"]);
-      if (frStr !== undefined) {
-        if (this.#openTool !== undefined) {
-          const cutOff = endsMidCall(frStr) && !isCompleteJsonObject(this.#openTool.args);
-          this.#openTool = undefined;
-          if (!cutOff) {
-            chunks.push({ kind: "tool_use_stop" });
-          }
-        }
-        this.#pushReasoningDetails(chunks);
-        this.#finishEmitted = true;
-        chunks.push({
-          kind: "message_delta",
-          finish_reason: this.#sawRefusal
-            ? { kind: "filtered", reason: { kind: "safety" } }
-            : mapChatFinishReason(frStr),
-        });
-      }
+      this.#choice(choice, chunks);
     }
 
     if (root["usage"] !== undefined && root["usage"] !== null) {
@@ -1514,6 +1504,121 @@ class ChatStreamTranslator {
     }
 
     return chunks;
+  }
+
+  /** The `[DONE]` sentinel: closes an open tool call, and ends the answer unless a finish reason did. */
+  #done(): StreamingChunk[] {
+    const chunks: StreamingChunk[] = [];
+    if (this.#openTool !== undefined) {
+      this.#openTool = undefined;
+      chunks.push({ kind: "tool_use_stop" });
+    }
+    this.#pushReasoningDetails(chunks);
+    if (!this.#finishEmitted) {
+      this.#finishEmitted = true;
+      chunks.push({
+        kind: "message_delta",
+        finish_reason: this.#sawRefusal
+          ? { kind: "filtered", reason: { kind: "safety" } }
+          : { kind: "end_turn" },
+      });
+    }
+    return chunks;
+  }
+
+  /** A chunk's first choice: its delta, then its finish reason. */
+  #choice(choice: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const delta = asRecord(choice["delta"]);
+    if (delta !== undefined) {
+      this.#delta(delta, chunks);
+    }
+    const frStr = asString(choice["finish_reason"]);
+    if (frStr !== undefined) {
+      this.#finish(frStr, chunks);
+    }
+  }
+
+  /** A choice's delta: reasoning, refusal, text, citations and pieces of tool calls. */
+  #delta(delta: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const reasoning = reasoningText(delta);
+    if (reasoning !== undefined) {
+      chunks.push({ kind: "thinking_delta", text: reasoning });
+    }
+    if (this.#isOpenRouter && !this.#finishEmitted) {
+      this.#reasoningDetails.add(delta);
+    }
+    const refusal = asNonEmptyString(delta["refusal"]);
+    if (refusal !== undefined) {
+      this.#sawRefusal = true;
+      chunks.push({ kind: "text_delta", text: refusal });
+    }
+    const text = asNonEmptyString(delta["content"]);
+    if (text !== undefined) {
+      chunks.push({ kind: "text_delta", text });
+    }
+    for (const found of annotationCitations(delta)) {
+      chunks.push({ kind: "citation", citation: found });
+    }
+    const tcs = delta["tool_calls"];
+    if (Array.isArray(tcs)) {
+      for (const rawTc of tcs) {
+        const tc = asRecord(rawTc);
+        if (tc !== undefined) {
+          this.#toolCallDelta(tc, chunks);
+        }
+      }
+    }
+  }
+
+  /**
+   * One piece of a streamed tool call: a name opens a call (and ends the open one) unless the
+   * piece belongs to the open call; arguments extend the open call at the same index.
+   */
+  #toolCallDelta(tc: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const idx = nonNegIntField(tc, "index") ?? 0;
+    const rawId = asNonEmptyString(tc["id"]);
+    const func = asRecord(tc["function"]);
+    const name = asNonEmptyString(func?.["name"]);
+    const isSameOpenTool =
+      this.#openTool !== undefined &&
+      this.#openTool.index === idx &&
+      (rawId === undefined || rawId === this.#openTool.id);
+
+    if (!isSameOpenTool && name !== undefined) {
+      if (this.#openTool !== undefined) {
+        chunks.push({ kind: "tool_use_stop" });
+        this.#openTool = undefined;
+      }
+      const id = rawId ?? `chat-call:${randomUUID()}`;
+      this.#openTool = { index: idx, id, args: "" };
+      chunks.push({ kind: "tool_use_start", id, name });
+    }
+    if (this.#openTool !== undefined && this.#openTool.index === idx) {
+      const args = asNonEmptyString(func?.["arguments"]);
+      if (args !== undefined) {
+        this.#openTool.args += args;
+        chunks.push({ kind: "tool_use_delta", partial_args: args });
+      }
+    }
+  }
+
+  /** A choice's finish reason: ends the open tool call unless it was cut off, then the answer. */
+  #finish(frStr: string, chunks: StreamingChunk[]): void {
+    if (this.#openTool !== undefined) {
+      const cutOff = endsMidCall(frStr) && !isCompleteJsonObject(this.#openTool.args);
+      this.#openTool = undefined;
+      if (!cutOff) {
+        chunks.push({ kind: "tool_use_stop" });
+      }
+    }
+    this.#pushReasoningDetails(chunks);
+    this.#finishEmitted = true;
+    chunks.push({
+      kind: "message_delta",
+      finish_reason: this.#sawRefusal
+        ? { kind: "filtered", reason: { kind: "safety" } }
+        : mapChatFinishReason(frStr),
+    });
   }
 
   /** The collected `reasoning_details`, once the answer's last block has ended. */

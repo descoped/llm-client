@@ -114,18 +114,14 @@ public final class JcsCanonicalizer {
             out.append('0');
             return;
         }
-        String sign = val < 0.0 ? "-" : "";
-        double a = Math.abs(val);
+        if (val < 0.0) {
+            out.append('-');
+        }
         // JDK 19+ Double.toString uses Schubfach (exact shortest round-trip significant digits).
-        String s = Double.toString(a);
+        String s = Double.toString(Math.abs(val));
         int eIdx = s.indexOf('E');
         if (eIdx < 0) {
-            out.append(sign);
-            if (s.endsWith(".0")) {
-                out.append(s, 0, s.length() - 2);
-            } else {
-                out.append(s);
-            }
+            out.append(s.endsWith(".0") ? s.substring(0, s.length() - 2) : s);
             return;
         }
 
@@ -135,31 +131,31 @@ public final class JcsCanonicalizer {
             mant = mant.substring(0, mant.length() - 2);
         }
         if (exp >= -6 && exp < 21) {
-            String digits = mant.replace(".", "");
-            out.append(sign);
-            if (exp >= 0) {
-                int intLen = exp + 1;
-                if (intLen >= digits.length()) {
-                    out.append(digits);
-                    for (int i = digits.length(); i < intLen; i++) {
-                        out.append('0');
-                    }
-                } else {
-                    out.append(digits, 0, intLen).append('.').append(digits, intLen, digits.length());
-                }
-            } else {
-                out.append("0.");
-                for (int i = 0; i < -exp - 1; i++) {
-                    out.append('0');
-                }
-                out.append(digits);
-            }
+            writePositional(mant.replace(".", ""), exp, out);
         } else {
-            out.append(sign).append(mant).append('e');
+            out.append(mant).append('e');
             if (exp >= 0) {
                 out.append('+');
             }
             out.append(exp);
+        }
+    }
+
+    /**
+     * The significant digits written without an exponent, the first of them at the power of ten
+     * {@code exp}: ECMAScript's Number::toString for {@code -7 < exp < 21} (RFC 8785, section
+     * 3.2.2.3).
+     */
+    private static void writePositional(String digits, int exp, StringBuilder out) {
+        if (exp < 0) {
+            out.append("0.").repeat('0', -exp - 1).append(digits);
+            return;
+        }
+        int intLen = exp + 1;
+        if (intLen >= digits.length()) {
+            out.append(digits).repeat('0', intLen - digits.length());
+        } else {
+            out.append(digits, 0, intLen).append('.').append(digits, intLen, digits.length());
         }
     }
 

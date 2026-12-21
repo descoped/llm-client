@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "key": "AaKWJf5wgDY9FuzkUzVe",
+    "rule": "go:S8242",
+    "file": "go/observer.go",
+    "resolution": "falsepositive",
+    "reason": "The observer must get the caller's context at a stream's end, which Close (io.Closer) and All (iter.Seq2) report without a context parameter, and reportAttempt only holds the attempt's derived context."
+  },
+  {
+    "key": "AaKWJf5AgDY9FuzkUzUx",
+    "rule": "go:S8242",
+    "file": "go/provider.go",
+    "resolution": "falsepositive",
+    "reason": "The call's context bounds the stream's whole life, and its Next, All (iter.Seq2) and Close (io.Closer) cannot take one: the documented exception for a context stored in a struct."
+  }
+]

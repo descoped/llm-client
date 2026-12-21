@@ -36,7 +36,7 @@ public sealed interface ResponseFormat permits ResponseFormat.Auto, ResponseForm
                     JsonValue.objectBuilder()
                             .put("kind", "json_schema")
                             .put("name", name)
-                            .put("schema", schema)
+                            .put(JsonSchema.SCHEMA, schema)
                             .build();
         };
     }
@@ -74,7 +74,7 @@ public sealed interface ResponseFormat permits ResponseFormat.Auto, ResponseForm
                 yield AUTO;
             }
             case "json_schema" -> {
-                Set<String> allowed = Set.of("kind", "name", "schema");
+                Set<String> allowed = Set.of("kind", "name", JsonSchema.SCHEMA);
                 for (String key : obj.fields().keySet()) {
                     if (!allowed.contains(key)) {
                         throw new LlmProviderError.Configuration(
@@ -91,7 +91,7 @@ public sealed interface ResponseFormat permits ResponseFormat.Auto, ResponseForm
                                                 new LlmProviderError.Configuration(
                                                                 "ResponseFormat.json_schema missing 'name'")
                                                         .toException());
-                JsonValue schema = obj.get("schema");
+                JsonValue schema = obj.get(JsonSchema.SCHEMA);
                 if (schema == null || schema.isNull()) {
                     throw new LlmProviderError.Configuration(
                                     "ResponseFormat.json_schema missing 'schema'")
@@ -116,10 +116,12 @@ public sealed interface ResponseFormat permits ResponseFormat.Auto, ResponseForm
      * @param schema JSON Schema document
      */
     record JsonSchema(String name, JsonValue schema) implements ResponseFormat {
+        private static final String SCHEMA = "schema";
+
         /** Compact constructor checking non-null fields. */
         public JsonSchema {
             Objects.requireNonNull(name, "name");
-            Objects.requireNonNull(schema, "schema");
+            Objects.requireNonNull(schema, SCHEMA);
         }
     }
 }

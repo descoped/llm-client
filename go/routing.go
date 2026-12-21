@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"errors"
+	"maps"
 	"slices"
 )
 
@@ -17,13 +18,7 @@ type ResolvedModelRoute struct {
 // (empty serves) profiles. Multiple surviving candidates or conflicting canonical models
 // on the same profile always fail closed with ModelRouteError(ambiguous_provider).
 func ResolveModelRoute(model string, catalog []ModelSpec, profiles []*ProviderProfile) (ResolvedModelRoute, error) {
-	var matchingSpecs []ModelSpec
-	for _, spec := range catalog {
-		if spec.ID == model || slices.Contains(spec.Aliases, model) {
-			matchingSpecs = append(matchingSpecs, spec)
-		}
-	}
-
+	matchingSpecs := catalogSpecsForModel(model, catalog)
 	if len(matchingSpecs) == 0 {
 		return ResolvedModelRoute{}, &ModelRouteError{
 			Kind:  RouteErrNotInCatalog,
@@ -32,13 +27,7 @@ func ResolveModelRoute(model string, catalog []ModelSpec, profiles []*ProviderPr
 	}
 
 	listingProviders := make(map[string]struct{})
-	explicitMatches := make(map[string]map[string]struct{})
-	wildcardMatches := make(map[string]map[string]struct{})
-	// Surviving profiles are counted by position, not by id: two profiles that share an id
-	// are two competitors (spec §5.1).
-	explicitProfiles := make(map[int]struct{})
-	wildcardProfiles := make(map[int]struct{})
-
+	explicit, wildcard := newModelRouteTier(), newModelRouteTier()
 	for _, spec := range matchingSpecs {
 		listingProviders[spec.Provider] = struct{}{}
 		for index, profile := range profiles {
@@ -47,40 +36,70 @@ func ResolveModelRoute(model string, catalog []ModelSpec, profiles []*ProviderPr
 			}
 			serves := profile.Serves()
 			if len(serves) == 0 {
-				wildcardProfiles[index] = struct{}{}
-				if wildcardMatches[profile.ID()] == nil {
-					wildcardMatches[profile.ID()] = make(map[string]struct{})
-				}
-				wildcardMatches[profile.ID()][spec.ID] = struct{}{}
+				wildcard.bind(index, profile.ID(), spec.ID)
 			} else if slices.Contains(serves, spec.ID) {
-				explicitProfiles[index] = struct{}{}
-				if explicitMatches[profile.ID()] == nil {
-					explicitMatches[profile.ID()] = make(map[string]struct{})
-				}
-				explicitMatches[profile.ID()][spec.ID] = struct{}{}
+				explicit.bind(index, profile.ID(), spec.ID)
 			}
 		}
 	}
 
-	winners, competitors := wildcardMatches, len(wildcardProfiles)
-	if len(explicitMatches) > 0 {
-		winners, competitors = explicitMatches, len(explicitProfiles)
+	survivors := wildcard
+	if len(explicit.canonicalByProfile) > 0 {
+		survivors = explicit
 	}
+	return survivors.outcome(model, listingProviders)
+}
 
-	switch competitors {
-	case 0:
-		providers := make([]string, 0, len(listingProviders))
-		for p := range listingProviders {
-			providers = append(providers, p)
+// catalogSpecsForModel returns the catalog's specs whose id or one of whose aliases is model,
+// exactly and case-sensitively (spec §5.1, rule 1).
+func catalogSpecsForModel(model string, catalog []ModelSpec) []ModelSpec {
+	var matchingSpecs []ModelSpec
+	for _, spec := range catalog {
+		if spec.ID == model || slices.Contains(spec.Aliases, model) {
+			matchingSpecs = append(matchingSpecs, spec)
 		}
-		slices.Sort(providers)
+	}
+	return matchingSpecs
+}
+
+// modelRouteTier holds the profiles of one precedence tier (explicit serves, or wildcard) that bind
+// a matched spec (spec §5.1, rules 2 to 4).
+type modelRouteTier struct {
+	// canonicalByProfile is the canonical model ids each profile id binds.
+	canonicalByProfile map[string]map[string]struct{}
+	// positions counts the surviving profiles by position, not by id: two profiles that share an
+	// id are two competitors (spec §5.1).
+	positions map[int]struct{}
+}
+
+func newModelRouteTier() modelRouteTier {
+	return modelRouteTier{
+		canonicalByProfile: make(map[string]map[string]struct{}),
+		positions:          make(map[int]struct{}),
+	}
+}
+
+// bind records that the profile at position, with profileID, binds canonicalModel.
+func (t modelRouteTier) bind(position int, profileID, canonicalModel string) {
+	t.positions[position] = struct{}{}
+	if t.canonicalByProfile[profileID] == nil {
+		t.canonicalByProfile[profileID] = make(map[string]struct{})
+	}
+	t.canonicalByProfile[profileID][canonicalModel] = struct{}{}
+}
+
+// outcome is the route the surviving tier gives, failing closed with no hidden tie-breaker
+// (spec §5.1, rule 5).
+func (t modelRouteTier) outcome(model string, listingProviders map[string]struct{}) (ResolvedModelRoute, error) {
+	switch len(t.positions) {
+	case 0:
 		return ResolvedModelRoute{}, &ModelRouteError{
 			Kind:      RouteErrNoConfiguredProvider,
 			Model:     model,
-			Providers: providers,
+			Providers: slices.Sorted(maps.Keys(listingProviders)),
 		}
 	case 1:
-		for profileID, canonicalModels := range winners {
+		for profileID, canonicalModels := range t.canonicalByProfile {
 			if len(canonicalModels) > 1 {
 				return ResolvedModelRoute{}, &ModelRouteError{
 					Kind:     RouteErrAmbiguousProvider,
@@ -96,16 +115,10 @@ func ResolveModelRoute(model string, catalog []ModelSpec, profiles []*ProviderPr
 			}
 		}
 	}
-
-	winnerIDs := make([]string, 0, len(winners))
-	for pid := range winners {
-		winnerIDs = append(winnerIDs, pid)
-	}
-	slices.Sort(winnerIDs)
 	return ResolvedModelRoute{}, &ModelRouteError{
 		Kind:     RouteErrAmbiguousProvider,
 		Model:    model,
-		Profiles: winnerIDs,
+		Profiles: slices.Sorted(maps.Keys(t.canonicalByProfile)),
 	}
 }
 

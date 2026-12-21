@@ -17,9 +17,10 @@ use crate::types::{
     Citation, ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmRequest,
     LlmResponse, Mcp, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    ToolDefinition,
 };
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -537,6 +538,19 @@ fn is_toolset(name: &str) -> bool {
     matches!(name, "computer" | "browser")
 }
 
+/// The Anthropic wire form of one user tool.
+fn wire_tool(t: &ToolDefinition) -> Value {
+    let mut wire = Map::new();
+    wire.insert("name".into(), json!(t.name));
+    wire.insert("description".into(), json!(t.description));
+    wire.insert("input_schema".into(), t.input_schema.clone());
+    put(&mut wire, "strict", t.strict.as_ref());
+    if t.defer_loading == Some(true) {
+        wire.insert("defer_loading".into(), json!(true));
+    }
+    Value::Object(wire)
+}
+
 fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderError> {
     let kind = match computer_use.environment {
         ComputerEnvironment::Browser => "browser_toolset_20260801",
@@ -553,6 +567,91 @@ fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderErr
         wire["configs"][action] = json!({ "enabled": false });
     }
     Ok(wire)
+}
+
+/// The Anthropic form of one content block, `None` for a block that has none (another vendor's
+/// provider tool block).
+fn wire_block(
+    block: &ContentBlock,
+    toolsets: &HashMap<&str, &str>,
+) -> Result<Option<Value>, LlmProviderError> {
+    Ok(match block {
+        ContentBlock::Text { text, citations } => {
+            let mut wire = json!({ "type": "text", "text": text });
+            let citations = wire_citations(citations);
+            if !citations.is_empty() {
+                wire["citations"] = Value::Array(citations);
+            }
+            Some(wire)
+        }
+        ContentBlock::ProviderTool { provider, data } => {
+            let own = *provider == ProviderKind::Anthropic && is_message_block(data);
+            own.then(|| Value::Object(data.clone()))
+        }
+        ContentBlock::Image { .. } | ContentBlock::Document { .. } => media_block(block),
+        ContentBlock::ToolUse {
+            id,
+            name,
+            input,
+            toolset,
+            ..
+        } => {
+            let mut wire = json!({
+                "type": "tool_use",
+                "id": id,
+                "name": name,
+                "input": input,
+            });
+            if let Some(toolset) = toolset.as_deref().filter(|t| is_toolset(t)) {
+                wire["toolset_name"] = json!(toolset);
+            }
+            Some(wire)
+        }
+        ContentBlock::ToolResult {
+            tool_use_id,
+            output,
+            is_error,
+            media,
+            data,
+        } => {
+            let own = data.iter().cloned().map(Value::Object);
+            let mut wire = json!({
+                "type": "tool_result",
+                "tool_use_id": tool_use_id,
+                "content": text_and_media(
+                    output.clone(),
+                    "text",
+                    media.iter().filter_map(media_block).chain(own),
+                ),
+                "is_error": is_error,
+            });
+            if let Some(toolset) = toolsets.get(tool_use_id.as_str()).filter(|t| is_toolset(t)) {
+                wire["toolset_name"] = json!(toolset);
+            }
+            Some(wire)
+        }
+        ContentBlock::Thinking {
+            text, signature, ..
+        } => {
+            let sig = signature
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    LlmProviderError::configuration(
+                        "replayed Anthropic thinking block requires a non-empty signature",
+                    )
+                })?;
+            Some(json!({
+                "type": "thinking",
+                "thinking": text,
+                "signature": sig,
+            }))
+        }
+        ContentBlock::RedactedThinking { data } => Some(json!({
+            "type": "redacted_thinking",
+            "data": data,
+        })),
+    })
 }
 
 fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
@@ -581,90 +680,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         };
         let mut blocks = Vec::new();
         for block in &msg.content {
-            match block {
-                ContentBlock::Text { text, citations } => {
-                    let mut wire = json!({ "type": "text", "text": text });
-                    let citations = wire_citations(citations);
-                    if !citations.is_empty() {
-                        wire["citations"] = Value::Array(citations);
-                    }
-                    blocks.push(wire);
-                }
-                ContentBlock::ProviderTool { provider, data } => {
-                    if *provider == ProviderKind::Anthropic && is_message_block(data) {
-                        blocks.push(Value::Object(data.clone()));
-                    }
-                }
-                ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
-                    blocks.extend(media_block(block));
-                }
-                ContentBlock::ToolUse {
-                    id,
-                    name,
-                    input,
-                    toolset,
-                    ..
-                } => {
-                    let mut wire = json!({
-                        "type": "tool_use",
-                        "id": id,
-                        "name": name,
-                        "input": input,
-                    });
-                    if let Some(toolset) = toolset.as_deref().filter(|t| is_toolset(t)) {
-                        wire["toolset_name"] = json!(toolset);
-                    }
-                    blocks.push(wire);
-                }
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    output,
-                    is_error,
-                    media,
-                    data,
-                } => {
-                    let own = data.iter().cloned().map(Value::Object);
-                    let mut wire = json!({
-                        "type": "tool_result",
-                        "tool_use_id": tool_use_id,
-                        "content": text_and_media(
-                            output.clone(),
-                            "text",
-                            media.iter().filter_map(media_block).chain(own),
-                        ),
-                        "is_error": is_error,
-                    });
-                    if let Some(toolset) =
-                        toolsets.get(tool_use_id.as_str()).filter(|t| is_toolset(t))
-                    {
-                        wire["toolset_name"] = json!(toolset);
-                    }
-                    blocks.push(wire);
-                }
-                ContentBlock::Thinking {
-                    text, signature, ..
-                } => {
-                    let sig = signature
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            LlmProviderError::configuration(
-                                "replayed Anthropic thinking block requires a non-empty signature",
-                            )
-                        })?;
-                    blocks.push(json!({
-                        "type": "thinking",
-                        "thinking": text,
-                        "signature": sig,
-                    }));
-                }
-                ContentBlock::RedactedThinking { data } => {
-                    blocks.push(json!({
-                        "type": "redacted_thinking",
-                        "data": data,
-                    }));
-                }
-            }
+            blocks.extend(wire_block(block, &toolsets)?);
         }
         messages.push(json!({ "role": role, "content": blocks }));
     }
@@ -686,21 +702,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         || !request.provider_tools.is_empty()
         || request.computer_use.is_some()
     {
-        let mut tools: Vec<Value> = request
-            .tools
-            .iter()
-            .map(|t| {
-                let mut wire = Map::new();
-                wire.insert("name".into(), json!(t.name));
-                wire.insert("description".into(), json!(t.description));
-                wire.insert("input_schema".into(), t.input_schema.clone());
-                put(&mut wire, "strict", t.strict.as_ref());
-                if t.defer_loading == Some(true) {
-                    wire.insert("defer_loading".into(), json!(true));
-                }
-                Value::Object(wire)
-            })
-            .collect();
+        let mut tools: Vec<Value> = request.tools.iter().map(wire_tool).collect();
         for tool in &request.provider_tools {
             tools.extend(provider_tool(tool, &mut body)?);
         }
@@ -746,15 +748,13 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     if !output_config.is_empty() {
         body.insert("output_config".into(), Value::Object(output_config));
     }
-    if let Some(t) = request.sampling.temperature {
-        body.insert("temperature".into(), json!(t));
-    }
-    if let Some(tp) = request.sampling.top_p {
-        body.insert("top_p".into(), json!(tp));
-    }
-    if let Some(tk) = request.sampling.top_k {
-        body.insert("top_k".into(), json!(tk));
-    }
+    put(
+        &mut body,
+        "temperature",
+        request.sampling.temperature.as_ref(),
+    );
+    put(&mut body, "top_p", request.sampling.top_p.as_ref());
+    put(&mut body, "top_k", request.sampling.top_k.as_ref());
 
     with_options(Value::Object(body), &request.provider_options)
 }
@@ -1018,6 +1018,143 @@ impl AnthropicStreamTranslator {
         }
     }
 
+    /// `content_block_start`: a tool call, redacted thinking or a server tool's block opens.
+    fn block_start(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
+        let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(cb) = val.get("content_block") {
+            let kind = cb.get("type").and_then(Value::as_str).unwrap_or("");
+            self.block_kinds.insert(idx, kind.to_string());
+            match kind {
+                "tool_use" => {
+                    let id = cb
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let name = cb
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    chunks.push(StreamingChunk::ToolUseStart {
+                        id,
+                        name,
+                        toolset: non_empty(cb, "toolset_name"),
+                        namespace: None,
+                    });
+                }
+                "redacted_thinking" => {
+                    if let Some(d) = cb.get("data").and_then(Value::as_str) {
+                        chunks.push(StreamingChunk::RedactedThinking {
+                            data: d.to_string(),
+                        });
+                    }
+                }
+                kind if is_provider_tool_block(kind) => {
+                    self.provider_tool = cb.as_object().map(|data| (data.clone(), String::new()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `content_block_delta`: a piece of the open block, by its delta type.
+    fn block_delta(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
+        let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(delta) = val.get("delta") {
+            match delta.get("type").and_then(Value::as_str) {
+                Some("text_delta") => {
+                    if let Some(t) = delta.get("text").and_then(Value::as_str)
+                        && !t.is_empty()
+                    {
+                        self.text.push(chunks, idx, t);
+                    }
+                }
+                Some("citations_delta") => {
+                    self.citations
+                        .extend(delta.get("citation").and_then(parse_citation));
+                }
+                Some("thinking_delta") => {
+                    if let Some(t) = delta.get("thinking").and_then(Value::as_str)
+                        && !t.is_empty()
+                    {
+                        chunks.push(StreamingChunk::ThinkingDelta {
+                            text: t.to_string(),
+                        });
+                    }
+                }
+                Some("signature_delta") => {
+                    if let Some(s) = delta.get("signature").and_then(Value::as_str)
+                        && !s.is_empty()
+                    {
+                        chunks.push(StreamingChunk::ThinkingSignature {
+                            signature: s.to_string(),
+                        });
+                    }
+                }
+                Some("input_json_delta") => {
+                    if let Some(p) = delta.get("partial_json").and_then(Value::as_str)
+                        && !p.is_empty()
+                    {
+                        if let Some((_, input)) = &mut self.provider_tool {
+                            input.push_str(p);
+                        } else {
+                            chunks.push(StreamingChunk::ToolUseDelta {
+                                partial_args: p.to_string(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The error an `error` event ends the stream with; `data` is the event's data.
+    fn stream_error(&self, val: &Value, data: &str) -> LlmProviderError {
+        let err_obj = val.get("error").and_then(Value::as_object);
+        let err_ty = err_obj
+            .and_then(|o| o.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let msg = err_obj
+            .and_then(|o| o.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("upstream stream error");
+        match err_ty {
+            "overloaded_error" => LlmProviderError::Transient {
+                status: 529,
+                detail: format!("{err_ty}: {msg}"),
+            },
+            "api_error" => LlmProviderError::Transient {
+                status: 500,
+                detail: format!("{err_ty}: {msg}"),
+            },
+            "rate_limit_error" => LlmProviderError::RateLimited {
+                reason: rate_limit_reason(ProviderKind::Anthropic, data.as_bytes()),
+                retry_after_seconds: None,
+            },
+            "invalid_request_error" if is_anthropic_context_overflow(msg) => {
+                LlmProviderError::ContextExceeded {
+                    model: self.model.clone(),
+                    limit_tokens: None,
+                    requested_tokens: None,
+                }
+            }
+            _ => {
+                let formatted = if err_ty.is_empty() {
+                    msg.to_string()
+                } else {
+                    format!("{err_ty}: {msg}")
+                };
+                LlmProviderError::Status {
+                    status: 400,
+                    message: formatted,
+                }
+            }
+        }
+    }
+
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
         if data.is_empty() {
@@ -1045,95 +1182,8 @@ impl AnthropicStreamTranslator {
                     self.add_usage(msg.get("usage"));
                 }
             }
-            "content_block_start" => {
-                let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
-                if let Some(cb) = val.get("content_block") {
-                    let kind = cb.get("type").and_then(Value::as_str).unwrap_or("");
-                    self.block_kinds.insert(idx, kind.to_string());
-                    match kind {
-                        "tool_use" => {
-                            let id = cb
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string();
-                            let name = cb
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string();
-                            chunks.push(StreamingChunk::ToolUseStart {
-                                id,
-                                name,
-                                toolset: non_empty(cb, "toolset_name"),
-                                namespace: None,
-                            });
-                        }
-                        "redacted_thinking" => {
-                            if let Some(d) = cb.get("data").and_then(Value::as_str) {
-                                chunks.push(StreamingChunk::RedactedThinking {
-                                    data: d.to_string(),
-                                });
-                            }
-                        }
-                        kind if is_provider_tool_block(kind) => {
-                            self.provider_tool =
-                                cb.as_object().map(|data| (data.clone(), String::new()));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            "content_block_delta" => {
-                let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
-                if let Some(delta) = val.get("delta") {
-                    match delta.get("type").and_then(Value::as_str) {
-                        Some("text_delta") => {
-                            if let Some(t) = delta.get("text").and_then(Value::as_str)
-                                && !t.is_empty()
-                            {
-                                self.text.push(&mut chunks, idx, t);
-                            }
-                        }
-                        Some("citations_delta") => {
-                            self.citations
-                                .extend(delta.get("citation").and_then(parse_citation));
-                        }
-                        Some("thinking_delta") => {
-                            if let Some(t) = delta.get("thinking").and_then(Value::as_str)
-                                && !t.is_empty()
-                            {
-                                chunks.push(StreamingChunk::ThinkingDelta {
-                                    text: t.to_string(),
-                                });
-                            }
-                        }
-                        Some("signature_delta") => {
-                            if let Some(s) = delta.get("signature").and_then(Value::as_str)
-                                && !s.is_empty()
-                            {
-                                chunks.push(StreamingChunk::ThinkingSignature {
-                                    signature: s.to_string(),
-                                });
-                            }
-                        }
-                        Some("input_json_delta") => {
-                            if let Some(p) = delta.get("partial_json").and_then(Value::as_str)
-                                && !p.is_empty()
-                            {
-                                if let Some((_, input)) = &mut self.provider_tool {
-                                    input.push_str(p);
-                                } else {
-                                    chunks.push(StreamingChunk::ToolUseDelta {
-                                        partial_args: p.to_string(),
-                                    });
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
+            "content_block_start" => self.block_start(&val, &mut chunks),
+            "content_block_delta" => self.block_delta(&val, &mut chunks),
             "content_block_stop" => {
                 let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
                 if self.block_kinds.remove(&idx).as_deref() == Some("tool_use") {
@@ -1186,49 +1236,7 @@ impl AnthropicStreamTranslator {
                     usage,
                 });
             }
-            "error" => {
-                let err_obj = val.get("error").and_then(Value::as_object);
-                let err_ty = err_obj
-                    .and_then(|o| o.get("type"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let msg = err_obj
-                    .and_then(|o| o.get("message"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("upstream stream error");
-                return Err(match err_ty {
-                    "overloaded_error" => LlmProviderError::Transient {
-                        status: 529,
-                        detail: format!("{err_ty}: {msg}"),
-                    },
-                    "api_error" => LlmProviderError::Transient {
-                        status: 500,
-                        detail: format!("{err_ty}: {msg}"),
-                    },
-                    "rate_limit_error" => LlmProviderError::RateLimited {
-                        reason: rate_limit_reason(ProviderKind::Anthropic, data.as_bytes()),
-                        retry_after_seconds: None,
-                    },
-                    "invalid_request_error" if is_anthropic_context_overflow(msg) => {
-                        LlmProviderError::ContextExceeded {
-                            model: self.model.clone(),
-                            limit_tokens: None,
-                            requested_tokens: None,
-                        }
-                    }
-                    _ => {
-                        let formatted = if err_ty.is_empty() {
-                            msg.to_string()
-                        } else {
-                            format!("{err_ty}: {msg}")
-                        };
-                        LlmProviderError::Status {
-                            status: 400,
-                            message: formatted,
-                        }
-                    }
-                });
-            }
+            "error" => return Err(self.stream_error(&val, data)),
             _ => {}
         }
         self.text.after(&chunks);

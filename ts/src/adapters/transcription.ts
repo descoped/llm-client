@@ -8,9 +8,11 @@ import { countedTokens } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
 import { isBlank, type Transcriber } from "../provider.js";
 import {
+  defined,
   parseTranscriptionRequest,
   type FinishReason,
   type JsonValue,
+  type MediaSource,
   type TranscriptionRequest,
   type TranscriptionResponse,
   type TranscriptSegment,
@@ -19,7 +21,6 @@ import {
 import {
   asNonEmptyString,
   asRecord,
-  defined,
   entries,
   finishedGeminiCandidate,
   geminiTokenCounts,
@@ -104,7 +105,7 @@ function fieldsOf(kind: ProviderKind): Fields {
   }
 }
 
-const AUDIO_TYPE = /^audio\/[A-Za-z0-9!#$&\-^_.+]+$/i;
+const AUDIO_TYPE = /^audio\/[A-Z0-9!#$&\-^_.+]+$/i;
 
 /** The checks before any HTTP call, in the spec's order. */
 function preflight(
@@ -145,6 +146,14 @@ function preflight(
   if (!fields.speakers && speakers) {
     throw LlmClientError.configuration("this provider has no field for request.speakers");
   }
+  return recording(connection.kind, fields, audio);
+}
+
+/**
+ * The recording, checked: by URL only where the provider fetches one, or as base64 data of an
+ * `audio/*` type whose format this provider can tell.
+ */
+function recording(kind: ProviderKind, fields: Fields, audio: MediaSource): Audio {
   switch (audio.kind) {
     case "url":
       if (!fields.url) {
@@ -162,7 +171,7 @@ function preflight(
           "a recording must have an audio media type, such as audio/wav",
         );
       }
-      if (connection.kind !== "gemini" && audioFormat(audio.media_type) === undefined) {
+      if (kind !== "gemini" && audioFormat(audio.media_type) === undefined) {
         throw LlmClientError.configuration(
           "this provider reads the format from the file name, and the recording's media type has none",
         );
@@ -387,7 +396,7 @@ function seconds(value: unknown): number | undefined {
   if (value === undefined || value === null) {
     return undefined;
   }
-  if (typeof value !== "number" || !(value >= 0)) {
+  if (typeof value !== "number" || Number.isNaN(value) || value < 0) {
     throw LlmClientError.parse("a time of the transcript is no time");
   }
   return value;

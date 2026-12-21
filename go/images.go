@@ -226,28 +226,13 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 	}
 	return unaryCall(g.egress, ctx, generateImageCall(req.Model),
 		// Built at each attempt, once admitted (spec §6.2.1).
-		func(reqCtx context.Context) (*http.Request, error) {
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint, err := g.url(req)
-			if err != nil {
-				return nil, err
-			}
-			content, err := payload.encode()
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := g.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			httpReq.Header.Set("Content-Type", payload.contentType)
-			return httpReq, nil
-		},
+		attemptPost{
+			request:     req,
+			url:         func() (string, error) { return g.url(req) },
+			encode:      payload.encode,
+			headers:     func(r *http.Request) error { return g.applyHeaders(r, false) },
+			contentType: payload.contentType,
+		}.build,
 		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
 		func(raw []byte) (*ImageResponse, error) { return g.read(raw, req.Model) },
 		imageCallUsage,
@@ -268,37 +253,24 @@ const maxImageSeed = 1<<53 - 1
 
 // checkImageRequest runs the checks of the request before any HTTP call, in the spec's order.
 func checkImageRequest(kind ProviderKind, req ImageRequest) error {
-	if strings.TrimSpace(req.Model) == "" {
-		return NewConfigurationError("request.model must not be empty")
-	}
-	if req.Prompt == "" {
-		return NewConfigurationError("request.prompt must not be empty")
-	}
-	if req.Size != nil && (req.Size.Width < 1 || req.Size.Height < 1) {
-		return NewConfigurationError("request.size must be at least 1 pixel each way")
-	}
-	for _, field := range []struct {
-		name  string
-		value *string
-	}{{"aspect_ratio", req.AspectRatio}, {"resolution", req.Resolution}, {"quality", req.Quality}} {
-		if field.value == nil {
-			continue
+	for _, check := range []struct {
+		refused bool
+		message string
+	}{
+		{strings.TrimSpace(req.Model) == "", "request.model must not be empty"},
+		{req.Prompt == "", "request.prompt must not be empty"},
+		{req.Size != nil && (req.Size.Width < 1 || req.Size.Height < 1), "request.size must be at least 1 pixel each way"},
+		{req.AspectRatio != nil && *req.AspectRatio == "", "request.aspect_ratio must not be empty"},
+		{req.Resolution != nil && *req.Resolution == "", "request.resolution must not be empty"},
+		{req.Quality != nil && *req.Quality == "", "request.quality must not be empty"},
+		{req.Count != nil && *req.Count < 1, "request.count must be at least 1"},
+		{req.Seed != nil && *req.Seed > maxImageSeed, fmt.Sprintf("request.seed must be from 0 to %d", uint64(maxImageSeed))},
+		{req.Background != nil && !req.Background.IsValid(), "request.background must be opaque or transparent"},
+		{req.OutputFormat != nil && !req.OutputFormat.IsValid(), "request.output_format must be png, jpeg or webp"},
+	} {
+		if check.refused {
+			return NewConfigurationError(check.message)
 		}
-		if *field.value == "" {
-			return NewConfigurationError("request." + field.name + " must not be empty")
-		}
-	}
-	if req.Count != nil && *req.Count < 1 {
-		return NewConfigurationError("request.count must be at least 1")
-	}
-	if req.Seed != nil && *req.Seed > maxImageSeed {
-		return NewConfigurationError(fmt.Sprintf("request.seed must be from 0 to %d", uint64(maxImageSeed)))
-	}
-	if req.Background != nil && !req.Background.IsValid() {
-		return NewConfigurationError("request.background must be opaque or transparent")
-	}
-	if req.OutputFormat != nil && !req.OutputFormat.IsValid() {
-		return NewConfigurationError("request.output_format must be png, jpeg or webp")
 	}
 	if err := checkImageFields(kind, req); err != nil {
 		return err
@@ -313,35 +285,23 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 
 // checkImageFields refuses a field the provider does not have.
 func checkImageFields(kind ProviderKind, req ImageRequest) error {
-	missing := func(field string) error {
-		return NewConfigurationError("this provider has no field for request." + field)
-	}
 	switch kind {
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible:
-		if req.AspectRatio != nil {
-			return missing("aspect_ratio")
-		}
-		if req.Resolution != nil {
-			return missing("resolution")
-		}
-		if req.Seed != nil && kind == ProviderKindOpenAI {
-			return missing("seed")
-		}
-		return nil
+		return refuseImageRequestFields(
+			imageRequestField{"aspect_ratio", req.AspectRatio != nil},
+			imageRequestField{"resolution", req.Resolution != nil},
+			imageRequestField{"seed", req.Seed != nil && kind == ProviderKindOpenAI},
+		)
 	case ProviderKindOpenRouter:
 		return nil
 	case ProviderKindGemini:
-		if req.Size != nil {
-			return missing("size")
-		}
-		if req.Quality != nil {
-			return missing("quality")
-		}
-		if req.Count != nil {
-			return missing("count")
-		}
-		if req.Seed != nil {
-			return missing("seed")
+		if err := refuseImageRequestFields(
+			imageRequestField{"size", req.Size != nil},
+			imageRequestField{"quality", req.Quality != nil},
+			imageRequestField{"count", req.Count != nil},
+			imageRequestField{"seed", req.Seed != nil},
+		); err != nil {
+			return err
 		}
 		if req.OutputFormat != nil && *req.OutputFormat == ImageFormatWebP {
 			return NewConfigurationError("gemini makes no webp")
@@ -350,6 +310,23 @@ func checkImageFields(kind ProviderKind, req ImageRequest) error {
 	case ProviderKindAnthropic:
 	}
 	return NewConfigurationError("this provider makes no images")
+}
+
+// imageRequestField is one optional field of an ImageRequest and whether the request sets it.
+type imageRequestField struct {
+	name string
+	set  bool
+}
+
+// refuseImageRequestFields refuses the first field the request sets, which the provider has no field
+// for.
+func refuseImageRequestFields(fields ...imageRequestField) error {
+	for _, field := range fields {
+		if field.set {
+			return NewConfigurationError("this provider has no field for request." + field.name)
+		}
+	}
+	return nil
 }
 
 func checkImageSource(kind ProviderKind, image MediaSource) error {
