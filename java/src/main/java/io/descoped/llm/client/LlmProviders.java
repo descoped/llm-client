@@ -26,8 +26,8 @@ import org.jspecify.annotations.Nullable;
  * the credential's {@link SecretStorage} backend so the caller may safely close its
  * {@link ProviderCredential} immediately after construction; calling {@link Provider#close()}
  * wipes the provider-owned secret memory. A chat call goes through the provider's {@link
- * Provider#chat()}, and a decision through the {@link Provider#decider()} of a {@code system_one}
- * or {@code openrouter} provider ({@code spec/v0.1.md} §2.5).
+ * Provider#chat()}, and a decision through the {@link Provider#decider()} of a {@code
+ * system_one}, {@code openrouter} or {@code openai} provider ({@code spec/v0.1.md} §2.5).
  */
 public final class LlmProviders {
     private static final String CREDENTIAL_CLOSED = "credential has been closed";

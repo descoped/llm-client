@@ -27,11 +27,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
- * Decisions ({@code spec/v0.1.md} §7.6): the types, the request rules, the System One wire and
- * OpenRouter's decision route.
+ * Decisions ({@code spec/v0.1.md} §7.6): the types, the request rules, the System One wire, and
+ * the decision routes of OpenRouter and OpenAI.
  */
 class DecisionTest {
     private static final DecisionCapabilities ALL =
@@ -126,8 +128,9 @@ class DecisionTest {
         for (ProviderKind kind : ProviderKind.values()) {
             LlmProviderError error = refusal(() -> Decisions.parse(kind, request, body));
             switch (kind) {
-                case SYSTEM_ONE, OPENROUTER -> assertInstanceOf(LlmProviderError.Parse.class, error);
-                case OPENAI, OPENAI_COMPATIBLE, GEMINI, ANTHROPIC ->
+                case SYSTEM_ONE, OPENROUTER, OPENAI ->
+                        assertInstanceOf(LlmProviderError.Parse.class, error);
+                case OPENAI_COMPATIBLE, GEMINI, ANTHROPIC ->
                         assertInstanceOf(LlmProviderError.Configuration.class, error);
             }
         }
@@ -379,6 +382,46 @@ class DecisionTest {
                 LlmProviderError.Status.class, openRouterExchange(request, null, 400, refused).error());
     }
 
+    @Test
+    void theOpenAiProviderGivesOutADeciderBesideItsChatUntilItCloses() {
+        Decider decider;
+        try (Provider provider = LlmProviders.openai("sk-canary")) {
+            assertTrue(provider.chat().isPresent());
+            decider = provider.decider().orElseThrow();
+            assertEquals(
+                    new DecisionCapabilities(ALL.questionTypes(), false, true, true),
+                    decider.capabilities());
+        }
+        LlmProviderException ex =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> decider.decide(request(Question.yesNo("a", "x"))));
+        assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        assertFalse(String.valueOf(ex).contains("sk-canary"));
+    }
+
+    @Test
+    void theOverContextMessageOfDecisionsIsNotReadOnChat() throws Exception {
+        String over =
+                "{\"error\":{\"message\":\"Decision input exceeds the token limit.\","
+                        + "\"type\":\"invalid_request_error\",\"param\":null,\"code\":null}}";
+        assertEquals(
+                new LlmProviderError.ContextExceeded("m", null, null),
+                openAiExchange(request(Question.yesNo("a", "x")), 400, over).error());
+        LlmRequest chat = LlmRequest.builder("m", List.of(Message.user("x")), 16).build();
+        Exchange onChat =
+                exchange(
+                        400,
+                        over,
+                        DecisionTest::openAi,
+                        ClientOptions.builder(),
+                        provider -> {
+                            provider.chat().orElseThrow().dispatch(chat);
+                            return null;
+                        });
+        assertInstanceOf(LlmProviderError.Status.class, onChat.error());
+    }
+
     /** What one decide call sent and how it ended. */
     private record Exchange(String body, DecisionResponse response, LlmProviderError error) {}
 
@@ -408,6 +451,16 @@ class DecisionTest {
                 ClientOptions.builder().openrouterProviderPreferences(preferences));
     }
 
+    /** As {@link #exchange}, against an {@code openai} provider. */
+    private static Exchange openAiExchange(DecisionRequest request, int status, String answer)
+            throws Exception {
+        return exchange(request, status, answer, DecisionTest::openAi, ClientOptions.builder());
+    }
+
+    private static Provider openAi(String baseUrl, ClientOptions options) {
+        return LlmProviders.openai("sk-canary", baseUrl, options);
+    }
+
     /** A provider of one kind, built for a loopback base URL. */
     private interface Factory {
         Provider create(String baseUrl, ClientOptions options);
@@ -420,6 +473,22 @@ class DecisionTest {
             Factory factory,
             ClientOptions.Builder options)
             throws Exception {
+        return exchange(
+                status,
+                answer,
+                factory,
+                options,
+                provider -> provider.decider().orElseThrow().decide(request));
+    }
+
+    /** Runs {@code call}, which makes one call and returns its decisions, if it made any. */
+    private static Exchange exchange(
+            int status,
+            String answer,
+            Factory factory,
+            ClientOptions.Builder options,
+            Function<Provider, @Nullable DecisionResponse> call)
+            throws Exception {
         try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             CompletableFuture<String> seen = new CompletableFuture<>();
             Thread.ofVirtual().start(() -> answerOnce(server, status, answer, seen));
@@ -429,7 +498,7 @@ class DecisionTest {
                     factory.create(
                             "http://127.0.0.1:" + server.getLocalPort(),
                             options.retryPolicy(NoRetry.INSTANCE).build())) {
-                response = provider.decider().orElseThrow().decide(request);
+                response = call.apply(provider);
             } catch (LlmProviderException ex) {
                 error = ex.error();
             }
