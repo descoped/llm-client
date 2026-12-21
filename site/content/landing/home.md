@@ -152,6 +152,45 @@ Hello
 Hello end_turn
 ```
 
+## Embeddings, transcription, speech and images from the same provider
+
+The provider you use for chat also gives out an embedder, a transcriber, a speech generator and an image generator,
+wherever its vendor offers one. Each uses the provider's key, timeouts, retries and observer, and each request is
+checked before it is sent, as a chat request is.
+
+Image generation reaches diffusion models on your own machine too, such as FLUX in the `sd-server` of
+stable-diffusion.cpp.
+
+[Read embeddings](/docs/guide/embeddings/), [transcription](/docs/guide/transcription/),
+[speech](/docs/guide/speech/) and [images](/docs/guide/images/)
+
+| Call | What it does | Hosted vendors | On your own machine |
+|---|---|---|---|
+| `embedder()` | Turns texts into vectors | OpenAI, Gemini, OpenRouter, Azure OpenAI | Ollama, LM Studio, llama.cpp |
+| `transcriber()` | Turns a recording into text, with word times and speakers | OpenAI, Gemini, OpenRouter | OpenAI-compatible servers |
+| `speech_generator()` | Reads a text aloud, whole or as a stream | Gemini, OpenRouter | llama.cpp with Qwen3-TTS |
+| `image_generator()` | Makes images from a text and changes images you have | OpenAI, Gemini, OpenRouter | Diffusion models in stable-diffusion.cpp |
+
+## Tools the vendor runs during a call
+
+`provider_tools` lets the model use tools that run at the vendor. It can search the web, read a page, run code in a
+container, search files you gave the vendor, call remote MCP servers and find the right tool among many of your own.
+The tool calls and their results come back as typed blocks in the response.
+
+With computer use, the model sees your screenshots and asks for clicks and typing that your code carries out. Tool
+results can hold images and PDFs, and a tool can require strict arguments.
+
+[Read provider tools](/docs/guide/provider-tools/) and [computer use](/docs/guide/computer-use/)
+
+| Tool | What it does | Vendors |
+|---|---|---|
+| `web_search` | Searches the web | Anthropic, OpenAI, Gemini, OpenRouter |
+| `web_fetch` | Reads a page named in the conversation | Anthropic, Gemini, OpenRouter |
+| `code_execution` | Runs code the model writes, in a container | Anthropic, OpenAI, Gemini |
+| `file_search` | Searches files you gave the vendor | OpenAI, Gemini |
+| `mcp` | Calls the tools of remote MCP servers | Anthropic, OpenAI, Gemini |
+| `tool_search` | Finds your own tools when there are many and loads them | Anthropic, OpenAI |
+
 ## Checked before anything is sent
 
 Mistakes in a request are caught on your machine before any connection opens, and come back as a typed error. These

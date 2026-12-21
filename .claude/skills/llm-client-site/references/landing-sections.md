@@ -2,7 +2,7 @@
 
 For each section: the question it answers, what it is about, where the code proves it, the row kind and the figure
 idea. This is a brief for drafting, not copy. Every point is a lead: read the code before it becomes a sentence, and
-use the product inventory for files. Two rules hold for all thirteen: no problem-and-solution framing, and no claim
+use the product inventory for files. Two rules hold for every section: no problem-and-solution framing, and no claim
 without its place in the code or a run.
 
 ## Contents
@@ -57,6 +57,21 @@ without its place in the code or a run.
   `dispatch` would have, finish reason included; `collect_stream`.
 - **Code**: sse and aggregator files, the streaming TCK scenarios (`streaming-tool-call-parity`).
 - **Figure**: chunks arrive on a line and fold into the response, ending at the same box as the plain call.
+
+## 5a Embeddings, transcription, speech and images from the same provider (row-wide; a table beside the text)
+
+- **Question**: Can I use the same library for embeddings, audio and images?
+- **About**: the embedder, transcriber, speech generator and image generator a provider gives out where its vendor
+  offers one; the hosted vendors and the servers on your own machine (diffusion models included) for each.
+- **Code**: the four interfaces and their adapters; `docs/guide/embeddings.md`, `transcription.md`, `speech.md`,
+  `images.md` hold the tables.
+
+## 5b Tools the vendor runs during a call (row-wide; a table beside the text)
+
+- **Question**: Can the model search the web, run code or call MCP servers through this library?
+- **About**: `provider_tools` and the vendors of each tool, computer use, images and PDFs in tool results, strict
+  tools.
+- **Code**: the provider tool types and adapters; `docs/guide/provider-tools.md` and `computer-use.md`.
 
 ## 6 Checked before anything is sent (row-thirds)
 

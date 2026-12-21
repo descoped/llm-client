@@ -57,7 +57,7 @@ the order of the contract.
 
 ## The landing page
 
-Thirteen sections, each answering one question a developer arriving from a search has. The headings below are the
+The sections, each answering one question a developer arriving from a search has. The headings below are the
 section contract; renaming one means renaming it in `krantho.collections.ts` too. What each section is about, what in
 the code backs it and its row kind are in `references/landing-sections.md`.
 
@@ -66,14 +66,16 @@ the code backs it and its row kind are in `references/landing-sections.md`.
 3. The same library in six languages
 4. What comes back is typed
 5. Streaming ends in the same response as a plain call
-6. Checked before anything is sent
-7. Retries, timeouts and cancellation
-8. Watch every attempt with one hook
-9. Test your code without a network
-10. One specification and one test suite for every language
-11. What llm-client leaves out on purpose
-12. Written for developers and AI assistants
-13. Add it to your project
+6. Embeddings, transcription, speech and images from the same provider
+7. Tools the vendor runs during a call
+8. Checked before anything is sent
+9. Retries, timeouts and cancellation
+10. Watch every attempt with one hook
+11. Test your code without a network
+12. One specification and one test suite for every language
+13. What llm-client leaves out on purpose
+14. Written for developers and AI assistants
+15. Add it to your project
 
 The page is made of what the code does (the product inventory), not of sentences lifted from the documentation. Every
 claim is found in the code or shown by running it, and every command shown was run. A consequence ("so a retry can
@@ -164,6 +166,8 @@ Report what was measured, with the numbers, and anything that does not hold yet.
 
 ## Mistakes already made elsewhere
 
+- Counting the library's parts ("seven factories", "four layers") instead of saying what they do; the only count
+  on the page is the six languages. Cute headings ("More than chat"): headings state what the library provides.
 - A colour, a width or cards changed on their own and nothing else revisited: the page never reached one finished state.
 - Copy picked from the docs instead of built from the product: true sentences, no story.
 - Clipped headings, mannered devices and the project's internal words on a page for newcomers.

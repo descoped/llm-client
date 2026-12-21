@@ -39,6 +39,8 @@ const landing = defineCollection({
     'The same library in six languages',
     'What comes back is typed',
     'Streaming ends in the same response as a plain call',
+    'Embeddings, transcription, speech and images from the same provider',
+    'Tools the vendor runs during a call',
     'Checked before anything is sent',
     'Retries, timeouts and cancellation',
     'Watch every attempt with one hook',
