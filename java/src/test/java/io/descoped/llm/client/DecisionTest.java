@@ -22,6 +22,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -37,7 +38,11 @@ import org.junit.jupiter.api.Test;
  */
 class DecisionTest {
     private static final DecisionCapabilities ALL =
-            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, true);
+            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, true, true);
+
+    /** What the System One wire can send, which OpenRouter's decider shares. */
+    private static final DecisionCapabilities NO_PARTS =
+            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, false, true);
 
     private static DecisionRequest request(Question... questions) {
         return new DecisionRequest("m", DecisionState.text("state"), List.of(questions));
@@ -72,7 +77,7 @@ class DecisionTest {
 
     @Test
     void structureIsCheckedBeforeCapabilities() {
-        DecisionCapabilities none = new DecisionCapabilities(EnumSet.noneOf(QuestionType.class), true, true, true);
+        DecisionCapabilities none = new DecisionCapabilities(EnumSet.noneOf(QuestionType.class), true, true, true, true);
         LlmProviderError badId = refusal(() -> Decisions.checkRequest(request(Question.yesNo("a b", "x")), none));
         assertTrue(
                 ((LlmProviderError.Configuration) badId).message().contains("must have an id"),
@@ -81,7 +86,8 @@ class DecisionTest {
         assertTrue(
                 ((LlmProviderError.Configuration) noType).message().contains("no yes_no questions"),
                 noType::toString);
-        DecisionCapabilities noDefinitions = new DecisionCapabilities(ALL.questionTypes(), false, true, true);
+        DecisionCapabilities noDefinitions =
+                new DecisionCapabilities(ALL.questionTypes(), false, true, true, true);
         LlmProviderError definitions =
                 refusal(
                         () ->
@@ -89,6 +95,52 @@ class DecisionTest {
                                         request(Question.yesNo("ab", "x").withDefinitions(null, "no")),
                                         noDefinitions));
         assertInstanceOf(LlmProviderError.Configuration.class, definitions);
+    }
+
+    @Test
+    void aStateHasItsJsonForm() {
+        DecisionState state =
+                DecisionState.parts(
+                        StatePart.text("a"),
+                        StatePart.json(JsonCodec.parse("{\"b\":1}")),
+                        StatePart.image(MediaSource.base64("image/png", "iVBORw0KGgo=")),
+                        StatePart.image(MediaSource.url("https://example.com/a.png")));
+        String json =
+                "{\"kind\":\"parts\",\"parts\":[{\"kind\":\"text\",\"text\":\"a\"},"
+                        + "{\"kind\":\"json\",\"value\":{\"b\":1}},"
+                        + "{\"kind\":\"image\",\"source\":{\"kind\":\"base64\","
+                        + "\"media_type\":\"image/png\",\"data\":\"iVBORw0KGgo=\"}},"
+                        + "{\"kind\":\"image\",\"source\":{\"kind\":\"url\","
+                        + "\"url\":\"https://example.com/a.png\"}}]}";
+        assertEquals(json, JsonCodec.stringify(state.toJson()));
+        for (DecisionState each :
+                List.of(state, DecisionState.text("a"), DecisionState.json(JsonValue.array()))) {
+            assertEquals(each, DecisionState.fromJson(each.toJson()));
+        }
+    }
+
+    @Test
+    void aStateKeepsItsOwnCopyOfTheParts() {
+        List<StatePart> given = new ArrayList<>(List.of(StatePart.text("a")));
+        DecisionState.Parts state = DecisionState.parts(given);
+        given.clear();
+        assertEquals(List.of(StatePart.text("a")), state.parts());
+        assertThrows(UnsupportedOperationException.class, () -> state.parts().clear());
+    }
+
+    @Test
+    void aStateOfPartsIsCheckedBeforeItIsRefusedAsNotOffered() {
+        String[] expected = {"at least one part", "no state made of parts"};
+        List<DecisionState> states =
+                List.of(DecisionState.parts(), DecisionState.parts(StatePart.text("x")));
+        for (int i = 0; i < expected.length; i++) {
+            DecisionRequest request =
+                    new DecisionRequest("m", states.get(i), List.of(Question.yesNo("a", "x")));
+            LlmProviderError error = refusal(() -> Decisions.checkRequest(request, NO_PARTS));
+            String message =
+                    assertInstanceOf(LlmProviderError.Configuration.class, error).message();
+            assertTrue(message.contains(expected[i]), message);
+        }
     }
 
     @Test
@@ -170,7 +222,7 @@ class DecisionTest {
             assertTrue(local.transcriber().isEmpty());
             assertTrue(local.imageGenerator().isEmpty());
             assertTrue(local.speechGenerator().isEmpty());
-            assertEquals(ALL, local.decider().orElseThrow().capabilities());
+            assertEquals(NO_PARTS, local.decider().orElseThrow().capabilities());
         }
         try (Provider hosted = LlmProviders.systemOne("ts-key")) {
             assertEquals(ProviderAuthMode.API_KEY, hosted.authMode());
@@ -313,7 +365,7 @@ class DecisionTest {
     void onlyOpenRouterOfTheChatKindsGivesOutADecider() {
         try (Provider openrouter = LlmProviders.openrouter("sk-or-canary")) {
             assertTrue(openrouter.chat().isPresent());
-            assertEquals(ALL, openrouter.decider().orElseThrow().capabilities());
+            assertEquals(NO_PARTS, openrouter.decider().orElseThrow().capabilities());
         }
         try (Provider compatible = LlmProviders.openaiCompatible("http://127.0.0.1:8080")) {
             assertTrue(compatible.chat().isPresent());
@@ -389,7 +441,7 @@ class DecisionTest {
             assertTrue(provider.chat().isPresent());
             decider = provider.decider().orElseThrow();
             assertEquals(
-                    new DecisionCapabilities(ALL.questionTypes(), false, true, true),
+                    new DecisionCapabilities(ALL.questionTypes(), false, true, true, true),
                     decider.capabilities());
         }
         LlmProviderException ex =

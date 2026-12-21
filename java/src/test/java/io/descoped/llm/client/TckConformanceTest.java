@@ -1416,6 +1416,7 @@ final class TckConformanceTest {
                         .collect(Collectors.toSet()),
                 json.getBoolean("yes_no_definitions").orElseThrow(),
                 json.getBoolean("state_json").orElseThrow(),
+                json.getBoolean("state_parts").orElseThrow(),
                 json.getBoolean("refusal").orElseThrow());
     }
 
