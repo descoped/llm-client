@@ -1,20 +1,21 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.Chat;
+import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ComputerUse;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
-import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
 import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.Provider;
 import io.descoped.llm.client.ProviderAuthMode;
-import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.ProviderTool;
@@ -52,7 +53,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.1.md} §7). */
-public final class AnthropicProvider implements LlmProvider {
+public final class AnthropicProvider implements Provider {
     /** Default Anthropic API base URL. */
     public static final String DEFAULT_BASE_URL = "https://api.anthropic.com";
     /** Normative {@code anthropic-version} header value. */
@@ -62,21 +63,20 @@ public final class AnthropicProvider implements LlmProvider {
     /** The {@code anthropic-beta} of the MCP connector, sent when a request has MCP servers. */
     public static final String ANTHROPIC_MCP_BETA = "mcp-client-2026-11-21";
 
-    private static final Set<ProviderCapability> DEFAULT_CAPABILITIES =
+    private static final Set<ChatCapability> DEFAULT_CAPABILITIES =
             Collections.unmodifiableSet(
                     EnumSet.of(
-                            ProviderCapability.BASIC_COMPLETION,
-                            ProviderCapability.STREAMING,
-                            ProviderCapability.TOOL_USE,
-                            ProviderCapability.STRUCTURED_OUTPUTS,
-                            ProviderCapability.MULTI_TURN_REASONING,
-                            ProviderCapability.PROMPT_CACHING,
-                            ProviderCapability.WEB_SEARCH,
-                            ProviderCapability.WEB_FETCH,
-                            ProviderCapability.CODE_EXECUTION,
-                            ProviderCapability.MCP,
-                            ProviderCapability.TOOL_SEARCH,
-                            ProviderCapability.COMPUTER_USE));
+                            ChatCapability.STREAMING,
+                            ChatCapability.TOOL_USE,
+                            ChatCapability.STRUCTURED_OUTPUTS,
+                            ChatCapability.MULTI_TURN_REASONING,
+                            ChatCapability.PROMPT_CACHING,
+                            ChatCapability.WEB_SEARCH,
+                            ChatCapability.WEB_FETCH,
+                            ChatCapability.CODE_EXECUTION,
+                            ChatCapability.MCP,
+                            ChatCapability.TOOL_SEARCH,
+                            ChatCapability.COMPUTER_USE));
 
     // Keys and block types of the Messages API that its requests, answers and stream share.
     private static final String MODEL = "model";
@@ -100,8 +100,9 @@ public final class AnthropicProvider implements LlmProvider {
     private final AdapterSupport.AuthHeaderApplier authApplier;
     private final boolean sendOauthBeta;
     private final HttpEgress egress;
-    private final Set<ProviderCapability> capabilities;
+    private final Set<ChatCapability> capabilities;
     private final ProviderLifecycle lifecycle;
+    private final Chat chat = new MessagesChat();
 
     /**
      * Constructs an Anthropic Messages API adapter.
@@ -125,8 +126,8 @@ public final class AnthropicProvider implements LlmProvider {
         this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
-                options.capabilitiesOverride() != null
-                        ? options.capabilitiesOverride()
+                options.chatCapabilitiesOverride() != null
+                        ? options.chatCapabilitiesOverride()
                         : DEFAULT_CAPABILITIES;
     }
 
@@ -195,48 +196,56 @@ public final class AnthropicProvider implements LlmProvider {
     }
 
     @Override
-    public Set<ProviderCapability> capabilities() {
-        return capabilities;
+    public Optional<Chat> chat() {
+        return Optional.of(chat);
     }
 
-    @Override
-    public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-        lifecycle.preflight(this, request, false, cancel);
-        boolean mcp = hasMcp(request);
-        McpTokens.Slots tokens = new McpTokens.Slots();
-        JsonValue.JsonObject wire = buildBody(request, false, tokens);
+    /** The chat this provider gives out; closing the provider ends it. */
+    private final class MessagesChat implements Chat {
+        @Override
+        public Set<ChatCapability> capabilities() {
+            return capabilities;
+        }
 
-        String model = request.model();
-        return egress.unary(
-                cancel,
-                HttpEgress.CallSpec.dispatch(model),
-                // Built at each attempt, once it is admitted: an MCP server's token is read
-                // then (spec §6.2.1).
-                () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
-                resp -> classifyError(resp, model),
-                body -> parseBody(AdapterSupport.parseJson(body, "Anthropic"), model),
-                LlmResponse::usage);
-    }
+        @Override
+        public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+            lifecycle.preflight(this, kind(), authMode, request, false, cancel);
+            boolean mcp = hasMcp(request);
+            McpTokens.Slots tokens = new McpTokens.Slots();
+            JsonValue.JsonObject wire = buildBody(request, false, tokens);
 
-    @Override
-    public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-        lifecycle.preflight(this, request, true, cancel);
-        boolean mcp = hasMcp(request);
-        McpTokens.Slots tokens = new McpTokens.Slots();
-        JsonValue.JsonObject wire = buildBody(request, true, tokens);
+            String model = request.model();
+            return egress.unary(
+                    cancel,
+                    HttpEgress.CallSpec.dispatch(model),
+                    // Built at each attempt, once it is admitted: an MCP server's token is read
+                    // then (spec §6.2.1).
+                    () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
+                    resp -> classifyError(resp, model),
+                    body -> parseBody(AdapterSupport.parseJson(body, "Anthropic"), model),
+                    LlmResponse::usage);
+        }
 
-        HttpEgress.StreamHead head =
-                egress.stream(
-                        cancel,
-                        HttpEgress.CallSpec.dispatchStream(request.model()),
-                        // Built at each attempt, once it is admitted: an MCP server's token is
-                        // read then (spec §6.2.1).
-                        () -> buildHttpRequest(endpointUri(), tokens.encode(wire), true, mcp),
-                        resp -> classifyError(resp, request.model()));
+        @Override
+        public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+            lifecycle.preflight(this, kind(), authMode, request, true, cancel);
+            boolean mcp = hasMcp(request);
+            McpTokens.Slots tokens = new McpTokens.Slots();
+            JsonValue.JsonObject wire = buildBody(request, true, tokens);
 
-        List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        AnthropicStreamTranslator translator = new AnthropicStreamTranslator(request.model());
-        return egress.openSseStream(head, initial, cancel, translator::translate);
+            HttpEgress.StreamHead head =
+                    egress.stream(
+                            cancel,
+                            HttpEgress.CallSpec.dispatchStream(request.model()),
+                            // Built at each attempt, once it is admitted: an MCP server's token is
+                            // read then (spec §6.2.1).
+                            () -> buildHttpRequest(endpointUri(), tokens.encode(wire), true, mcp),
+                            resp -> classifyError(resp, request.model()));
+
+            List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
+            AnthropicStreamTranslator translator = new AnthropicStreamTranslator(request.model());
+            return egress.openSseStream(head, initial, cancel, translator::translate);
+        }
     }
 
     @Override
@@ -248,7 +257,7 @@ public final class AnthropicProvider implements LlmProvider {
         String afterId = null;
         HttpEgress.CallSpec call = HttpEgress.CallSpec.listModels();
 
-        for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
+        for (int page = 1; page <= Provider.MAX_MODEL_LIST_PAGES; page++) {
             String cursor = afterId;
             JsonValue parsed =
                     egress.unary(
@@ -333,10 +342,10 @@ public final class AnthropicProvider implements LlmProvider {
                 throw new LlmProviderError.Parse("Anthropic models list repeated last_id cursor")
                         .toException();
             }
-            if (page >= LlmProvider.MAX_MODEL_LIST_PAGES) {
+            if (page >= Provider.MAX_MODEL_LIST_PAGES) {
                 throw new LlmProviderError.Parse(
                                 "Anthropic models list exceeded maximum of "
-                                        + LlmProvider.MAX_MODEL_LIST_PAGES
+                                        + Provider.MAX_MODEL_LIST_PAGES
                                         + " pages")
                         .toException();
             }
@@ -345,7 +354,7 @@ public final class AnthropicProvider implements LlmProvider {
 
         throw new LlmProviderError.Parse(
                         "Anthropic models list exceeded maximum of "
-                                + LlmProvider.MAX_MODEL_LIST_PAGES
+                                + Provider.MAX_MODEL_LIST_PAGES
                                 + " pages")
                 .toException();
     }
@@ -463,7 +472,7 @@ public final class AnthropicProvider implements LlmProvider {
             }
             // Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
             case ProviderTool.FileSearch _ ->
-                    throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.FILE_SEARCH)
+                    throw new LlmProviderError.CapabilityUnsupported(ChatCapability.FILE_SEARCH)
                             .toException();
             case ProviderTool.Mcp(var servers) -> mcpToolsets(servers, body, tokens);
             // The BM25 variant takes a query in words, as OpenAI's search does (spec §7).

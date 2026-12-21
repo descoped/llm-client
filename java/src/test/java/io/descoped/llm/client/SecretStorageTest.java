@@ -360,7 +360,7 @@ final class SecretStorageTest {
                             ProviderProfileParams.builder("openai-probe", ProviderKind.OPENAI)
                                     .build());
             try (ProviderCredential.ApiKey cred = ProviderCredential.apiKey("sk-absent-heap-ok");
-                    LlmProvider provider = LlmProviders.create(profile, cred)) {
+                    Provider provider = LlmProviders.create(profile, cred)) {
                 if (cred.secretStorage() != SecretStorage.HEAP) {
                     throw new AssertionError("expected HEAP storage, got " + cred.secretStorage());
                 }
@@ -429,7 +429,7 @@ final class SecretStorageTest {
                             ProviderProfileParams.builder("openai-safe-probe", ProviderKind.OPENAI)
                                     .build());
             ProviderCredential.ApiKey cred = ProviderCredential.apiKey("sk-present-safe-ok");
-            try (LlmProvider provider = LlmProviders.create(profile, cred)) {
+            try (Provider provider = LlmProviders.create(profile, cred)) {
                 if (cred.secretStorage() != SecretStorage.SAFE_BUFFERS) {
                     throw new AssertionError(
                             "expected SAFE_BUFFERS storage, got " + cred.secretStorage());

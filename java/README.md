@@ -62,13 +62,13 @@ The snippets below are shortened from the scenarios that [ReadmeQuickstartTest.j
 
 ### 1. Unary Completion (Direct Vendor Factories)
 
-Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `LlmProvider` owns secret bytes:
+Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `Provider` owns secret bytes. A `Provider` is the connection to the vendor; each kind of call goes through an interface it gives out — `chat()`, `embedder()`, `transcriber()`, `imageGenerator()` and `speechGenerator()` — as an `Optional` that is empty when the provider does not offer that call. Every built-in adapter has a chat; closing the provider ends everything it gave out:
 
 ```java
 import io.descoped.llm.client.*;
 import java.util.List;
 
-try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+try (Provider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
     LlmRequest request = LlmRequest.builder(
                     "gpt-6-luna",
                     List.of(
@@ -77,7 +77,8 @@ try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))
                     128)
             .build();
 
-    LlmResponse response = provider.dispatch(request);
+    Chat chat = provider.chat().orElseThrow();
+    LlmResponse response = chat.dispatch(request);
     System.out.println(response.text());
 }
 ```
@@ -94,7 +95,7 @@ import io.descoped.llm.client.streaming.*;
 
 CancellationToken cancel = CancellationToken.create();
 LlmResponse assembled =
-        provider.dispatchStream(request, cancel)
+        chat.dispatchStream(request, cancel)
                 .collect(
                         chunk -> {
                             if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
@@ -136,7 +137,7 @@ LlmRequest turn1 = LlmRequest.builder("claude-sonnet-4-6", history, 256)
         .toolChoice(ToolChoice.AUTO)
         .build();
 
-LlmResponse first = provider.dispatch(turn1);
+LlmResponse first = chat.dispatch(turn1);
 history.add(first.toAssistantMessage());
 
 List<ContentBlock.ToolResult> results = new ArrayList<>();
@@ -149,7 +150,7 @@ history.add(Message.toolResults(results));
 LlmRequest turn2 = LlmRequest.builder("claude-sonnet-4-6", history, 256)
         .tools(tools)
         .build();
-LlmResponse answer = provider.dispatch(turn2);
+LlmResponse answer = chat.dispatch(turn2);
 System.out.println(answer.text());
 ```
 
@@ -179,21 +180,21 @@ LlmRequest request = LlmRequest.builder(
         .responseFormat(ResponseFormat.jsonSchema("person", personSchema))
         .build();
 
-LlmResponse response = provider.dispatch(request);
+LlmResponse response = chat.dispatch(request);
 JsonValue extracted = response.parseJson();
 System.out.println(extracted);
 ```
 
 ### 5. Live Model Discovery (`listModels`)
 
-Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, the retry policy and limiter applied to each page request, and no redirects). Each `ModelInfo` holds what the provider publishes about the model: its limits, the kinds of data it takes and gives, its reasoning levels, and whether it takes tools and a JSON schema. A component is `null` when the provider does not publish it; OpenAI publishes only the id. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
+Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `Provider.MAX_MODEL_LIST_PAGES = 20`, the retry policy and limiter applied to each page request, and no redirects). Each `ModelInfo` holds what the provider publishes about the model: its limits, the kinds of data it takes and gives, its reasoning levels, and whether it takes tools and a JSON schema. A component is `null` when the provider does not publish it; OpenAI publishes only the id. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
 
 
 ```java
 import io.descoped.llm.client.*;
 import java.util.List;
 
-try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
+try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
     List<ModelInfo> models = provider.listModels();
     for (ModelInfo model : models) {
         System.out.println(model.id() + " -> " + model.contextWindow()); // null: not published
@@ -220,15 +221,15 @@ AimdLimiter limiter = new AimdLimiter();
 ClientOptions options =
         ClientOptions.builder().retryPolicy(new ResilientRetry()).limiter(limiter).build();
 
-try (LlmProvider provider =
+try (Provider provider =
         LlmProviders.anthropic(System.getenv("ANTHROPIC_API_KEY"), null, options)) {
-    System.out.println(provider.dispatch(request).text());
+    System.out.println(provider.chat().orElseThrow().dispatch(request).text());
 }
 ```
 
 ### 6. Deterministic Cassette Recording & Replay
 
-Record live unary responses into an RFC 8785 (JCS) SHA-256 keyed `LlmCassette` and replay them offline without network calls:
+Record the live unary responses of a provider's chat into an RFC 8785 (JCS) SHA-256 keyed `LlmCassette` and replay them offline without network calls. `RecordingProvider` gives out what the provider it wraps gives out, and records only its chat; the chat of a `ReplayProvider` advertises the cassette's `capabilities`, and it gives out no other call interface:
 
 ```java
 import io.descoped.llm.client.*;
@@ -237,7 +238,7 @@ import io.descoped.llm.client.json.JsonCodec;
 
 LlmCassette cassette;
 try (RecordingProvider recorder = new RecordingProvider(liveProvider)) {
-    recorder.dispatch(request);
+    recorder.chat().orElseThrow().dispatch(request);
     cassette = recorder.toCassette("weather-turn-1");
 }
 
@@ -245,7 +246,7 @@ String serialized = JsonCodec.stringifyPretty(cassette.toJson());
 LlmCassette loaded = LlmCassette.fromJson(JsonCodec.parse(serialized));
 
 try (ReplayProvider replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, loaded)) {
-    LlmResponse replayed = replayer.dispatch(request);
+    LlmResponse replayed = replayer.chat().orElseThrow().dispatch(request);
     System.out.println(replayed.text());
 }
 ```
@@ -278,7 +279,7 @@ List<ModelSpec> catalog = List.of(
                 "GPT-6 Luna",
                 200_000L,
                 16_384L,
-                Set.of(ProviderCapability.BASIC_COMPLETION, ProviderCapability.TOOL_USE),
+                Set.of(ChatCapability.STREAMING, ChatCapability.TOOL_USE),
                 List.of(ReasoningEffort.LOW, ReasoningEffort.MEDIUM)),
         new ModelSpec(
                 "gemini",
@@ -287,7 +288,7 @@ List<ModelSpec> catalog = List.of(
                 "Gemini 3.5 Flash Lite",
                 1_048_576L,
                 65_536L,
-                Set.of(ProviderCapability.BASIC_COMPLETION, ProviderCapability.STRUCTURED_OUTPUTS),
+                Set.of(ChatCapability.STREAMING, ChatCapability.STRUCTURED_OUTPUTS),
                 List.of(ReasoningEffort.NONE, ReasoningEffort.LOW)));
 
 List<ProviderProfile> profiles = List.of(openaiProfile, geminiProfile);
@@ -299,7 +300,7 @@ Map<String, ProviderProfile> byId = Map.of(
         geminiProfile.id(), geminiProfile);
 
 ProviderProfile selected = byId.get(route.profileId());
-LlmProvider provider;
+Provider provider;
 try (ProviderCredential credential = ProviderCredential.apiKey(System.getenv("OPENAI_API_KEY"))) {
     provider = LlmProviders.create(selected, credential);
 }
@@ -307,7 +308,7 @@ try (provider) {
     LlmRequest req = LlmRequest.builder(
                     route.canonicalModel(), List.of(Message.user("Hello!")), 64)
             .build();
-    LlmResponse resp = provider.dispatch(req);
+    LlmResponse resp = provider.chat().orElseThrow().dispatch(req);
     System.out.println(resp.text());
 }
 ```
@@ -320,7 +321,7 @@ The Java artifact works directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with 
 
 - **JSpecify nullability:** Every exported package is annotated `@NullMarked` with `@Nullable` on nullable parameters, return types, and record components (`org.jspecify:jspecify` is `<optional>true</optional>` and `requires static org.jspecify;`). Kotlin reads these annotations straight from the class files, so non-null methods such as `reply.text()` surface as `String` and nullable accessors such as `reply.upstreamRoute()` or `err.retryAfterSeconds()` surface as `UpstreamRoute?` / `Long?`.
 - **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`, `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) map to exhaustive Kotlin `when` expressions without an `else` branch.
-- **`AutoCloseable.use`:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement `AutoCloseable` and work directly with Kotlin's `.use { ... }`.
+- **`AutoCloseable.use`:** `Provider`, `ProviderCredential`, and `ChunkStream` implement `AutoCloseable` and work directly with Kotlin's `.use { ... }`.
 - **Non-null collection defaults and keyless loopback:** The collections of `LlmRequest` and `ModelSpec` (such as `tools()` and `aliases()`) are non-null, so pass `emptyList()` or use the builder instead of `null`. A collection marked `@Nullable`, such as `ModelInfo.inputModalities()`, is `null` when it is not set or not published. For keyless loopback endpoints, call the 1-arg `LlmProviders.openaiCompatible("http://127.0.0.1:11434")` overload instead of passing `null`.
 
 ```kotlin
@@ -345,7 +346,7 @@ fun runExample(apiKey: CharArray, baseUrl: String? = null): LlmResponse {
             64,
         ).build()
 
-        val reply: LlmResponse = provider.dispatchStream(request).use { stream ->
+        val reply: LlmResponse = provider.chat().orElseThrow().dispatchStream(request).use { stream ->
             stream.collect { chunk ->
                 if (chunk is StreamingChunk.TextDelta) {
                     print(chunk.text())

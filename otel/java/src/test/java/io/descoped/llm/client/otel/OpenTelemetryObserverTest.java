@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
-import io.descoped.llm.client.LlmProvider;
+import io.descoped.llm.client.Provider;
 import io.descoped.llm.client.LlmProviders;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.Message;
@@ -71,12 +71,14 @@ class OpenTelemetryObserverTest {
                             });
             ClientOptions options = ClientOptions.builder().observer(observer).build();
             String url = "http://127.0.0.1:" + server.getLocalPort();
-            try (LlmProvider provider = LlmProviders.openaiCompatible(url, options)) {
+            try (Provider provider = LlmProviders.openaiCompatible(url, options)) {
                 LlmRequest request =
                         LlmRequest.builder("m", List.of(Message.user("a secret prompt")), 16)
                                 .build();
                 String text =
-                        provider.dispatchStream(request, CancellationToken.create())
+                        provider.chat()
+                                .orElseThrow()
+                                .dispatchStream(request, CancellationToken.create())
                                 .collect()
                                 .text();
                 served.get(10, TimeUnit.SECONDS);

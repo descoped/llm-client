@@ -57,12 +57,12 @@ class ErrorTextTest {
     @Test
     void transportFailureDoesNotEchoTheRequestUrl() {
         // Nothing listens on port 1.
-        try (LlmProvider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1")) {
+        try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1")) {
             LlmRequest req =
                     LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
             CancellationToken none = CancellationToken.none();
             LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> provider.dispatch(req, none));
+                    assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(req, none));
             assertFalse(
                     (ex + " " + ex.getMessage() + " " + ex.error()).contains("/v1/chat/completions"),
                     () -> "error leaked the request URL: " + ex);

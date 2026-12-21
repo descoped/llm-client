@@ -8,7 +8,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Closeable pull-based stream of {@link StreamingChunk} frames returned by
- * {@link io.descoped.llm.client.LlmProvider#dispatchStream}.
+ * {@link io.descoped.llm.client.Chat#dispatchStream}.
  *
  * <p>Callers should always close the stream (e.g. via {@code try-with-resources} or
  * {@link #collect()}) so underlying HTTP subscriptions are torn down promptly on early exit.

@@ -31,7 +31,7 @@ public record ModelSpec(
         @Nullable String displayName,
         long contextWindow,
         long maxOutput,
-        Set<ProviderCapability> capabilities,
+        Set<ChatCapability> capabilities,
         List<ReasoningEffort> supportedReasoning) {
 
     private static final String PROVIDER_KEY = "provider";
@@ -138,8 +138,8 @@ public record ModelSpec(
                                         new LlmProviderError.Configuration(
                                                         "ModelSpec missing array 'capabilities'")
                                                 .toException());
-        EnumSet<ProviderCapability> caps = EnumSet.noneOf(ProviderCapability.class);
-        caps.addAll(stringArray(capsArr, CAPABILITIES_KEY, ProviderCapability::fromWireValue));
+        EnumSet<ChatCapability> caps = EnumSet.noneOf(ChatCapability.class);
+        caps.addAll(stringArray(capsArr, CAPABILITIES_KEY, ChatCapability::fromWireValue));
 
         JsonValue.JsonArray reasoningArr = optionalArray(obj, SUPPORTED_REASONING_KEY);
         List<ReasoningEffort> reasoning =

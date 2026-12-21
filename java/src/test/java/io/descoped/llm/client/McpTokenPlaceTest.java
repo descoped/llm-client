@@ -39,13 +39,13 @@ class McpTokenPlaceTest {
                         .providerTools(List.of(new ProviderTool.Mcp(List.of(server))))
                         .build();
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
-                LlmProvider provider =
+                Provider provider =
                         LlmProviders.anthropic(
                                 "sk-ant-test",
                                 "http://127.0.0.1:" + socket.getLocalPort(),
                                 null)) {
             CompletableFuture<String> body = CompletableFuture.supplyAsync(() -> answer(socket));
-            assertThrows(LlmProviderException.class, () -> provider.dispatch(request));
+            assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request));
             String sent = body.get();
             assertTrue(sent.contains("\"text\":\"" + lookalike + "\""), sent);
             assertTrue(sent.contains("\"authorization_token\":\"mcp-secret\""), sent);

@@ -338,10 +338,11 @@ final class LiveSmokeTest {
      * {@code promptCache} holds a vendor whose adapter offers it, and {@code list_models}.
      */
     static void runSmokeTarget(
-            LlmProvider provider,
+            Provider provider,
             String targetName,
             String model,
             Optional<EdgeVendor> promptCache) {
+        Chat chat = provider.chat().orElseThrow();
         // 1. unary_text
         LlmRequest textRequest =
                 LlmRequest.builder(
@@ -352,7 +353,7 @@ final class LiveSmokeTest {
                                 1024)
                         .build();
 
-        LlmResponse unaryResp = provider.dispatch(textRequest, CancellationToken.none());
+        LlmResponse unaryResp = chat.dispatch(textRequest, CancellationToken.none());
         assertFalse(
                 unaryResp.modelId().isEmpty(),
                 () -> targetName + " [unary_text]: expected non-empty modelId");
@@ -372,7 +373,7 @@ final class LiveSmokeTest {
         // 2. stream_text
         StreamAggregator aggregator = new StreamAggregator();
         int textDeltaCount = 0;
-        try (ChunkStream stream = provider.dispatchStream(textRequest, CancellationToken.none())) {
+        try (ChunkStream stream = chat.dispatchStream(textRequest, CancellationToken.none())) {
             for (Optional<StreamingChunk> item = stream.next();
                     item.isPresent();
                     item = stream.next()) {
@@ -427,7 +428,7 @@ final class LiveSmokeTest {
                         .toolChoice(new ToolChoice.Auto())
                         .build();
 
-        LlmResponse turn1Resp = provider.dispatch(turn1Req, CancellationToken.none());
+        LlmResponse turn1Resp = chat.dispatch(turn1Req, CancellationToken.none());
         List<ContentBlock.ToolUse> toolUses = extractToolUses(turn1Resp.content());
         assertFalse(
                 toolUses.isEmpty(),
@@ -462,7 +463,7 @@ final class LiveSmokeTest {
                         .toolChoice(new ToolChoice.None())
                         .build();
 
-        LlmResponse turn2Resp = provider.dispatch(turn2Req, CancellationToken.none());
+        LlmResponse turn2Resp = chat.dispatch(turn2Req, CancellationToken.none());
         String turn2Text = concatText(turn2Resp.content()).trim();
         assertFalse(
                 turn2Text.isEmpty(),
@@ -483,7 +484,7 @@ final class LiveSmokeTest {
                                 new ResponseFormat.JsonSchema("smoke_answer", SMOKE_ANSWER_SCHEMA))
                         .build();
 
-        LlmResponse structuredResp = provider.dispatch(structuredReq, CancellationToken.none());
+        LlmResponse structuredResp = chat.dispatch(structuredReq, CancellationToken.none());
         String structuredText = concatText(structuredResp.content()).trim();
         assertFalse(
                 structuredText.isEmpty(),
@@ -530,8 +531,8 @@ final class LiveSmokeTest {
                                     16)
                             .promptCaching(true)
                             .build();
-            LlmResponse first = provider.dispatch(cacheRequest, CancellationToken.none());
-            LlmResponse second = provider.dispatch(cacheRequest, CancellationToken.none());
+            LlmResponse first = chat.dispatch(cacheRequest, CancellationToken.none());
+            LlmResponse second = chat.dispatch(cacheRequest, CancellationToken.none());
             long cached = second.usage().cachedTokens();
             assertTrue(
                     (cached > 0 || !guaranteed) && cached <= second.usage().inputTokens(),
@@ -656,7 +657,7 @@ final class LiveSmokeTest {
     // reply (or a stream), and `badKey` holds a credential the vendor refuses.
 
     /** A provider for {@code vendor} at {@code baseUrl} (its own when null) with a refused key. */
-    private static LlmProvider badKeyProvider(EdgeVendor vendor, String baseUrl) {
+    private static Provider badKeyProvider(EdgeVendor vendor, String baseUrl) {
         ProviderProfile profile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder(vendor.badKeyProfile(), vendor.kind())
@@ -820,7 +821,7 @@ final class LiveSmokeTest {
     }
 
     private static void mediaInput(
-            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+            Provider direct, String targetName, String model, CancellationToken cancel) {
         JsonValue.JsonObject media = smokeMedia();
         JsonValue.JsonObject document = media.getObject("document").orElseThrow();
         Message question =
@@ -836,7 +837,7 @@ final class LiveSmokeTest {
         LlmResponse resp;
         try {
             resp =
-                    direct.dispatch(
+                    direct.chat().orElseThrow().dispatch(
                             LlmRequest.builder(model, List.of(question), 1024).build(), cancel);
         } catch (LlmProviderException e) {
             if (!refusedByModel(e.error())) {
@@ -856,7 +857,8 @@ final class LiveSmokeTest {
     }
 
     private static void toolMedia(
-            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+            Provider direct, String targetName, String model, CancellationToken cancel) {
+        Chat directChat = direct.chat().orElseThrow();
         JsonValue.JsonObject media = smokeMedia();
         JsonValue.JsonObject tool = media.getObject("tool").orElseThrow();
         ToolDefinition look =
@@ -869,7 +871,7 @@ final class LiveSmokeTest {
         LlmResponse turn1;
         try {
             turn1 =
-                    direct.dispatch(
+                    directChat.dispatch(
                             LlmRequest.builder(model, List.copyOf(messages), 1024)
                                     .tools(List.of(look))
                                     .build(),
@@ -892,7 +894,7 @@ final class LiveSmokeTest {
         LlmResponse turn2;
         try {
             turn2 =
-                    direct.dispatch(
+                    directChat.dispatch(
                             LlmRequest.builder(model, List.copyOf(messages), 1024)
                                     .tools(List.of(look))
                                     .build(),
@@ -925,7 +927,8 @@ final class LiveSmokeTest {
      * back whole for a second turn, which the vendor must take.
      */
     private static void mcp(
-            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+            Provider direct, String targetName, String model, CancellationToken cancel) {
+        Chat directChat = direct.chat().orElseThrow();
         List<Message> messages = new ArrayList<>();
         messages.add(
                 Message.user(
@@ -933,7 +936,7 @@ final class LiveSmokeTest {
                                 + " sentence."));
         LlmResponse turn1;
         try {
-            turn1 = direct.dispatch(mcpRequest(model, messages), cancel);
+            turn1 = directChat.dispatch(mcpRequest(model, messages), cancel);
         } catch (LlmProviderException e) {
             if (!refusedByModel(e.error())) {
                 throw edgeFailure(
@@ -952,7 +955,7 @@ final class LiveSmokeTest {
         messages.add(Message.user("Now name one built-in tool of that API, in a few words."));
         LlmResponse turn2;
         try {
-            turn2 = direct.dispatch(mcpRequest(model, messages), cancel);
+            turn2 = directChat.dispatch(mcpRequest(model, messages), cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(targetName, "mcp", "turn 2 dispatch failed: " + e.getMessage(), e);
         }
@@ -989,7 +992,8 @@ final class LiveSmokeTest {
      * with its namespace.
      */
     private static void toolSearch(
-            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+            Provider direct, String targetName, String model, CancellationToken cancel) {
+        Chat directChat = direct.chat().orElseThrow();
         List<ToolDefinition> tools =
                 List.of(
                         GET_WEATHER_TOOL.withDeferLoading(true),
@@ -1004,7 +1008,7 @@ final class LiveSmokeTest {
         messages.add(Message.user("What is the weather in Oslo? Use your tools."));
         LlmResponse turn1;
         try {
-            turn1 = direct.dispatch(toolSearchRequest(model, messages, tools), cancel);
+            turn1 = directChat.dispatch(toolSearchRequest(model, messages, tools), cancel);
         } catch (LlmProviderException e) {
             if (!refusedByModel(e.error())) {
                 throw edgeFailure(
@@ -1031,7 +1035,7 @@ final class LiveSmokeTest {
                 Message.toolResults(List.of(ContentBlock.toolResult(call.id(), "Sunny, 3 C"))));
         LlmResponse turn2;
         try {
-            turn2 = direct.dispatch(toolSearchRequest(model, messages, tools), cancel);
+            turn2 = directChat.dispatch(toolSearchRequest(model, messages, tools), cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(
                     targetName, "tool_search", "turn 2 dispatch failed: " + e.getMessage(), e);
@@ -1083,7 +1087,7 @@ final class LiveSmokeTest {
      */
     private static void webSearch(
             EdgeVendor vendor,
-            LlmProvider direct,
+            Provider direct,
             String targetName,
             String model,
             CancellationToken cancel) {
@@ -1118,7 +1122,7 @@ final class LiveSmokeTest {
                         Message.user("Say that again in Norwegian."));
         LlmResponse turn2;
         try {
-            turn2 = direct.dispatch(searchRequest(model, again), cancel);
+            turn2 = direct.chat().orElseThrow().dispatch(searchRequest(model, again), cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(
                     targetName, "web_search", "turn 2 dispatch failed: " + e.getMessage(), e);
@@ -1148,7 +1152,7 @@ final class LiveSmokeTest {
     /** The provider reads a page by its address. */
     private static void webFetch(
             EdgeVendor vendor,
-            LlmProvider direct,
+            Provider direct,
             String targetName,
             String model,
             CancellationToken cancel) {
@@ -1164,7 +1168,7 @@ final class LiveSmokeTest {
                         .build();
         LlmResponse resp;
         try {
-            resp = direct.dispatch(request, cancel);
+            resp = direct.chat().orElseThrow().dispatch(request, cancel);
         } catch (LlmProviderException e) {
             if (!refusedByModel(e.error())) {
                 throw edgeFailure(targetName, "web_fetch", "dispatch failed: " + e.getMessage(), e);
@@ -1187,7 +1191,7 @@ final class LiveSmokeTest {
      */
     private static void codeExecution(
             EdgeVendor vendor,
-            LlmProvider direct,
+            Provider direct,
             String targetName,
             String model,
             CancellationToken cancel) {
@@ -1234,7 +1238,7 @@ final class LiveSmokeTest {
         LlmResponse turn2;
         try {
             turn2 =
-                    direct.dispatch(
+                    direct.chat().orElseThrow().dispatch(
                             codeRequest(model, again, new ProviderTool.CodeExecution(container)),
                             cancel);
         } catch (LlmProviderException e) {
@@ -1254,7 +1258,7 @@ final class LiveSmokeTest {
      */
     private static void computerUse(
             EdgeVendor vendor,
-            LlmProvider direct,
+            Provider direct,
             String targetName,
             String model,
             CancellationToken cancel) {
@@ -1294,7 +1298,7 @@ final class LiveSmokeTest {
         LlmResponse turn2;
         try {
             turn2 =
-                    direct.dispatch(
+                    direct.chat().orElseThrow().dispatch(
                             screenRequest(
                                     model,
                                     List.of(
@@ -1375,10 +1379,10 @@ final class LiveSmokeTest {
     private record Streamed(LlmResponse response, List<String> seen) {}
 
     private static Streamed streamCollect(
-            LlmProvider provider, LlmRequest request, CancellationToken cancel) {
+            Provider provider, LlmRequest request, CancellationToken cancel) {
         StreamAggregator aggregator = new StreamAggregator();
         List<String> seen = new ArrayList<>();
-        try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
+        try (ChunkStream stream = provider.chat().orElseThrow().dispatchStream(request, cancel)) {
             for (Optional<StreamingChunk> item = stream.next();
                     item.isPresent();
                     item = stream.next()) {
@@ -1448,7 +1452,7 @@ final class LiveSmokeTest {
      */
     private static void thinkingReplay(
             EdgeVendor vendor,
-            LlmProvider direct,
+            Provider direct,
             LlmRequest replayTurn1,
             Streamed replay1,
             String targetName,
@@ -1520,7 +1524,7 @@ final class LiveSmokeTest {
                         .build();
         LlmResponse replayResp2;
         try {
-            replayResp2 = direct.dispatch(replayTurn2, CancellationToken.none());
+            replayResp2 = direct.chat().orElseThrow().dispatch(replayTurn2, CancellationToken.none());
         } catch (LlmProviderException e) {
             throw edgeFailure(targetName, "thinking_replay", "turn 2 failed: " + e.getMessage(), e);
         }
@@ -1553,11 +1557,12 @@ final class LiveSmokeTest {
      */
     private static void runEdges(
             EdgeVendor vendor,
-            LlmProvider recorded,
-            LlmProvider direct,
-            LlmProvider badKey,
+            Provider recorded,
+            Provider direct,
+            Provider badKey,
             String targetName,
             String model) {
+        Chat recordedChat = recorded.chat().orElseThrow();
         CancellationToken cancel = CancellationToken.none();
 
         // unicode: non-ASCII and escaped characters out and back.
@@ -1570,7 +1575,7 @@ final class LiveSmokeTest {
                         .build();
         LlmResponse unicodeResp;
         try {
-            unicodeResp = recorded.dispatch(unicodeReq, cancel);
+            unicodeResp = recordedChat.dispatch(unicodeReq, cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(targetName, "unicode", "dispatch failed: " + e.getMessage(), e);
         }
@@ -1601,7 +1606,7 @@ final class LiveSmokeTest {
             boolean preflight = level.effort() == ReasoningEffort.NONE && vendor.nonePreflight();
             LlmResponse resp;
             try {
-                resp = recorded.dispatch(req, cancel);
+                resp = recordedChat.dispatch(req, cancel);
             } catch (LlmProviderException e) {
                 if (preflight) {
                     if (!(e.error() instanceof LlmProviderError.Configuration)) {
@@ -1652,7 +1657,7 @@ final class LiveSmokeTest {
                         .build();
         LlmResponse maxTokensResp;
         try {
-            maxTokensResp = recorded.dispatch(maxTokensReq, cancel);
+            maxTokensResp = recordedChat.dispatch(maxTokensReq, cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(targetName, "max_tokens", "dispatch failed: " + e.getMessage(), e);
         }
@@ -1677,7 +1682,7 @@ final class LiveSmokeTest {
             boolean preflight = sc.name().equals("top_k") && vendor.topKPreflight();
             LlmResponse resp;
             try {
-                resp = recorded.dispatch(pongRequest(model).sampling(sc.sampling()).build(), cancel);
+                resp = recordedChat.dispatch(pongRequest(model).sampling(sc.sampling()).build(), cancel);
             } catch (LlmProviderException e) {
                 if (preflight) {
                     if (!(e.error() instanceof LlmProviderError.Configuration)) {
@@ -1729,7 +1734,7 @@ final class LiveSmokeTest {
                         .build();
         LlmResponse structuredResp = null;
         try {
-            structuredResp = recorded.dispatch(structuredReq, cancel);
+            structuredResp = recordedChat.dispatch(structuredReq, cancel);
         } catch (LlmProviderException e) {
             if (!vendor.reasoningOptional() || !refusedByModel(e.error())) {
                 throw edgeFailure(
@@ -1747,7 +1752,7 @@ final class LiveSmokeTest {
         // tool_choice_required: the model must call a tool.
         try {
             LlmResponse resp =
-                    recorded.dispatch(
+                    recordedChat.dispatch(
                             weatherRequest(model, "What is the weather in Oslo right now?", 256)
                                     .toolChoice(new ToolChoice.Required())
                                     .build(),
@@ -1773,7 +1778,7 @@ final class LiveSmokeTest {
         List<ToolDefinition> smokeTools = toolDefinitions(toolDoc);
         try {
             LlmResponse resp =
-                    recorded.dispatch(
+                    recordedChat.dispatch(
                             LlmRequest.builder(
                                             model,
                                             List.of(
@@ -1813,7 +1818,7 @@ final class LiveSmokeTest {
                         .build();
         LlmResponse parallelResp1;
         try {
-            parallelResp1 = recorded.dispatch(parallelTurn1, cancel);
+            parallelResp1 = recordedChat.dispatch(parallelTurn1, cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(targetName, "parallel_tools", "turn 1 failed: " + e.getMessage(), e);
         }
@@ -1841,7 +1846,7 @@ final class LiveSmokeTest {
                         .build();
         LlmResponse parallelResp2;
         try {
-            parallelResp2 = direct.dispatch(parallelTurn2, cancel);
+            parallelResp2 = direct.chat().orElseThrow().dispatch(parallelTurn2, cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(targetName, "parallel_tools", "turn 2 failed: " + e.getMessage(), e);
         }
@@ -2055,7 +2060,7 @@ final class LiveSmokeTest {
                     "The central bank raised interest rates.");
 
     private static void embeddings(
-            LlmProvider provider, String embeddingModel, String targetName, String model) {
+            Provider provider, String embeddingModel, String targetName, String model) {
         Embedder embedder =
                 provider.embedder()
                         .orElseThrow(
@@ -2109,7 +2114,7 @@ final class LiveSmokeTest {
      * What a server of one's own does beside chat, when its model is named. Such a server may count
      * no tokens, and give no word times.
      */
-    private static void runCompatExtras(LlmProvider provider, String targetName, String model) {
+    private static void runCompatExtras(Provider provider, String targetName, String model) {
         String embeddingModel = envOrNull("SMOKE_COMPAT_EMBEDDING_MODEL");
         if (embeddingModel != null) {
             List<float[]> vectors;
@@ -2180,7 +2185,7 @@ final class LiveSmokeTest {
 
     /** The {@code speech} check: {@code smoke-media.json}'s sentence read aloud, as WAV. */
     private static void speak(
-            LlmProvider provider,
+            Provider provider,
             String speechModel,
             @Nullable String voice,
             String targetName,
@@ -2232,7 +2237,7 @@ final class LiveSmokeTest {
      * chunks and then one end chunk.
      */
     private static void speakStream(
-            LlmProvider provider,
+            Provider provider,
             String speechModel,
             @Nullable String voice,
             String targetName,
@@ -2296,7 +2301,7 @@ final class LiveSmokeTest {
     }
 
     private static void transcription(
-            LlmProvider provider, String transcriptionModel, String targetName, String model) {
+            Provider provider, String transcriptionModel, String targetName, String model) {
         Transcriber transcriber =
                 provider.transcriber()
                         .orElseThrow(
@@ -2348,7 +2353,7 @@ final class LiveSmokeTest {
     }
 
     private static void image(
-            LlmProvider provider, String imageModel, String targetName, String model) {
+            Provider provider, String imageModel, String targetName, String model) {
         ImageGenerator generator =
                 provider.imageGenerator()
                         .orElseThrow(
@@ -2410,12 +2415,12 @@ final class LiveSmokeTest {
      * Streams {@code request}, cancels after the first text delta, and requires the stream to end
      * with {@link LlmProviderError.Cancelled} within 30 s.
      */
-    private static void cancelStream(LlmProvider provider, LlmRequest request, String targetName) {
+    private static void cancelStream(Provider provider, LlmRequest request, String targetName) {
         String check = "cancel_stream";
         CancellationToken callCancel = CancellationToken.create();
         ChunkStream stream;
         try {
-            stream = provider.dispatchStream(request, callCancel);
+            stream = provider.chat().orElseThrow().dispatchStream(request, callCancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(targetName, check, "dispatch_stream failed: " + e.getMessage(), e);
         }
@@ -2468,14 +2473,14 @@ final class LiveSmokeTest {
 
     /** Dispatches {@code request} and requires it to fail as a status error with {@code status}. */
     private static void expectStatus(
-            LlmProvider provider,
+            Provider provider,
             LlmRequest request,
             int status,
             String targetName,
             String check) {
         LlmResponse resp;
         try {
-            resp = provider.dispatch(request, CancellationToken.none());
+            resp = provider.chat().orElseThrow().dispatch(request, CancellationToken.none());
         } catch (LlmProviderException e) {
             if (statusOf(e.error()) != status) {
                 throw edgeFailure(
@@ -2600,13 +2605,13 @@ final class LiveSmokeTest {
 
                 Optional<EdgeVendor> edges = edgeVendor(scenario.kind());
                 try (ProviderCredential _ = credential;
-                        LlmProvider provider =
+                        Provider provider =
                                 LlmProviders.create(
                                         profile, credential, smokeOptions(scenario.scenarioId()))) {
                     runSmokeTarget(provider, scenario.scenarioId(), scenario.model(), edges);
                     if (edges.isPresent()) {
                         EdgeVendor vendor = edges.get();
-                        try (LlmProvider badKey = badKeyProvider(vendor, baseUrl)) {
+                        try (Provider badKey = badKeyProvider(vendor, baseUrl)) {
                             runEdges(
                                     vendor,
                                     provider,
@@ -2681,7 +2686,7 @@ final class LiveSmokeTest {
             // target leaves a cassette at no extra cost. Closing `direct` closes the recorder's
             // provider too.
             try (ProviderCredential credential = target.openCredential();
-                    LlmProvider direct =
+                    Provider direct =
                             LlmProviders.create(
                                     target.profile(), credential, smokeOptions(target.name()))) {
                 RecordingProvider recorder = new RecordingProvider(direct);
@@ -2697,7 +2702,7 @@ final class LiveSmokeTest {
                 runSmokeTarget(recorder, target.name(), target.model(), edges);
                 if (edges.isPresent()) {
                     EdgeVendor vendor = edges.get();
-                    try (LlmProvider badKey =
+                    try (Provider badKey =
                             badKeyProvider(vendor, envOrNull(vendor.baseUrlEnv()))) {
                         runEdges(
                                 vendor, recorder, direct, badKey, target.name(), target.model());

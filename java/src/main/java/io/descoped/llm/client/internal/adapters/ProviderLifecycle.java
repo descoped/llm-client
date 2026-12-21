@@ -1,9 +1,11 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.CancellationToken;
-import io.descoped.llm.client.LlmProvider;
+import io.descoped.llm.client.Chat;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.Preflight;
+import io.descoped.llm.client.ProviderAuthMode;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import java.util.Objects;
@@ -39,14 +41,19 @@ final class ProviderLifecycle {
     }
 
     /**
-     * The whole pre-flight of a completion, in §2.5 order: the first two steps here, then the
-     * request's own guards ({@link Preflight#check}).
+     * The whole pre-flight of a completion to {@code chat}, which this provider gave out, in §2.5
+     * order: the first two steps here, then the request's own guards ({@link Preflight#check}).
      */
     void preflight(
-            LlmProvider provider, LlmRequest request, boolean streaming, CancellationToken cancel) {
+            Chat chat,
+            ProviderKind kind,
+            ProviderAuthMode authMode,
+            LlmRequest request,
+            boolean streaming,
+            CancellationToken cancel) {
         Objects.requireNonNull(request, "request");
         enter(cancel);
-        Preflight.check(provider, request, streaming, cancel);
+        Preflight.check(chat, kind, authMode, request, streaming, cancel);
     }
 
     /** Closes the egress, then wipes the credential; only the first call does anything. */

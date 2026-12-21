@@ -39,7 +39,7 @@ final class ReadmeQuickstartTest {
      */
     @SuppressWarnings("unused")
     static void readmeSection1UnaryCompileCheck() {
-        try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+        try (Provider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
             LlmRequest request =
                     LlmRequest.builder(
                                     "gpt-6-luna",
@@ -50,18 +50,19 @@ final class ReadmeQuickstartTest {
                                     128)
                             .build();
 
-            LlmResponse response = provider.dispatch(request);
+            Chat chat = provider.chat().orElseThrow();
+            LlmResponse response = chat.dispatch(request);
             System.out.println(response.text());
         }
     }
 
     /**
-     * Compile-checks the exact live {@link LlmProvider#listModels()} snippet from
+     * Compile-checks the exact live {@link Provider#listModels()} snippet from
      * {@code java/README.md} §5 without hitting the network.
      */
     @SuppressWarnings("unused")
     static void readmeSection5ListModelsCompileCheck() {
-        try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
+        try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
             List<ModelInfo> models = provider.listModels();
             for (ModelInfo model : models) {
                 System.out.println(model.id() + " -> " + model.contextWindow()); // null: not published
@@ -81,9 +82,9 @@ final class ReadmeQuickstartTest {
         ClientOptions options =
                 ClientOptions.builder().retryPolicy(new ResilientRetry()).limiter(limiter).build();
 
-        try (LlmProvider provider =
+        try (Provider provider =
                 LlmProviders.anthropic(System.getenv("ANTHROPIC_API_KEY"), null, options)) {
-            System.out.println(provider.dispatch(request).text());
+            System.out.println(provider.chat().orElseThrow().dispatch(request).text());
         }
     }
 
@@ -92,8 +93,8 @@ final class ReadmeQuickstartTest {
         LlmRequest request =
                 LlmRequest.builder("gpt-6-luna", List.of(Message.user("Stream a haiku")), 128)
                         .build();
-        LlmProvider provider =
-                new InMemoryStubProvider(
+        Chat chat =
+                new InMemoryStubChat(
                         ProviderKind.OPENAI,
                         List.of(),
                         List.of(
@@ -106,7 +107,7 @@ final class ReadmeQuickstartTest {
         StringBuilder printed = new StringBuilder();
         CancellationToken cancel = CancellationToken.create();
         LlmResponse assembled =
-                provider.dispatchStream(request, cancel)
+                chat.dispatchStream(request, cancel)
                         .collect(
                                 chunk -> {
                                     if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
@@ -158,8 +159,8 @@ final class ReadmeQuickstartTest {
                         "claude-sonnet-4-6",
                         null);
 
-        InMemoryStubProvider provider =
-                new InMemoryStubProvider(
+        Chat chat =
+                new InMemoryStubChat(
                         ProviderKind.ANTHROPIC, List.of(scriptedTurn1, scriptedTurn2), List.of());
 
         List<Message> history = new ArrayList<>();
@@ -171,7 +172,7 @@ final class ReadmeQuickstartTest {
                         .toolChoice(ToolChoice.AUTO)
                         .build();
 
-        LlmResponse first = provider.dispatch(turn1);
+        LlmResponse first = chat.dispatch(turn1);
         history.add(first.toAssistantMessage());
 
         List<ContentBlock.ToolResult> results = new ArrayList<>();
@@ -183,7 +184,7 @@ final class ReadmeQuickstartTest {
 
         LlmRequest turn2 =
                 LlmRequest.builder("claude-sonnet-4-6", history, 256).tools(tools).build();
-        LlmResponse answer = provider.dispatch(turn2);
+        LlmResponse answer = chat.dispatch(turn2);
 
         assertEquals("It is 4 C in Oslo.", answer.text());
         assertEquals(3, history.size());
@@ -219,8 +220,8 @@ final class ReadmeQuickstartTest {
                         .responseFormat(ResponseFormat.jsonSchema("person", personSchema))
                         .build();
 
-        LlmProvider provider =
-                new InMemoryStubProvider(
+        Chat chat =
+                new InMemoryStubChat(
                         ProviderKind.GEMINI,
                         List.of(
                                 new LlmResponse(
@@ -233,7 +234,7 @@ final class ReadmeQuickstartTest {
                                         null)),
                         List.of());
 
-        LlmResponse response = provider.dispatch(request);
+        LlmResponse response = chat.dispatch(request);
         JsonValue extracted = response.parseJson();
         assertEquals("Ada Lovelace", extracted.asObject().orElseThrow().getString("name").orElseThrow());
         assertEquals(36L, extracted.asObject().orElseThrow().getLong("age").orElseThrow());
@@ -251,12 +252,12 @@ final class ReadmeQuickstartTest {
                         new TokenUsage(8, 6, 0),
                         "gpt-6-luna",
                         null);
-        LlmProvider liveProvider =
-                new InMemoryStubProvider(ProviderKind.OPENAI, List.of(scripted), List.of());
+        Provider liveProvider =
+                new InMemoryStubProvider(ProviderKind.OPENAI, List.of(scripted));
 
         LlmCassette cassette;
         try (RecordingProvider recorder = new RecordingProvider(liveProvider)) {
-            recorder.dispatch(request);
+            recorder.chat().orElseThrow().dispatch(request);
             cassette = recorder.toCassette("weather-turn-1");
         }
 
@@ -264,7 +265,7 @@ final class ReadmeQuickstartTest {
         LlmCassette loaded = LlmCassette.fromJson(JsonCodec.parse(serialized));
 
         try (ReplayProvider replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, loaded)) {
-            LlmResponse replayed = replayer.dispatch(request);
+            LlmResponse replayed = replayer.chat().orElseThrow().dispatch(request);
             assertEquals("Clear and 4 C.", replayed.text());
         }
     }
@@ -291,9 +292,7 @@ final class ReadmeQuickstartTest {
                                 "GPT-6 Luna",
                                 200_000L,
                                 16_384L,
-                                Set.of(
-                                        ProviderCapability.BASIC_COMPLETION,
-                                        ProviderCapability.TOOL_USE),
+                                Set.of(ChatCapability.STREAMING, ChatCapability.TOOL_USE),
                                 List.of(ReasoningEffort.LOW, ReasoningEffort.MEDIUM)),
                         new ModelSpec(
                                 "gemini",
@@ -303,8 +302,8 @@ final class ReadmeQuickstartTest {
                                 1_048_576L,
                                 65_536L,
                                 Set.of(
-                                        ProviderCapability.BASIC_COMPLETION,
-                                        ProviderCapability.STRUCTURED_OUTPUTS),
+                                        ChatCapability.STREAMING,
+                                        ChatCapability.STRUCTURED_OUTPUTS),
                                 List.of(ReasoningEffort.NONE, ReasoningEffort.LOW)));
 
         List<ProviderProfile> profiles = List.of(openaiProfile, geminiProfile);
@@ -320,13 +319,13 @@ final class ReadmeQuickstartTest {
         assertEquals("openai-main", selected.id());
         assertEquals("gpt-6-luna", route.canonicalModel());
 
-        LlmProvider provider;
+        Provider provider;
         try (ProviderCredential credential = ProviderCredential.apiKey("sk-readme-routing-test")) {
             provider = LlmProviders.create(selected, credential);
         }
         try (provider) {
             assertEquals(ProviderKind.OPENAI, provider.kind());
-            assertFalse(provider.capabilities().isEmpty());
+            assertFalse(provider.chat().orElseThrow().capabilities().isEmpty());
         }
 
         // Verify the routed request also replays cleanly through a cassette.
@@ -343,26 +342,22 @@ final class ReadmeQuickstartTest {
         LlmCassette cassette =
                 new LlmCassette(
                         "routing-check",
-                        Set.of(ProviderCapability.BASIC_COMPLETION),
+                        Set.of(),
                         List.of(new CassetteEntry(JcsCanonicalizer.requestDigest(req), expected)));
         try (ReplayProvider replayer = ReplayProvider.fromCassette(selected.kind(), cassette)) {
-            LlmResponse resp = replayer.dispatch(req);
+            LlmResponse resp = replayer.chat().orElseThrow().dispatch(req);
             assertEquals("Hi!", resp.text());
         }
     }
 
-    private static final class InMemoryStubProvider implements LlmProvider {
+    /** A provider with only a chat, which answers from scripted responses. */
+    private static final class InMemoryStubProvider implements Provider {
         private final ProviderKind kind;
-        private final Deque<LlmResponse> unaryResponses;
-        private final List<StreamingChunk> streamChunks;
+        private final InMemoryStubChat chat;
 
-        InMemoryStubProvider(
-                ProviderKind kind,
-                List<LlmResponse> unaryResponses,
-                List<StreamingChunk> streamChunks) {
+        InMemoryStubProvider(ProviderKind kind, List<LlmResponse> unaryResponses) {
             this.kind = kind;
-            this.unaryResponses = new ArrayDeque<>(unaryResponses);
-            this.streamChunks = List.copyOf(streamChunks);
+            this.chat = new InMemoryStubChat(kind, unaryResponses, List.of());
         }
 
         @Override
@@ -381,23 +376,51 @@ final class ReadmeQuickstartTest {
         }
 
         @Override
-        public Set<ProviderCapability> capabilities() {
+        public List<ModelInfo> listModels(CancellationToken cancel) {
+            cancel.throwIfCancelled();
+            return List.of();
+        }
+
+        @Override
+        public Optional<Chat> chat() {
+            return Optional.of(chat);
+        }
+    }
+
+    /** A chat answering from scripted responses and chunks, after the normative pre-flight. */
+    private static final class InMemoryStubChat implements Chat {
+        private final ProviderKind kind;
+        private final Deque<LlmResponse> unaryResponses;
+        private final List<StreamingChunk> streamChunks;
+
+        InMemoryStubChat(
+                ProviderKind kind,
+                List<LlmResponse> unaryResponses,
+                List<StreamingChunk> streamChunks) {
+            this.kind = kind;
+            this.unaryResponses = new ArrayDeque<>(unaryResponses);
+            this.streamChunks = List.copyOf(streamChunks);
+        }
+
+        @Override
+        public Set<ChatCapability> capabilities() {
             return Set.of(
-                    ProviderCapability.BASIC_COMPLETION,
-                    ProviderCapability.STREAMING,
-                    ProviderCapability.TOOL_USE,
-                    ProviderCapability.STRUCTURED_OUTPUTS);
+                    ChatCapability.STREAMING,
+                    ChatCapability.TOOL_USE,
+                    ChatCapability.STRUCTURED_OUTPUTS);
         }
 
         @Override
         public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-            Preflight.check(this, request, false, cancel);
+            Preflight.check(
+                    this, kind, ProviderAuthMode.UNSPECIFIED, request, false, cancel);
             return unaryResponses.removeFirst();
         }
 
         @Override
         public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-            Preflight.check(this, request, true, cancel);
+            Preflight.check(
+                    this, kind, ProviderAuthMode.UNSPECIFIED, request, true, cancel);
             Deque<StreamingChunk> queue = new ArrayDeque<>(streamChunks);
             return new ChunkStream() {
                 @Override
@@ -410,12 +433,6 @@ final class ReadmeQuickstartTest {
                     queue.clear();
                 }
             };
-        }
-
-        @Override
-        public List<ModelInfo> listModels(CancellationToken cancel) {
-            cancel.throwIfCancelled();
-            return List.of();
         }
     }
 }
