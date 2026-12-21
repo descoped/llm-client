@@ -100,9 +100,10 @@ final class McpSecretTest {
                         attempts.incrementAndGet();
                     }
                 };
-        ProviderCredential token = ProviderCredential.oauthBearer(TOKEN);
-        LlmRequest request = request(token);
-        token.close();
+        LlmRequest request;
+        try (ProviderCredential token = ProviderCredential.oauthBearer(TOKEN)) {
+            request = request(token);
+        }
         // A port nothing listens on: a call that went out would fail as transport, not
         // configuration.
         try (Provider provider =
