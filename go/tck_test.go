@@ -1519,7 +1519,7 @@ func wireScenarioCredential(sc map[string]any) (*ProviderCredential, error) {
 func (r *wireScenarioRun) clientOptions(profV map[string]any) (ClientOptions, error) {
 	opts := DefaultClientOptions()
 	if capsRaw, ok := jsonSlice(profV, "chat_capabilities_override"); ok {
-		set := NewCapabilitySet()
+		set := NewChatCapabilitySet()
 		for _, item := range capsRaw {
 			if s, ok := item.(string); ok {
 				set[ChatCapability(s)] = struct{}{}

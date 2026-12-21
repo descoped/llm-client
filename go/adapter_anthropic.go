@@ -33,7 +33,7 @@ type AnthropicProvider struct {
 	closed           bool
 	sendOAuthBeta    bool
 	egress           *httpEgress
-	chatCapabilities CapabilitySet
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewAnthropicProvider(
@@ -107,8 +107,8 @@ func (p *AnthropicProvider) Chat() (Chat, bool) { return anthropicChat{p}, true 
 // anthropicChat is what AnthropicProvider.Chat gives out: its calls go through the provider's connection.
 type anthropicChat struct{ p *AnthropicProvider }
 
-func (c anthropicChat) Capabilities() CapabilitySet { return c.p.chatCapabilities.Clone() }
-func (c anthropicChat) MinOutputTokens() uint32     { return 1 }
+func (c anthropicChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c anthropicChat) MinOutputTokens() uint32         { return 1 }
 
 func (p *AnthropicProvider) String() string {
 	if p == nil {

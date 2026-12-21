@@ -239,14 +239,14 @@ func readmeQuickstartMultiProviderRouting(apiKey string) (string, string, error)
 			ID:            "gpt-6-luna",
 			ContextWindow: 200000,
 			MaxOutput:     16384,
-			Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+			Capabilities:  llmclient.NewChatCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
 		},
 		{
 			Provider:      "anthropic",
 			ID:            "claude-sonnet-4-6",
 			ContextWindow: 200000,
 			MaxOutput:     16384,
-			Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+			Capabilities:  llmclient.NewChatCapabilitySet(llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
 		},
 	}
 

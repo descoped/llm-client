@@ -20,7 +20,7 @@ type OpenAIResponsesProvider struct {
 	authHeader       *secretBytes
 	closed           bool
 	egress           *httpEgress
-	chatCapabilities CapabilitySet
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewOpenAIResponsesProvider(
@@ -85,8 +85,8 @@ func (p *OpenAIResponsesProvider) Chat() (Chat, bool) { return responsesChat{p},
 // responsesChat is what OpenAIResponsesProvider.Chat gives out: its calls go through the provider's connection.
 type responsesChat struct{ p *OpenAIResponsesProvider }
 
-func (c responsesChat) Capabilities() CapabilitySet { return c.p.chatCapabilities.Clone() }
-func (c responsesChat) MinOutputTokens() uint32     { return 16 }
+func (c responsesChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c responsesChat) MinOutputTokens() uint32         { return 16 }
 
 func (p *OpenAIResponsesProvider) String() string {
 	if p == nil {

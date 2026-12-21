@@ -39,7 +39,7 @@ type OpenAIChatProvider struct {
 	closed           bool
 	dialect          chatDialect
 	egress           *httpEgress
-	chatCapabilities CapabilitySet
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewOpenAICompatibleProvider(
@@ -160,8 +160,8 @@ func (p *OpenAIChatProvider) Chat() (Chat, bool) { return chatCompletionsChat{p}
 // chatCompletionsChat is what OpenAIChatProvider.Chat gives out: its calls go through the provider's connection.
 type chatCompletionsChat struct{ p *OpenAIChatProvider }
 
-func (c chatCompletionsChat) Capabilities() CapabilitySet { return c.p.chatCapabilities.Clone() }
-func (c chatCompletionsChat) MinOutputTokens() uint32     { return 1 }
+func (c chatCompletionsChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c chatCompletionsChat) MinOutputTokens() uint32         { return 1 }
 
 func (p *OpenAIChatProvider) String() string {
 	if p == nil {

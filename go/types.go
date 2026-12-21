@@ -309,30 +309,30 @@ func (c *ChatCapability) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// CapabilitySet is a value-type set of ChatCapability values.
-type CapabilitySet map[ChatCapability]struct{}
+// ChatCapabilitySet is a value-type set of ChatCapability values.
+type ChatCapabilitySet map[ChatCapability]struct{}
 
-func NewCapabilitySet(caps ...ChatCapability) CapabilitySet {
-	s := make(CapabilitySet, len(caps))
+func NewChatCapabilitySet(caps ...ChatCapability) ChatCapabilitySet {
+	s := make(ChatCapabilitySet, len(caps))
 	for _, c := range caps {
 		s[c] = struct{}{}
 	}
 	return s
 }
 
-func (s CapabilitySet) Has(c ChatCapability) bool {
+func (s ChatCapabilitySet) Has(c ChatCapability) bool {
 	_, ok := s[c]
 	return ok
 }
 
-func (s CapabilitySet) Clone() CapabilitySet {
+func (s ChatCapabilitySet) Clone() ChatCapabilitySet {
 	if s == nil {
 		return nil
 	}
 	return maps.Clone(s)
 }
 
-func (s CapabilitySet) Sorted() []ChatCapability {
+func (s ChatCapabilitySet) Sorted() []ChatCapability {
 	out := make([]ChatCapability, 0, len(s))
 	for c := range s {
 		out = append(out, c)
@@ -341,11 +341,11 @@ func (s CapabilitySet) Sorted() []ChatCapability {
 	return out
 }
 
-func (s CapabilitySet) MarshalJSON() ([]byte, error) {
+func (s ChatCapabilitySet) MarshalJSON() ([]byte, error) {
 	return json.Marshal(s.Sorted())
 }
 
-func (s *CapabilitySet) UnmarshalJSON(data []byte) error {
+func (s *ChatCapabilitySet) UnmarshalJSON(data []byte) error {
 	if isJSONNull(data) {
 		return fmt.Errorf("capabilities must be an array, got null")
 	}
@@ -356,7 +356,7 @@ func (s *CapabilitySet) UnmarshalJSON(data []byte) error {
 	if rawItems == nil {
 		return fmt.Errorf("capabilities must be an array")
 	}
-	set := make(CapabilitySet, len(rawItems))
+	set := make(ChatCapabilitySet, len(rawItems))
 	for _, item := range rawItems {
 		var c ChatCapability
 		if err := json.Unmarshal(item, &c); err != nil {
@@ -2000,7 +2000,7 @@ type ModelSpec struct {
 	DisplayName        *string
 	ContextWindow      uint64
 	MaxOutput          uint64
-	Capabilities       CapabilitySet
+	Capabilities       ChatCapabilitySet
 	SupportedReasoning []ReasoningEffort
 }
 

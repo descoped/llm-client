@@ -311,8 +311,8 @@ type observedChat struct {
 	provider *observedProvider
 }
 
-func (c *observedChat) Capabilities() CapabilitySet { return c.inner.Capabilities() }
-func (c *observedChat) MinOutputTokens() uint32     { return c.inner.MinOutputTokens() }
+func (c *observedChat) Capabilities() ChatCapabilitySet { return c.inner.Capabilities() }
+func (c *observedChat) MinOutputTokens() uint32         { return c.inner.MinOutputTokens() }
 
 func (c *observedChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	ctx, call := c.provider.begin(ctx, OperationDispatch, req.Model)

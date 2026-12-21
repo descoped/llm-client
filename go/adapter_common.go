@@ -516,11 +516,11 @@ func apiKeyBearer(cred *ProviderCredential, provider string) ([]byte, error) {
 
 // advertisedCapabilities is what an adapter's Chat advertises: ClientOptions.ChatCapabilitiesOverride when it is
 // set, in place of the adapter's own defaults. An empty override is set: a chat with no capabilities.
-func advertisedCapabilities(options ClientOptions, defaults ...ChatCapability) CapabilitySet {
+func advertisedCapabilities(options ClientOptions, defaults ...ChatCapability) ChatCapabilitySet {
 	if options.ChatCapabilitiesOverride != nil {
 		return options.ChatCapabilitiesOverride.Clone()
 	}
-	return NewCapabilitySet(defaults...)
+	return NewChatCapabilitySet(defaults...)
 }
 
 // attemptPost is the POST of one attempt, built in step 2 of the attempt loop, once the attempt is admitted

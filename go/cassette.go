@@ -336,9 +336,9 @@ func (e *CassetteEntry) UnmarshalJSON(data []byte) error {
 
 // LlmCassette is the cross-language VCR cassette format (spec §6.4).
 type LlmCassette struct {
-	Scenario     string          `json:"scenario"`
-	Capabilities CapabilitySet   `json:"capabilities"`
-	Entries      []CassetteEntry `json:"entries"`
+	Scenario     string            `json:"scenario"`
+	Capabilities ChatCapabilitySet `json:"capabilities"`
+	Entries      []CassetteEntry   `json:"entries"`
 }
 
 func (c *LlmCassette) UnmarshalJSON(data []byte) error {
@@ -358,7 +358,7 @@ func (c *LlmCassette) UnmarshalJSON(data []byte) error {
 	if !ok {
 		return fmt.Errorf("cassette missing required field \"capabilities\"")
 	}
-	var caps CapabilitySet
+	var caps ChatCapabilitySet
 	if err := json.Unmarshal(capsRaw, &caps); err != nil {
 		return err
 	}
@@ -414,7 +414,7 @@ func NewRecordingProvider(inner Provider) *RecordingProvider {
 // IntoCassette returns the entries recorded so far, with the inner chat's capabilities; none without a chat.
 func (p *RecordingProvider) IntoCassette(scenario string) LlmCassette {
 	if p.chat == nil {
-		return LlmCassette{Scenario: scenario, Capabilities: NewCapabilitySet(), Entries: []CassetteEntry{}}
+		return LlmCassette{Scenario: scenario, Capabilities: NewChatCapabilitySet(), Entries: []CassetteEntry{}}
 	}
 	p.chat.mu.Lock()
 	defer p.chat.mu.Unlock()
@@ -463,8 +463,8 @@ func (p *RecordingProvider) Close() error {
 	return p.inner.Close()
 }
 
-func (c *recordingChat) Capabilities() CapabilitySet { return c.inner.Capabilities() }
-func (c *recordingChat) MinOutputTokens() uint32     { return c.inner.MinOutputTokens() }
+func (c *recordingChat) Capabilities() ChatCapabilitySet { return c.inner.Capabilities() }
+func (c *recordingChat) MinOutputTokens() uint32         { return c.inner.MinOutputTokens() }
 
 func (c *recordingChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	digest, err := RequestDigest(req)
@@ -493,7 +493,7 @@ func (c *recordingChat) DispatchStream(ctx context.Context, req LlmRequest) (*Ch
 type ReplayProvider struct {
 	NoCalls
 	kind         ProviderKind
-	capabilities CapabilitySet
+	capabilities ChatCapabilitySet
 	mu           sync.Mutex
 	queues       map[string][]LlmResponse
 	closed       bool
@@ -521,8 +521,8 @@ func (p *ReplayProvider) Chat() (Chat, bool) { return replayChat{p}, true }
 // replayChat is what ReplayProvider.Chat gives out.
 type replayChat struct{ p *ReplayProvider }
 
-func (c replayChat) Capabilities() CapabilitySet { return c.p.capabilities.Clone() }
-func (c replayChat) MinOutputTokens() uint32     { return 1 }
+func (c replayChat) Capabilities() ChatCapabilitySet { return c.p.capabilities.Clone() }
+func (c replayChat) MinOutputTokens() uint32         { return 1 }
 
 func (c replayChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	if err := c.p.checkOpen(ctx); err != nil {

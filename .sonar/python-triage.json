@@ -53,7 +53,7 @@
     "rule": "python:S7503",
     "file": "python/src/descoped_llm_client/provider.py",
     "resolution": "falsepositive",
-    "reason": "LlmProvider.dispatch_stream is an async interface method that every adapter, ObservedProvider and the cassette providers override with async def and callers await; this is its refusing default"
+    "reason": "Chat.dispatch_stream is an async interface method that every adapter chat, the observed chat and the cassette chats override with async def and callers await; this is its refusing default"
   },
   {
     "key": "AaKWJhUmd-j9UU8pVKxo",

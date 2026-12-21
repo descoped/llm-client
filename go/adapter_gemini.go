@@ -26,7 +26,7 @@ type GeminiProvider struct {
 	vertexProject    string
 	vertexLocation   string
 	egress           *httpEgress
-	chatCapabilities CapabilitySet
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewGeminiProvider(
@@ -115,8 +115,8 @@ func (p *GeminiProvider) Chat() (Chat, bool) { return geminiChat{p}, true }
 // geminiChat is what GeminiProvider.Chat gives out: its calls go through the provider's connection.
 type geminiChat struct{ p *GeminiProvider }
 
-func (c geminiChat) Capabilities() CapabilitySet { return c.p.chatCapabilities.Clone() }
-func (c geminiChat) MinOutputTokens() uint32     { return 1 }
+func (c geminiChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c geminiChat) MinOutputTokens() uint32         { return 1 }
 
 func (p *GeminiProvider) String() string {
 	if p == nil {

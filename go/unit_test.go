@@ -732,14 +732,14 @@ func TestStrictJSONProfileCassetteAndDuplicateKeys(t *testing.T) {
 		t.Fatal("expected error for uppercase KIND in ContentBlock")
 	}
 
-	// 4. Null rejection on LlmResponse.content, CapabilitySet, ModelSpec.aliases elements, TokenUsage fields.
+	// 4. Null rejection on LlmResponse.content, ChatCapabilitySet, ModelSpec.aliases elements, TokenUsage fields.
 	var resp LlmResponse
 	if err := json.Unmarshal([]byte(`{"content":null,"finish_reason":{"kind":"end_turn"},"usage":{"input_tokens":1,"output_tokens":1,"cached_tokens":0},"model_id":"m"}`), &resp); err == nil {
 		t.Fatal("expected error for null LlmResponse.content")
 	}
-	var caps CapabilitySet
+	var caps ChatCapabilitySet
 	if err := json.Unmarshal([]byte(`null`), &caps); err == nil {
-		t.Fatal("expected error for null CapabilitySet")
+		t.Fatal("expected error for null ChatCapabilitySet")
 	}
 	var ms ModelSpec
 	if err := json.Unmarshal([]byte(`{"provider":"openai","id":"m1","aliases":["a",null],"context_window":1000,"max_output":100,"capabilities":["streaming"]}`), &ms); err == nil {
@@ -1198,7 +1198,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	// 1. All 7 factories succeed with valid arguments and support WithClientOptions (WithBaseURL on the five with a vendor default).
 	var customOpts ClientOptions = DefaultClientOptions()
 	// An empty override is set: a chat with no capabilities, not the adapter's defaults.
-	customOpts.ChatCapabilitiesOverride = NewCapabilitySet()
+	customOpts.ChatCapabilitiesOverride = NewChatCapabilitySet()
 
 	openaiProv, err := OpenAI("sk-openai-direct-secret", WithBaseURL("http://127.0.0.1:9999"), WithClientOptions(customOpts))
 	if err != nil {
@@ -1349,7 +1349,7 @@ func TestClosedProviderOrderAcrossAllProviders(t *testing.T) {
 	}
 	replayProv := NewReplayProvider(ProviderKindOpenAI, LlmCassette{
 		Scenario:     "closed-test",
-		Capabilities: NewCapabilitySet(),
+		Capabilities: NewChatCapabilitySet(),
 		Entries:      []CassetteEntry{},
 	})
 
@@ -1980,7 +1980,7 @@ func TestCassetteResponsesAreCopies(t *testing.T) {
 	sig, cost := "sig", "0.01"
 	source := LlmCassette{
 		Scenario:     "copies",
-		Capabilities: NewCapabilitySet(),
+		Capabilities: NewChatCapabilitySet(),
 		Entries: []CassetteEntry{{RequestDigest: digest, Response: LlmResponse{
 			Content: []ContentBlock{ToolUseBlock{
 				ID: "t1", Name: "get_weather", Signature: &sig,

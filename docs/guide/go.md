@@ -701,8 +701,8 @@ type scriptedChat struct {
     chunks []llmclient.StreamingChunk
 }
 
-func (scriptedChat) Capabilities() llmclient.CapabilitySet {
-    return llmclient.NewCapabilitySet(llmclient.CapabilityStreaming)
+func (scriptedChat) Capabilities() llmclient.ChatCapabilitySet {
+    return llmclient.NewChatCapabilitySet(llmclient.CapabilityStreaming)
 }
 
 func (scriptedChat) MinOutputTokens() uint32 { return 1 }

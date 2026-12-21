@@ -40,7 +40,7 @@ type ClientOptions struct {
 	// ChatCapabilitiesOverride, when non-nil, replaces the capabilities the adapter's Chat advertises (spec
 	// §2.5). An empty, non-nil set is a chat with no capabilities; nil keeps the adapter's defaults. It changes
 	// nothing else the provider gives out.
-	ChatCapabilitiesOverride      CapabilitySet
+	ChatCapabilitiesOverride      ChatCapabilitySet
 	OpenRouterReferer             *string
 	OpenRouterTitle               *string
 	OpenRouterProviderPreferences any
@@ -421,7 +421,7 @@ type Provider interface {
 // returns from DispatchStream a stream made with NewChunkStream.
 type Chat interface {
 	// Capabilities is what the adapter can send, the same for every model. It says nothing about a model.
-	Capabilities() CapabilitySet
+	Capabilities() ChatCapabilitySet
 	// MinOutputTokens is the smallest MaxTokens a request may ask for.
 	MinOutputTokens() uint32
 	// Dispatch sends one unary request and returns the typed response.

@@ -34,8 +34,8 @@ func (p *doubleProvider) AuthMode() llmclient.ProviderAuthMode { return llmclien
 
 func (p *doubleProvider) Chat() (llmclient.Chat, bool) { return p, p.chunks != nil }
 
-func (p *doubleProvider) Capabilities() llmclient.CapabilitySet {
-	return llmclient.NewCapabilitySet(llmclient.CapabilityStreaming)
+func (p *doubleProvider) Capabilities() llmclient.ChatCapabilitySet {
+	return llmclient.NewChatCapabilitySet(llmclient.CapabilityStreaming)
 }
 func (p *doubleProvider) MinOutputTokens() uint32 { return 1 }
 
@@ -407,8 +407,8 @@ type scriptedChat struct {
 	chunks []llmclient.StreamingChunk
 }
 
-func (c scriptedChat) Capabilities() llmclient.CapabilitySet {
-	return llmclient.NewCapabilitySet(llmclient.CapabilityStreaming)
+func (c scriptedChat) Capabilities() llmclient.ChatCapabilitySet {
+	return llmclient.NewChatCapabilitySet(llmclient.CapabilityStreaming)
 }
 func (c scriptedChat) MinOutputTokens() uint32 { return 1 }
 func (c scriptedChat) Dispatch(context.Context, llmclient.LlmRequest) (*llmclient.LlmResponse, error) {

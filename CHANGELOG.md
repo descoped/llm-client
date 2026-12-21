@@ -14,6 +14,8 @@ All notable changes to `descoped/llm-client` are documented here.
   - `Chat` holds `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`. A chat call is
     `provider.chat()` and then `dispatch`; every adapter gives out a chat.
   - `ProviderCapability` is now `ChatCapability`, without `basic_completion`: having a `chat()` is what it said.
+    A cassette or a saved `ModelSpec` catalog that lists `"basic_completion"` is refused when it is loaded: remove
+    that value from the file. Go's `CapabilitySet` is now `ChatCapabilitySet`.
   - `ClientOptions.capabilities_override` is now `chat_capabilities_override`. An empty set is a chat that advertises
     nothing, not an unset override.
   - The pre-flight check takes the chat, the provider kind and the authentication mode. Its `max_tokens` message no
