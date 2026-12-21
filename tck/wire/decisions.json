@@ -4,7 +4,7 @@
   "scenarios": [
     {
       "id": "wire/decisions/every-type",
-      "description": "A choice, a yes/no and a score question in one call: the questions and the options are sent in the order asked, and each answer is read with its confidence",
+      "description": "A choice, a yes/no and a score question in one call: the questions and the options are sent in the order asked, and each answer is read with its confidence; a usage field that no count names, such as a cost, is kept in the vendor of usage",
       "mode": "decide",
       "profile": {
         "id": "system-one",
@@ -150,7 +150,8 @@
                 "output_tokens": 3,
                 "input_tokens_details": {
                   "cached_tokens": 64
-                }
+                },
+                "cost": 0.00017505
               }
             }
           }
@@ -202,7 +203,10 @@
           "usage": {
             "input_tokens": 120,
             "output_tokens": 3,
-            "cached_input_tokens": 64
+            "cached_input_tokens": 64,
+            "vendor": {
+              "cost": 0.00017505
+            }
           }
         },
         "observer": {

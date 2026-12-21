@@ -4324,7 +4324,7 @@
     },
     {
       "id": "vectors/decisions/parse-vendor-fields",
-      "description": "Fields the vocabulary has no name for are kept as received, per answer and for the response; other usage fields are not",
+      "description": "Fields the vocabulary has no name for are kept as received, per answer, for the response and for its usage",
       "operation": "parse_decision",
       "provider_kind": "system_one",
       "request": {
@@ -4467,7 +4467,10 @@
           "usage": {
             "input_tokens": 120,
             "output_tokens": 3,
-            "cached_input_tokens": 64
+            "cached_input_tokens": 64,
+            "vendor": {
+              "cost": 0.0004
+            }
           },
           "vendor": {
             "id": "dec_01",
@@ -5484,6 +5487,441 @@
           "usage": {
             "input_tokens": 12,
             "cached_input_tokens": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-usage-vendor-fields",
+      "description": "Fields of usage that no count names, such as OpenRouter's cost, is_byok and cost_details, are kept in its vendor as received",
+      "operation": "parse_decision",
+      "provider_kind": "system_one",
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "laya-2",
+        "answers": {
+          "refund": {
+            "type": "noul",
+            "noul": 0.875,
+            "confidence": 0.75
+          },
+          "topic": {
+            "type": "choice",
+            "choice": "delivery",
+            "probabilities": {
+              "delivery": 0.75,
+              "billing": 0.125,
+              "other": 0.125
+            },
+            "confidence": 0.5
+          },
+          "urgency": {
+            "type": "score",
+            "score": 1.25,
+            "legend": {
+              "0": "low",
+              "1": "medium",
+              "2": "high"
+            },
+            "probabilities": {
+              "0": 0.125,
+              "1": 0.5,
+              "2": 0.375
+            },
+            "confidence": 0.25
+          }
+        },
+        "usage": {
+          "input_tokens": 1890,
+          "output_tokens": 3,
+          "cost": 0.00017505,
+          "is_byok": false,
+          "cost_details": {
+            "upstream_inference_cost": 0.00017505,
+            "upstream_inference_prompt_cost": 0.000175,
+            "upstream_inference_completions_cost": 0.00000005
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "laya-2",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "topic",
+              "choice": "delivery",
+              "probabilities": [
+                {
+                  "name": "delivery",
+                  "probability": 0.75
+                },
+                {
+                  "name": "billing",
+                  "probability": 0.125
+                },
+                {
+                  "name": "other",
+                  "probability": 0.125
+                }
+              ],
+              "confidence": 0.5
+            },
+            {
+              "kind": "yes_no",
+              "id": "refund",
+              "probability": 0.875,
+              "confidence": 0.75
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.25,
+              "probabilities": [
+                0.125,
+                0.5,
+                0.375
+              ],
+              "confidence": 0.25
+            }
+          ],
+          "usage": {
+            "input_tokens": 1890,
+            "output_tokens": 3,
+            "vendor": {
+              "cost": 0.00017505,
+              "is_byok": false,
+              "cost_details": {
+                "upstream_inference_cost": 0.00017505,
+                "upstream_inference_prompt_cost": 0.000175,
+                "upstream_inference_completions_cost": 0.00000005
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-usage-details-vendor",
+      "description": "input_tokens_details that holds a field besides cached_tokens is kept in the vendor of usage without cached_tokens",
+      "operation": "parse_decision",
+      "provider_kind": "system_one",
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "laya-2",
+        "answers": {
+          "refund": {
+            "type": "noul",
+            "noul": 0.875,
+            "confidence": 0.75
+          },
+          "topic": {
+            "type": "choice",
+            "choice": "delivery",
+            "probabilities": {
+              "delivery": 0.75,
+              "billing": 0.125,
+              "other": 0.125
+            },
+            "confidence": 0.5
+          },
+          "urgency": {
+            "type": "score",
+            "score": 1.25,
+            "legend": {
+              "0": "low",
+              "1": "medium",
+              "2": "high"
+            },
+            "probabilities": {
+              "0": 0.125,
+              "1": 0.5,
+              "2": 0.375
+            },
+            "confidence": 0.25
+          }
+        },
+        "usage": {
+          "input_tokens": 120,
+          "output_tokens": 3,
+          "input_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 32
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "laya-2",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "topic",
+              "choice": "delivery",
+              "probabilities": [
+                {
+                  "name": "delivery",
+                  "probability": 0.75
+                },
+                {
+                  "name": "billing",
+                  "probability": 0.125
+                },
+                {
+                  "name": "other",
+                  "probability": 0.125
+                }
+              ],
+              "confidence": 0.5
+            },
+            {
+              "kind": "yes_no",
+              "id": "refund",
+              "probability": 0.875,
+              "confidence": 0.75
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.25,
+              "probabilities": [
+                0.125,
+                0.5,
+                0.375
+              ],
+              "confidence": 0.25
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 3,
+            "cached_input_tokens": 64,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 32
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-usage-details-only-cached",
+      "description": "input_tokens_details that holds only cached_tokens leaves nothing for the vendor of usage",
+      "operation": "parse_decision",
+      "provider_kind": "system_one",
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "laya-2",
+        "answers": {
+          "refund": {
+            "type": "noul",
+            "noul": 0.875,
+            "confidence": 0.75
+          },
+          "topic": {
+            "type": "choice",
+            "choice": "delivery",
+            "probabilities": {
+              "delivery": 0.75,
+              "billing": 0.125,
+              "other": 0.125
+            },
+            "confidence": 0.5
+          },
+          "urgency": {
+            "type": "score",
+            "score": 1.25,
+            "legend": {
+              "0": "low",
+              "1": "medium",
+              "2": "high"
+            },
+            "probabilities": {
+              "0": 0.125,
+              "1": 0.5,
+              "2": 0.375
+            },
+            "confidence": 0.25
+          }
+        },
+        "usage": {
+          "input_tokens": 120,
+          "output_tokens": 3,
+          "input_tokens_details": {
+            "cached_tokens": 64
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "laya-2",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "topic",
+              "choice": "delivery",
+              "probabilities": [
+                {
+                  "name": "delivery",
+                  "probability": 0.75
+                },
+                {
+                  "name": "billing",
+                  "probability": 0.125
+                },
+                {
+                  "name": "other",
+                  "probability": 0.125
+                }
+              ],
+              "confidence": 0.5
+            },
+            {
+              "kind": "yes_no",
+              "id": "refund",
+              "probability": 0.875,
+              "confidence": 0.75
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.25,
+              "probabilities": [
+                0.125,
+                0.5,
+                0.375
+              ],
+              "confidence": 0.25
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 3,
+            "cached_input_tokens": 64
           }
         }
       }
