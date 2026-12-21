@@ -20,7 +20,7 @@ Each major section specifies one layer of the contract.
 | Section | Defines |
 |---|---|
 | [1. Non-negotiable design invariants](../../spec/v0.1.md#1-non-negotiable-design-invariants) | Narrow wire boundary, config-free packages, three-way separation, closed types, fail-closed guards, secret wiping, and cancellation. |
-| [2. Core domain vocabulary](../../spec/v0.1.md#2-core-domain-vocabulary) | `ProviderKind`, `ProviderAuthMode`, `ProviderCredential`, `ProviderProfile`, request and response types, `LlmProvider`, pre-flight guards, and `LlmProviderError`. |
+| [2. Core domain vocabulary](../../spec/v0.1.md#2-core-domain-vocabulary) | `ProviderKind`, `ProviderAuthMode`, `ProviderCredential`, `ProviderProfile`, request and response types, `Provider` and `Chat`, pre-flight guards, and `LlmProviderError`. |
 | [3. Bounded SSE parser contract](../../spec/v0.1.md#3-bounded-sse-parser-contract) | Shared WHATWG-subset `text/event-stream` line parsing, line-length cap, EOF flushing, and idle timeout mapping. |
 | [4. `StreamingChunk` and `StreamAggregator`](../../spec/v0.1.md#4-streamingchunk-and-normative-streamaggregator-state-machine) | `StreamingChunk` variants, normative `StreamAggregator` folding and `finalize()` rules, response projections, message helpers, direct factories, and `collect_stream`. |
 | [5. Model routing, structured output, and fallback](../../spec/v0.1.md#5-model-routing-structured-output-validation--explicit-fallback) | `resolve_model_route`, `refuse_ambiguous_routes`, `reconcile_catalog`, `validate_dialect`, `is_strict_conformant`, and tool-coercion helpers. |
@@ -35,8 +35,8 @@ declares an `https://` `$id` so cross-schema `$ref` links resolve locally withou
 
 | File | Validates and defines |
 |---|---|
-| [`error.schema.json`](../../spec/schemas/error.schema.json) | Validates `LlmProviderError` objects and defines `ProfileErrorKind`, `ModelRouteErrorKind`, `AggregatorErrorKind`, `UpstreamTimeoutPhase`, and `ProviderCapability`. |
-| [`provider-profile.schema.json`](../../spec/schemas/provider-profile.schema.json) | Validates `ProviderProfile` objects and defines `ProviderKind`, `ProviderAuthMode`, `ReasoningEffort`, `ReasoningField`, `ProviderCapability`, and `ModelSpec`. |
+| [`error.schema.json`](../../spec/schemas/error.schema.json) | Validates `LlmProviderError` objects and defines `ProfileErrorKind`, `ModelRouteErrorKind`, `AggregatorErrorKind`, `UpstreamTimeoutPhase`, and `ChatCapability`. |
+| [`provider-profile.schema.json`](../../spec/schemas/provider-profile.schema.json) | Validates `ProviderProfile` objects and defines `ProviderKind`, `ProviderAuthMode`, `ReasoningEffort`, `ReasoningField`, `ChatCapability`, and `ModelSpec`. |
 | [`streaming-chunk.schema.json`](../../spec/schemas/streaming-chunk.schema.json) | Validates `StreamingChunk` objects and defines `Citation`, `FinishReason`, `SafetyCategory`, `TokenUsage`, and `UpstreamRoute`. |
 | [`tck-manifest.schema.json`](../../spec/schemas/tck-manifest.schema.json) | Validates `tck/manifest.json` suite entries and defines the `TckReport` shape emitted by each language runner. |
 | [`tck-wire-scenario.schema.json`](../../spec/schemas/tck-wire-scenario.schema.json) | Validates every `tck/wire/*.json` suite, referencing `provider-profile.schema.json` for provider kinds and capabilities and `streaming-chunk.schema.json` for expected chunks and usage. |

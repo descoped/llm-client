@@ -23,7 +23,7 @@ usable after the provider handle is dropped.
 | `gemini` (`gcp_adc`) | none | |
 | `anthropic` | none | |
 
-Checking `embedder()` is the sole indicator of embedding support; `capabilities()` applies only to chat completions.
+Checking `embedder()` is the sole indicator of embedding support; the chat's `capabilities()` says nothing about it.
 Because llm-client maintains no static model catalog, passing a non-embedding model fails upstream with `status`.
 
 ## Example

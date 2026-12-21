@@ -45,6 +45,9 @@ after `create_provider` clones its own copy. `ClientOptions` is a frozen datacla
 `RateLimitRetry()` and `limiter` to `None`; the policies and `AimdParams` also take their durations as `float` seconds,
 while `RetryContext`, `RetryDecisionRetry`, and `AttemptOutcome` carry integer milliseconds.
 
+A chat call goes through `provider.chat()`, the `Chat` call interface the provider gives out (see
+[Providers](providers.md)). It returns `Chat | None`; every adapter has a chat.
+
 ```python
 import asyncio
 import os
@@ -69,7 +72,10 @@ async def call_direct(api_key: str, base_url: str | None) -> None:
         max_tokens=32,
     )
     async with openai(api_key, base_url=base_url) as provider:
-        reply = await provider.dispatch(request)
+        chat = provider.chat()
+        if chat is None:
+            raise RuntimeError("the provider has no chat")
+        reply = await chat.dispatch(request)
         print("direct:", reply.text)
 
 
@@ -90,7 +96,9 @@ async def call_from_profile(api_key: str, base_url: str | None) -> None:
     with ApiKeyCredential(api_key) as cred:
         provider = create_provider(profile, cred, options)
     try:
-        reply = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        reply = await chat.dispatch(request)
         print("profile:", reply.text)
     finally:
         await provider.aclose()
@@ -118,8 +126,9 @@ profile: Pong
 
 See [Requests](requests.md) and [Responses](responses.md) for request fields, message helpers, and content blocks.
 
-`dispatch` and `dispatch_stream` accept either a frozen `LlmRequest` dataclass or a plain `Mapping[str, Any]` validated
-by `LlmRequest.from_dict`. Sequence fields on `LlmRequest` and `Message` are copied into tuples on construction.
+`Chat.dispatch` and `Chat.dispatch_stream` accept either a frozen `LlmRequest` dataclass or a plain
+`Mapping[str, Any]` validated by `LlmRequest.from_dict`. Sequence fields on `LlmRequest` and `Message` are copied into
+tuples on construction.
 `LlmResponse` exposes `text`, `thinking`, and `tool_uses` as properties, plus `parse_json()` and
 `to_assistant_message()`.
 
@@ -129,12 +138,12 @@ from typing import Any
 
 from descoped_llm_client import (
     CassetteEntry,
+    ChatCapability,
     FinishReasonEndTurn,
     LlmCassette,
     LlmRequest,
     LlmResponse,
     Message,
-    ProviderCapability,
     ProviderKind,
     ReplayProvider,
     ResponseFormatJsonSchema,
@@ -170,9 +179,7 @@ async def run_requests() -> None:
 
     cassette = LlmCassette(
         scenario="requests-demo",
-        capabilities=frozenset(
-            {ProviderCapability.BASIC_COMPLETION, ProviderCapability.STRUCTURED_OUTPUTS}
-        ),
+        capabilities=frozenset({ChatCapability.STRUCTURED_OUTPUTS}),
         entries=(
             CassetteEntry(
                 request_digest=request_digest(request),
@@ -196,10 +203,11 @@ async def run_requests() -> None:
     )
 
     async with ReplayProvider.from_cassette(ProviderKind.OPENAI, cassette) as provider:
-        reply = await provider.dispatch(request)
+        chat = provider.chat()
+        reply = await chat.dispatch(request)
         data: dict[str, Any] = reply.parse_json()
         assistant_msg = reply.to_assistant_message()
-        mapping_reply = await provider.dispatch(mapping_request)
+        mapping_reply = await chat.dispatch(mapping_request)
 
     print("text:", mapping_reply.text)
     print("json:", data["city"], data["country"])
@@ -305,7 +313,9 @@ async def main() -> None:
                 max_tokens=2048,
                 provider_tools=[Mcp(servers=[tickets])],
             )
-            reply = await provider.dispatch(request)
+            chat = provider.chat()
+            assert chat is not None
+            reply = await chat.dispatch(request)
     print(reply.text)
 
 
@@ -417,7 +427,9 @@ async def main() -> None:
     async with openai(
         os.environ["OPENAI_API_KEY"], base_url=os.environ.get("OPENAI_BASE_URL")
     ) as provider:
-        response = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        response = await chat.dispatch(request)
 
     try:
         print(extract_coerced_response(response, tool.name))
@@ -479,10 +491,10 @@ Wrap it in `async with` so early exits close the stream cleanly.
 
 See [Streaming](streaming.md) for chunk variants, `StreamAggregator`, and aggregation semantics.
 
-Call `await provider.dispatch_stream(request)` and pass the stream to `collect_stream(stream, on_chunk)` to fold chunks
+Call `await chat.dispatch_stream(request)` and pass the stream to `collect_stream(stream, on_chunk)` to fold chunks
 into an `LlmResponse` while always closing the stream on exit or error. The `on_chunk` callback is synchronous.
 
-`LlmProvider.dispatch_stream` annotates its return type as `AsyncIterator[StreamingChunk]`. At runtime, concrete HTTP
+`Chat.dispatch_stream` annotates its return type as `AsyncIterator[StreamingChunk]`. At runtime, concrete HTTP
 adapters return `ChunkStream` (or an observed wrapper when `ClientOptions.observer` is set), and both support
 `async with stream:` and `await stream.aclose()`. When iterating manually with early exit, narrow with
 `isinstance(stream, AbstractAsyncContextManager)` so static type checkers (`ty`, `mypy`) accept `async with stream:`.
@@ -515,7 +527,9 @@ async def stream_with_collect(base_url: str, api_key: str) -> None:
             if isinstance(chunk, TextDeltaChunk):
                 deltas.append(chunk.text)
 
-        stream = await provider.dispatch_stream(request)
+        chat = provider.chat()
+        assert chat is not None
+        stream = await chat.dispatch_stream(request)
         response = await collect_stream(stream, on_chunk)
         print("collected:", "".join(deltas), "| final:", response.text)
 
@@ -527,7 +541,9 @@ async def stream_manual_break(base_url: str, api_key: str) -> None:
         max_tokens=64,
     )
     async with openai_compatible(base_url, api_key=api_key) as provider:
-        stream = await provider.dispatch_stream(request)
+        chat = provider.chat()
+        assert chat is not None
+        stream = await chat.dispatch_stream(request)
         if isinstance(stream, AbstractAsyncContextManager):
             async with stream:
                 async for chunk in stream:
@@ -623,8 +639,10 @@ async def run_error(api_key: str, base_url: str | None) -> None:
         max_tokens=32,
     )
     async with openai(api_key, base_url=base_url) as provider:
+        chat = provider.chat()
+        assert chat is not None
         try:
-            await provider.dispatch(request)
+            await chat.dispatch(request)
         except LlmProviderError as err:
             print("error:", describe_error(err))
 
@@ -683,9 +701,13 @@ async def main() -> None:
             options=options,
         ) as claude,
     ):
+        gpt_chat, claude_chat = gpt.chat(), claude.chat()
+        assert gpt_chat is not None and claude_chat is not None
         replies = await asyncio.gather(
-            gpt.dispatch(LlmRequest(model="gpt-6-luna", messages=question, max_tokens=64)),
-            claude.dispatch(LlmRequest(model="claude-haiku-5-5", messages=question, max_tokens=64)),
+            gpt_chat.dispatch(LlmRequest(model="gpt-6-luna", messages=question, max_tokens=64)),
+            claude_chat.dispatch(
+                LlmRequest(model="claude-haiku-5-5", messages=question, max_tokens=64)
+            ),
         )
     for reply in replies:
         print(reply.text)
@@ -736,8 +758,10 @@ async def cancel_with_token(api_key: str, base_url: str | None) -> None:
     timer.start()
     try:
         async with openai(api_key, base_url=base_url) as provider:
+            chat = provider.chat()
+            assert chat is not None
             try:
-                await provider.dispatch(request, cancel=token)
+                await chat.dispatch(request, cancel=token)
             except LlmProviderError as err:
                 print("token:", err.kind)
     finally:
@@ -751,9 +775,11 @@ async def cancel_with_timeout(api_key: str, base_url: str | None) -> None:
         max_tokens=32,
     )
     async with openai(api_key, base_url=base_url) as provider:
+        chat = provider.chat()
+        assert chat is not None
         try:
             async with asyncio.timeout(0.08):
-                await provider.dispatch(request)
+                await chat.dispatch(request)
         except TimeoutError:
             print("timeout: asyncio.timeout fired")
 
@@ -785,9 +811,9 @@ methods. Pass an observer via `ClientOptions(observer=...)` on `create_provider`
 `event.to_json()` for JSON-safe dictionaries. Subclasses of `Exception` raised inside callbacks are suppressed while
 `asyncio.CancelledError` still propagates.
 
-Wrap a live provider in `RecordingProvider(inner)`, call `recorder.into_cassette(scenario)` to export an `LlmCassette`,
-and serialize it with `cassette.to_dict()`. Load cassettes back with `LlmCassette.from_dict` and
-`ReplayProvider.from_cassette`.
+Wrap a live provider in `RecordingProvider(inner)`; its chat records each successful unary `dispatch`. Call
+`recorder.into_cassette(scenario)` to export an `LlmCassette` and serialize it with `cassette.to_dict()`. Load cassettes
+back with `LlmCassette.from_dict` and `ReplayProvider.from_cassette`, whose `chat()` always returns a `Chat`.
 
 ```python
 import asyncio
@@ -833,12 +859,14 @@ async def run_observer_and_cassette(api_key: str, base_url: str | None) -> None:
 
     recorder = RecordingProvider(openai(api_key, base_url=base_url, options=options))
     async with recorder:
-        recorded = await recorder.dispatch(request)
+        chat = recorder.chat()
+        assert chat is not None
+        recorded = await chat.dispatch(request)
 
     cassette = recorder.into_cassette("retry-demo")
     reloaded = LlmCassette.from_dict(cassette.to_dict())
     async with ReplayProvider.from_cassette(ProviderKind.OPENAI, reloaded) as replayer:
-        replayed = await replayer.dispatch(request)
+        replayed = await replayer.chat().dispatch(request)
 
     assert replayed == recorded
     print("attempts:", json.dumps(observer.attempts))
@@ -855,8 +883,8 @@ if __name__ == "__main__":
 Observed output against `tck/server` returning `429` (`Retry-After: 0`) then `200` (`duration_ms` varies per run):
 
 ```text
-attempts: [{"call_id": 1, "operation": "dispatch", "attempt": 1, "duration_ms": 1, "safe_headers": {"retry-after": "0"}, "http_status": 429, "retry": {"delay_ms": 0, "source": "retry_after"}}, {"call_id": 1, "operation": "dispatch", "attempt": 2, "duration_ms": 1, "safe_headers": {}, "http_status": 200}]
-calls: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 3, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}]
+attempts: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "attempt": 1, "duration_ms": 14, "safe_headers": {"retry-after": "0"}, "model": "gpt-6.2-sol", "http_status": 429, "retry": {"delay_ms": 0, "source": "retry_after"}}, {"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "attempt": 2, "duration_ms": 1, "safe_headers": {}, "model": "gpt-6.2-sol", "http_status": 200}]
+calls: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 17, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}]
 replayed: Pong
 ```
 

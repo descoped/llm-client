@@ -24,8 +24,8 @@ and coding assistants.
 
 ### Core
 
-- [Providers and endpoints](guide/providers.md): provider kinds, profile validation, direct factories, and Responses
-  vs. Chat Completions.
+- [Providers and endpoints](guide/providers.md): the provider and the call interfaces it gives out, provider kinds,
+  profile validation, direct factories, and Responses vs. Chat Completions.
 - [Credentials](guide/credentials.md): credential variants, provider compatibility rules, and auth mode projections.
 - [Requests](guide/requests.md): `LlmRequest`, messages, content blocks, sampling, and preflight checks.
 - [Responses](guide/responses.md): `LlmResponse`, projections, per-vendor token accounting, and finish reasons.

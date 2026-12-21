@@ -12,8 +12,8 @@ It inherits the parent provider's credentials, base URL, limiter, retry policy, 
 bound to the provider: calling `transcribe` after closing the provider fails with `configuration`. Rust has no explicit
 close method, and a `Transcriber` there remains usable after the provider handle is dropped.
 
-Checking `transcriber()` is the sole indicator of speech-to-text support; `capabilities()` applies only to chat
-completions. `anthropic` and `gemini` with `gcp_adc` return no transcriber.
+Checking `transcriber()` is the sole indicator of speech-to-text support; the chat's `capabilities()` says nothing
+about it. `anthropic` and `gemini` with `gcp_adc` return no transcriber.
 
 ## Example
 

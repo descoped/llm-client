@@ -75,12 +75,13 @@ use descoped_llm_client::{CancellationToken, LlmRequest, Message, openai};
 
 async fn first_call() -> Result<(), Box<dyn std::error::Error>> {
     let provider = openai(std::env::var("OPENAI_API_KEY")?)?;
+    let chat = provider.chat().ok_or("the provider has no chat")?;
     let request = LlmRequest::new(
         "gpt-6-luna",
         vec![Message::user("Explain RFC 8785 in one sentence.")],
         256,
     );
-    let reply = provider.dispatch(request, &CancellationToken::new()).await?;
+    let reply = chat.dispatch(request, &CancellationToken::new()).await?;
     println!("{}", reply.text());
     Ok(())
 }

@@ -105,7 +105,9 @@ async def main() -> None:
         max_tokens=256,
     )
     async with anthropic(os.environ["ANTHROPIC_API_KEY"]) as provider:
-        reply = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        reply = await chat.dispatch(request)
         print(reply.text)
 
 
@@ -159,8 +161,10 @@ async def ask(options: dict) -> None:
             max_tokens=2048,
             provider_options=options,
         )
+        chat = provider.chat()
+        assert chat is not None
         try:
-            print((await provider.dispatch(request)).text)
+            print((await chat.dispatch(request)).text)
         except LlmProviderError as err:
             print(f"{err.detail.kind}: {err.detail.message}")
 
@@ -196,7 +200,7 @@ selection time.
 
 ## Preflight checks and capabilities
 
-Before any HTTP request is sent, every provider executes local guards in a fixed order. Cancellation runs first,
+Before any HTTP request is sent, every chat executes local guards in a fixed order. Cancellation runs first,
 followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces lifetime via `Drop`).
 `preflight_check` then validates request fields, capabilities, schema dialect, `sampling`, `reasoning`, `image` and
 `document` blocks, `provider_tools` options, and `computer_use`. Finally, the adapter merges `provider_options` into the
@@ -222,13 +226,14 @@ flowchart LR
 A cancelled token returns `cancelled`, an unadvertised capability returns `capability_unsupported`, and all other
 preflight failures return `configuration`. See [Preflight](../glossary.md#preflight) and [Errors](errors.md).
 
-`ClientOptions.capabilities_override` replaces a provider's advertised `ProviderCapability` set to gate features
-(`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`) before network calls. `capabilities()` reflects
-wire-adapter support across all models; per-model metadata is available via
-[live model discovery](models-and-routing.md#live-model-discovery). Every adapter advertises `basic_completion`,
-`streaming`, `tool_use`, `structured_outputs`, and `multi_turn_reasoning`; `prompt_caching` is advertised by
-`anthropic`, `gemini`, and `openai` (Responses); `computer_use` is advertised by `anthropic`, `openai`, and `gemini`;
-provider tools are advertised per adapter as listed in [Provider tools](provider-tools.md).
+`ClientOptions.chat_capabilities_override` replaces the `ChatCapability` set a provider's chat advertises, to gate
+features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`) before network calls; an empty set is a chat
+that advertises nothing. A plain completion needs no capability. `capabilities()` reflects wire-adapter support across
+all models; per-model metadata is available via [live model discovery](models-and-routing.md#live-model-discovery).
+Every adapter's chat advertises `streaming`, `tool_use`, `structured_outputs`, and `multi_turn_reasoning`;
+`prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses); `computer_use` is advertised by
+`anthropic`, `openai`, and `gemini`; provider tools are advertised per adapter as listed in
+[Provider tools](provider-tools.md).
 
 Prompt caching modifies the wire payload only on `anthropic`; overriding `prompt_caching` on other adapters admits the
 request without adding wire fields. Provider tools and computer use lacking wire support on an adapter remain rejected
@@ -271,12 +276,14 @@ async def main() -> None:
     below_min = LlmRequest(model="gpt-6-luna", messages=valid.messages, max_tokens=8)
 
     async with openai("sk-local-example") as provider:
-        preflight_check(provider, valid, streaming=False)
-        print(f"valid passed (min_output_tokens={provider.min_output_tokens()})")
+        chat = provider.chat()
+        assert chat is not None
+        preflight_check(chat, provider.kind(), provider.auth_mode(), valid, streaming=False)
+        print(f"valid passed (min_output_tokens={chat.min_output_tokens()})")
 
         for label, req in [("top_k", with_top_k), ("max_tokens", below_min)]:
             try:
-                await provider.dispatch(req)
+                await chat.dispatch(req)
             except LlmProviderError as err:
                 print(f"{label}: kind={err.detail.kind} message={err.detail.message}")
 
@@ -289,7 +296,7 @@ Observed output from `uv --directory python run python`:
 ```text
 valid passed (min_output_tokens=16)
 top_k: kind=configuration message=sampling.top_k is not supported by OpenAI-family providers
-max_tokens: kind=configuration message=request.max_tokens (8) is below min_output_tokens (16) for provider 'openai'
+max_tokens: kind=configuration message=request.max_tokens (8) is below min_output_tokens (16)
 ```
 
 ## Next

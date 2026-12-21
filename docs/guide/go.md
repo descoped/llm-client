@@ -101,6 +101,10 @@ constants fails pre-flight validation with `ErrKindConfiguration`. Schemas (`Too
 `ResponseFormatJSONSchema.Schema`) are validated against their marshaled JSON, so typed maps, structs, and
 `json.RawMessage` are all accepted.
 
+A provider sends no conversation itself: `prov.Chat()` gives out its `Chat` (`Dispatch`, `DispatchStream`,
+`Capabilities`, and `MinOutputTokens`), with `false` as the second value when it has none; every adapter has one. See
+[Providers](providers.md). The examples below call `chat` from here on.
+
 Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `reply.DecodeJSON(&dst)`, and
 `reply.ToAssistantMessage()`. `DecodeJSON` passes `reply.Text()` directly to `encoding/json.Unmarshal` without stripping
 markdown fences and returns `ErrKindParse` on invalid JSON.
@@ -132,7 +136,11 @@ req := llmclient.LlmRequest{
     },
 }
 
-reply, err := prov.Dispatch(ctx, req)
+chat, ok := prov.Chat()
+if !ok {
+    return errors.New("the provider has no chat")
+}
+reply, err := chat.Dispatch(ctx, req)
 if err != nil {
     return err
 }
@@ -178,7 +186,7 @@ weather := llmclient.ToolDefinition{
 }
 messages := []llmclient.Message{llmclient.UserMessage("What is the weather in Oslo?")}
 for range 5 {
-    reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+    reply, err := chat.Dispatch(ctx, llmclient.LlmRequest{
         Model:      "gpt-6-luna",
         Messages:   messages,
         MaxTokens:  128,
@@ -244,7 +252,7 @@ omitted). `Citation.Start` and `End` are rune offsets, so slice `[]rune(block.Te
 `reply.ToAssistantMessage()` and re-dispatch the request.
 
 ```go
-reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+reply, err := chat.Dispatch(ctx, llmclient.LlmRequest{
     Model:     "claude-haiku-5-5",
     Messages:  []llmclient.Message{llmclient.UserMessage("What is the newest stable Rust?")},
     MaxTokens: 1024,
@@ -339,7 +347,7 @@ req := llmclient.LlmRequest{
     MaxTokens: 1024,
     Reasoning: new(llmclient.ReasoningMedium),
 }
-first, err := prov.Dispatch(ctx, req)
+first, err := chat.Dispatch(ctx, req)
 if err != nil {
     return err
 }
@@ -355,7 +363,7 @@ for _, block := range first.Content {
 }
 
 req.Messages = append(req.Messages, first.ToAssistantMessage(), llmclient.UserMessage("And the next one?"))
-second, err := prov.Dispatch(ctx, req)
+second, err := chat.Dispatch(ctx, req)
 if err != nil {
     return err
 }
@@ -396,7 +404,7 @@ schema := map[string]any{
     },
 }
 tool, choice := llmclient.CoerceViaToolUse("report_weather", "Report the weather.", schema)
-reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+reply, err := chat.Dispatch(ctx, llmclient.LlmRequest{
     Model:      "gpt-6-luna",
     Messages:   []llmclient.Message{llmclient.UserMessage("Report the Oslo temperature.")},
     MaxTokens:  256,
@@ -458,8 +466,8 @@ fmt.Printf("vectors: %d of %d numbers\n", len(reply.Embeddings), len(reply.Embed
 vectors: 3 of 1536 numbers
 ```
 
-`Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator` are methods on `LlmProvider`. Custom providers can
-embed `llmclient.ChatOnly` to return `(nil, false)` for unsupported modalities (see
+`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator` are methods on `Provider`. A custom
+provider embeds `llmclient.NoCalls`, which returns `(nil, false)` from each, and defines the ones it has (see
 [Custom providers](#custom-providers)).
 
 ## Transcription
@@ -614,7 +622,7 @@ See [Streaming](streaming.md) for chunk types and aggregation semantics.
 `ErrKindParse`.
 
 ```go
-stream, err := prov.DispatchStream(ctx, llmclient.LlmRequest{
+stream, err := chat.DispatchStream(ctx, llmclient.LlmRequest{
     Model:     "gpt-6-luna",
     Messages:  []llmclient.Message{llmclient.UserMessage("Stream PONG.")},
     MaxTokens: 64,
@@ -679,24 +687,37 @@ for {
 
 ## Custom providers
 
-Custom `LlmProvider` implementations (such as test doubles or wrappers) can embed `llmclient.ChatOnly`, which implements
-`Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator` returning `(nil, false)` for unsupported modalities.
+A custom `Provider` (such as a test double or a wrapper) embeds `llmclient.NoCalls`, which returns `(nil, false)` from
+`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator`, and defines the call interfaces it has.
 
-Return `NewChunkStream(ctx, chunks)` from `DispatchStream`, where `chunks` is an `iter.Seq2[StreamingChunk, error]`. The
-returned stream pulls one chunk at a time, surfaces `ErrKindCancelled` when `ctx` is done, and blocks `Close` until the
-iterator finishes. Wrapper providers can forward and transform an inner stream via its `All()` iterator. Use
-`NewSpeechStream` for custom `SpeechGenerator` streams. Zero-value `ChunkStream{}` and `SpeechStream{}` instances fail
-every operation with `ErrKindConfiguration`.
+A custom `Chat` returns `NewChunkStream(ctx, chunks)` from `DispatchStream`, where `chunks` is an
+`iter.Seq2[StreamingChunk, error]`. The returned stream pulls one chunk at a time, surfaces `ErrKindCancelled` when
+`ctx` is done, and blocks `Close` until the iterator finishes. Wrapper providers can forward and transform an inner
+stream via its `All()` iterator. Use `NewSpeechStream` for custom `SpeechGenerator` streams. Zero-value
+`ChunkStream{}` and `SpeechStream{}` instances fail every operation with `ErrKindConfiguration`.
 
 ```go
-type scripted struct {
-    llmclient.ChatOnly
+type scriptedChat struct {
     chunks []llmclient.StreamingChunk
 }
 
-func (p *scripted) DispatchStream(ctx context.Context, _ llmclient.LlmRequest) (*llmclient.ChunkStream, error) {
+func (scriptedChat) Capabilities() llmclient.CapabilitySet {
+    return llmclient.NewCapabilitySet(llmclient.CapabilityStreaming)
+}
+
+func (scriptedChat) MinOutputTokens() uint32 { return 1 }
+
+func (c scriptedChat) Dispatch(ctx context.Context, req llmclient.LlmRequest) (*llmclient.LlmResponse, error) {
+    stream, err := c.DispatchStream(ctx, req)
+    if err != nil {
+        return nil, err
+    }
+    return llmclient.CollectStream(stream, nil)
+}
+
+func (c scriptedChat) DispatchStream(ctx context.Context, _ llmclient.LlmRequest) (*llmclient.ChunkStream, error) {
     return llmclient.NewChunkStream(ctx, func(yield func(llmclient.StreamingChunk, error) bool) {
-        for _, chunk := range p.chunks {
+        for _, chunk := range c.chunks {
             if !yield(chunk, nil) {
                 return
             }
@@ -704,18 +725,25 @@ func (p *scripted) DispatchStream(ctx context.Context, _ llmclient.LlmRequest) (
     }), nil
 }
 
-// Close, Name, Kind, AuthMode, Capabilities, MinOutputTokens, Dispatch and ListModels complete LlmProvider.
+type scripted struct {
+    llmclient.NoCalls
+    chat scriptedChat
+}
+
+func (p *scripted) Chat() (llmclient.Chat, bool) { return p.chat, true }
+
+// Close, Name, Kind, AuthMode and ListModels complete Provider.
 
 func run(ctx context.Context) error {
-    var provider llmclient.LlmProvider = &scripted{chunks: []llmclient.StreamingChunk{
+    var provider llmclient.Provider = &scripted{chat: scriptedChat{chunks: []llmclient.StreamingChunk{
         llmclient.TextDeltaChunk{Text: "PONG"},
         llmclient.MessageDeltaChunk{FinishReason: llmclient.FinishReasonEndTurn{}},
-    }}
-    stream, err := provider.DispatchStream(ctx, llmclient.LlmRequest{Model: "m", MaxTokens: 16})
-    if err != nil {
-        return err
+    }}}
+    chat, ok := provider.Chat()
+    if !ok {
+        return errors.New("the provider has no chat")
     }
-    reply, err := llmclient.CollectStream(stream, nil)
+    reply, err := chat.Dispatch(ctx, llmclient.LlmRequest{Model: "m", MaxTokens: 16})
     if err != nil {
         return err
     }
@@ -804,7 +832,11 @@ if err != nil {
 }
 defer prov.Close()
 
-reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+chat, ok := prov.Chat()
+if !ok {
+    return errors.New("the provider has no chat")
+}
+reply, err := chat.Dispatch(ctx, llmclient.LlmRequest{
     Model:     "gpt-6.2-sol",
     Messages:  []llmclient.Message{llmclient.UserMessage("Ping")},
     MaxTokens: 32,
@@ -847,12 +879,12 @@ timeouts (`UnaryDeadline`, `AwaitingResponse`, and `StreamIdle`) map to `ErrKind
 ```go
 cancelCtx, cancel := context.WithCancel(ctx)
 cancel()
-_, err = prov.Dispatch(cancelCtx, req)
+_, err = chat.Dispatch(cancelCtx, req)
 // errors.As(err, &pe) -> pe.Kind == llmclient.ErrKindCancelled
 
 timeoutCtx, stop := context.WithTimeout(ctx, 80*time.Millisecond)
 defer stop()
-_, err = prov.Dispatch(timeoutCtx, req)
+_, err = chat.Dispatch(timeoutCtx, req)
 // errors.As(err, &pe) -> pe.Kind == llmclient.ErrKindCancelled
 ```
 
@@ -876,8 +908,9 @@ Implement `LlmObserver` (`OnAttemptEnd(ctx, AttemptEndEvent)` and `OnCallEnd(ctx
 inside a callback are recovered. `ctx` is the call's context (providing access to trace spans or request IDs, though it
 may already be cancelled).
 
-Wrap any `LlmProvider` with `NewRecordingProvider` to capture successful `Dispatch` calls, export the cassette with
-`IntoCassette`, and replay offline with `NewReplayProvider`. Calling `recorder.Close()` closes the wrapped provider too.
+Wrap any `Provider` with `NewRecordingProvider`, whose `Chat` records each successful `Dispatch`; export the cassette
+with `IntoCassette`, and replay offline with `NewReplayProvider`, whose `Chat` always exists. Calling
+`recorder.Close()` closes the wrapped provider too.
 
 ```go
 type printObserver struct{}
@@ -909,7 +942,11 @@ if err != nil {
 recorder := llmclient.NewRecordingProvider(prov)
 defer recorder.Close()
 
-live, err := recorder.Dispatch(ctx, req)
+recorded, ok := recorder.Chat()
+if !ok {
+    return errors.New("the provider has no chat")
+}
+live, err := recorded.Dispatch(ctx, req)
 if err != nil {
     return err
 }
@@ -917,7 +954,8 @@ cassette := recorder.IntoCassette("greeting")
 
 replayer := llmclient.NewReplayProvider(llmclient.ProviderKindOpenAI, cassette)
 defer replayer.Close()
-replayed, err := replayer.Dispatch(ctx, req)
+replay, _ := replayer.Chat()
+replayed, err := replay.Dispatch(ctx, req)
 if err != nil {
     return err
 }

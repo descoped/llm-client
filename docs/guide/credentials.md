@@ -53,7 +53,7 @@ credential's `project` and `location`, and requires a non-empty `access_token` a
 `ProviderAuthMode` is a closed, secret-free enum: `unspecified`, `api_key`, `oauth_bearer`, and
 `gcp_adc`. Calling `auth_mode()` on a `ProviderCredential` returns its variant.
 
-Calling `auth_mode()` on an `LlmProvider` returns `unspecified` for a keyless loopback `openai_compatible` provider,
+Calling `auth_mode()` on a `Provider` returns `unspecified` for a keyless loopback `openai_compatible` provider,
 and the credential's mode for all other providers. Because `ProviderAuthMode` carries no secret bytes, it is safe for
 health checks, logs, and status endpoints.
 

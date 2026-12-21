@@ -7,8 +7,8 @@ order: 4
 
 # Wire adapters
 
-Wire adapters sit behind `LlmProvider` and translate between the typed client contract and vendor HTTP APIs. Four
-concrete adapters cover every `ProviderKind` value: `OpenAiResponsesProvider` serves `openai`, `OpenAiChatProvider`
+Wire adapters sit behind `Provider` and its `Chat` and translate between the typed client contract and vendor HTTP APIs.
+Four concrete adapters cover every `ProviderKind` value: `OpenAiResponsesProvider` serves `openai`, `OpenAiChatProvider`
 serves `openai_compatible` and `openrouter`, `GeminiProvider` serves `gemini`, and `AnthropicProvider` serves
 `anthropic`.
 
@@ -60,18 +60,18 @@ Every concrete adapter enforces identical safety, capability, and transport inva
 - **Path-segment encoding**: `encode_path_segment` percent-encodes `model` in Gemini URLs and `deployment` in Azure Chat
   Completions URLs using RFC 3986 unreserved bytes. It encodes `.` as `%2E` and `..` as `%2E%2E`, and profile validation
   also rejects `.` and `..` for Azure `deployment`.
-- **Minimum output tokens**: `openai` enforces `min_output_tokens` of `16`, while `openai_compatible`, `openrouter`,
-  `gemini`, and `anthropic` enforce `1`. Pre-flight checks compare `request.max_tokens` against this floor before any
-  HTTP request.
-- **Default capability sets**: every kind advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
-  and `multi_turn_reasoning`. `openai`, `gemini`, and `anthropic` add `prompt_caching`; those three and `openrouter` add
+- **Minimum output tokens**: the chat of `openai` enforces `min_output_tokens` of `16`, while `openai_compatible`,
+  `openrouter`, `gemini`, and `anthropic` enforce `1`. Pre-flight checks compare `request.max_tokens` against this floor
+  before any HTTP request.
+- **Default capability sets**: every kind's chat advertises `streaming`, `tool_use`, `structured_outputs`, and
+  `multi_turn_reasoning`. `openai`, `gemini`, and `anthropic` add `prompt_caching`; those three and `openrouter` add
   `web_search`; `gemini`, `anthropic`, and `openrouter` add `web_fetch`; `openai`, `gemini`, and `anthropic` add
   `code_execution`; `openai` and `gemini` add `file_search`; `openai`, `gemini`, and `anthropic` add `mcp` and
   `computer_use`; `openai` and `anthropic` add `tool_search`. Callers can override defaults via
-  `ClientOptions.capabilities_override`, though provider tools and computer use with no wire representation on that kind
-  remain rejected.
-- **Adapter capabilities vs. model metadata**: `capabilities()` reports what the wire adapter supports and is checked by
-  `preflight_check`. Per-model limits and features come exclusively from `list_models`.
+  `ClientOptions.chat_capabilities_override`, though provider tools and computer use with no wire representation on
+  that kind remain rejected.
+- **Adapter capabilities vs. model metadata**: the chat's `capabilities()` reports what the wire adapter supports and
+  is checked by `preflight_check`. Per-model limits and features come exclusively from `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, every timeout, and the
   attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps (32 MiB
   unary response, 256 MiB for `embed`, `generate_image`, and `generate_speech`, 1 MiB error body), streaming
@@ -101,9 +101,9 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `preflight_check` (Java `Preflight.check`)—gating `sampling.top_k`, reasoning `none`, media, provider tools,
    `strict`, and computer use—plus `429` rate-limit reason and body delay-hint extractors.
 5. **Adapter, factory dispatch, and direct factory in every implementation**: implement the concrete adapter (credential
-   checks, auth headers, request/response/stream/error translation, `list_models`, capabilities, `min_output_tokens`,
-   plus `embedder`, `transcriber`, `image_generator`, and `speech_generator` where supported). Wire it into
-   `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and export public symbols.
+   checks, auth headers, request/response/stream/error translation, `list_models`, the `chat` with its capabilities and
+   `min_output_tokens`, plus `embedder`, `transcriber`, `image_generator`, and `speech_generator` where supported). Wire
+   it into `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and export public symbols.
 6. **Test and smoke harnesses in every implementation**: update explicit kind switches in TCK runners (such as Go
    `tck_test.go`). Add the new target to the loopback selftest and live smoke harnesses (`live_smoke` /
    `LiveSmokeTest`).

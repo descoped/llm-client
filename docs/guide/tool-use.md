@@ -151,6 +151,8 @@ async def main() -> None:
     messages: list[Message] = [Message.user("What is the weather in Oslo?")]
 
     async with openai(api_key, base_url=base_url) as provider:
+        chat = provider.chat()
+        assert chat is not None
         while True:
             request = LlmRequest(
                 model="gpt-6-luna",
@@ -159,7 +161,7 @@ async def main() -> None:
                 tools=[WEATHER_TOOL],
                 tool_choice=ToolChoiceAuto(),
             )
-            response = await provider.dispatch(request)
+            response = await chat.dispatch(request)
             if not response.tool_uses:
                 print(response.text)
                 print(f"finish={response.finish_reason.kind}")

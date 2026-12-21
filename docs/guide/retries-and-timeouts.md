@@ -25,7 +25,7 @@ before any network call.
 | `openrouter_referer` | None | Non-blank printable ASCII | `HTTP-Referer` attribution header sent on OpenRouter requests |
 | `openrouter_title` | None | Non-blank printable ASCII | `X-Title` attribution header sent on OpenRouter requests |
 | `openrouter_provider_preferences` | None | JSON value | Forwarded as the `provider` body field on OpenRouter requests |
-| `capabilities_override` | None | Capability set | Replaces advertised provider capabilities before preflight; see [Requests](requests.md) |
+| `chat_capabilities_override` | None | `ChatCapability` set | Replaces the capabilities the provider's chat advertises before preflight; an empty set advertises none; see [Requests](requests.md) |
 | `observer` | None | `LlmObserver` | Receives per-attempt and per-call events through provider factories; see [Observer](observer.md) |
 
 `openrouter_referer` and `openrouter_title` require single-line printable ASCII (`0x20..0x7E`). Built-in retry policies
@@ -216,7 +216,9 @@ async def main() -> None:
         base_url=os.environ.get("OPENAI_BASE_URL"),
         options=options,
     ) as provider:
-        response = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        response = await chat.dispatch(request)
         print(f"text={response.text}")
 
 

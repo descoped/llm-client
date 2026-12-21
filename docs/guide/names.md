@@ -55,7 +55,6 @@ default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
 | OAuth bearer credential | `ProviderCredential::oauth_bearer` | `ProviderCredential.oauthBearer` | `OauthBearerCredential` | `ProviderCredential.oauthBearer` | `NewOAuthBearerCredential` |
 | GCP ADC credential | `ProviderCredential::gcp_adc` | `ProviderCredential.gcpAdc` | `GcpAdcCredential` | `ProviderCredential.gcpAdc` | `NewGCPADCCredential` |
 | Auth mode projection | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` |
-| Capability enum | `ProviderCapability` | `ProviderCapability` | `ProviderCapability` | `ProviderCapability` | `ProviderCapability` |
 | Secret storage backend | `Drop` zeroization | `Uint8Array` zeroed on `close` | `bytearray` zeroed on `close` | `SecretStorage` (`HEAP`, `SAFE_BUFFERS`) | `[]byte` cleared on `Close` |
 
 ## Core call interface
@@ -65,19 +64,23 @@ closing methods and scoped resource syntax.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
-| Provider interface | `LlmProvider` | `LlmProvider` | `LlmProvider` | `LlmProvider` | `LlmProvider` |
+| Provider interface | `Provider` | `Provider` | `Provider` | `Provider` | `Provider` |
 | Profile identifier | `name()` | `name()` | `name()` | `name()` | `Name()` |
 | Wire protocol kind | `kind()` | `kind()` | `kind()` | `kind()` | `Kind()` |
 | Auth mode | `auth_mode()` | `authMode()` | `auth_mode()` | `authMode()` | `AuthMode()` |
-| Capabilities | `capabilities()` | `capabilities()` | `capabilities()` | `capabilities()` | `Capabilities()` |
-| Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
-| Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
-| Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
+| Chat accessor | `chat()` (`Option`) | `chat` (optional property) | `chat()` (or `None`) | `chat()` (`Optional`) | `Chat()` (and a `bool`) |
 | Embedder accessor | `embedder()` (`Option`) | `embedder` (optional property) | `embedder()` (or `None`) | `embedder()` (`Optional`) | `Embedder()` (and a `bool`) |
 | Transcriber accessor | `transcriber()` (`Option`) | `transcriber` (optional property) | `transcriber()` (or `None`) | `transcriber()` (`Optional`) | `Transcriber()` (and a `bool`) |
 | Image generator accessor | `image_generator()` (`Option`) | `imageGenerator` (optional property) | `image_generator()` (or `None`) | `imageGenerator()` (`Optional`) | `ImageGenerator()` (and a `bool`) |
 | Speech generator accessor | `speech_generator()` (`Option`) | `speechGenerator` (optional property) | `speech_generator()` (or `None`) | `speechGenerator()` (`Optional`) | `SpeechGenerator()` (and a `bool`) |
+| No call interfaces (custom provider) | trait defaults | properties left out | method defaults | interface defaults | embed `NoCalls` |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
+| Chat interface | `Chat` | `Chat` | `Chat` | `Chat` | `Chat` |
+| Chat capability enum | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` |
+| Chat capabilities | `capabilities()` | `capabilities()` | `capabilities()` | `capabilities()` | `Capabilities()` |
+| Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
+| Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
+| Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
 | Preflight validation | `preflight_check` | `preflightCheck` | `preflight_check` | `Preflight.check` | `PreflightCheck` |
 | Close or dispose | `Drop` | `close()`, `[Symbol.dispose]()` | `aclose()`, `async with` | `close()` (`AutoCloseable`) | `Close()` (`io.Closer`) |
 | Cancellation primitive | `CancellationToken` | `AbortSignal` | `CancellationToken` | `CancellationToken` | `context.Context` |
@@ -183,9 +186,6 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 
 ## Embeddings
 
-Go's `LlmProvider` interface includes `Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator`. Embed
-`ChatOnly` in custom Go providers to return none for unsupported modalities; other languages default to none.
-
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Interface | `Embedder` | `Embedder` | `Embedder` | `Embedder` | `Embedder` |
@@ -267,7 +267,7 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 | Timeout fields | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeoutMs`, `unaryDeadlineMs`, `awaitingResponseMs`, `streamIdleMs` | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeout`, `unaryDeadline`, `awaitingResponse`, `streamIdle` | `ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`, `StreamIdle` |
 | Retry policy and limiter fields | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `RetryPolicy`, `Limiter` |
 | OpenRouter options | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `OpenRouterReferer`, `OpenRouterTitle`, `OpenRouterProviderPreferences` |
-| Capability override | `capabilities_override` | `capabilitiesOverride` | `capabilities_override` | `capabilitiesOverride` | `CapabilitiesOverride` |
+| Chat capability override | `chat_capabilities_override` | `chatCapabilitiesOverride` | `chat_capabilities_override` | `chatCapabilitiesOverride` | `ChatCapabilitiesOverride` |
 | Observer option | `observer` | `observer` | `observer` | `observer` | `Observer` |
 | Safe header allowlist | `capture_safe_headers` | `captureSafeHeaders` | `capture_safe_headers` | `SafeHeaders.capture` | `CaptureSafeHeaders` |
 | Observer hook | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` |

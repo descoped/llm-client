@@ -104,9 +104,11 @@ async def main() -> None:
     cred.close()
     print(f"credential closed={cred.is_closed}")
 
+    chat = provider.chat()
+    assert chat is not None
     await provider.aclose()
     try:
-        await provider.dispatch(
+        await chat.dispatch(
             LlmRequest(model="gpt-5.4", messages=[Message.user("hi")], max_tokens=16)
         )
     except LlmProviderError as exc:

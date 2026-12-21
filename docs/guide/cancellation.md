@@ -74,8 +74,10 @@ async def main() -> None:
     ) as provider:
         pre = CancellationToken()
         pre.cancel()
+        chat = provider.chat()
+        assert chat is not None
         try:
-            await provider.dispatch(request, cancel=pre)
+            await chat.dispatch(request, cancel=pre)
         except LlmProviderError as exc:
             print(f"pre-cancelled: kind={exc.kind} detail={exc.detail}")
 
@@ -87,7 +89,7 @@ async def main() -> None:
 
         canceller = asyncio.create_task(abort_soon())
         try:
-            await provider.dispatch(request, cancel=in_flight)
+            await chat.dispatch(request, cancel=in_flight)
         except LlmProviderError as exc:
             print(f"in-flight: kind={exc.kind} detail={exc.detail}")
         finally:

@@ -13,7 +13,7 @@ against live model metadata from `list_models`.
 
 ## Multi-model dispatch
 
-Every `LlmRequest` carries an explicit `model`, so one `LlmProvider` dispatches any model accepted by its endpoint.
+Every `LlmRequest` carries an explicit `model`, so one provider's chat dispatches any model accepted by its endpoint.
 Callers never repeat credentials or profiles per model. See [Providers and endpoints](providers.md) and
 [Credentials](credentials.md).
 
@@ -119,12 +119,12 @@ names.
 
 ```python
 from descoped_llm_client import (
-    ModelInfo, ModelSpec, ProviderCapability, ProviderKind,
+    ChatCapability, ModelInfo, ModelSpec, ProviderKind,
     ProviderProfile, ProviderProfileParams,
     reconcile_catalog, refuse_ambiguous_routes, resolve_model_route,
 )
 
-caps = frozenset({ProviderCapability.BASIC_COMPLETION, ProviderCapability.STREAMING})
+caps = frozenset({ChatCapability.STREAMING})
 profiles = [
     ProviderProfile.create(
         ProviderProfileParams(id="openrouter-main", kind=ProviderKind.OPENROUTER)

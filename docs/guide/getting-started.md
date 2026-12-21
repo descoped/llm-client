@@ -52,7 +52,9 @@ async def main() -> None:
         max_tokens=128,
     )
     async with openai(api_key, base_url=base_url) as provider:
-        response = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        response = await chat.dispatch(request)
         print(response.text)
         print(
             f"model={response.model_id} finish={response.finish_reason.kind} "
@@ -81,7 +83,9 @@ The `openai_compatible` factory permits omitting `api_key` only on exact loopbac
 ```python
 async with openai_compatible("http://127.0.0.1:11434") as provider:
     request = LlmRequest(model="qwen3-coder", messages=[Message.user("Hello local.")], max_tokens=64)
-    response = await provider.dispatch(request)
+    chat = provider.chat()
+    assert chat is not None
+    response = await chat.dispatch(request)
     print(response.text)
 ```
 

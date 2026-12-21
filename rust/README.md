@@ -25,6 +25,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 ## Quickstart
 
+A provider is the connection to one provider instance. Each kind of call goes through a call interface it gives out: `provider.chat()` returns the `Chat` (`dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()`), and `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()` return theirs, each `None` when the provider does not offer that kind of call. Every adapter has a chat; `list_models()` is on the provider itself.
+
 All snippets below are copied verbatim from [`tests/readme_quickstart.rs`](tests/readme_quickstart.rs), which is compile-checked in CI.
 
 ### Unary & streaming completion
@@ -36,6 +38,7 @@ use descoped_llm_client::{
 
 async fn quickstart_unary_and_streaming() -> Result<(), Box<dyn std::error::Error>> {
     let provider = openai(std::env::var("OPENAI_API_KEY")?)?;
+    let chat = provider.chat().ok_or("the provider has no chat")?;
     let cancel = CancellationToken::new();
     let req = LlmRequest::new(
         "gpt-6-luna",
@@ -44,11 +47,11 @@ async fn quickstart_unary_and_streaming() -> Result<(), Box<dyn std::error::Erro
     );
 
     // Unary
-    let reply = provider.dispatch(req.clone(), &cancel).await?;
+    let reply = chat.dispatch(req.clone(), &cancel).await?;
     println!("{}", reply.text());
 
     // Streaming with live callback + full LlmResponse
-    let stream = provider.dispatch_stream(req, &cancel).await?;
+    let stream = chat.dispatch_stream(req, &cancel).await?;
     let streamed = collect_stream(stream, |chunk| {
         if let StreamingChunk::TextDelta { text } = chunk {
             print!("{text}");
@@ -75,6 +78,7 @@ where
     F: Fn(&str, &Map<String, Value>) -> String,
 {
     let provider = gemini(std::env::var("GEMINI_API_KEY")?)?;
+    let chat = provider.chat().ok_or("the provider has no chat")?;
     let cancel = CancellationToken::new();
     let weather_tool = ToolDefinition::new(
         "get_weather",
@@ -94,7 +98,7 @@ where
     .with_tools(vec![weather_tool.clone()])
     .with_tool_choice(ToolChoice::Auto);
 
-    let turn1 = provider.dispatch(req1.clone(), &cancel).await?;
+    let turn1 = chat.dispatch(req1.clone(), &cancel).await?;
     let calls = turn1.tool_uses();
     if !calls.is_empty() {
         let results: Vec<ContentBlock> = calls
@@ -105,7 +109,7 @@ where
         messages.push(turn1.to_assistant_message());
         messages.push(Message::tool_results(results)?);
 
-        let turn2 = provider
+        let turn2 = chat
             .dispatch(
                 LlmRequest::new("gemini-3.5-flash-lite", messages, 256)
                     .with_tools(vec![weather_tool]),
@@ -123,12 +127,10 @@ where
 `reply.parse_json()` parses `reply.text()` strictly as JSON (no markdown-fence stripping) and fails closed with `LlmProviderError::Parse` on invalid output.
 
 ```rust
-use descoped_llm_client::{CancellationToken, LlmProvider, LlmRequest, Message, ResponseFormat};
+use descoped_llm_client::{CancellationToken, Chat, LlmRequest, Message, ResponseFormat};
 use serde_json::{Value, json};
 
-async fn structured_output_example(
-    provider: &dyn LlmProvider,
-) -> Result<Value, Box<dyn std::error::Error>> {
+async fn structured_output_example(chat: &dyn Chat) -> Result<Value, Box<dyn std::error::Error>> {
     let cancel = CancellationToken::new();
     let req = LlmRequest::new("gpt-6-luna", vec![Message::user("Extract city")], 256)
         .with_response_format(ResponseFormat::JsonSchema {
@@ -140,7 +142,7 @@ async fn structured_output_example(
                 "properties": { "city": { "type": "string" } }
             }),
         });
-    let reply = provider.dispatch(req, &cancel).await?;
+    let reply = chat.dispatch(req, &cancel).await?;
     Ok(reply.parse_json()?)
 }
 ```
@@ -150,10 +152,10 @@ async fn structured_output_example(
 The `openai_compatible` adapter automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`. Omit `/v1` when configuring local servers (for example `http://127.0.0.1:11434` for Ollama or `http://127.0.0.1:8000` for vLLM). Loopback `http://` profiles without Azure fields may pass `None` for the API key.
 
 ```rust
-use descoped_llm_client::{LlmProvider, openai_compatible};
+use descoped_llm_client::{Provider, openai_compatible};
 use std::sync::Arc;
 
-fn local_openai_compatible_example() -> Result<Arc<dyn LlmProvider>, Box<dyn std::error::Error>> {
+fn local_openai_compatible_example() -> Result<Arc<dyn Provider>, Box<dyn std::error::Error>> {
     let provider = openai_compatible("http://127.0.0.1:11434", None)?;
     Ok(provider)
 }
@@ -165,9 +167,9 @@ For applications serving multiple providers, validate your profile table once at
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, LlmProvider, LlmRequest, Message, ModelSpec,
-    ProviderCapability, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
-    create_provider, refuse_ambiguous_routes, resolve_model_route,
+    CancellationToken, ChatCapability, ClientOptions, LlmRequest, Message, ModelSpec, Provider,
+    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, create_provider,
+    refuse_ambiguous_routes, resolve_model_route,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -184,7 +186,7 @@ async fn multi_provider_routing_example(
             display_name: None,
             context_window: 200_000,
             max_output: 16_384,
-            capabilities: BTreeSet::from([ProviderCapability::BasicCompletion]),
+            capabilities: BTreeSet::from([ChatCapability::Streaming]),
             supported_reasoning: vec![],
         },
         ModelSpec {
@@ -194,20 +196,22 @@ async fn multi_provider_routing_example(
             display_name: None,
             context_window: 200_000,
             max_output: 16_384,
-            capabilities: BTreeSet::from([ProviderCapability::BasicCompletion]),
+            capabilities: BTreeSet::from([ChatCapability::Streaming]),
             supported_reasoning: vec![],
         },
     ];
-    let p_openai = ProviderProfile::new(
-        ProviderProfileParams::new("openai-main", ProviderKind::Openai),
-    )?;
-    let p_anthropic = ProviderProfile::new(
-        ProviderProfileParams::new("anthropic-main", ProviderKind::Anthropic),
-    )?;
+    let p_openai = ProviderProfile::new(ProviderProfileParams::new(
+        "openai-main",
+        ProviderKind::Openai,
+    ))?;
+    let p_anthropic = ProviderProfile::new(ProviderProfileParams::new(
+        "anthropic-main",
+        ProviderKind::Anthropic,
+    ))?;
     let profiles = vec![p_openai.clone(), p_anthropic.clone()];
     refuse_ambiguous_routes(&catalog, &profiles)?;
 
-    let mut providers: HashMap<String, Arc<dyn LlmProvider>> = HashMap::new();
+    let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
     providers.insert(
         p_openai.id().to_string(),
         create_provider(
@@ -226,9 +230,11 @@ async fn multi_provider_routing_example(
     );
 
     let route = resolve_model_route("claude-sonnet-4-6", &catalog, &profiles)?;
-    let provider = &providers[&route.profile_id];
+    let chat = providers[&route.profile_id]
+        .chat()
+        .ok_or("the provider has no chat")?;
     let req = LlmRequest::new(route.canonical_model, vec![Message::user("Hello!")], 256);
-    let _reply = provider.dispatch(req, &CancellationToken::new()).await?;
+    let _reply = chat.dispatch(req, &CancellationToken::new()).await?;
     Ok(())
 }
 ```
@@ -241,25 +247,27 @@ Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver`
 
 ### Deterministic cassette recording & replay
 
-Record real completions into a portable RFC 8785 (JCS) SHA-256 cassette with `RecordingProvider`, then replay them offline in tests with `ReplayProvider`:
+Record real completions into a portable RFC 8785 (JCS) SHA-256 cassette with `RecordingProvider`, whose chat records each successful unary `dispatch`, then replay them offline in tests through the chat of a `ReplayProvider`:
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, LlmProvider, LlmRequest, ProviderKind, RecordingProvider, ReplayProvider,
+    CancellationToken, LlmRequest, Provider, ProviderKind, RecordingProvider, ReplayProvider,
 };
 use std::sync::Arc;
 
 async fn cassette_example(
-    live: Arc<dyn LlmProvider>,
+    live: Arc<dyn Provider>,
     request: LlmRequest,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let cancel = CancellationToken::new();
     let recorder = RecordingProvider::new(live);
-    let live_resp = recorder.dispatch(request.clone(), &cancel).await?;
+    let chat = recorder.chat().ok_or("the provider has no chat")?;
+    let live_resp = chat.dispatch(request.clone(), &cancel).await?;
 
     let cassette = recorder.into_cassette("my-scenario");
     let replayer = ReplayProvider::from_cassette(ProviderKind::Openai, &cassette);
-    let replay_resp = replayer.dispatch(request, &cancel).await?;
+    let replay = replayer.chat().ok_or("a replay provider has a chat")?;
+    let replay_resp = replay.dispatch(request, &cancel).await?;
     assert_eq!(live_resp, replay_resp);
     Ok(())
 }

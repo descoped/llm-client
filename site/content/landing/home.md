@@ -40,12 +40,13 @@ use descoped_llm_client::{
 
 async fn ask() -> Result<(), Box<dyn std::error::Error>> {
     let provider = openai(std::env::var("OPENAI_API_KEY")?)?;
+    let chat = provider.chat().ok_or("the provider has no chat")?;
     let request = LlmRequest::new(
         "gpt-6-luna",
         vec![Message::user("Explain RFC 8785 in one sentence.")],
         256,
     );
-    let reply = provider
+    let reply = chat
         .dispatch(request, &CancellationToken::new())
         .await?;
     println!("{}", reply.text());
@@ -114,7 +115,9 @@ async def main() -> None:
         os.environ["OPENAI_API_KEY"],
         base_url=os.environ.get("OPENAI_BASE_URL"),
     ) as provider:
-        reply = await provider.dispatch(LlmRequest(
+        chat = provider.chat()
+        assert chat is not None
+        reply = await chat.dispatch(LlmRequest(
             model="gpt-6.2-sol",
             messages=[Message.user("Say hello.")],
             max_tokens=64,
@@ -154,7 +157,9 @@ async with openai_compatible(
     os.environ["LLM_BASE_URL"],
     api_key=os.environ["LLM_API_KEY"],
 ) as provider:
-    stream = await provider.dispatch_stream(req)
+    chat = provider.chat()
+    assert chat is not None
+    stream = await chat.dispatch_stream(req)
     reply = await collect_stream(
         stream,
         lambda c: print(c.text, end="", flush=True)
@@ -270,7 +275,9 @@ using provider = openai(process.env.OPENAI_API_KEY!, {
   observer,
 });
 
-await provider.dispatch(createRequest({
+const chat = provider.chat;
+if (chat === undefined) throw new Error("no chat");
+await chat.dispatch(createRequest({
   model: "gpt-6.2-sol",
   max_tokens: 32,
   messages: [userMessage("Ping")],
@@ -325,13 +332,15 @@ async def main() -> None:
     )
     async with openai_compatible(os.environ["LLM_BASE_URL"]) as live:
         rec = RecordingProvider(live)
-        recorded = await rec.dispatch(req)
+        chat = rec.chat()
+        assert chat is not None
+        recorded = await chat.dispatch(req)
     saved = json.dumps(rec.into_cassette("greeting").to_dict())
 
     cassette = LlmCassette.from_dict(json.loads(saved))
     kind = ProviderKind.OPENAI_COMPATIBLE
     async with ReplayProvider.from_cassette(kind, cassette) as r:
-        replayed = await r.dispatch(req)
+        replayed = await r.chat().dispatch(req)
     print("equal:", recorded.text == replayed.text, repr(replayed.text))
 
 asyncio.run(main())
