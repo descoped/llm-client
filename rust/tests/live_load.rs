@@ -183,12 +183,15 @@ async fn run_round(target: &Target, spec: RoundSpec) {
         limiter: aimd.clone().map(|l| l as _),
         ..ClientOptions::default()
     };
-    let provider = create_provider(profile, Some(credential), options).expect("provider");
+    let chat = create_provider(profile, Some(credential), options)
+        .expect("provider")
+        .chat()
+        .expect("a chat provider");
 
     let started = Instant::now();
     let mut tasks = Vec::with_capacity(callers);
     for caller in 0..callers {
-        let provider = provider.clone();
+        let chat = chat.clone();
         let model = target.model.clone();
         tasks.push(tokio::spawn(async move {
             let cancel = CancellationToken::new();
@@ -202,11 +205,11 @@ async fn run_round(target: &Target, spec: RoundSpec) {
                 );
                 // The collector records the outcome; the error itself is not needed here.
                 if stream {
-                    if let Ok(chunks) = provider.dispatch_stream(request, &cancel).await {
+                    if let Ok(chunks) = chat.dispatch_stream(request, &cancel).await {
                         let _ = collect_stream(chunks, |_| {}).await;
                     }
                 } else {
-                    let _ = provider.dispatch(request, &cancel).await;
+                    let _ = chat.dispatch(request, &cancel).await;
                 }
             }
         }));

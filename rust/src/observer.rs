@@ -6,13 +6,14 @@ use crate::egress::{StreamItem, capture_safe_headers};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{
-    ChunkStream, Embedder, ImageGenerator, LlmProvider, SpeechGenerator, SpeechStream, Transcriber,
+    Chat, ChunkStream, Embedder, ImageGenerator, Provider, SpeechGenerator, SpeechStream,
+    Transcriber,
 };
 use crate::retry::RetrySource;
 use crate::types::{
-    EmbeddingRequest, EmbeddingResponse, ImageRequest, ImageResponse, ImageUsage, LlmRequest,
-    LlmResponse, ModelInfo, ProviderCapability, SpeechRequest, SpeechResponse, SpeechUsage,
-    TokenUsage, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    ChatCapability, EmbeddingRequest, EmbeddingResponse, ImageRequest, ImageResponse, ImageUsage,
+    LlmRequest, LlmResponse, ModelInfo, SpeechRequest, SpeechResponse, SpeechUsage, TokenUsage,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -167,12 +168,13 @@ pub(crate) fn attempt_end(
     });
 }
 
-/// Wraps a provider so that its calls report to `observer`. Installed by `create_provider` only when
+/// Wraps a provider so that its calls, and those of the call interfaces it gives out, report to
+/// `observer`. Installed by `create_provider` only when
 /// `ClientOptions.observer` is set, so an unobserved provider pays nothing.
 pub(crate) fn observed(
-    inner: Arc<dyn LlmProvider>,
+    inner: Arc<dyn Provider>,
     observer: Arc<dyn LlmObserver>,
-) -> Arc<dyn LlmProvider> {
+) -> Arc<dyn Provider> {
     let calls = Arc::new(Calls {
         observer,
         provider: inner.name().to_owned(),
@@ -183,7 +185,12 @@ pub(crate) fn observed(
 }
 
 struct ObservedProvider {
-    inner: Arc<dyn LlmProvider>,
+    inner: Arc<dyn Provider>,
+    calls: Arc<Calls>,
+}
+
+struct ObservedChat {
+    inner: Arc<dyn Chat>,
     calls: Arc<Calls>,
 }
 
@@ -302,7 +309,7 @@ impl Drop for Call {
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for ObservedProvider {
+impl Provider for ObservedProvider {
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -315,7 +322,62 @@ impl LlmProvider for ObservedProvider {
         self.inner.auth_mode()
     }
 
-    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        let mut call = self.calls.begin(Operation::ListModels, None);
+        let result = CALL
+            .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
+            .await;
+        call.finish_result(&result, |_| None);
+        result
+    }
+
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        let inner = self.inner.chat()?;
+        Some(Arc::new(ObservedChat {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        let inner = self.inner.embedder()?;
+        Some(Arc::new(ObservedEmbedder {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+
+    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
+        let inner = self.inner.image_generator()?;
+        Some(Arc::new(ObservedImageGenerator {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+
+    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
+        let inner = self.inner.transcriber()?;
+        Some(Arc::new(ObservedTranscriber {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+
+    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
+        let inner = self.inner.speech_generator()?;
+        Some(Arc::new(ObservedSpeechGenerator {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+}
+
+#[async_trait::async_trait]
+impl Chat for ObservedChat {
+    fn capabilities(&self) -> BTreeSet<ChatCapability> {
         self.inner.capabilities()
     }
 
@@ -362,50 +424,6 @@ impl LlmProvider for ObservedProvider {
                 Err(e)
             }
         }
-    }
-
-    async fn list_models(
-        &self,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
-        let mut call = self.calls.begin(Operation::ListModels, None);
-        let result = CALL
-            .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
-            .await;
-        call.finish_result(&result, |_| None);
-        result
-    }
-
-    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
-        let inner = self.inner.embedder()?;
-        Some(Arc::new(ObservedEmbedder {
-            inner,
-            calls: Arc::clone(&self.calls),
-        }))
-    }
-
-    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
-        let inner = self.inner.image_generator()?;
-        Some(Arc::new(ObservedImageGenerator {
-            inner,
-            calls: Arc::clone(&self.calls),
-        }))
-    }
-
-    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
-        let inner = self.inner.transcriber()?;
-        Some(Arc::new(ObservedTranscriber {
-            inner,
-            calls: Arc::clone(&self.calls),
-        }))
-    }
-
-    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
-        let inner = self.inner.speech_generator()?;
-        Some(Arc::new(ObservedSpeechGenerator {
-            inner,
-            calls: Arc::clone(&self.calls),
-        }))
     }
 }
 

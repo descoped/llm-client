@@ -2,18 +2,21 @@
 //! over that refusal (spec §6.4: cancel is checked first), like in the other four languages.
 
 use descoped_llm_client::{
-    CancellationToken, LlmCassette, LlmProvider, LlmProviderError, LlmRequest, Message,
-    ProviderCapability, ProviderKind, ReplayProvider,
+    CancellationToken, Chat, ChatCapability, LlmCassette, LlmProviderError, LlmRequest, Message,
+    Provider, ProviderKind, ReplayProvider,
 };
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-fn replayer() -> ReplayProvider {
+fn replayer() -> Arc<dyn Chat> {
     let cassette = LlmCassette {
         scenario: "stream".into(),
-        capabilities: BTreeSet::from([ProviderCapability::BasicCompletion]),
+        capabilities: BTreeSet::from([ChatCapability::Streaming]),
         entries: vec![],
     };
     ReplayProvider::from_cassette(ProviderKind::Openai, &cassette)
+        .chat()
+        .expect("a replay provider has a chat")
 }
 
 fn request() -> LlmRequest {
@@ -35,7 +38,7 @@ async fn streaming_is_refused_as_unsupported() {
     let cancel = CancellationToken::new();
     match replayer().dispatch_stream(request(), &cancel).await {
         Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::Streaming,
+            capability: ChatCapability::Streaming,
         }) => {}
         other => panic!(
             "expected capability_unsupported(streaming), got {:?}",

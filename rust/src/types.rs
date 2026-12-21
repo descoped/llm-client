@@ -448,15 +448,15 @@ impl ProviderTool {
         Self::Mcp(Mcp { servers })
     }
 
-    /// The capability a provider must advertise to take this tool.
-    pub fn capability(&self) -> ProviderCapability {
+    /// The capability a chat must advertise to take this tool.
+    pub fn capability(&self) -> ChatCapability {
         match self {
-            Self::WebSearch(_) => ProviderCapability::WebSearch,
-            Self::WebFetch(_) => ProviderCapability::WebFetch,
-            Self::CodeExecution(_) => ProviderCapability::CodeExecution,
-            Self::FileSearch(_) => ProviderCapability::FileSearch,
-            Self::Mcp(_) => ProviderCapability::Mcp,
-            Self::ToolSearch(_) => ProviderCapability::ToolSearch,
+            Self::WebSearch(_) => ChatCapability::WebSearch,
+            Self::WebFetch(_) => ChatCapability::WebFetch,
+            Self::CodeExecution(_) => ChatCapability::CodeExecution,
+            Self::FileSearch(_) => ChatCapability::FileSearch,
+            Self::Mcp(_) => ChatCapability::Mcp,
+            Self::ToolSearch(_) => ChatCapability::ToolSearch,
         }
     }
 }
@@ -1669,10 +1669,10 @@ impl LlmResponse {
     }
 }
 
+/// What a provider's [`Chat`](crate::provider::Chat) can send, the same for every model (`spec/v0.1.md` §2.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ProviderCapability {
-    BasicCompletion,
+pub enum ChatCapability {
     Streaming,
     ToolUse,
     StructuredOutputs,
@@ -1698,7 +1698,7 @@ pub struct ModelSpec {
     pub display_name: Option<String>,
     pub context_window: u64,
     pub max_output: u64,
-    pub capabilities: BTreeSet<ProviderCapability>,
+    pub capabilities: BTreeSet<ChatCapability>,
     #[serde(default)]
     pub supported_reasoning: Vec<ReasoningEffort>,
 }

@@ -51,7 +51,12 @@ fn loopback_http_request_bypasses_environment_proxy() {
         .unwrap();
     let provider = openai_compatible(base_url, Some("sk-canary-proxy".into())).unwrap();
     let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
-    let result = runtime.block_on(provider.dispatch(request, &CancellationToken::new()));
+    let result = runtime.block_on(
+        provider
+            .chat()
+            .expect("a chat provider")
+            .dispatch(request, &CancellationToken::new()),
+    );
 
     // serve_once sends the request head on its channel before it writes the 500, so once
     // block_on has returned, a listener that got the request has already reported it.

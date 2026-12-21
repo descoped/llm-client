@@ -2,9 +2,9 @@ use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{
-    ChunkStream, Embedder, ImageGenerator, LlmProvider, SpeechGenerator, Transcriber,
+    Chat, ChunkStream, Embedder, ImageGenerator, Provider, SpeechGenerator, Transcriber,
 };
-use crate::types::{LlmRequest, LlmResponse, ModelInfo, ProviderCapability};
+use crate::types::{ChatCapability, LlmRequest, LlmResponse, ModelInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -153,34 +153,51 @@ pub struct CassetteEntry {
 #[serde(deny_unknown_fields)]
 pub struct LlmCassette {
     pub scenario: String,
-    pub capabilities: BTreeSet<ProviderCapability>,
+    pub capabilities: BTreeSet<ChatCapability>,
     pub entries: Vec<CassetteEntry>,
 }
 
+/// Wraps a provider and records the successful unary `dispatch` responses of its chat as cassette entries
+/// (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
 pub struct RecordingProvider {
-    inner: Arc<dyn LlmProvider>,
+    inner: Arc<dyn Provider>,
+    chat: Option<Arc<RecordingChat>>,
+}
+
+struct RecordingChat {
+    inner: Arc<dyn Chat>,
     entries: Mutex<Vec<CassetteEntry>>,
 }
 
 impl RecordingProvider {
-    pub fn new(inner: Arc<dyn LlmProvider>) -> Self {
-        Self {
-            inner,
-            entries: Mutex::new(Vec::new()),
-        }
+    pub fn new(inner: Arc<dyn Provider>) -> Self {
+        let chat = inner.chat().map(|inner| {
+            Arc::new(RecordingChat {
+                inner,
+                entries: Mutex::new(Vec::new()),
+            })
+        });
+        Self { inner, chat }
     }
 
+    /// The entries recorded so far, with the inner chat's capabilities; none without a chat.
     pub fn into_cassette(&self, scenario: impl Into<String>) -> LlmCassette {
+        let (capabilities, entries) = self.chat.as_ref().map_or_else(Default::default, |chat| {
+            (
+                chat.inner.capabilities(),
+                chat.entries.lock().unwrap().clone(),
+            )
+        });
         LlmCassette {
             scenario: scenario.into(),
-            capabilities: self.inner.capabilities(),
-            entries: self.entries.lock().unwrap().clone(),
+            capabilities,
+            entries,
         }
     }
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for RecordingProvider {
+impl Provider for RecordingProvider {
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -193,7 +210,42 @@ impl LlmProvider for RecordingProvider {
         self.inner.auth_mode()
     }
 
-    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        self.inner.list_models(cancel).await
+    }
+
+    /// The inner provider's chat, whose unary responses are recorded.
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        self.chat.clone().map(|chat| chat as Arc<dyn Chat>)
+    }
+
+    /// The inner provider's; its calls are not recorded.
+    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        self.inner.embedder()
+    }
+
+    /// The inner provider's; its calls are not recorded.
+    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
+        self.inner.image_generator()
+    }
+
+    /// The inner provider's; its calls are not recorded.
+    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
+        self.inner.speech_generator()
+    }
+
+    /// The inner provider's; its calls are not recorded.
+    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
+        self.inner.transcriber()
+    }
+}
+
+#[async_trait::async_trait]
+impl Chat for RecordingChat {
+    fn capabilities(&self) -> BTreeSet<ChatCapability> {
         self.inner.capabilities()
     }
 
@@ -222,38 +274,17 @@ impl LlmProvider for RecordingProvider {
     ) -> Result<ChunkStream, LlmProviderError> {
         self.inner.dispatch_stream(request, cancel).await
     }
-
-    async fn list_models(
-        &self,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
-        self.inner.list_models(cancel).await
-    }
-
-    /// The inner provider's; its calls are not recorded.
-    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
-        self.inner.embedder()
-    }
-
-    /// The inner provider's; its calls are not recorded.
-    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
-        self.inner.image_generator()
-    }
-
-    /// The inner provider's; its calls are not recorded.
-    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
-        self.inner.speech_generator()
-    }
-
-    /// The inner provider's; its calls are not recorded.
-    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
-        self.inner.transcriber()
-    }
 }
 
+/// Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays them; it
+/// gives out no other call interface.
 pub struct ReplayProvider {
     kind: ProviderKind,
-    capabilities: BTreeSet<ProviderCapability>,
+    chat: Arc<ReplayChat>,
+}
+
+struct ReplayChat {
+    capabilities: BTreeSet<ChatCapability>,
     queues: Mutex<HashMap<String, VecDeque<LlmResponse>>>,
 }
 
@@ -268,14 +299,16 @@ impl ReplayProvider {
         }
         Self {
             kind,
-            capabilities: cassette.capabilities.clone(),
-            queues: Mutex::new(queues),
+            chat: Arc::new(ReplayChat {
+                capabilities: cassette.capabilities.clone(),
+                queues: Mutex::new(queues),
+            }),
         }
     }
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for ReplayProvider {
+impl Provider for ReplayProvider {
     fn name(&self) -> &str {
         "cassette-replay"
     }
@@ -288,7 +321,26 @@ impl LlmProvider for ReplayProvider {
         ProviderAuthMode::Unspecified
     }
 
-    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        Err(LlmProviderError::configuration(
+            "ReplayProvider does not support list_models",
+        ))
+    }
+
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        Some(self.chat.clone())
+    }
+}
+
+#[async_trait::async_trait]
+impl Chat for ReplayChat {
+    fn capabilities(&self) -> BTreeSet<ChatCapability> {
         self.capabilities.clone()
     }
 
@@ -322,19 +374,7 @@ impl LlmProvider for ReplayProvider {
             return Err(LlmProviderError::Cancelled);
         }
         Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::Streaming,
+            capability: ChatCapability::Streaming,
         })
-    }
-
-    async fn list_models(
-        &self,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
-        if cancel.is_cancelled() {
-            return Err(LlmProviderError::Cancelled);
-        }
-        Err(LlmProviderError::configuration(
-            "ReplayProvider does not support list_models",
-        ))
     }
 }

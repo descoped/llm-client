@@ -1,5 +1,5 @@
 use crate::profile::ProviderKind;
-use crate::types::{ProviderCapability, SafetyCategory};
+use crate::types::{ChatCapability, SafetyCategory};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -65,7 +65,7 @@ pub enum LlmProviderError {
     #[error("configuration error: {message}")]
     Configuration { message: String },
     #[error("capability unsupported: {capability:?}")]
-    CapabilityUnsupported { capability: ProviderCapability },
+    CapabilityUnsupported { capability: ChatCapability },
     #[error("context window exceeded for model {model}")]
     ContextExceeded {
         model: String,

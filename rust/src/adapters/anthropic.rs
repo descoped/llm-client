@@ -10,17 +10,18 @@ use crate::egress::{
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check, toolsets_by_id,
+    Chat, ChunkStream, ClientOptions, MAX_MODEL_LIST_PAGES, Provider, preflight_check,
+    toolsets_by_id,
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmRequest,
-    LlmResponse, Mcp, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
-    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
-    ToolDefinition,
+    ChatCapability, Citation, ComputerEnvironment, ComputerUse, ContentBlock, FinishReason,
+    LlmRequest, LlmResponse, Mcp, MediaSource, Message, ModelInfo, ProviderTool, ReasoningEffort,
+    ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -30,11 +31,17 @@ pub const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
 /// The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
 pub const ANTHROPIC_MCP_BETA: &str = "mcp-client-2026-11-21";
 
-pub struct AnthropicProvider {
+/// What every call needs: where the provider is, the credential and the egress. The provider and what it
+/// gives out share one, so there is one copy of the secret, wiped when the last of them is dropped.
+struct Connection {
     profile: ProviderProfile,
     credential: ProviderCredential,
     egress: HttpEgress,
-    capabilities: BTreeSet<ProviderCapability>,
+    capabilities: BTreeSet<ChatCapability>,
+}
+
+pub struct AnthropicProvider {
+    connection: Arc<Connection>,
 }
 
 impl AnthropicProvider {
@@ -52,32 +59,38 @@ impl AnthropicProvider {
             LlmProviderError::configuration("anthropic provider requires a credential")
         })?;
         // Validate credential compatibility and header syntax eagerly without caching secret bytes.
-        Self::materialize_auth_header(&cred)?;
-        let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
-            BTreeSet::from([
-                ProviderCapability::BasicCompletion,
-                ProviderCapability::Streaming,
-                ProviderCapability::ToolUse,
-                ProviderCapability::StructuredOutputs,
-                ProviderCapability::MultiTurnReasoning,
-                ProviderCapability::PromptCaching,
-                ProviderCapability::WebSearch,
-                ProviderCapability::WebFetch,
-                ProviderCapability::CodeExecution,
-                ProviderCapability::Mcp,
-                ProviderCapability::ToolSearch,
-                ProviderCapability::ComputerUse,
-            ])
-        });
+        Connection::materialize_auth_header(&cred)?;
+        let capabilities = options
+            .chat_capabilities_override
+            .clone()
+            .unwrap_or_else(|| {
+                BTreeSet::from([
+                    ChatCapability::Streaming,
+                    ChatCapability::ToolUse,
+                    ChatCapability::StructuredOutputs,
+                    ChatCapability::MultiTurnReasoning,
+                    ChatCapability::PromptCaching,
+                    ChatCapability::WebSearch,
+                    ChatCapability::WebFetch,
+                    ChatCapability::CodeExecution,
+                    ChatCapability::Mcp,
+                    ChatCapability::ToolSearch,
+                    ChatCapability::ComputerUse,
+                ])
+            });
         let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
-            profile,
-            credential: cred,
-            egress,
-            capabilities,
+            connection: Arc::new(Connection {
+                profile,
+                credential: cred,
+                egress,
+                capabilities,
+            }),
         })
     }
+}
 
+impl Connection {
     fn materialize_auth_header(
         cred: &ProviderCredential,
     ) -> Result<(&'static str, reqwest::header::HeaderValue, bool), LlmProviderError> {
@@ -163,9 +176,9 @@ impl AnthropicProvider {
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for AnthropicProvider {
+impl Provider for AnthropicProvider {
     fn name(&self) -> &str {
-        self.profile.id()
+        self.connection.profile.id()
     }
 
     fn kind(&self) -> ProviderKind {
@@ -173,10 +186,24 @@ impl LlmProvider for AnthropicProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.credential.auth_mode()
+        self.connection.auth_mode()
     }
 
-    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        Some(self.connection.clone())
+    }
+
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        self.connection.list_models(cancel).await
+    }
+}
+
+#[async_trait::async_trait]
+impl Chat for Connection {
+    fn capabilities(&self) -> BTreeSet<ChatCapability> {
         self.capabilities.clone()
     }
 
@@ -189,7 +216,14 @@ impl LlmProvider for AnthropicProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        preflight_check(self, &request, false, cancel)?;
+        preflight_check(
+            self,
+            ProviderKind::Anthropic,
+            self.auth_mode(),
+            &request,
+            false,
+            cancel,
+        )?;
         let body = build_anthropic_body(&request, false)?;
         let url = self.endpoint_url();
         let mcp = has_mcp(&request);
@@ -221,7 +255,14 @@ impl LlmProvider for AnthropicProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
-        preflight_check(self, &request, true, cancel)?;
+        preflight_check(
+            self,
+            ProviderKind::Anthropic,
+            self.auth_mode(),
+            &request,
+            true,
+            cancel,
+        )?;
         let body = build_anthropic_body(&request, true)?;
         let url = self.endpoint_url();
         let mcp = has_mcp(&request);
@@ -252,6 +293,12 @@ impl LlmProvider for AnthropicProvider {
             .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
             }))
+    }
+}
+
+impl Connection {
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.credential.auth_mode()
     }
 
     async fn list_models(
@@ -477,7 +524,7 @@ fn provider_tool(
         // Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
         ProviderTool::FileSearch(_) => {
             return Err(LlmProviderError::CapabilityUnsupported {
-                capability: ProviderCapability::FileSearch,
+                capability: ChatCapability::FileSearch,
             });
         }
         ProviderTool::Mcp(mcp) => return mcp_toolsets(mcp, body),

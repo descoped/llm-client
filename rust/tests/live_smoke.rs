@@ -1,10 +1,10 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use descoped_llm_client::{
-    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, CodeExecution,
-    ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, FinishReason, ImageFormat,
-    ImageRequest, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, McpServer,
-    MediaSource, Message, Operation, ProviderCredential, ProviderKind, ProviderProfile,
+    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, Chat, ClientOptions,
+    CodeExecution, ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, FinishReason,
+    ImageFormat, ImageRequest, LlmObserver, LlmProviderError, LlmRequest, LlmResponse, McpServer,
+    MediaSource, Message, Operation, Provider, ProviderCredential, ProviderKind, ProviderProfile,
     ProviderProfileParams, ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry,
     ResponseFormat, RetrySource, Role, Sampling, SpeechChunk, SpeechFormat, SpeechRequest,
     StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest,
@@ -333,7 +333,7 @@ fn weather_tool_definition() -> ToolDefinition {
 
 /// `unary_text`: a one-word reply, with a model id, text, token usage and a text finish.
 async fn smoke_unary_text(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     target_name: &str,
     model: &str,
     cancel: &CancellationToken,
@@ -346,7 +346,7 @@ async fn smoke_unary_text(
         ],
         1024,
     );
-    let unary_resp = provider
+    let unary_resp = chat
         .dispatch(unary_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/unary_text dispatch failed: {e}"))?;
@@ -378,7 +378,7 @@ async fn smoke_unary_text(
 
 /// `stream_text`: the same reply streamed, in text deltas that aggregate to a whole reply.
 async fn smoke_stream_text(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     target_name: &str,
     model: &str,
     cancel: &CancellationToken,
@@ -391,7 +391,7 @@ async fn smoke_stream_text(
         ],
         1024,
     );
-    let mut stream = provider
+    let mut stream = chat
         .dispatch_stream(stream_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/stream_text dispatch_stream failed: {e}"))?;
@@ -449,7 +449,7 @@ async fn smoke_stream_text(
 
 /// `tool_roundtrip`: a `get_weather` call with a city, then its result back for a final text.
 async fn smoke_tool_roundtrip(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     target_name: &str,
     model: &str,
     cancel: &CancellationToken,
@@ -464,7 +464,7 @@ async fn smoke_tool_roundtrip(
     .with_tools(vec![tool.clone()])
     // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
     .with_tool_choice(ToolChoice::Auto);
-    let turn1_resp = provider
+    let turn1_resp = chat
         .dispatch(turn1_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/tool_roundtrip turn 1 failed: {e}"))?;
@@ -539,7 +539,7 @@ async fn smoke_tool_roundtrip(
     )
     .with_tools(vec![tool])
     .with_tool_choice(ToolChoice::None);
-    let turn2_resp = provider
+    let turn2_resp = chat
         .dispatch(turn2_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/tool_roundtrip turn 2 failed: {e}"))?;
@@ -565,7 +565,7 @@ async fn smoke_tool_roundtrip(
 
 /// `structured_output`: a reply that is the JSON the schema asks for.
 async fn smoke_structured_output(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     target_name: &str,
     model: &str,
     cancel: &CancellationToken,
@@ -582,7 +582,7 @@ async fn smoke_structured_output(
         name: "smoke_answer".into(),
         schema: smoke_answer_schema(),
     });
-    let structured_resp = provider
+    let structured_resp = chat
         .dispatch(structured_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/structured_output dispatch failed: {e}"))?;
@@ -614,7 +614,7 @@ async fn smoke_structured_output(
 /// OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
 /// not_cached there.
 async fn smoke_prompt_cache(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     target_name: &str,
     model: &str,
     cancel: &CancellationToken,
@@ -629,11 +629,11 @@ async fn smoke_prompt_cache(
         16,
     )
     .with_prompt_caching(true);
-    let first = provider
+    let first = chat
         .dispatch(cache_req.clone(), cancel)
         .await
         .map_err(|e| format!("{target_name}/prompt_cache call 1 failed: {e}"))?;
-    let second = provider
+    let second = chat
         .dispatch(cache_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
@@ -657,7 +657,7 @@ async fn smoke_prompt_cache(
 /// `list_models`: the models, each with an id, and a published context window where the
 /// vendor publishes one.
 async fn smoke_list_models(
-    provider: &dyn LlmProvider,
+    provider: &dyn Provider,
     target_name: &str,
     model: &str,
     cancel: &CancellationToken,
@@ -687,19 +687,23 @@ async fn smoke_list_models(
 }
 
 async fn run_smoke_target(
-    provider: &dyn LlmProvider,
+    provider: &dyn Provider,
     target_name: &str,
     model: &str,
     prompt_cache: Option<&EdgeVendor>,
 ) -> Result<(), String> {
     let cancel = CancellationToken::new();
+    let chat = provider
+        .chat()
+        .ok_or_else(|| format!("{target_name}: the provider has no chat"))?;
+    let chat = chat.as_ref();
 
-    smoke_unary_text(provider, target_name, model, &cancel).await?;
-    smoke_stream_text(provider, target_name, model, &cancel).await?;
-    smoke_tool_roundtrip(provider, target_name, model, &cancel).await?;
-    smoke_structured_output(provider, target_name, model, &cancel).await?;
+    smoke_unary_text(chat, target_name, model, &cancel).await?;
+    smoke_stream_text(chat, target_name, model, &cancel).await?;
+    smoke_tool_roundtrip(chat, target_name, model, &cancel).await?;
+    smoke_structured_output(chat, target_name, model, &cancel).await?;
     if let Some(vendor) = prompt_cache.filter(|v| v.prompt_cache) {
-        smoke_prompt_cache(provider, target_name, model, &cancel, vendor).await?;
+        smoke_prompt_cache(chat, target_name, model, &cancel, vendor).await?;
     }
     smoke_list_models(provider, target_name, model, &cancel).await?;
     Ok(())
@@ -711,7 +715,7 @@ async fn run_smoke_target(
 // fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a stream),
 // and `bad_key` holds a credential the vendor refuses.
 
-fn bad_key_provider(vendor: &EdgeVendor, base_url: Option<&str>) -> Arc<dyn LlmProvider> {
+fn bad_key_provider(vendor: &EdgeVendor, base_url: Option<&str>) -> Arc<dyn Provider> {
     let mut params = ProviderProfileParams::new(vendor.bad_key_profile, vendor.kind);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
@@ -941,11 +945,11 @@ fn weather_request(model: &str, prompt: &str, max_tokens: u32) -> LlmRequest {
 }
 
 async fn stream_collect(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     req: LlmRequest,
     cancel: &CancellationToken,
 ) -> Result<(LlmResponse, Vec<&'static str>), LlmProviderError> {
-    let mut stream = provider.dispatch_stream(req, cancel).await?;
+    let mut stream = chat.dispatch_stream(req, cancel).await?;
     let mut agg = StreamAggregator::new();
     let mut seen = Vec::new();
     while let Some(item) = stream.next().await {
@@ -994,7 +998,7 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 /// What a server of one's own does beside chat, when its model is named. Such a server may count no
 /// tokens, and give no word times.
 async fn run_compat_extras(
-    recorded: &dyn LlmProvider,
+    recorded: &dyn Provider,
     target_name: &str,
     model: &str,
 ) -> Result<(), String> {
@@ -1066,7 +1070,7 @@ async fn run_compat_extras(
 
 /// The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV.
 async fn speak(
-    provider: &dyn LlmProvider,
+    provider: &dyn Provider,
     speech_model: &str,
     voice: Option<&str>,
     cancel: &CancellationToken,
@@ -1109,7 +1113,7 @@ async fn speak(
 /// The `speech_stream` check: the same sentence streamed as PCM, which must come as audio chunks
 /// and then one end chunk.
 async fn speak_stream(
-    provider: &dyn LlmProvider,
+    provider: &dyn Provider,
     speech_model: &str,
     voice: Option<&str>,
     cancel: &CancellationToken,
@@ -1159,11 +1163,13 @@ async fn speak_stream(
 /// What the edge checks share: the vendor's facts, its providers, and the media fixture.
 struct Edges<'a> {
     vendor: &'a EdgeVendor,
-    /// The provider whose calls are recorded.
-    recorded: &'a dyn LlmProvider,
-    direct: &'a dyn LlmProvider,
-    /// A provider that holds a refused key.
-    bad_key: &'a dyn LlmProvider,
+    /// The provider whose chat calls are recorded, for its other call interfaces.
+    recorder: &'a dyn Provider,
+    /// Its chat, whose calls are recorded.
+    recorded: &'a dyn Chat,
+    direct: &'a dyn Chat,
+    /// The chat of a provider that holds a refused key.
+    bad_key: &'a dyn Chat,
     target_name: &'a str,
     model: &'a str,
     cancel: CancellationToken,
@@ -2333,12 +2339,12 @@ impl Edges<'_> {
     /// `embeddings`: texts that mean the same lie closer, and a text that is too long is refused.
     async fn embeddings(&self, embedding_model: &str) -> Result<(), String> {
         let Edges {
-            recorded,
+            recorder,
             target_name,
             model,
             ..
         } = *self;
-        let embedder = recorded
+        let embedder = recorder
             .embedder()
             .ok_or_else(|| self.fail("embeddings", "the provider gives out no embedder".into()))?;
         let req = EmbeddingRequest::new(embedding_model, EMBEDDING_TEXTS).with_dimensions(128);
@@ -2382,12 +2388,12 @@ impl Edges<'_> {
     /// provider has them.
     async fn transcription(&self, transcription_model: &str) -> Result<(), String> {
         let Edges {
-            recorded,
+            recorder,
             target_name,
             model,
             ..
         } = *self;
-        let transcriber = recorded.transcriber().ok_or_else(|| {
+        let transcriber = recorder.transcriber().ok_or_else(|| {
             self.fail(
                 "transcription",
                 "the provider gives out no transcriber".into(),
@@ -2400,7 +2406,7 @@ impl Edges<'_> {
         let mut req = TranscriptionRequest::new(transcription_model, audio)
             .with_languages([self.field("recording", "language")])
             .with_vocabulary([self.field("recording", "term")]);
-        let detailed = recorded.kind() != ProviderKind::Openai;
+        let detailed = recorder.kind() != ProviderKind::Openai;
         if detailed {
             req = req.with_word_timestamps().with_speakers();
         }
@@ -2443,12 +2449,12 @@ impl Edges<'_> {
     /// `image`: one image from a text, and that image changed.
     async fn image(&self, image_model: &str) -> Result<(), String> {
         let Edges {
-            recorded,
+            recorder,
             target_name,
             model,
             ..
         } = *self;
-        let generator = recorded.image_generator().ok_or_else(|| {
+        let generator = recorder.image_generator().ok_or_else(|| {
             self.fail("image", "the provider gives out no image generator".into())
         })?;
         let text = |name: &str| self.media[name].as_str().unwrap_or_default().to_string();
@@ -2458,7 +2464,7 @@ impl Edges<'_> {
             let mut req = ImageRequest::new(image_model, text(prompt))
                 .with_output_format(ImageFormat::Jpeg)
                 .with_images(made.take());
-            if recorded.kind() != ProviderKind::Gemini {
+            if recorder.kind() != ProviderKind::Gemini {
                 req = req.with_quality("low");
             }
             let resp = generator
@@ -2489,16 +2495,16 @@ impl Edges<'_> {
     /// `speech`: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
     async fn speech(&self, speech_model: &str, voice: &str) -> Result<(), String> {
         let Edges {
-            recorded,
+            recorder,
             target_name,
             model,
             ..
         } = *self;
-        let tokens = speak(recorded, speech_model, Some(voice), &self.cancel)
+        let tokens = speak(recorder, speech_model, Some(voice), &self.cancel)
             .await
             .map_err(|e| self.fail("speech", e))?;
         report(target_name, model, "speech", &[&tokens]);
-        let tokens = speak_stream(recorded, speech_model, Some(voice), &self.cancel)
+        let tokens = speak_stream(recorder, speech_model, Some(voice), &self.cancel)
             .await
             .map_err(|e| self.fail("speech_stream", e))?;
         report(target_name, model, "speech_stream", &[&tokens]);
@@ -2555,17 +2561,24 @@ impl Edges<'_> {
 
 async fn run_edges(
     vendor: &EdgeVendor,
-    recorded: &dyn LlmProvider,
-    direct: &dyn LlmProvider,
-    bad_key: &dyn LlmProvider,
+    recorder: &dyn Provider,
+    direct: &dyn Provider,
+    bad_key: &dyn Provider,
     target_name: &str,
     model: &str,
 ) -> Result<(), String> {
+    let chat = |provider: &dyn Provider| {
+        provider
+            .chat()
+            .ok_or_else(|| format!("{target_name}: the provider has no chat"))
+    };
+    let (recorded, direct, bad_key) = (chat(recorder)?, chat(direct)?, chat(bad_key)?);
     let edges = Edges {
         vendor,
-        recorded,
-        direct,
-        bad_key,
+        recorder,
+        recorded: recorded.as_ref(),
+        direct: direct.as_ref(),
+        bad_key: bad_key.as_ref(),
         target_name,
         model,
         cancel: CancellationToken::new(),
@@ -2785,7 +2798,7 @@ fn non_empty_env(name: &str) -> Option<String> {
 struct LiveTarget {
     name: &'static str,
     model: String,
-    provider: Result<Arc<dyn LlmProvider>, String>,
+    provider: Result<Arc<dyn Provider>, String>,
 }
 
 fn build_provider_target(
@@ -2794,7 +2807,7 @@ fn build_provider_target(
     params: ProviderProfileParams,
     api_key: Option<String>,
 ) -> LiveTarget {
-    let provider = (|| -> Result<Arc<dyn LlmProvider>, String> {
+    let provider = (|| -> Result<Arc<dyn Provider>, String> {
         let credential = match api_key {
             Some(key) => Some(
                 ProviderCredential::api_key(key)
