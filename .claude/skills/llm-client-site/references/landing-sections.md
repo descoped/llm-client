@@ -109,8 +109,8 @@ without its place in the code or a run.
 
 - **Question**: Why should I trust that they behave the same?
 - **About**: the order a change takes (spec, shared tests, Rust, then the other languages); Layer 1 vectors, Layer 2
-  wire scenarios against a loopback server, the parity gate. This is the section for why the repository is built as it is.
-  Do not write case counts.
+  wire scenarios against a loopback server, the parity gate. This is the section for why the repository is built as it
+  is. Do not write case counts.
 - **Code**: `spec/`, `tck/`, `tck/verify_parity.py`, the justfile.
 - **Figure**: one specification feeds one test suite that checks every implementation.
 
