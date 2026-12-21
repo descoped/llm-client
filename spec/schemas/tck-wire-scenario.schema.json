@@ -393,6 +393,7 @@
             "vendor": { "type": "object", "minProperties": 1 }
           }
         },
+        "upstream_route": { "$ref": "streaming-chunk.schema.json#/$defs/UpstreamRoute" },
         "vendor": { "type": "object", "minProperties": 1 }
       }
     },
