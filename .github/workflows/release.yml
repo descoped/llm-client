@@ -145,8 +145,7 @@ jobs:
         if: inputs.dry_run
         run: |
           ./java/mvnw --batch-mode --no-transfer-progress -f java/pom.xml versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
-          ./java/mvnw --batch-mode --no-transfer-progress -f otel/java/pom.xml \
-            org.codehaus.mojo:versions-maven-plugin:2.26.0:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+          ./java/mvnw --batch-mode --no-transfer-progress -f otel/java/pom.xml versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
 
       # The tag was built and tested by CI and release:prepare. The signing key exists only in this step under
       # RUNNER_TEMP and is removed on exit. Each bundle is built once without uploading (-DskipUpload=true), verified

@@ -103,8 +103,13 @@ floor() {
   local file="$1" found="$2" expected="$3"
   [[ "$found" = "$expected" ]] || fail "$file requires the client at '$found', expected '$expected'"
 }
+# Cargo reads a 0.x requirement as that minor version only ("0.2.0" is >=0.2.0, <0.3.0), and two minor versions of
+# the client in one build are two sets of types. So the Rust requirement is the released minor version, and moves
+# with every minor release; from 1.0 on it is the major version, whose caret takes every later minor version.
+IFS=. read -r major minor _ <<< "$version"
+if [[ "$major" = 0 ]]; then rust_floor="0.$minor.0"; else rust_floor="$major.0.0"; fi
 floor otel/rust/Cargo.toml \
-  "$(sed -n 's/^descoped-llm-client = { version = "\([^"]*\)".*/\1/p' otel/rust/Cargo.toml)" "$client_floor"
+  "$(sed -n 's/^descoped-llm-client = { version = "\([^"]*\)".*/\1/p' otel/rust/Cargo.toml)" "$rust_floor"
 floor otel/ts/package.json "$(json otel/ts/package.json ".peerDependencies['@descoped/llm-client']")" ">=$client_floor"
 floor otel/python/pyproject.toml \
   "$(sed -n 's/^ *"descoped-llm-client\([^"]*\)",*$/\1/p' otel/python/pyproject.toml)" ">=$client_floor"
