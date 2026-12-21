@@ -307,17 +307,39 @@ public final class SystemOneProvider implements Provider {
         return new DecisionResponse(model, read, usage, new JsonValue.JsonObject(body));
     }
 
+    /**
+     * {@code usage}, read as token counts; {@code null} without {@code input_tokens}. Its fields
+     * that no count names are its {@code vendor}, {@code input_tokens_details} among them without
+     * {@code cached_tokens} when anything else is left in it.
+     */
     private static @Nullable DecisionUsage decisionUsage(JsonValue.JsonObject usage) {
         Optional<Long> input = AdapterSupport.tokenCount(usage, "input_tokens");
         if (input.isEmpty()) {
             return null;
         }
-        Long cached =
-                usage.getObject("input_tokens_details")
-                        .flatMap(details -> AdapterSupport.tokenCount(details, "cached_tokens"))
-                        .orElse(null);
+        Long cached = null;
+        Map<String, JsonValue> vendor = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonValue> field : usage.fields().entrySet()) {
+            switch (field.getKey()) {
+                case "input_tokens", "output_tokens" -> {}
+                case "input_tokens_details" -> {
+                    if (field.getValue() instanceof JsonValue.JsonObject details) {
+                        cached = AdapterSupport.tokenCount(details, "cached_tokens").orElse(null);
+                        Map<String, JsonValue> rest = new LinkedHashMap<>(details.fields());
+                        rest.remove("cached_tokens");
+                        if (!rest.isEmpty()) {
+                            vendor.put(field.getKey(), new JsonValue.JsonObject(rest));
+                        }
+                    }
+                }
+                default -> vendor.put(field.getKey(), field.getValue());
+            }
+        }
         return new DecisionUsage(
-                input.get(), AdapterSupport.tokenCount(usage, "output_tokens").orElse(null), cached);
+                input.get(),
+                AdapterSupport.tokenCount(usage, "output_tokens").orElse(null),
+                cached,
+                new JsonValue.JsonObject(vendor));
     }
 
     /** One answer, of the question's type or a refusal. */
