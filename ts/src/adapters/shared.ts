@@ -23,9 +23,18 @@ import {
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
 const strictDecoder = new TextDecoder("utf-8", { fatal: true });
 
-/** Decodes a list-models page; bytes that are not UTF-8 throw (spec §7, "Well-formed text"). */
-export function decodeUtf8Strict(bytes: Uint8Array): string {
-  return strictDecoder.decode(bytes);
+/**
+ * The JSON of a list-models page (spec §7, "Well-formed text"): bytes that are not UTF-8 fail as `parse`, as text that
+ * is not JSON does, its message naming `what` was read.
+ */
+export function modelsPageJson(raw: Uint8Array, what: string): unknown {
+  let text: string;
+  try {
+    text = strictDecoder.decode(raw);
+  } catch (err) {
+    throw invalidJson(what, err);
+  }
+  return parseVendorJson(text, what);
 }
 
 /** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
@@ -163,19 +172,28 @@ export function sumTokenCounts(...counts: number[]): number {
   );
 }
 
+/**
+ * The JSON of a vendor's answer, page or stream event, read by `parseWireJson` (spec §7, common response rules): text
+ * that is not JSON fails as `parse`, its message naming `what` was read.
+ */
+export function parseVendorJson(text: string, what: string): unknown {
+  try {
+    return parseWireJson(text);
+  } catch (err) {
+    throw invalidJson(what, err);
+  }
+}
+
+function invalidJson(what: string, err: unknown): LlmClientError {
+  return LlmClientError.parse(`invalid ${what} JSON: ${err instanceof Error ? err.message : String(err)}`);
+}
+
 /** Parses OpenAI / OpenAI-compatible / Azure / OpenRouter `{ data: [{ id, ... }] }` model lists. */
 export function parseOpenAiModelsList(
   rawBody: Uint8Array,
   includeOpenRouterFields: boolean,
 ): ModelInfo[] {
-  let val: unknown;
-  try {
-    val = parseWireJson(decodeUtf8Lossy(rawBody));
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid models list JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  const val = parseVendorJson(decodeUtf8Lossy(rawBody), "models list");
   const root = asRecord(val);
   const data = root?.["data"];
   if (!Array.isArray(data)) {
@@ -785,14 +803,7 @@ export function finishedGeminiCandidate(
 
 /** The JSON object of an answer; `what` names the answer. */
 export function jsonAnswer(raw: Uint8Array, what: string): Record<string, unknown> {
-  let val: unknown;
-  try {
-    val = parseWireJson(decodeUtf8Lossy(raw));
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid ${what} JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  const val = parseVendorJson(decodeUtf8Lossy(raw), what);
   const root = asRecord(val);
   if (root === undefined) {
     throw LlmClientError.parse(`the ${what} answer is not a JSON object`);

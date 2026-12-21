@@ -12,12 +12,11 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { countedTokens, SPEECH_CHUNKS } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
-import { isBlank, type SpeechGenerator, type SpeechStream } from "../provider.js";
+import { isBlank, refuseCancelledOrClosed, type SpeechGenerator, type SpeechStream } from "../provider.js";
 import { SseParser, type SseEvent } from "../sse.js";
 import {
   defined,
   parseSpeechRequest,
-  parseWireJson,
   type FinishReason,
   type JsonValue,
   type SpeechChunk,
@@ -34,6 +33,7 @@ import {
   finishedGeminiCandidate,
   geminiTokenCounts,
   jsonAnswer,
+  parseVendorJson,
   strictBase64,
 } from "./shared.js";
 
@@ -145,12 +145,7 @@ function preflight(
   unchecked: SpeechRequest,
   signal: AbortSignal | undefined,
 ): SpeechRequest {
-  if (signal?.aborted) {
-    throw LlmClientError.cancelled();
-  }
-  if (connection.isClosed()) {
-    throw LlmClientError.configuration("provider has been closed");
-  }
+  refuseCancelledOrClosed(signal, connection.isClosed());
   // A caller without types may pass anything.
   const request = parseSpeechRequest(unchecked);
   const { model, input, voice, instructions, speed } = request;
@@ -427,14 +422,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
 
   /** One event's JSON: an error ends the stream; else its model, usage and audio are taken. */
   #event(data: string, out: SpeechChunk[]): void {
-    let val: unknown;
-    try {
-      val = parseWireJson(data);
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const val = parseVendorJson(data, "Gemini SSE");
     const root = asRecord(val);
     if (root === undefined) {
       return;

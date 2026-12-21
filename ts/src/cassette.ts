@@ -4,13 +4,14 @@ import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import { compareCodePoints, compareCodeUnits } from "./routing.js";
-import type {
-  ChunkStream,
-  Embedder,
-  ImageGenerator,
-  LlmProvider,
-  SpeechGenerator,
-  Transcriber,
+import {
+  refuseCancelledOrClosed,
+  type ChunkStream,
+  type Embedder,
+  type ImageGenerator,
+  type LlmProvider,
+  type SpeechGenerator,
+  type Transcriber,
 } from "./provider.js";
 import {
   type Citation,
@@ -483,12 +484,7 @@ export class ReplayProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     const digest = requestDigest(request);
     const queue = this.#queues.get(digest);
     if (queue !== undefined && queue.length > 0) {
@@ -498,22 +494,12 @@ export class ReplayProvider implements LlmProvider {
   }
 
   async dispatchStream(_request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     throw LlmClientError.capabilityUnsupported("streaming");
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     throw LlmClientError.configuration("ReplayProvider does not support listModels");
   }
 

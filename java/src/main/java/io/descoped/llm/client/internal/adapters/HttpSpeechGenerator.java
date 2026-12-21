@@ -441,19 +441,10 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
 
         /** Reads one frame of the stream: an error, the usage, the model, and the audio. */
         private void readFrame(String data, List<SpeechChunk> out) {
-            JsonValue.JsonObject answer;
-            try {
-                answer =
-                        JsonCodec.parse(data)
-                                .asObject()
-                                .orElseThrow(
-                                        () ->
-                                                malformed(
-                                                        "Gemini SSE frame must be a JSON"
-                                                                + " object"));
-            } catch (IllegalArgumentException ex) {
-                throw malformed("invalid Gemini SSE JSON: " + ex.getMessage());
-            }
+            JsonValue.JsonObject answer =
+                    AdapterSupport.parseJson(data, "Gemini SSE")
+                            .asObject()
+                            .orElseThrow(() -> malformed("Gemini SSE frame must be a JSON object"));
             Optional<JsonValue.JsonObject> error = answer.getObject("error");
             if (error.isPresent()) {
                 throw streamError.apply(error.get(), data).toException();

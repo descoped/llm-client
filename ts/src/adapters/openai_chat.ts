@@ -12,6 +12,7 @@ import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   preflightCheck,
+  refuseCancelledOrClosed,
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
@@ -64,6 +65,7 @@ import {
   jsonBody,
   jsonInString,
   nonNegIntField,
+  parseVendorJson,
   parseOpenAiError,
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
@@ -77,7 +79,6 @@ import {
 } from "./shared.js";
 import { withOptions } from "./provider_options.js";
 import {
-  embeddingAnswer,
   embeddingUsage,
   openAiEmbeddingBody,
   HttpEmbedder,
@@ -289,12 +290,7 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, false, signal);
     const body = buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options);
 
@@ -311,14 +307,7 @@ export class OpenAiChatProvider implements LlmProvider {
       }),
       (resp) => this.#classifyError(resp, request.model),
       (raw) => {
-        let val: unknown;
-        try {
-          val = parseWireJson(decodeUtf8Lossy(raw));
-        } catch (err) {
-          throw LlmClientError.parse(
-            `invalid Chat Completions JSON: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
+        const val = parseVendorJson(decodeUtf8Lossy(raw), "Chat Completions");
         const root = asRecord(val);
         const choices = root?.["choices"];
         // A provider that failed after part of the answer: OpenRouter puts the error on the choice.
@@ -340,12 +329,7 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, true, signal);
     const body = buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options);
 
@@ -368,12 +352,7 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     return this.#egress.unary(
       signal,
       CallSpec.listModels(),
@@ -1355,7 +1334,7 @@ export function parseOpenAiEmbeddings(
   request: EmbeddingRequest,
   isOpenRouter: boolean,
 ): EmbeddingResponse {
-  const root = embeddingAnswer(raw);
+  const root = jsonAnswer(raw, "embeddings");
   const error = asRecord(root["error"]);
   if (error !== undefined) {
     throw classifyChatErrorObject(error, raw, request.model, isOpenRouter);
@@ -1457,14 +1436,7 @@ class ChatStreamTranslator {
       return this.#done();
     }
 
-    let val: unknown;
-    try {
-      val = parseWireJson(data);
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Chat SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const val = parseVendorJson(data, "Chat SSE");
     const root = asRecord(val);
     if (root === undefined) {
       return [];

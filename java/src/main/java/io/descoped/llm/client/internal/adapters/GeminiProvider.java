@@ -23,7 +23,6 @@ import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
-import io.descoped.llm.client.Preflight;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
@@ -61,7 +60,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -112,7 +110,7 @@ public final class GeminiProvider implements LlmProvider {
     private final VertexTarget vertexTarget;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
-    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final ProviderLifecycle lifecycle;
 
     /**
      * Constructs a Gemini adapter.
@@ -134,6 +132,7 @@ public final class GeminiProvider implements LlmProvider {
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.vertexTarget = vertexTarget;
         this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -173,12 +172,6 @@ public final class GeminiProvider implements LlmProvider {
                 base
                         + "/v1beta/models?pageSize=1000&pageToken="
                         + AdapterSupport.encodeQueryParam(pageToken));
-    }
-
-    private void checkNotClosed() {
-        if (closed.get()) {
-            throw new LlmProviderError.Configuration("provider has been closed").toException();
-        }
     }
 
     private HttpRequest buildGetRequest(URI uri) {
@@ -226,11 +219,7 @@ public final class GeminiProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, false, cancel);
+        lifecycle.preflight(this, request, false, cancel);
         McpTokens.Slots tokens = new McpTokens.Slots();
         JsonValue.JsonObject wire = buildBody(request, tokens);
         String model = request.model();
@@ -241,26 +230,13 @@ public final class GeminiProvider implements LlmProvider {
                 // then (spec §6.2.1).
                 () -> buildHttpRequest(endpointUri(model, false), tokens.encode(wire), false),
                 resp -> classifyError(resp, model),
-                body -> {
-                    JsonValue val;
-                    try {
-                        val = JsonCodec.parse(body);
-                    } catch (IllegalArgumentException ex) {
-                        throw new LlmProviderError.Parse("invalid Gemini JSON: " + ex.getMessage())
-                                .toException();
-                    }
-                    return parseBody(val, model);
-                },
+                body -> parseBody(AdapterSupport.parseJson(body, "Gemini"), model),
                 LlmResponse::usage);
     }
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, true, cancel);
+        lifecycle.preflight(this, request, true, cancel);
         McpTokens.Slots tokens = new McpTokens.Slots();
         JsonValue.JsonObject wire = buildBody(request, tokens);
 
@@ -284,9 +260,7 @@ public final class GeminiProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
+        lifecycle.enter(cancel);
         if (vertexTarget != null) {
             throw new LlmProviderError.Configuration(
                             "listModels is not supported for Gemini Vertex (gcp_adc)")
@@ -307,16 +281,7 @@ public final class GeminiProvider implements LlmProvider {
                             // Built at each attempt, once it is admitted (spec §6.2.1).
                             () -> buildGetRequest(modelsUri(token)),
                             resp -> classifyError(resp, ""),
-                            body -> {
-                                try {
-                                    return JsonCodec.parse(body);
-                                } catch (IllegalArgumentException ex) {
-                                    throw new LlmProviderError.Parse(
-                                                    "invalid Gemini models JSON: "
-                                                            + ex.getMessage())
-                                            .toException();
-                                }
-                            },
+                            body -> AdapterSupport.parseJson(body, "Gemini models"),
                             _ -> null);
             JsonValue.JsonObject root =
                     parsed.asObject()
@@ -431,13 +396,7 @@ public final class GeminiProvider implements LlmProvider {
 
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true)) {
-            try {
-                egress.close();
-            } finally {
-                authApplier.close();
-            }
-        }
+        lifecycle.close();
     }
 
     /** The provider as its embedder, transcriber, image generator and speech generator see it. */
@@ -458,7 +417,7 @@ public final class GeminiProvider implements LlmProvider {
 
         @Override
         public void checkNotClosed() {
-            GeminiProvider.this.checkNotClosed();
+            lifecycle.checkNotClosed();
         }
 
         @Override
@@ -1187,20 +1146,14 @@ public final class GeminiProvider implements LlmProvider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val;
-            try {
-                val =
-                        JsonCodec.parse(data)
-                                .asObject()
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Parse(
-                                                                "Gemini SSE frame must be a JSON object")
-                                                        .toException());
-            } catch (IllegalArgumentException ex) {
-                throw new LlmProviderError.Parse("invalid Gemini SSE JSON: " + ex.getMessage())
-                        .toException();
-            }
+            JsonValue.JsonObject val =
+                    AdapterSupport.parseJson(data, "Gemini SSE")
+                            .asObject()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Gemini SSE frame must be a JSON object")
+                                                    .toException());
 
             Optional<JsonValue.JsonObject> error = val.getObject("error");
             if (error.isPresent()) {

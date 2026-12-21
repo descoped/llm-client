@@ -21,7 +21,6 @@ import io.descoped.llm.client.LlmResponse;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
-import io.descoped.llm.client.Preflight;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
@@ -60,7 +59,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
@@ -104,7 +102,7 @@ public final class OpenAiChatProvider implements LlmProvider {
     private final ChatDialect dialect;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
-    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final ProviderLifecycle lifecycle;
 
     /**
      * Constructs a Chat Completions adapter.
@@ -126,6 +124,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.dialect = Objects.requireNonNull(dialect, "dialect");
         this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -225,12 +224,6 @@ public final class OpenAiChatProvider implements LlmProvider {
         return URI.create(url);
     }
 
-    private void checkNotClosed() {
-        if (closed.get()) {
-            throw new LlmProviderError.Configuration("provider has been closed").toException();
-        }
-    }
-
     private HttpRequest buildGetRequest(URI uri) {
         HttpRequest.Builder rb = HttpEgress.newRequestBuilder(uri).GET();
         authApplier.apply(rb);
@@ -309,11 +302,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, false, cancel);
+        lifecycle.preflight(this, request, false, cancel);
         JsonValue.JsonObject wire = buildBody(request, false, dialect, profile, egress.options());
         String model = request.model();
         boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
@@ -328,14 +317,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 false),
                 resp -> classifyError(resp, model),
                 body -> {
-                    JsonValue val;
-                    try {
-                        val = JsonCodec.parse(body);
-                    } catch (IllegalArgumentException ex) {
-                        throw new LlmProviderError.Parse(
-                                        "invalid Chat Completions JSON: " + ex.getMessage())
-                                .toException();
-                    }
+                    JsonValue val = AdapterSupport.parseJson(body, "Chat Completions");
                     Optional<JsonValue.JsonObject> errObj =
                             val.asObject().flatMap(o -> o.getObject("error"));
                     if (errObj.isPresent()) {
@@ -362,11 +344,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-        Objects.requireNonNull(request, "request");
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
-        Preflight.check(this, request, true, cancel);
+        lifecycle.preflight(this, request, true, cancel);
         JsonValue.JsonObject wire = buildBody(request, true, dialect, profile, egress.options());
         HttpEgress.StreamHead head =
                 egress.stream(
@@ -388,9 +366,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
-        Objects.requireNonNull(cancel, "cancel");
-        cancel.throwIfCancelled();
-        checkNotClosed();
+        lifecycle.enter(cancel);
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.listModels(),
@@ -425,13 +401,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true)) {
-            try {
-                egress.close();
-            } finally {
-                authApplier.close();
-            }
-        }
+        lifecycle.close();
     }
 
     /** The provider as its embedder, transcriber, image generator and speech generator see it. */
@@ -452,7 +422,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
         @Override
         public void checkNotClosed() {
-            OpenAiChatProvider.this.checkNotClosed();
+            lifecycle.checkNotClosed();
         }
 
         @Override
@@ -1476,20 +1446,14 @@ public final class OpenAiChatProvider implements LlmProvider {
                 return chunks;
             }
 
-            JsonValue.JsonObject val;
-            try {
-                val =
-                        JsonCodec.parse(data)
-                                .asObject()
-                                .orElseThrow(
-                                        () ->
-                                                new LlmProviderError.Parse(
-                                                                "Chat SSE frame must be a JSON object")
-                                                        .toException());
-            } catch (IllegalArgumentException ex) {
-                throw new LlmProviderError.Parse("invalid Chat SSE JSON: " + ex.getMessage())
-                        .toException();
-            }
+            JsonValue.JsonObject val =
+                    AdapterSupport.parseJson(data, "Chat SSE")
+                            .asObject()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Chat SSE frame must be a JSON object")
+                                                    .toException());
 
             Optional<JsonValue.JsonObject> midErr = val.getObject("error");
             if (midErr.isPresent()) {

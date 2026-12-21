@@ -1,5 +1,7 @@
 package io.descoped.llm.client.limiter;
 
+import static io.descoped.llm.client.internal.CodePointOrder.CODE_POINT_ORDER;
+
 import io.descoped.llm.client.error.LlmProviderError;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -33,10 +35,10 @@ public final class AimdCore {
 
     /** Keys in ascending order of (profile id, model) by code point; no model sorts first. */
     private static final Comparator<KeyId> KEY_ORDER =
-            Comparator.comparing(KeyId::provider, AimdCore::compareCodePoints)
+            Comparator.comparing(KeyId::provider, CODE_POINT_ORDER)
                     .thenComparing(
                             KeyId::model,
-                            Comparator.nullsFirst(AimdCore::compareCodePoints));
+                            Comparator.nullsFirst(CODE_POINT_ORDER));
 
     private final AimdParams params;
     private final long maxPauseMs;
@@ -299,21 +301,6 @@ public final class AimdCore {
 
     private static long ceilSeconds(long ms) {
         return Math.ceilDiv(ms, 1000L);
-    }
-
-    private static int compareCodePoints(String a, String b) {
-        int i = 0;
-        int j = 0;
-        while (i < a.length() && j < b.length()) {
-            int ca = a.codePointAt(i);
-            int cb = b.codePointAt(j);
-            if (ca != cb) {
-                return Integer.compare(ca, cb);
-            }
-            i += Character.charCount(ca);
-            j += Character.charCount(cb);
-        }
-        return Boolean.compare(i < a.length(), j < b.length());
     }
 
     private record KeyId(String provider, @Nullable String model) {}

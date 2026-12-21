@@ -11,6 +11,7 @@ import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   MAX_MODEL_LIST_PAGES,
   preflightCheck,
+  refuseCancelledOrClosed,
   resolveClientOptions,
   toolsetsById,
   type ChunkStream,
@@ -50,11 +51,12 @@ import {
   citation,
   citationsIn,
   decodeUtf8Lossy,
-  decodeUtf8Strict,
   encodeQueryValue,
   extractSingleSystemText,
   jsonBody,
   nonNegIntField,
+  modelsPageJson,
+  parseVendorJson,
   mcpToken,
   providerToolBlock,
   publishedFacts,
@@ -159,12 +161,7 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, false, signal);
     const body = buildAnthropicBody(request, false);
 
@@ -180,14 +177,7 @@ export class AnthropicProvider implements LlmProvider {
       }),
       (resp) => classifyAnthropicError(resp, request.model),
       (raw) => {
-        let val: unknown;
-        try {
-          val = parseWireJson(decodeUtf8Lossy(raw));
-        } catch (err) {
-          throw LlmClientError.parse(
-            `invalid Anthropic JSON: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
+        const val = parseVendorJson(decodeUtf8Lossy(raw), "Anthropic");
         return parseAnthropicBody(val, request.model);
       },
       (response) => response.usage,
@@ -195,12 +185,7 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, true, signal);
     const body = buildAnthropicBody(request, true);
 
@@ -223,12 +208,7 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
 
     const models: ModelInfo[] = [];
     const seenCursors = new Set<string>();
@@ -280,15 +260,7 @@ export class AnthropicProvider implements LlmProvider {
         headers: this.#buildAuthAndVersionHeaders(false),
       }),
       (resp) => classifyAnthropicError(resp, ""),
-      (raw): unknown => {
-        try {
-          return parseWireJson(decodeUtf8Strict(raw));
-        } catch (err) {
-          throw LlmClientError.parse(
-            `invalid Anthropic models JSON: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      },
+      (raw) => modelsPageJson(raw, "Anthropic models"),
       () => undefined,
     );
     return asRecord(val);
@@ -1024,14 +996,7 @@ class AnthropicStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    let val: unknown;
-    try {
-      val = parseWireJson(data);
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Anthropic SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const val = parseVendorJson(data, "Anthropic SSE");
     const root = asRecord(val);
     if (root === undefined) {
       return [];

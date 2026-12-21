@@ -1,5 +1,7 @@
 package io.descoped.llm.client.internal.adapters;
 
+import static io.descoped.llm.client.internal.CodePointOrder.CODE_POINT_ORDER;
+
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
@@ -186,7 +188,7 @@ public final class AdapterSupport {
             }
             case JsonValue.JsonObject(var fields) -> {
                 List<String> keys = new ArrayList<>(fields.keySet());
-                keys.sort(AdapterSupport::compareCodePoints);
+                keys.sort(CODE_POINT_ORDER);
                 out.append('{');
                 for (int i = 0; i < keys.size(); i++) {
                     if (i > 0) {
@@ -223,22 +225,6 @@ public final class AdapterSupport {
             }
         }
         out.append('"');
-    }
-
-    /** Orders two strings by Unicode code point. */
-    private static int compareCodePoints(String a, String b) {
-        int i = 0;
-        int j = 0;
-        while (i < a.length() && j < b.length()) {
-            int ca = a.codePointAt(i);
-            int cb = b.codePointAt(j);
-            if (ca != cb) {
-                return Integer.compare(ca, cb);
-            }
-            i += Character.charCount(ca);
-            j += Character.charCount(cb);
-        }
-        return Integer.compare(a.length() - i, b.length() - j);
     }
 
     /** The filename OpenAI is sent for a document that has none: it refuses file data without one. */
@@ -583,13 +569,7 @@ public final class AdapterSupport {
      */
     public static List<ModelInfo> parseOpenAiModelsList(
             byte[] rawBody, boolean includeOpenRouterFields) {
-        JsonValue parsed;
-        try {
-            parsed = JsonCodec.parse(rawBody);
-        } catch (IllegalArgumentException ex) {
-            throw new LlmProviderError.Parse("invalid models list JSON: " + ex.getMessage())
-                    .toException();
-        }
+        JsonValue parsed = parseJson(rawBody, "models list");
         JsonValue.JsonObject root =
                 parsed.asObject()
                         .orElseThrow(
@@ -718,16 +698,32 @@ public final class AdapterSupport {
                 : Optional.empty();
     }
 
-    /** The JSON object of an answer; {@code what} names the answer. */
-    static JsonValue.JsonObject readAnswer(byte[] body, String what) {
+    /**
+     * The JSON of an answer or of a stream's frame; text that is not JSON fails with {@code parse}.
+     * {@code what} names the answer or the frame in the message.
+     */
+    static JsonValue parseJson(byte[] body, String what) {
         try {
-            return JsonCodec.parse(body)
-                    .asObject()
-                    .orElseThrow(
-                            () -> malformed("the " + what + " answer is not a JSON object"));
+            return JsonCodec.parse(body);
         } catch (IllegalArgumentException ex) {
             throw malformed("invalid " + what + " JSON: " + ex.getMessage());
         }
+    }
+
+    /** {@link #parseJson(byte[], String)} for a frame's text. */
+    static JsonValue parseJson(String text, String what) {
+        try {
+            return JsonCodec.parse(text);
+        } catch (IllegalArgumentException ex) {
+            throw malformed("invalid " + what + " JSON: " + ex.getMessage());
+        }
+    }
+
+    /** The JSON object of an answer; {@code what} names the answer. */
+    static JsonValue.JsonObject readAnswer(byte[] body, String what) {
+        return parseJson(body, what)
+                .asObject()
+                .orElseThrow(() -> malformed("the " + what + " answer is not a JSON object"));
     }
 
     /** The objects of a list; another entry is an empty object, so what it lacks is refused. */
