@@ -138,26 +138,6 @@ impl Question {
         }
     }
 
-    /// Says what a yes and a no mean. Leaves any other question as it is.
-    #[must_use]
-    pub fn with_definitions(
-        self,
-        true_means: Option<impl Into<String>>,
-        false_means: Option<impl Into<String>>,
-    ) -> Self {
-        match self {
-            Self::YesNo {
-                id, instructions, ..
-            } => Self::YesNo {
-                id,
-                instructions,
-                true_means: true_means.map(Into::into),
-                false_means: false_means.map(Into::into),
-            },
-            other @ (Self::Choice { .. } | Self::Score { .. }) => other,
-        }
-    }
-
     pub fn id(&self) -> &str {
         match self {
             Self::YesNo { id, .. } | Self::Choice { id, .. } | Self::Score { id, .. } => id,
@@ -571,7 +551,12 @@ mod tests {
                     ChoiceOption::from("b"),
                 ],
             ),
-            Question::yes_no("refund", "Refund?").with_definitions(Some("yes"), None::<String>),
+            Question::YesNo {
+                id: "refund".into(),
+                instructions: "Refund?".into(),
+                true_means: Some("yes".into()),
+                false_means: None,
+            },
             Question::score("urgency", "Urgent?", ["low", "high"]),
         ]);
         assert_eq!(
@@ -615,12 +600,6 @@ mod tests {
         let err =
             check_decision_request(&request(vec![Question::yes_no("ab", "x")]), &none).unwrap_err();
         assert!(err.to_string().contains("no yes_no questions"), "{err}");
-    }
-
-    #[test]
-    fn with_definitions_leaves_other_questions() {
-        let score = Question::score("s", "x", ["a", "b"]);
-        assert_eq!(score.clone().with_definitions(Some("y"), Some("n")), score);
     }
 
     #[test]

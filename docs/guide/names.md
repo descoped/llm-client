@@ -253,7 +253,7 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Parse request JSON | `serde_json::from_value` | `parseDecisionRequest` | `DecisionRequest.from_dict` | `DecisionRequest.fromJson`, `fromMap` | `json.Unmarshal` |
 | Text state | `DecisionState::text` | `{ kind: "text" }` | `TextState` | `DecisionState.text` | `TextState` |
 | JSON state | `DecisionState::json` | `{ kind: "json" }` | `JsonState` | `DecisionState.json` | `JSONState` |
-| Yes/no question | `Question::yes_no` + `with_definitions` | `{ kind: "yes_no" }` | `YesNoQuestion` | `Question.yesNo` + `withDefinitions` | `YesNoQuestion` |
+| Yes/no question | `Question::yes_no`, or `Question::YesNo { .. }` with `true_means`, `false_means` | `{ kind: "yes_no" }` | `YesNoQuestion` | `Question.yesNo` + `withDefinitions` | `YesNoQuestion` |
 | Choice question | `Question::choice` | `{ kind: "choice" }` | `ChoiceQuestion` | `Question.choice` | `ChoiceQuestion` |
 | Score question | `Question::score` | `{ kind: "score" }` | `ScoreQuestion` | `Question.score` | `ScoreQuestion` |
 | Choice option | `ChoiceOption::new` + `with_description` | `ChoiceOption` | `ChoiceOption` | `ChoiceOption.of` + `withDescription` | `ChoiceOption` |

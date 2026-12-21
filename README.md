@@ -134,7 +134,7 @@ are in the environment or in `~/.config/llm-client/secrets`, in every language
 - A **provider kind** (`ProviderKind`) selects the wire protocol, a **profile** (`ProviderProfile`) holds validated
   endpoint settings without secrets, and a **credential** (`ProviderCredential`) holds the secret and is passed when a
   provider is built. The direct factories (`openai`, `anthropic`, `gemini`, `gemini_vertex`, `openrouter`,
-  `openai_compatible`, `azure_openai`) wrap all three.
+  `openai_compatible`, `azure_openai`, `system_one`) wrap all three.
 - `LlmResponse` projections (`text`, `thinking`, `tool_uses`, `to_assistant_message`, `parse_json`) cover the common
   reads; `collect_stream` runs a stream to its end and returns the final response.
 - `list_models()` lists what a credential can use, and `reconcile_catalog` compares that list with your own catalog.
