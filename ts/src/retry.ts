@@ -207,10 +207,7 @@ class SharedParams {
   /** `cap = min(base * 2^(attempt - 1), ceiling)`, `delay = floor(cap / 2 + r * cap / 2)`. */
   equalJitter(attempt: number): number {
     const exponent = Math.min(Math.max(attempt - 1, 0), 1023);
-    const cap =
-      this.backoffBaseMs === 0
-        ? 0
-        : Math.min(this.backoffBaseMs * 2 ** exponent, this.backoffCeilingMs);
+    const cap = Math.min(this.backoffBaseMs * 2 ** exponent, this.backoffCeilingMs);
     const drawn = this.random();
     // A value outside [0, 1), or not a number, is r = 0 (§6.2.3).
     const r = typeof drawn === "number" && drawn >= 0 && drawn < 1 ? drawn : 0;
