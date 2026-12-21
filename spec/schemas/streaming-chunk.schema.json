@@ -72,7 +72,7 @@
       "required": ["kind", "provider", "data"],
       "properties": {
         "kind": { "const": "provider_tool" },
-        "provider": { "enum": ["openai", "openai_compatible", "gemini", "anthropic", "openrouter"] },
+        "provider": { "enum": ["openai", "openai_compatible", "gemini", "anthropic", "openrouter", "system_one"] },
         "data": { "type": "object" }
       }
     },

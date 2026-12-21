@@ -129,6 +129,23 @@ pub fn parse(input: &str) -> Result<JsonValue, ParseError> {
     Ok(val)
 }
 
+/// The keys of the object at `path` in `input`, in the order written: `path` is dotted, as in
+/// `questions.topic.criteria`, a numeric segment indexing an array, and empty for the root. `None` when there is
+/// no object there.
+pub fn keys_in_order(input: &str, path: &str) -> Result<Option<Vec<String>>, ParseError> {
+    let segments: Vec<&str> = if path.is_empty() {
+        Vec::new()
+    } else {
+        path.split('.').collect()
+    };
+    let mut parser = Parser {
+        src: input,
+        bytes: input.as_bytes(),
+        pos: 0,
+    };
+    parser.keys_at(&segments)
+}
+
 /// Checks whether `actual` recursively satisfies every key/value in `expected`.
 /// Objects match as subsets; arrays must match element-by-element (same length).
 pub fn assert_contains(
@@ -385,6 +402,80 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The keys of the object at `path` below the value that starts here, in the order written.
+    fn keys_at(&mut self, path: &[&str]) -> Result<Option<Vec<String>>, ParseError> {
+        self.skip_ws();
+        let (first, rest) = match (path.split_first(), self.peek()) {
+            (None, Some(b'{')) => return self.object_keys().map(Some),
+            (Some(split), Some(b'{' | b'[')) => split,
+            _ => return self.parse_value().map(|_| None),
+        };
+        let open = self.next();
+        let close = if open == Some(b'{') { b'}' } else { b']' };
+        let mut found = None;
+        let mut index = 0usize;
+        self.skip_ws();
+        if self.peek() == Some(close) {
+            self.next();
+            return Ok(None);
+        }
+        loop {
+            self.skip_ws();
+            let here = if close == b'}' {
+                let key = self.parse_string()?;
+                self.skip_ws();
+                if self.next() != Some(b':') {
+                    return Err(ParseError("expected ':' after object key".into()));
+                }
+                key == *first
+            } else {
+                index += 1;
+                first.parse::<usize>().ok() == Some(index - 1)
+            };
+            if here {
+                found = self.keys_at(rest)?;
+            } else {
+                self.parse_value()?;
+            }
+            self.skip_ws();
+            match self.next() {
+                Some(b',') => continue,
+                Some(c) if c == close => return Ok(found),
+                _ => {
+                    return Err(ParseError(
+                        "expected ',' or the end of an object or array".into(),
+                    ));
+                }
+            }
+        }
+    }
+
+    /// The keys of the object that starts here, in the order written.
+    fn object_keys(&mut self) -> Result<Vec<String>, ParseError> {
+        self.next(); // '{'
+        let mut keys = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.next();
+            return Ok(keys);
+        }
+        loop {
+            self.skip_ws();
+            keys.push(self.parse_string()?);
+            self.skip_ws();
+            if self.next() != Some(b':') {
+                return Err(ParseError("expected ':' after object key".into()));
+            }
+            self.parse_value()?;
+            self.skip_ws();
+            match self.next() {
+                Some(b',') => continue,
+                Some(b'}') => return Ok(keys),
+                _ => return Err(ParseError("expected ',' or '}' in object".into())),
+            }
+        }
+    }
+
     fn parse_array(&mut self) -> Result<JsonValue, ParseError> {
         self.next(); // '['
         let mut items = Vec::new();
@@ -501,6 +592,34 @@ mod tests {
             num("9007199254740993").as_u64(),
             Some(9_007_199_254_740_993)
         );
+    }
+
+    #[test]
+    fn keys_in_order_reads_the_order_written_at_a_path() {
+        let body = r#"{"model":"m","questions":{"b":{"criteria":{"z":null,"a":"x"}},"a":{}},"list":[{"y":1,"x":2}]}"#;
+        assert_eq!(
+            keys_in_order(body, "questions").unwrap(),
+            Some(vec!["b".to_string(), "a".to_string()])
+        );
+        assert_eq!(
+            keys_in_order(body, "questions.b.criteria").unwrap(),
+            Some(vec!["z".to_string(), "a".to_string()])
+        );
+        assert_eq!(
+            keys_in_order(body, "list.0").unwrap(),
+            Some(vec!["y".to_string(), "x".to_string()])
+        );
+        assert_eq!(
+            keys_in_order(body, "").unwrap(),
+            Some(vec![
+                "model".to_string(),
+                "questions".to_string(),
+                "list".to_string()
+            ])
+        );
+        assert_eq!(keys_in_order(body, "model").unwrap(), None);
+        assert_eq!(keys_in_order(body, "questions.c").unwrap(), None);
+        assert_eq!(keys_in_order(body, "list.1").unwrap(), None);
     }
 
     #[test]

@@ -1437,6 +1437,22 @@
       ]
     },
     {
+      "id": "vectors/cassette/replay-no-decider",
+      "description": "A cassette holds no decisions, so a ReplayProvider has no decider, whatever its kind",
+      "provider_kind": "system_one",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [],
+        "entries": []
+      },
+      "steps": [
+        {
+          "op": "decider",
+          "expected_absent": true
+        }
+      ]
+    },
+    {
       "id": "vectors/cassette/jcs-provider-options-request",
       "description": "provider_options is part of the digest",
       "request": {

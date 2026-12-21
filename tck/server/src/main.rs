@@ -21,6 +21,8 @@ struct ExpectRequest {
     forbidden_headers: Vec<String>,
     /// The exact body. The scenarios under `tck/wire` use this one.
     body: Option<JsonValue>,
+    /// Objects of the body by dotted path, each with its exact keys in the order the request writes them.
+    key_order: Vec<(String, Vec<String>)>,
     /// The exact parts of a `multipart/form-data` body, in order.
     multipart: Option<Vec<multipart::Part>>,
     /// Partial checks, for the live runners' self-test (`tck/smoke-selftest`).
@@ -153,6 +155,8 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         let required_headers = string_map(req_v.get("required_headers"), true)?;
         let forbidden_headers = string_list(req_v.get("forbidden_headers"), true)?;
         let body = req_v.get("body").cloned();
+        let key_order =
+            key_order(req_v.get("key_order")).map_err(|e| format!("scenario {id}: {e}"))?;
         let multipart = req_v
             .get("multipart")
             .map(multipart::parse_expected)
@@ -236,6 +240,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 required_headers,
                 forbidden_headers,
                 body,
+                key_order,
                 multipart,
                 body_contains,
                 body_absent_keys,
@@ -303,6 +308,20 @@ fn string_map(
         map.insert(key, s);
     }
     Ok(map)
+}
+
+/// `key_order`: a JSON object of dotted paths, each with the list of keys its object holds, in order.
+fn key_order(val: Option<&JsonValue>) -> Result<Vec<(String, Vec<String>)>, String> {
+    let Some(v) = val else {
+        return Ok(Vec::new());
+    };
+    let obj = v.as_object().ok_or("key_order must be an object")?;
+    obj.iter()
+        .map(|(path, keys)| {
+            let keys = string_list(Some(keys), false)?;
+            Ok((path.clone(), keys))
+        })
+        .collect()
 }
 
 fn string_list(val: Option<&JsonValue>, lower: bool) -> Result<Vec<String>, String> {
@@ -589,16 +608,30 @@ fn verify_request_against_expectation(
 /// keys it must not have. A body that is not JSON fails them all.
 fn verify_json_body(idx: usize, expected: &ExpectRequest, body: &[u8], errs: &mut Vec<String>) {
     if expected.body.is_none()
+        && expected.key_order.is_empty()
         && expected.body_contains.is_none()
         && expected.body_absent_keys.is_empty()
     {
         return;
     }
-    match std::str::from_utf8(body)
-        .map_err(|e| format!("not UTF-8: {e}"))
+    let text = std::str::from_utf8(body).map_err(|e| format!("not UTF-8: {e}"));
+    match text
+        .clone()
         .and_then(|text| json::parse(text).map_err(|e| e.to_string()))
     {
         Ok(actual_json) => {
+            if let Ok(text) = text {
+                for (path, keys) in &expected.key_order {
+                    match json::keys_in_order(text, path) {
+                        Ok(Some(sent)) if sent == *keys => {}
+                        Ok(Some(sent)) => errs.push(format!(
+                            "exchange[{idx}]: the keys of '{path}' are {sent:?}, expected {keys:?} in that order"
+                        )),
+                        Ok(None) => errs.push(format!("exchange[{idx}]: the body has no object at '{path}'")),
+                        Err(e) => errs.push(format!("exchange[{idx}]: {e}")),
+                    }
+                }
+            }
             if expected
                 .body
                 .as_ref()
@@ -1077,6 +1110,7 @@ mod tests {
             required_headers: BTreeMap::new(),
             forbidden_headers: Vec::new(),
             body: None,
+            key_order: Vec::new(),
             multipart: None,
             body_contains: None,
             body_absent_keys: Vec::new(),
@@ -1169,6 +1203,29 @@ mod tests {
             assert_eq!(errs.len(), 1, "{errs:?}");
             assert!(errs[0].contains("request body differs"), "{errs:?}");
         }
+    }
+
+    #[test]
+    fn verify_refuses_keys_out_of_the_stated_order() {
+        let mut exp = expect_post("/v1/x");
+        exp.key_order = vec![
+            ("questions".into(), vec!["b".into(), "a".into()]),
+            ("questions.b.criteria".into(), vec!["z".into(), "y".into()]),
+        ];
+        let errors = |body: &str| {
+            let mut request = sent("POST", " HTTP/1.1");
+            request.body = body.as_bytes().to_vec();
+            verify_request_against_expectation(0, &exp, &request, "/v1/x")
+        };
+        assert!(errors(r#"{"questions":{"b":{"criteria":{"z":1,"y":2}},"a":{}}}"#).is_empty());
+        let errs = errors(r#"{"questions":{"a":{},"b":{"criteria":{"z":1,"y":2}}}}"#);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("the keys of 'questions'"), "{errs:?}");
+        let errs = errors(r#"{"questions":{"b":{"criteria":{"y":2,"z":1}},"a":{}}}"#);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("questions.b.criteria"), "{errs:?}");
+        let errs = errors(r#"{"questions":{"b":{},"a":{}}}"#);
+        assert!(errs[0].contains("no object at"), "{errs:?}");
     }
 
     #[test]

@@ -54,7 +54,8 @@
         "openai_compatible",
         "gemini",
         "anthropic",
-        "openrouter"
+        "openrouter",
+        "system_one"
       ]
     },
     "ProviderAuthMode": {
@@ -93,7 +94,7 @@
       "properties": {
         "provider": {
           "type": "string",
-          "enum": ["openai", "gemini", "anthropic", "openrouter"]
+          "enum": ["openai", "gemini", "anthropic", "openrouter", "system_one"]
         },
         "id": {
           "type": "string",
