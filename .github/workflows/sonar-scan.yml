@@ -1,0 +1,139 @@
+name: SonarCloud scan
+
+# One language's SonarCloud analysis, called by sonar.yml once per language after that language's coverage job, never
+# run on its own. It sends the language to its project, descoped_llm-client_<language>, with the settings in
+# .sonar/<language>.properties and the coverage the job before it uploaded; marks the issues
+# .sonar/<language>-triage.json lists; and writes the issues still open to the run's summary.
+on:
+  workflow_call:
+    inputs:
+      language:
+        description: The language's key, as in .sonar/<language>.properties and the artifact coverage-<language>.
+        type: string
+        required: true
+      name:
+        description: The language's name, as in the project's name and the summary's heading.
+        type: string
+        required: true
+    secrets:
+      SONARCLOUD_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  scan:
+    name: SonarCloud analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read  # gh pr list: the open pull request of the branch, if any
+    env:
+      LANGUAGE: ${{ inputs.language }}
+      PROJECT: descoped_llm-client_${{ inputs.language }}
+      PROJECT_NAME: llm-client (${{ inputs.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # SonarCloud needs the history to attribute new code.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The reports land where .sonar/<language>.properties names them: the coverage job uploaded its paths from the
+      # repository root.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: coverage-${{ inputs.language }}
+          path: .
+
+      # The TypeScript analysis resolves types through the packages' dependencies (@types/node among them) and through
+      # the client's declarations, which the OpenTelemetry package links to. The installs run no install scripts.
+      - if: inputs.language == 'typescript'
+        name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          version: "12"
+
+      - if: inputs.language == 'typescript'
+        name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: |
+            ts/pnpm-lock.yaml
+            otel/ts/pnpm-lock.yaml
+
+      - if: inputs.language == 'typescript'
+        name: Install the TypeScript dependencies
+        run: |
+          set -euo pipefail
+          pnpm --dir ts install --frozen-lockfile --ignore-scripts
+          pnpm --dir ts run build
+          pnpm --dir otel/ts install --frozen-lockfile --ignore-scripts
+
+      # The Java analysis resolves the JDK's own types from the JDK the code is compiled with, not from the scanner's
+      # runtime: .sonar/java.properties names it through JAVA_HOME_25_X64.
+      - if: inputs.language == 'java'
+        name: Setup JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      # A new project is created with its main branch named main, and an existing one is put right, before the
+      # analysis could make a second branch of that name.
+      - name: Register the project
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+        run: .github/scripts/sonar-project.sh descoped "$PROJECT" "$PROJECT_NAME" main
+
+      - name: Choose what to analyse
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          pr=""
+          if [ "$BRANCH" != "$DEFAULT_BRANCH" ]; then
+            pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,baseRefName \
+                   --jq '.[0] | select(.) | "\(.number) \(.baseRefName)"')
+          fi
+          if [ -n "$pr" ]; then
+            read -r number base <<< "$pr"
+            echo "Analysing pull request #$number ($BRANCH into $base)."
+            {
+              echo "args=-Dsonar.pullrequest.key=$number -Dsonar.pullrequest.branch=$BRANCH -Dsonar.pullrequest.base=$base"
+              echo "issues=--pull-request $number"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "Analysing branch $BRANCH."
+            {
+              echo "args=-Dsonar.branch.name=$BRANCH"
+              echo "issues=--branch $BRANCH"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      # The scanner runs from the repository root and reads the language's settings file in place of
+      # sonar-project.properties; the paths in it are relative to the root.
+      - name: SonarCloud
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+        with:
+          args: -Dproject.settings=.sonar/${{ inputs.language }}.properties ${{ steps.scope.outputs.args }}
+
+      # Waits for SonarCloud to process the analysis, marks the issues the triage file lists, then lists the open ones,
+      # most severe first.
+      - name: Triage and open issues
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+          ISSUES: ${{ steps.scope.outputs.issues }}
+          LANGUAGE_NAME: ${{ inputs.name }}
+        run: |
+          # shellcheck disable=SC2086  # ISSUES is two words: the option and its value
+          python3 -I .github/scripts/sonar-issues.py "$PROJECT" $ISSUES --report-task .scannerwork/report-task.txt \
+            --triage ".sonar/$LANGUAGE-triage.json" --language "$LANGUAGE_NAME"

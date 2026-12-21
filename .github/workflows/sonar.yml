@@ -1,17 +1,20 @@
 name: SonarCloud
 
-# On demand only, never on a push or a pull request: `gh workflow run sonar.yml --ref <branch>`. One SonarCloud project,
-# descoped_llm-client (sonar-project.properties), covers the whole repository. Each language's job runs its tests, and
-# those of its OpenTelemetry package, with coverage at the version ci.yml holds as the floor; the scan job sends it all
-# to SonarCloud and writes the open issues to the run's summary for triage. A run on main is the baseline. A run on
-# another branch with an open pull request is analysed as that pull request, which every SonarCloud plan analyses; one
-# without is analysed as a branch, which needs a plan with branch analysis. The run reports; it never fails on the
-# quality gate.
+# On demand only, never on a push or a pull request: `gh workflow run sonar.yml --ref <branch>`. Each language is its
+# own SonarCloud project, descoped_llm-client_<language>, set up in .sonar/<language>.properties. Each language has two
+# jobs: its coverage job runs the tests of the library and its OpenTelemetry package with coverage, at the version
+# ci.yml holds as the floor, and its scan job (sonar-scan.yml) waits for that one alone, sends the analysis to the
+# language's project, marks the issues .sonar/<language>-triage.json lists, and writes the issues still open to the
+# run's summary. The five languages run side by side; none waits for another, and the tests never see the token. A run
+# on main is the baseline. A run on another branch with an open pull request is analysed as that pull request, which
+# every SonarCloud plan analyses; one without is analysed as a branch, which needs a plan with branch analysis. The run
+# reports; it never fails on the quality gate.
 on:
   workflow_dispatch:
 
 permissions: {}
 
+# One run per ref at a time; inside a run nothing is queued.
 concurrency:
   group: sonar-${{ github.ref }}
 
@@ -49,6 +52,20 @@ jobs:
           (cd otel/rust && cargo llvm-cov --lcov --output-path target/lcov.info)
           (cd tck/server && cargo llvm-cov --locked --lcov --output-path target/lcov.info)
 
+      # The analysis does not run clippy; it imports these reports. Each crate is linted from its own directory, so its
+      # rust-toolchain.toml picks the toolchain and Cargo.toml the edition, over the targets ci.yml lints. Clippy names
+      # files relative to the crate; jq makes the names absolute, and the scan job checks out at the same path.
+      - name: Clippy reports
+        run: |
+          set -euo pipefail
+          report() {
+            jq -c --arg dir "$PWD/" \
+              '(.. | objects | select(has("file_name")) | .file_name) |= (if startswith("/") then . else $dir + . end)'
+          }
+          (cd rust && cargo clippy --locked --all-targets --message-format=json | report > target/clippy.json)
+          (cd otel/rust && cargo clippy --all-targets --message-format=json | report > target/clippy.json)
+          (cd tck/server && cargo clippy --locked --all-targets --message-format=json | report > target/clippy.json)
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage-rust
@@ -56,6 +73,9 @@ jobs:
             rust/target/lcov.info
             otel/rust/target/lcov.info
             tck/server/target/lcov.info
+            rust/target/clippy.json
+            otel/rust/target/clippy.json
+            tck/server/target/clippy.json
           if-no-files-found: error
           retention-days: 1
 
@@ -100,7 +120,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: coverage-ts
+          name: coverage-typescript
           path: |
             ts/coverage/lcov.info
             otel/ts/coverage/lcov.info
@@ -231,83 +251,67 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  scan:
-    name: SonarCloud analysis
-    needs: [rust, ts, python, java, go]
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  scan-rust:
+    name: Rust
+    needs: rust
     permissions:
       contents: read
       pull-requests: read  # gh pr list: the open pull request of the branch, if any
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          # SonarCloud needs the history to attribute new code.
-          fetch-depth: 0
-          persist-credentials: false
+    uses: ./.github/workflows/sonar-scan.yml
+    with:
+      language: rust
+      name: Rust
+    secrets:
+      SONARCLOUD_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
 
-      # Every report lands where sonar-project.properties names it: each job uploaded its paths from the repository root.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          pattern: coverage-*
-          merge-multiple: true
-          path: .
+  scan-typescript:
+    name: TypeScript
+    needs: ts
+    permissions:
+      contents: read
+      pull-requests: read  # gh pr list: the open pull request of the branch, if any
+    uses: ./.github/workflows/sonar-scan.yml
+    with:
+      language: typescript
+      name: TypeScript
+    secrets:
+      SONARCLOUD_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
 
-      # The analysis runs clippy on the three crates.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
-        with:
-          workspaces: |
-            rust -> target
-            otel/rust -> target
-            tck/server -> target
+  scan-python:
+    name: Python
+    needs: python
+    permissions:
+      contents: read
+      pull-requests: read  # gh pr list: the open pull request of the branch, if any
+    uses: ./.github/workflows/sonar-scan.yml
+    with:
+      language: python
+      name: Python
+    secrets:
+      SONARCLOUD_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
 
-      # A new project is created with its main branch named main, and an existing one is put right, before the
-      # analysis could make a second branch of that name.
-      - name: Register the project
-        env:
-          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
-        run: .github/scripts/sonar-project.sh descoped descoped_llm-client llm-client main
+  scan-java:
+    name: Java
+    needs: java
+    permissions:
+      contents: read
+      pull-requests: read  # gh pr list: the open pull request of the branch, if any
+    uses: ./.github/workflows/sonar-scan.yml
+    with:
+      language: java
+      name: Java
+    secrets:
+      SONARCLOUD_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
 
-      - name: Choose what to analyse
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.ref_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          pr=""
-          if [ "$BRANCH" != "$DEFAULT_BRANCH" ]; then
-            pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,baseRefName \
-                   --jq '.[0] | select(.) | "\(.number) \(.baseRefName)"')
-          fi
-          if [ -n "$pr" ]; then
-            read -r number base <<< "$pr"
-            echo "Analysing pull request #$number ($BRANCH into $base)."
-            {
-              echo "args=-Dsonar.pullrequest.key=$number -Dsonar.pullrequest.branch=$BRANCH -Dsonar.pullrequest.base=$base"
-              echo "issues=--pull-request $number"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "Analysing branch $BRANCH."
-            {
-              echo "args=-Dsonar.branch.name=$BRANCH"
-              echo "issues=--branch $BRANCH"
-            } >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: SonarCloud
-        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
-        env:
-          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
-        with:
-          args: ${{ steps.scope.outputs.args }}
-
-      # Waits for SonarCloud to process the analysis, then lists its open issues, most severe first.
-      - name: Open issues
-        env:
-          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
-          ISSUES: ${{ steps.scope.outputs.issues }}
-        run: |
-          # shellcheck disable=SC2086  # ISSUES is two words: the option and its value
-          python3 -I .github/scripts/sonar-issues.py descoped_llm-client $ISSUES --report-task .scannerwork/report-task.txt
+  scan-go:
+    name: Go
+    needs: go
+    permissions:
+      contents: read
+      pull-requests: read  # gh pr list: the open pull request of the branch, if any
+    uses: ./.github/workflows/sonar-scan.yml
+    with:
+      language: go
+      name: Go
+    secrets:
+      SONARCLOUD_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}

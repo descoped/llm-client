@@ -65,16 +65,48 @@ schedule and manual dispatch scan all six targets (`actions`, `go`, `java-kotlin
 ## Code analysis (SonarCloud)
 
 `.github/workflows/sonar.yml` is started by hand only, never by a push or a pull request:
-`gh workflow run sonar.yml --ref <branch>`. It analyses the whole repository as one SonarCloud project,
-`descoped_llm-client`, configured in `sonar-project.properties`. One job per language runs the tests of the library and
-its OpenTelemetry package with coverage, at the floor version `ci.yml` uses: `cargo llvm-cov` for Rust (and
+`gh workflow run sonar.yml --ref <branch>`. Each language is its own public SonarCloud project in the organization
+`descoped`, set up in `.sonar/<language>.properties`:
+
+| Project | Holds |
+|---|---|
+| `descoped_llm-client_rust` | `rust/`, `otel/rust/` and the TCK's loopback server `tck/server/` |
+| `descoped_llm-client_typescript` | `ts/` and `otel/ts/` |
+| `descoped_llm-client_python` | `python/`, `otel/python/` and the TCK's scripts `tck/*.py` |
+| `descoped_llm-client_java` | `java/` and `otel/java/` |
+| `descoped_llm-client_go` | `go/` and `otel/go/` |
+
+Each project keeps sources and tests apart, and each settings file names the language version the analysis assumes,
+taken from the packages' own manifests: `sonar.python.version` lists 3.11 to 3.15, `sonar.java.source` is 25 with the
+JDK 25 as `sonar.java.jdkHome`, the TypeScript analysis reads the two packages' `tsconfig.json`, and the Go analysis
+reads the `go` directive of each `go.mod`.
+
+Every language has two jobs, and the five languages run side by side. Its coverage job runs the tests of the library
+and its OpenTelemetry package with coverage, at the floor version `ci.yml` uses: `cargo llvm-cov` for Rust (and
 `tck/server`), vitest's v8 coverage for TypeScript, `pytest-cov` for Python, JaCoCo through the Maven profile `coverage`
-for Java, and `go test -coverprofile` for Go. The `scan` job first runs `.github/scripts/sonar-project.sh`, which
-creates the project if it does not exist and names its main branch `main` (SonarCloud names it `master`, and cannot
-rename it once a branch named `main` has been analysed), then sends the analysis. A run on `main` is the baseline; a run
-on another branch with an open pull request is analysed as that pull request, and one without as a branch. The run never
-fails on the quality gate: `.github/scripts/sonar-issues.py` waits for SonarCloud to process the analysis and writes its
-quality gate status and open issues, most severe first, to the run's summary, with a link to them in SonarCloud.
+for Java, and `go test -coverprofile` for Go. The Rust job also writes clippy's JSON report for each crate, with the
+crate's pinned toolchain, since the analysis imports clippy's findings rather than running it. Its scan job
+(`.github/workflows/sonar-scan.yml`) waits for that coverage job only. It first runs `.github/scripts/sonar-project.sh`,
+which creates the project if it does not exist and names its main branch `main` (SonarCloud names it `master`, and
+cannot rename it once a branch named `main` has been analysed), then runs the scanner from the repository root with
+`-Dproject.settings=.sonar/<language>.properties`. A run on `main` is the baseline; a run on another branch with an
+open pull request is analysed as that pull request, and one without as a branch. The run never fails on the quality
+gate: `.github/scripts/sonar-issues.py` waits for SonarCloud to process the analysis, applies the language's triage
+file, and writes the quality gate status and the issues still open, most severe first, under a heading that names the
+language, to the run's summary.
+
+A finding is fixed in the code, and one that recommends a newer language feature or API is always fixed. Only when the
+code is right as it is does a finding go into `.sonar/<language>-triage.json`, one entry per issue:
+
+```json
+{"key": "<issue key>", "rule": "<rule>", "file": "<path>", "resolution": "accept", "reason": "<one line>"}
+```
+
+`resolution` is `accept` or `falsepositive`. On each run the scan job marks every listed issue that is still open and
+adds the reason as its comment. It refuses an entry whose rule or file differs from the open issue's, so a stale entry
+never marks another issue. Marking an issue needs the token's user to hold "Administer Issues" on the project; without
+it the run says so and still writes the table. The settings files ignore one rule: `go:S1186` in the Go modules, whose
+every hit is the empty marker method that closes a sealed sum type.
 
 ## Dependency updates
 
