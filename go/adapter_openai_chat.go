@@ -711,142 +711,10 @@ func buildChatBody(
 	reasoningField *ReasoningField,
 	opts ClientOptions,
 ) (map[string]any, error) {
-	wireMessages := make([]any, 0, len(req.Messages))
-	for _, msg := range req.Messages {
-		switch msg.Role {
-		case RoleSystem:
-			var text strings.Builder
-			for _, block := range msg.Content {
-				switch b := block.(type) {
-				case TextBlock:
-					text.WriteString(b.Text)
-					continue
-				case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
-					return nil, NewInternalError("system message may contain only text content blocks")
-				}
-				return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
-			}
-			wireMessages = append(wireMessages, map[string]any{
-				"role":    "system",
-				"content": text.String(),
-			})
-		case RoleUser:
-			var textParts strings.Builder
-			var parts []any
-			hasMedia := false
-			for _, block := range msg.Content {
-				switch b := block.(type) {
-				case ToolResultBlock:
-					content, err := toolResultOutput(b, "text", func(item ContentBlock) (map[string]any, error) {
-						return chatMediaPart(item, dialect)
-					})
-					if err != nil {
-						return nil, err
-					}
-					wireMessages = append(wireMessages, map[string]any{
-						"role":         "tool",
-						"tool_call_id": b.ToolUseID,
-						"content":      content,
-					})
-				case TextBlock:
-					textParts.WriteString(b.Text)
-					parts = append(parts, map[string]any{"type": "text", "text": b.Text})
-					continue
-				case ImageBlock, DocumentBlock:
-					part, err := chatMediaPart(block, dialect)
-					if err != nil {
-						return nil, err
-					}
-					hasMedia = true
-					parts = append(parts, part)
-					continue
-				case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
-					return nil, NewInternalError("user message may contain only text, image, document or tool_result blocks")
-				}
-				if _, ok := block.(ToolResultBlock); !ok {
-					return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
-				}
-			}
-			if hasMedia {
-				wireMessages = append(wireMessages, map[string]any{
-					"role":    "user",
-					"content": parts,
-				})
-			} else if textParts.Len() > 0 {
-				wireMessages = append(wireMessages, map[string]any{
-					"role":    "user",
-					"content": textParts.String(),
-				})
-			}
-		case RoleAssistant:
-			var textParts strings.Builder
-			var toolCalls []any
-			var reasoning strings.Builder
-			var details []any
-			for _, block := range msg.Content {
-				switch b := block.(type) {
-				case TextBlock:
-					textParts.WriteString(b.Text)
-					continue
-				case ToolUseBlock:
-					inp := b.Input
-					if inp == nil {
-						inp = map[string]any{}
-					}
-					argsBytes, err := jsonInString(inp)
-					if err != nil {
-						return nil, NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
-					}
-					toolCalls = append(toolCalls, map[string]any{
-						"id":   b.ID,
-						"type": "function",
-						"function": map[string]any{
-							"name":      b.Name,
-							"arguments": string(argsBytes),
-						},
-					})
-					continue
-				case ThinkingBlock:
-					// Never into the visible content. A block with another vendor's signature or
-					// encrypted value means nothing to this one, so it is left out.
-					switch {
-					case b.Encrypted != nil:
-						details = append(details, parseReasoningDetails(*b.Encrypted)...)
-					case b.Signature == nil:
-						reasoning.WriteString(b.Text)
-					}
-					continue
-				case RedactedThinkingBlock, ProviderToolBlock:
-					// Chat Completions has no block of its own for a provider's tools.
-					continue
-				case ImageBlock, DocumentBlock, ToolResultBlock:
-					return nil, NewInternalError("assistant message cannot contain image, document or tool_result blocks")
-				}
-				return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
-			}
-			obj := map[string]any{"role": "assistant"}
-			if textParts.Len() > 0 || len(toolCalls) == 0 {
-				obj["content"] = textParts.String()
-			}
-			if len(toolCalls) > 0 {
-				obj["tool_calls"] = toolCalls
-			}
-			switch dialect {
-			case chatDialectOpenRouter:
-				if len(details) > 0 {
-					obj["reasoning_details"] = details
-				} else if reasoning.Len() > 0 {
-					obj["reasoning"] = reasoning.String()
-				}
-			case chatDialectGenericCompat, chatDialectAzure:
-				if reasoningField != nil && reasoning.Len() > 0 {
-					obj[string(*reasoningField)] = reasoning.String()
-				}
-			}
-			wireMessages = append(wireMessages, obj)
-		}
+	wireMessages, err := chatWireMessages(req.Messages, dialect, reasoningField)
+	if err != nil {
+		return nil, err
 	}
-
 	body := map[string]any{
 		"model":    req.Model,
 		"messages": wireMessages,
@@ -862,40 +730,24 @@ func buildChatBody(
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
 	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 {
-		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
-		for _, t := range req.Tools {
-			tools = append(tools, map[string]any{
-				"type": "function",
-				"function": map[string]any{
-					"name":        t.Name,
-					"description": t.Description,
-					"parameters":  t.InputSchema,
-					"strict":      strictTool(t),
-				},
-			})
-		}
-		for _, t := range req.ProviderTools {
-			wire, err := openRouterTool(t)
-			if err != nil {
-				return nil, err
-			}
-			tools = append(tools, wire)
+		tools, err := chatWireTools(req.Tools, req.ProviderTools)
+		if err != nil {
+			return nil, err
 		}
 		body["tools"] = tools
 	}
-	if req.ToolChoice != nil {
-		switch tc := req.ToolChoice.(type) {
-		case ToolChoiceAuto:
-			body["tool_choice"] = "auto"
-		case ToolChoiceNone:
-			body["tool_choice"] = "none"
-		case ToolChoiceRequired:
-			body["tool_choice"] = "required"
-		case ToolChoiceTool:
-			body["tool_choice"] = map[string]any{
-				"type":     "function",
-				"function": map[string]any{"name": tc.Name},
-			}
+	switch tc := req.ToolChoice.(type) {
+	case nil:
+	case ToolChoiceAuto:
+		body["tool_choice"] = "auto"
+	case ToolChoiceNone:
+		body["tool_choice"] = "none"
+	case ToolChoiceRequired:
+		body["tool_choice"] = "required"
+	case ToolChoiceTool:
+		body["tool_choice"] = map[string]any{
+			"type":     "function",
+			"function": map[string]any{"name": tc.Name},
 		}
 	}
 	switch rf := req.ResponseFormat.(type) {
@@ -928,6 +780,219 @@ func buildChatBody(
 		body["provider"] = opts.OpenRouterProviderPreferences
 	}
 	return withProviderOptions(body, req.ProviderOptions)
+}
+
+// chatWireMessages is the messages of a Chat Completions request, one or more per message: a tool
+// result is a message of its own.
+func chatWireMessages(messages []Message, dialect chatDialect, reasoningField *ReasoningField) ([]any, error) {
+	wireMessages := make([]any, 0, len(messages))
+	for _, msg := range messages {
+		switch msg.Role {
+		case RoleSystem:
+			system, err := chatSystemMessage(msg)
+			if err != nil {
+				return nil, err
+			}
+			wireMessages = append(wireMessages, system)
+		case RoleUser:
+			user, err := chatUserMessages(msg, dialect)
+			if err != nil {
+				return nil, err
+			}
+			wireMessages = append(wireMessages, user...)
+		case RoleAssistant:
+			assistant, err := chatAssistantMessage(msg, dialect, reasoningField)
+			if err != nil {
+				return nil, err
+			}
+			wireMessages = append(wireMessages, assistant)
+		}
+	}
+	return wireMessages, nil
+}
+
+// chatSystemMessage is a system message: its text blocks joined.
+func chatSystemMessage(msg Message) (map[string]any, error) {
+	var text strings.Builder
+	for _, block := range msg.Content {
+		switch b := block.(type) {
+		case TextBlock:
+			text.WriteString(b.Text)
+			continue
+		case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+			return nil, NewInternalError("system message may contain only text content blocks")
+		}
+		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
+	}
+	return map[string]any{
+		"role":    "system",
+		"content": text.String(),
+	}, nil
+}
+
+// chatUserMessages is a user message: a tool message per tool result, in order, then the user
+// message itself, as parts when it holds media, else as its joined text, and left out when it has
+// none.
+func chatUserMessages(msg Message, dialect chatDialect) ([]any, error) {
+	var wireMessages []any
+	var textParts strings.Builder
+	var parts []any
+	hasMedia := false
+	for _, block := range msg.Content {
+		switch b := block.(type) {
+		case ToolResultBlock:
+			content, err := toolResultOutput(b, "text", func(item ContentBlock) (map[string]any, error) {
+				return chatMediaPart(item, dialect)
+			})
+			if err != nil {
+				return nil, err
+			}
+			wireMessages = append(wireMessages, map[string]any{
+				"role":         "tool",
+				"tool_call_id": b.ToolUseID,
+				"content":      content,
+			})
+			continue
+		case TextBlock:
+			textParts.WriteString(b.Text)
+			parts = append(parts, map[string]any{"type": "text", "text": b.Text})
+			continue
+		case ImageBlock, DocumentBlock:
+			part, err := chatMediaPart(block, dialect)
+			if err != nil {
+				return nil, err
+			}
+			hasMedia = true
+			parts = append(parts, part)
+			continue
+		case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+			return nil, NewInternalError("user message may contain only text, image, document or tool_result blocks")
+		}
+		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
+	}
+	if hasMedia {
+		wireMessages = append(wireMessages, map[string]any{
+			"role":    "user",
+			"content": parts,
+		})
+	} else if textParts.Len() > 0 {
+		wireMessages = append(wireMessages, map[string]any{
+			"role":    "user",
+			"content": textParts.String(),
+		})
+	}
+	return wireMessages, nil
+}
+
+// chatAssistantMessage is an assistant message: its text, its tool calls, and its reasoning where
+// the dialect takes it back.
+func chatAssistantMessage(msg Message, dialect chatDialect, reasoningField *ReasoningField) (map[string]any, error) {
+	var textParts strings.Builder
+	var toolCalls []any
+	var reasoning strings.Builder
+	var details []any
+	for _, block := range msg.Content {
+		switch b := block.(type) {
+		case TextBlock:
+			textParts.WriteString(b.Text)
+			continue
+		case ToolUseBlock:
+			args, err := openAIToolCallArguments(b.Input)
+			if err != nil {
+				return nil, err
+			}
+			toolCalls = append(toolCalls, map[string]any{
+				"id":   b.ID,
+				"type": "function",
+				"function": map[string]any{
+					"name":      b.Name,
+					"arguments": args,
+				},
+			})
+			continue
+		case ThinkingBlock:
+			// Never into the visible content. A block with another vendor's signature or
+			// encrypted value means nothing to this one, so it is left out.
+			switch {
+			case b.Encrypted != nil:
+				details = append(details, parseReasoningDetails(*b.Encrypted)...)
+			case b.Signature == nil:
+				reasoning.WriteString(b.Text)
+			}
+			continue
+		case RedactedThinkingBlock, ProviderToolBlock:
+			// Chat Completions has no block of its own for a provider's tools.
+			continue
+		case ImageBlock, DocumentBlock, ToolResultBlock:
+			return nil, NewInternalError("assistant message cannot contain image, document or tool_result blocks")
+		}
+		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
+	}
+	obj := map[string]any{"role": "assistant"}
+	if textParts.Len() > 0 || len(toolCalls) == 0 {
+		obj["content"] = textParts.String()
+	}
+	if len(toolCalls) > 0 {
+		obj["tool_calls"] = toolCalls
+	}
+	chatAssistantReasoning(obj, dialect, reasoningField, reasoning.String(), details)
+	return obj, nil
+}
+
+// chatAssistantReasoning puts an assistant message's reasoning where the dialect takes it back:
+// OpenRouter's reasoning_details, else its reasoning text; elsewhere the text, in the configured
+// field only.
+func chatAssistantReasoning(obj map[string]any, dialect chatDialect, reasoningField *ReasoningField, reasoning string, details []any) {
+	switch dialect {
+	case chatDialectOpenRouter:
+		if len(details) > 0 {
+			obj["reasoning_details"] = details
+		} else if reasoning != "" {
+			obj["reasoning"] = reasoning
+		}
+	case chatDialectGenericCompat, chatDialectAzure:
+		if reasoningField != nil && reasoning != "" {
+			obj[string(*reasoningField)] = reasoning
+		}
+	}
+}
+
+// openAIToolCallArguments is a tool call's input as the arguments string OpenAI takes back: no
+// input is an empty object.
+func openAIToolCallArguments(input map[string]any) (string, error) {
+	if input == nil {
+		input = map[string]any{}
+	}
+	args, err := jsonInString(input)
+	if err != nil {
+		return "", NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
+	}
+	return string(args), nil
+}
+
+// chatWireTools is the tools of a Chat Completions request: the functions, then the provider's
+// tools.
+func chatWireTools(functions []ToolDefinition, providerTools []ProviderTool) ([]any, error) {
+	tools := make([]any, 0, len(functions)+len(providerTools))
+	for _, t := range functions {
+		tools = append(tools, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        t.Name,
+				"description": t.Description,
+				"parameters":  t.InputSchema,
+				"strict":      strictTool(t),
+			},
+		})
+	}
+	for _, t := range providerTools {
+		wire, err := openRouterTool(t)
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, wire)
+	}
+	return tools, nil
 }
 
 // parseReasoningDetails returns OpenRouter's reasoning_details items as this adapter put them in a
@@ -1140,81 +1205,17 @@ func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
 }
 
 func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) (*LlmResponse, error) {
+	firstChoice := chatFirstChoice(val)
+	frRaw, hasFR := jsonString(firstChoice, "finish_reason")
+
 	content := []ContentBlock{}
 	sawRefusal := false
 	sawToolCall := false
-
-	var firstChoice map[string]any
-	if choices, ok := jsonSlice(val, "choices"); ok && len(choices) > 0 {
-		firstChoice, _ = choices[0].(map[string]any)
-	}
-	frRaw, hasFR := jsonString(firstChoice, "finish_reason")
-
-	if firstChoice != nil {
-		if msg, ok := jsonMap(firstChoice, "message"); ok {
-			if text := chatReasoningText(msg); text != "" {
-				content = append(content, ThinkingBlock{Text: text})
-			}
-			if refusal, ok := jsonString(msg, "refusal"); ok && refusal != "" {
-				sawRefusal = true
-				content = append(content, TextBlock{Text: refusal})
-			} else {
-				if text, ok := jsonString(msg, "content"); ok && text != "" {
-					content = append(content, TextBlock{
-						Text:      text,
-						Citations: citationsIn(msg, "annotations", parseChatAnnotation),
-					})
-				}
-				if tcs, ok := jsonSlice(msg, "tool_calls"); ok {
-					for i, rawTC := range tcs {
-						tc, ok := rawTC.(map[string]any)
-						if !ok {
-							continue
-						}
-						// Only the last call can be cut off (spec §7).
-						cutOff := endsMidCall(frRaw) && i == len(tcs)-1
-						id, _ := jsonString(tc, "id")
-						fn, _ := jsonMap(tc, "function")
-						name, _ := jsonString(fn, "name")
-						argsStr, _ := jsonString(fn, "arguments")
-						var input map[string]any
-						if argsStr == "" {
-							if cutOff {
-								continue
-							}
-							input = map[string]any{}
-						} else if strings.Trim(argsStr, " \t\r\n") == "null" && !cutOff { // no arguments (spec §7)
-							input = map[string]any{}
-						} else {
-							m, err := decodeJSONMap([]byte(argsStr))
-							if err != nil {
-								if cutOff {
-									continue
-								}
-								return nil, NewParseError("Chat Completions tool arguments must be a JSON object")
-							}
-							input = m
-						}
-						sawToolCall = true
-						content = append(content, ToolUseBlock{
-							ID:    id,
-							Name:  name,
-							Input: input,
-						})
-					}
-				}
-			}
-			if isOpenRouter {
-				details := reasoningDetails{items: reasoningDetailItems(msg)}
-				encrypted, ok, err := details.take()
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					toolCalls, _ := jsonSlice(msg, "tool_calls")
-					content = appendEncryptedReasoning(content, encrypted, len(toolCalls) > 0)
-				}
-			}
+	if msg, ok := jsonMap(firstChoice, "message"); ok {
+		var err error
+		content, sawRefusal, sawToolCall, err = parseChatMessage(msg, frRaw, isOpenRouter)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -1252,6 +1253,106 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	}, nil
 }
 
+// chatFirstChoice is the first of an answer's or a chunk's choices, or nil when it has none.
+func chatFirstChoice(val map[string]any) map[string]any {
+	choices, _ := jsonSlice(val, "choices")
+	if len(choices) == 0 {
+		return nil
+	}
+	choice, _ := choices[0].(map[string]any)
+	return choice
+}
+
+// parseChatMessage is the content of an answer's message: its reasoning, then a refusal, or else its
+// text and tool calls, then OpenRouter's reasoning_details. refused and called say whether it held a
+// refusal or a tool call that was not cut off.
+func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (content []ContentBlock, refused, called bool, err error) {
+	content = []ContentBlock{}
+	if text := chatReasoningText(msg); text != "" {
+		content = append(content, ThinkingBlock{Text: text})
+	}
+	if refusal, ok := jsonString(msg, "refusal"); ok && refusal != "" {
+		refused = true
+		content = append(content, TextBlock{Text: refusal})
+	} else {
+		if text, ok := jsonString(msg, "content"); ok && text != "" {
+			content = append(content, TextBlock{
+				Text:      text,
+				Citations: citationsIn(msg, "annotations", parseChatAnnotation),
+			})
+		}
+		calls, err := parseChatToolCalls(msg, frRaw)
+		if err != nil {
+			return nil, false, false, err
+		}
+		called = len(calls) > 0
+		content = append(content, calls...)
+	}
+	if isOpenRouter {
+		details := reasoningDetails{items: reasoningDetailItems(msg)}
+		encrypted, ok, err := details.take()
+		if err != nil {
+			return nil, false, false, err
+		}
+		if ok {
+			toolCalls, _ := jsonSlice(msg, "tool_calls")
+			content = appendEncryptedReasoning(content, encrypted, len(toolCalls) > 0)
+		}
+	}
+	return content, refused, called, nil
+}
+
+// parseChatToolCalls is the tool calls of an answer's message, without a last call cut off.
+func parseChatToolCalls(msg map[string]any, frRaw string) ([]ContentBlock, error) {
+	tcs, _ := jsonSlice(msg, "tool_calls")
+	var calls []ContentBlock
+	for i, rawTC := range tcs {
+		tc, ok := rawTC.(map[string]any)
+		if !ok {
+			continue
+		}
+		// Only the last call can be cut off (spec §7).
+		cutOff := endsMidCall(frRaw) && i == len(tcs)-1
+		id, _ := jsonString(tc, "id")
+		fn, _ := jsonMap(tc, "function")
+		name, _ := jsonString(fn, "name")
+		argsStr, _ := jsonString(fn, "arguments")
+		input, kept, err := chatToolCallInput(argsStr, cutOff)
+		if err != nil {
+			return nil, err
+		}
+		if !kept {
+			continue
+		}
+		calls = append(calls, ToolUseBlock{
+			ID:    id,
+			Name:  name,
+			Input: input,
+		})
+	}
+	return calls, nil
+}
+
+// chatToolCallInput is a tool call's input from its arguments: empty arguments, and null when the
+// call was not cut off, are no arguments (spec §7). A cut-off call whose arguments are empty or not
+// an object is left out (false); a call that was not cut off must have an object.
+func chatToolCallInput(argsStr string, cutOff bool) (map[string]any, bool, error) {
+	if argsStr == "" {
+		return map[string]any{}, !cutOff, nil
+	}
+	if strings.Trim(argsStr, " \t\r\n") == "null" && !cutOff {
+		return map[string]any{}, true, nil
+	}
+	input, err := decodeJSONMap([]byte(argsStr))
+	if err != nil {
+		if cutOff {
+			return nil, false, nil
+		}
+		return nil, false, NewParseError("Chat Completions tool arguments must be a JSON object")
+	}
+	return input, true, nil
+}
+
 // appendEncryptedReasoning puts an encrypted value last in content as the stream aggregator does: on
 // the thinking block it directly follows, otherwise in a block of its own. A tool call ends the
 // thinking block even when it was left out of content as truncated, so called says whether the
@@ -1279,30 +1380,30 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 			return err
 		}
 	}
-	if classified, msg, ok := parseOpenAIError(status, rawBytes, model); ok {
+	classified, msg, ok := parseOpenAIError(status, rawBytes, model)
+	if ok {
 		return classified
-	} else {
-		ty, _ := jsonString(errObj, "type")
-		code, _ := jsonString(errObj, "code")
-		quota := !isOpenRouter && isOpenAIQuotaCode(code)
-		if quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
-			return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
-		}
-		// The detail names the error's type, then its message; the status is a field of its own.
-		if status >= 500 && status <= 599 {
-			if ty != "" {
-				return NewTransientError(uint16(status), fmt.Sprintf("%s: %s", ty, msg))
-			}
-			return NewTransientError(uint16(status), msg)
-		}
-		switch ty {
-		case "overloaded_error":
-			return NewTransientError(529, fmt.Sprintf("%s: %s", ty, msg))
-		case "server_error", "api_error":
-			return NewTransientError(500, fmt.Sprintf("%s: %s", ty, msg))
-		}
-		return NewStatusError(uint16(status), msg)
 	}
+	ty, _ := jsonString(errObj, "type")
+	code, _ := jsonString(errObj, "code")
+	quota := !isOpenRouter && isOpenAIQuotaCode(code)
+	if quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
+		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
+	}
+	// The detail names the error's type, then its message; the status is a field of its own.
+	if status >= 500 && status <= 599 {
+		if ty != "" {
+			return NewTransientError(uint16(status), fmt.Sprintf("%s: %s", ty, msg))
+		}
+		return NewTransientError(uint16(status), msg)
+	}
+	switch ty {
+	case "overloaded_error":
+		return NewTransientError(529, fmt.Sprintf("%s: %s", ty, msg))
+	case "server_error", "api_error":
+		return NewTransientError(500, fmt.Sprintf("%s: %s", ty, msg))
+	}
+	return NewStatusError(uint16(status), msg)
 }
 
 type chatStreamTranslator struct {
@@ -1335,27 +1436,8 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	if data == "" {
 		return nil, nil
 	}
-	var chunks []StreamingChunk
 	if data == "[DONE]" {
-		if t.hasOpenTool {
-			t.hasOpenTool = false
-			t.openToolID = ""
-			t.openToolArgs.Reset()
-			chunks = append(chunks, ToolUseStopChunk{})
-		}
-		chunks, err := t.appendReasoningDetails(chunks)
-		if err != nil {
-			return nil, err
-		}
-		if !t.finishEmitted {
-			t.finishEmitted = true
-			var fr FinishReason = FinishReasonEndTurn{}
-			if t.sawRefusal {
-				fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-			}
-			chunks = append(chunks, MessageDeltaChunk{FinishReason: fr})
-		}
-		return chunks, nil
+		return t.translateDone()
 	}
 
 	val, err := decodeJSONMap([]byte(data))
@@ -1367,6 +1449,7 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 		return nil, classifyChatStreamError(val, errObj, t.model, t.isOpenRouter)
 	}
 
+	var chunks []StreamingChunk
 	if m, ok := jsonString(val, "model"); ok && m != "" {
 		chunks = append(chunks, ModelIDChunk{Model: m})
 	}
@@ -1380,89 +1463,9 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 		}
 	}
 
-	if choices, ok := jsonSlice(val, "choices"); ok && len(choices) > 0 {
-		if choice, ok := choices[0].(map[string]any); ok {
-			if delta, ok := jsonMap(choice, "delta"); ok {
-				if text := chatReasoningText(delta); text != "" {
-					chunks = append(chunks, ThinkingDeltaChunk{Text: text})
-				}
-				if t.isOpenRouter && !t.finishEmitted {
-					t.reasoningDetails.addDelta(delta)
-				}
-				if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
-					t.sawRefusal = true
-					chunks = append(chunks, TextDeltaChunk{Text: refusal})
-				}
-				if text, ok := jsonString(delta, "content"); ok && text != "" {
-					chunks = append(chunks, TextDeltaChunk{Text: text})
-				}
-				for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
-					chunks = append(chunks, CitationChunk{Citation: citation})
-				}
-				if tcs, ok := jsonSlice(delta, "tool_calls"); ok {
-					for _, rawTC := range tcs {
-						tc, ok := rawTC.(map[string]any)
-						if !ok {
-							continue
-						}
-						idx, _ := jsonUint64(tc, "index")
-						id, _ := jsonString(tc, "id")
-						fn, _ := jsonMap(tc, "function")
-						name, _ := jsonString(fn, "name")
-
-						sameOpenTool := t.hasOpenTool && t.openToolIndex == idx && (id == "" || id == t.openToolID)
-						if !sameOpenTool && (name != "" || id != "") {
-							if t.hasOpenTool {
-								chunks = append(chunks, ToolUseStopChunk{})
-							}
-							toolID := id
-							if toolID == "" {
-								toolID = "chat-call:" + mintUUIDv7()
-							}
-							t.hasOpenTool = true
-							t.openToolIndex = idx
-							t.openToolID = toolID
-							t.openToolArgs.Reset()
-							chunks = append(chunks, ToolUseStartChunk{ID: toolID, Name: name})
-						}
-						if t.hasOpenTool && t.openToolIndex == idx {
-							if args, ok := jsonString(fn, "arguments"); ok && args != "" {
-								t.openToolArgs.WriteString(args)
-								chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: args})
-							}
-						}
-					}
-				}
-			}
-
-			if frStr, ok := jsonString(choice, "finish_reason"); ok && frStr != "" {
-				if t.hasOpenTool {
-					t.hasOpenTool = false
-					t.openToolID = ""
-					argsStr := t.openToolArgs.String()
-					t.openToolArgs.Reset()
-					if endsMidCall(frStr) {
-						if argsStr != "" {
-							if _, err := decodeJSONMap([]byte(argsStr)); err == nil {
-								chunks = append(chunks, ToolUseStopChunk{})
-							}
-						}
-					} else {
-						chunks = append(chunks, ToolUseStopChunk{})
-					}
-				}
-				if chunks, err = t.appendReasoningDetails(chunks); err != nil {
-					return nil, err
-				}
-				t.finishEmitted = true
-				fr := mapChatFinishReason(frStr, true)
-				if t.sawRefusal {
-					fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-				}
-				chunks = append(chunks, MessageDeltaChunk{
-					FinishReason: fr,
-				})
-			}
+	if choice := chatFirstChoice(val); choice != nil {
+		if chunks, err = t.translateChoice(chunks, choice); err != nil {
+			return nil, err
 		}
 	}
 
@@ -1472,4 +1475,143 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 
 	return chunks, nil
+}
+
+// translateDone ends the stream at [DONE]: it ends the tool call still open, adds the collected
+// reasoning_details, and the finish reason when no choice gave one.
+func (t *chatStreamTranslator) translateDone() ([]StreamingChunk, error) {
+	var chunks []StreamingChunk
+	if _, open := t.takeOpenTool(); open {
+		chunks = append(chunks, ToolUseStopChunk{})
+	}
+	chunks, err := t.appendReasoningDetails(chunks)
+	if err != nil {
+		return nil, err
+	}
+	if !t.finishEmitted {
+		t.finishEmitted = true
+		var fr FinishReason = FinishReasonEndTurn{}
+		if t.sawRefusal {
+			fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+		}
+		chunks = append(chunks, MessageDeltaChunk{FinishReason: fr})
+	}
+	return chunks, nil
+}
+
+// translateChoice translates a chunk's first choice: its delta, then its finish reason.
+func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice map[string]any) ([]StreamingChunk, error) {
+	if delta, ok := jsonMap(choice, "delta"); ok {
+		chunks = t.translateDelta(chunks, delta)
+	}
+	frStr, ok := jsonString(choice, "finish_reason")
+	if !ok || frStr == "" {
+		return chunks, nil
+	}
+	return t.translateFinish(chunks, frStr)
+}
+
+// translateDelta translates a choice's delta: reasoning, a refusal, text, citations and tool calls.
+func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) []StreamingChunk {
+	if text := chatReasoningText(delta); text != "" {
+		chunks = append(chunks, ThinkingDeltaChunk{Text: text})
+	}
+	if t.isOpenRouter && !t.finishEmitted {
+		t.reasoningDetails.addDelta(delta)
+	}
+	if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
+		t.sawRefusal = true
+		chunks = append(chunks, TextDeltaChunk{Text: refusal})
+	}
+	if text, ok := jsonString(delta, "content"); ok && text != "" {
+		chunks = append(chunks, TextDeltaChunk{Text: text})
+	}
+	for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
+		chunks = append(chunks, CitationChunk{Citation: citation})
+	}
+	tcs, _ := jsonSlice(delta, "tool_calls")
+	for _, rawTC := range tcs {
+		if tc, ok := rawTC.(map[string]any); ok {
+			chunks = t.translateToolCallDelta(chunks, tc)
+		}
+	}
+	return chunks
+}
+
+// translateToolCallDelta translates one tool call of a delta: a new index or id with a name or an id
+// starts a call, ending the one still open, and the open call's arguments go on.
+func (t *chatStreamTranslator) translateToolCallDelta(chunks []StreamingChunk, tc map[string]any) []StreamingChunk {
+	idx, _ := jsonUint64(tc, "index")
+	id, _ := jsonString(tc, "id")
+	fn, _ := jsonMap(tc, "function")
+	name, _ := jsonString(fn, "name")
+
+	sameOpenTool := t.hasOpenTool && t.openToolIndex == idx && (id == "" || id == t.openToolID)
+	if !sameOpenTool && (name != "" || id != "") {
+		if t.hasOpenTool {
+			chunks = append(chunks, ToolUseStopChunk{})
+		}
+		toolID := id
+		if toolID == "" {
+			toolID = "chat-call:" + mintUUIDv7()
+		}
+		t.hasOpenTool = true
+		t.openToolIndex = idx
+		t.openToolID = toolID
+		t.openToolArgs.Reset()
+		chunks = append(chunks, ToolUseStartChunk{ID: toolID, Name: name})
+	}
+	if !t.hasOpenTool || t.openToolIndex != idx {
+		return chunks
+	}
+	if args, ok := jsonString(fn, "arguments"); ok && args != "" {
+		t.openToolArgs.WriteString(args)
+		chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: args})
+	}
+	return chunks
+}
+
+// translateFinish translates a choice's finish reason: it ends the tool call still open, adds the
+// collected reasoning_details, then the finish reason.
+func (t *chatStreamTranslator) translateFinish(chunks []StreamingChunk, frStr string) ([]StreamingChunk, error) {
+	if args, open := t.takeOpenTool(); open && chatOpenToolEnds(frStr, args) {
+		chunks = append(chunks, ToolUseStopChunk{})
+	}
+	chunks, err := t.appendReasoningDetails(chunks)
+	if err != nil {
+		return nil, err
+	}
+	t.finishEmitted = true
+	fr := mapChatFinishReason(frStr, true)
+	if t.sawRefusal {
+		fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+	}
+	return append(chunks, MessageDeltaChunk{FinishReason: fr}), nil
+}
+
+// takeOpenTool closes the tool call still open and returns its joined arguments; false when none is
+// open.
+func (t *chatStreamTranslator) takeOpenTool() (string, bool) {
+	if !t.hasOpenTool {
+		return "", false
+	}
+	t.hasOpenTool = false
+	t.openToolID = ""
+	args := t.openToolArgs.String()
+	t.openToolArgs.Reset()
+	return args, true
+}
+
+// chatOpenToolEnds reports whether the tool call still open at a finish reason ends: always, unless
+// the answer may stop in the middle of a call (spec §7); then only when its arguments are a whole
+// JSON object, else the aggregator discards it.
+func chatOpenToolEnds(finishReason, args string) bool {
+	if !endsMidCall(finishReason) {
+		return true
+	}
+	if args == "" {
+		return false
+	}
+	_, err := decodeJSONMap([]byte(args))
+	return err == nil
 }
