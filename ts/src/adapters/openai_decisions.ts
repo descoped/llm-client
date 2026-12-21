@@ -198,10 +198,11 @@ export function openAiDecisionOverContext(resp: ErrorResponse, model: string): L
   if (resp.status !== 400) {
     return undefined;
   }
-  const { code, type, message } = openAiErrorFields(resp.body);
-  return code === undefined &&
-    (type === undefined || type === "invalid_request_error") &&
-    message?.toLowerCase().includes(OVER_CONTEXT_PHRASE) === true
+  const fields = openAiErrorFields(resp.body);
+  return fields !== undefined &&
+    fields.code === undefined &&
+    (fields.type === undefined || fields.type === "invalid_request_error") &&
+    fields.message?.toLowerCase().includes(OVER_CONTEXT_PHRASE) === true
     ? LlmClientError.contextExceeded(model)
     : undefined;
 }

@@ -728,7 +728,12 @@ export function parseOpenAiError(
   body: Uint8Array,
   model: string,
 ): OpenAiErrorParseResult {
-  const { code, type, message = decodeUtf8Lossy(body) } = openAiErrorFields(body);
+  const raw = decodeUtf8Lossy(body);
+  const fields = openAiErrorFields(body);
+  if (fields === undefined) {
+    return { kind: "message", message: raw };
+  }
+  const { code, type, message = raw } = fields;
 
   if (status === 400 && isOpenAiContextOverflow(code, type, message)) {
     return { kind: "classified", error: LlmClientError.contextExceeded(model) };
@@ -738,17 +743,22 @@ export function parseOpenAiError(
   return { kind: "message", message: formatted };
 }
 
-/** What OpenAI's `error` object says; an empty code or type counts as absent (spec §7), as all do without one. */
-export function openAiErrorFields(body: Uint8Array): {
-  readonly code?: string | undefined;
-  readonly type?: string | undefined;
-  readonly message?: string | undefined;
-} {
+/**
+ * What OpenAI's `error` object says; an empty code or type counts as absent (spec §7), as all do without one.
+ * `undefined` for a body that is not JSON: its text is no error message to match a rule against.
+ */
+export function openAiErrorFields(body: Uint8Array):
+  | {
+      readonly code: string | undefined;
+      readonly type: string | undefined;
+      readonly message: string | undefined;
+    }
+  | undefined {
   let val: unknown;
   try {
     val = parseWireJson(decodeUtf8Lossy(body));
   } catch {
-    return {};
+    return undefined;
   }
   const error = asRecord(asRecord(val)?.["error"]);
   return {
