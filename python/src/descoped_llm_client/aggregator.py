@@ -60,6 +60,43 @@ class _ToolUseInFlight:
     args: list[str]
     signature: list[str] | None = None
 
+    def block(self) -> ToolUseBlock:
+        """The finished block: the argument deltas joined and parsed, the signature joined."""
+        return ToolUseBlock(
+            id=self.id,
+            name=self.name,
+            input=_tool_input("".join(self.args)),
+            signature=None if self.signature is None else "".join(self.signature),
+            toolset=self.toolset,
+            namespace=self.namespace,
+        )
+
+
+def _extended(buffer: list[str] | None, piece: str) -> list[str]:
+    """``buffer`` with ``piece`` appended; a buffer not started yet starts with it."""
+    if buffer is None:
+        return [piece]
+    buffer.append(piece)
+    return buffer
+
+
+def _tool_input(raw_args: str) -> dict[str, object]:
+    """The input of a finished tool use: its argument deltas joined, as a JSON object (spec
+    §4.2). No arguments, or JSON ``null``, is the empty object."""
+    if raw_args == "":
+        return {}
+    try:
+        parsed = _loads_strict_json(raw_args)
+    except (ValueError, RecursionError) as exc:
+        raise AggregatorError(InvalidToolArgsDetail(str(exc))) from exc
+    if parsed is None:  # a tool without arguments (spec §4.2)
+        return {}
+    if not isinstance(parsed, dict):
+        raise AggregatorError(
+            InvalidToolArgsDetail(f"tool input must be a JSON object, got {type(parsed).__name__}")
+        )
+    return parsed
+
 
 def cite_last_text(content: list[ContentBlock], citation: Citation) -> None:
     """Add ``citation`` to the last text block; without one it is dropped (spec §4.2)."""
@@ -91,10 +128,7 @@ class StreamAggregator:
         match chunk:
             case TextDeltaChunk(text=text):
                 self._flush_thinking()
-                if self._text_buf is None:
-                    self._text_buf = [text]
-                else:
-                    self._text_buf.append(text)
+                self._text_buf = _extended(self._text_buf, text)
             case TextStopChunk():
                 self._flush_text()
             case CitationChunk(citation=citation):
@@ -110,22 +144,13 @@ class StreamAggregator:
                     or self._thinking_encrypted_buf is not None
                 ):
                     self._flush_thinking()
-                if self._thinking_buf is None:
-                    self._thinking_buf = [text]
-                else:
-                    self._thinking_buf.append(text)
+                self._thinking_buf = _extended(self._thinking_buf, text)
             case ThinkingSignatureChunk(signature=signature):
                 self._flush_text()
-                if self._thinking_signature_buf is None:
-                    self._thinking_signature_buf = [signature]
-                else:
-                    self._thinking_signature_buf.append(signature)
+                self._thinking_signature_buf = _extended(self._thinking_signature_buf, signature)
             case ThinkingEncryptedChunk(encrypted=encrypted):
                 self._flush_text()
-                if self._thinking_encrypted_buf is None:
-                    self._thinking_encrypted_buf = [encrypted]
-                else:
-                    self._thinking_encrypted_buf.append(encrypted)
+                self._thinking_encrypted_buf = _extended(self._thinking_encrypted_buf, encrypted)
             case RedactedThinkingChunk(data=data):
                 self._flush_text()
                 self._flush_thinking()
@@ -143,49 +168,14 @@ class StreamAggregator:
                     id=id_, name=name, toolset=toolset, namespace=namespace, args=[]
                 )
             case ToolUseDeltaChunk(partial_args=partial_args):
-                if self._tool_use_buf is None:
-                    raise AggregatorError(UnstartedToolUseDeltaDetail())
-                self._tool_use_buf.args.append(partial_args)
+                self._tool_use(UnstartedToolUseDeltaDetail()).args.append(partial_args)
             case ToolUseSignatureChunk(signature=signature):
-                if self._tool_use_buf is None:
-                    raise AggregatorError(UnstartedToolUseSignatureDetail())
-                if self._tool_use_buf.signature is None:
-                    self._tool_use_buf.signature = [signature]
-                else:
-                    self._tool_use_buf.signature.append(signature)
+                in_flight = self._tool_use(UnstartedToolUseSignatureDetail())
+                in_flight.signature = _extended(in_flight.signature, signature)
             case ToolUseStopChunk():
-                if self._tool_use_buf is None:
-                    raise AggregatorError(UnstartedToolUseStopDetail())
-                in_flight = self._tool_use_buf
+                in_flight = self._tool_use(UnstartedToolUseStopDetail())
                 self._tool_use_buf = None
-                raw_args = "".join(in_flight.args)
-                if raw_args == "":
-                    parsed_input: dict[str, object] = {}
-                else:
-                    try:
-                        parsed = _loads_strict_json(raw_args)
-                    except (ValueError, RecursionError) as exc:
-                        raise AggregatorError(InvalidToolArgsDetail(str(exc))) from exc
-                    if parsed is None:  # a tool without arguments (spec §4.2)
-                        parsed = {}
-                    if not isinstance(parsed, dict):
-                        raise AggregatorError(
-                            InvalidToolArgsDetail(
-                                f"tool input must be a JSON object, got {type(parsed).__name__}"
-                            )
-                        )
-                    parsed_input = parsed
-                sig = None if in_flight.signature is None else "".join(in_flight.signature)
-                self._content.append(
-                    ToolUseBlock(
-                        id=in_flight.id,
-                        name=in_flight.name,
-                        input=parsed_input,
-                        signature=sig,
-                        toolset=in_flight.toolset,
-                        namespace=in_flight.namespace,
-                    )
-                )
+                self._content.append(in_flight.block())
                 self._saw_tool_use = True
             case MessageDeltaChunk(finish_reason=fr, usage=u):
                 if fr is not None:
@@ -198,6 +188,17 @@ class StreamAggregator:
                 self._upstream_route = route
             case _:
                 assert_never(chunk)
+
+    def _tool_use(
+        self,
+        unstarted: UnstartedToolUseDeltaDetail
+        | UnstartedToolUseSignatureDetail
+        | UnstartedToolUseStopDetail,
+    ) -> _ToolUseInFlight:
+        """The tool use in flight; a chunk of one that was never started is refused."""
+        if self._tool_use_buf is None:
+            raise AggregatorError(unstarted)
+        return self._tool_use_buf
 
     def finalize(self) -> LlmResponse:
         self._flush_text()

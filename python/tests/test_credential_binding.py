@@ -24,8 +24,9 @@ def _profile(kind: ProviderKind, base_url: str | None = None) -> ProviderProfile
     [ProviderKind.OPENAI, ProviderKind.GEMINI, ProviderKind.ANTHROPIC, ProviderKind.OPENROUTER],
 )
 def test_hosted_kind_without_credential_is_refused(kind: ProviderKind) -> None:
+    profile = _profile(kind)
     with pytest.raises(LlmProviderError) as err:
-        create_provider(_profile(kind))
+        create_provider(profile)
     assert err.value.kind == "configuration"
 
 

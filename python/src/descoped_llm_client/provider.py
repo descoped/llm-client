@@ -36,6 +36,7 @@ from descoped_llm_client.types import (
     LlmRequest,
     LlmResponse,
     Mcp,
+    McpServer,
     Message,
     ModelInfo,
     ProviderAuthMode,
@@ -139,12 +140,22 @@ class ClientOptions:
 
     def __post_init__(self) -> None:
         # Refuse unusable options before any provider or network exists (spec §6.1).
+        self._check_timeouts()
+        self._check_hooks()
+        self._check_openrouter_headers()
+
+    def _check_timeouts(self) -> None:
+        """Each timeout is a positive, finite number of seconds (spec §6.1)."""
         for name in ("connect_timeout", "unary_deadline", "awaiting_response", "stream_idle"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
             if not (math.isfinite(value) and value > 0):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be positive")
+
+    def _check_hooks(self) -> None:
+        """The retry policy, the limiter and the observer implement their protocols (spec §6.2,
+        §6.5)."""
         if not isinstance(self.retry_policy, RetryPolicy):
             raise LlmProviderError.configuration("ClientOptions.retry_policy must implement decide")
         if hasattr(self.retry_policy, "on_success") and (
@@ -160,6 +171,9 @@ class ClientOptions:
             raise LlmProviderError.configuration(
                 "ClientOptions.observer must implement on_attempt_end and on_call_end"
             )
+
+    def _check_openrouter_headers(self) -> None:
+        """OpenRouter's attribution headers are single-line printable ASCII."""
         for name in ("openrouter_referer", "openrouter_title"):
             text = getattr(self, name)
             if text is not None and (
@@ -355,7 +369,28 @@ def preflight_check(
             f"request.max_tokens ({request.max_tokens}) is below min_output_tokens "
             f"({min_out}) for provider '{provider.name()}'"
         )
+    _check_tool_definitions(request)
+    _check_capabilities(provider, request, streaming)
+    _check_schema_dialect(request)
+    kind = provider.kind()
+    _check_sampling_and_reasoning(kind, request)
+    for message in request.messages:
+        for block in message.content:
+            _check_media(provider, message.role, block)
+    for provider_tool in request.provider_tools:
+        _check_provider_tool(provider, request, provider_tool)
+    _check_deferred(request)
+    if kind is ProviderKind.GEMINI and any(tool.strict for tool in request.tools):
+        raise LlmProviderError.configuration(
+            "gemini has no strict tools: leave ToolDefinition.strict unset"
+        )
+    _check_computer_use(kind, request)
+    _check_result_data(kind, request)
 
+
+def _check_tool_definitions(request: LlmRequest) -> None:
+    """Every tool has a name of its own, and each kind of provider tool is given once (§2.5,
+    step 4)."""
     seen_tools: set[str] = set()
     for tool in request.tools:
         if _is_blank(tool.name):
@@ -370,6 +405,9 @@ def preflight_check(
             raise LlmProviderError.configuration("each kind of provider tool may be given once")
         seen_kinds.add(provider_tool.kind)
 
+
+def _check_capabilities(provider: LlmProvider, request: LlmRequest, streaming: bool) -> None:
+    """Refuse what the provider does not advertise, or has no wire form for (§2.5, step 5)."""
     caps = provider.capabilities()
     if request.tools and ProviderCapability.TOOL_USE not in caps:
         raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_USE)
@@ -396,6 +434,9 @@ def preflight_check(
     ):
         raise LlmProviderError.capability_unsupported(ProviderCapability.COMPUTER_USE)
 
+
+def _check_schema_dialect(request: LlmRequest) -> None:
+    """A structured-output schema keeps to the dialect of §5.2 (§2.5, step 6)."""
     if isinstance(request.response_format, ResponseFormatJsonSchema):
         try:
             validate_dialect(request.response_format.schema)
@@ -405,13 +446,16 @@ def preflight_check(
                 f"response_format schema violation at '{v.path}': {v.reason}"
             ) from exc
 
+
+def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> None:
+    """Refuse sampling and reasoning settings this provider kind cannot take (§2.5, steps 7
+    and 8)."""
     for field, value in (
         ("temperature", request.sampling.temperature),
         ("top_p", request.sampling.top_p),
     ):
         if value is not None and not math.isfinite(value):
             raise LlmProviderError.configuration(f"sampling.{field} must be a finite number")
-    kind = provider.kind()
     match kind:
         case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
             if request.sampling.top_k is not None:
@@ -425,21 +469,10 @@ def preflight_check(
                     "thinkingLevel cannot turn thinking off"
                 )
         case ProviderKind.ANTHROPIC:
+            # Anthropic takes top_k and every reasoning effort, none included.
             pass
         case _:
             assert_never(kind)
-    for message in request.messages:
-        for block in message.content:
-            _check_media(provider, message.role, block)
-    for provider_tool in request.provider_tools:
-        _check_provider_tool(provider, request, provider_tool)
-    _check_deferred(request)
-    if kind is ProviderKind.GEMINI and any(tool.strict for tool in request.tools):
-        raise LlmProviderError.configuration(
-            "gemini has no strict tools: leave ToolDefinition.strict unset"
-        )
-    _check_computer_use(kind, request)
-    _check_result_data(kind, request)
 
 
 def _has_computer_use(kind: ProviderKind) -> bool:
@@ -476,6 +509,7 @@ def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
                     "Gemini uses the computer even when tool_choice is none; leave computer_use out"
                 )
         case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+            # Step 5 has refused computer use on these kinds: their wire has no form for it.
             pass
         case _:
             assert_never(kind)
@@ -484,9 +518,13 @@ def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
 def _check_result_data(kind: ProviderKind, request: LlmRequest) -> None:
     """Refuse a tool result whose own form this provider cannot be sent (§2.5, step 12)."""
     toolsets = toolsets_by_id(request.messages)
-    for block in (block for message in request.messages for block in message.content):
-        if not isinstance(block, ToolResultBlock):
-            continue
+    results = (
+        block
+        for message in request.messages
+        for block in message.content
+        if isinstance(block, ToolResultBlock)
+    )
+    for block in results:
         match kind:
             case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
                 if block.data is not None:
@@ -499,18 +537,23 @@ def _check_result_data(kind: ProviderKind, request: LlmRequest) -> None:
                         "Anthropic takes only text in an error result"
                     )
             case ProviderKind.OPENAI:
-                one_image = len(block.media) == 1 and isinstance(block.media[0], ImageBlock)
-                if toolsets.get(block.tool_use_id) == OPENAI_COMPUTER_CALL and (
-                    not one_image or block.output or block.is_error
-                ):
+                computer_call = toolsets.get(block.tool_use_id) == OPENAI_COMPUTER_CALL
+                if computer_call and not _is_screenshot(block):
                     raise LlmProviderError.configuration(
                         "the result of an OpenAI computer call is one image, "
                         "with no text and no error"
                     )
             case ProviderKind.GEMINI:
+                # Gemini's functionResponse holds the data beside the output and the error.
                 pass
             case _:
                 assert_never(kind)
+
+
+def _is_screenshot(block: ToolResultBlock) -> bool:
+    """One image, with no text and no error: the only result an OpenAI computer call takes."""
+    one_image = len(block.media) == 1 and isinstance(block.media[0], ImageBlock)
+    return one_image and not block.output and not block.is_error
 
 
 #: The ``toolset`` of a ``tool_use`` block for a ``computer_call`` of OpenAI.
@@ -607,21 +650,27 @@ def _check_provider_tool(provider: LlmProvider, request: LlmRequest, tool: Provi
                 raise LlmProviderError.configuration("code_execution.container must not be empty")
             if container is not None and kind is ProviderKind.GEMINI:
                 raise LlmProviderError.configuration("Gemini's code execution takes no container")
-        case FileSearch(stores=stores, filter=file_filter):
-            if not stores or "" in stores:
-                raise LlmProviderError.configuration(
-                    "file_search needs at least one store, and none may be empty"
-                )
-            if kind is ProviderKind.OPENAI and isinstance(file_filter, str):
-                raise LlmProviderError.configuration("OpenAI's file_search.filter is a JSON object")
-            if kind is ProviderKind.GEMINI and isinstance(file_filter, dict):
-                raise LlmProviderError.configuration("Gemini's file_search.filter is a string")
+        case FileSearch():
+            _check_file_search(kind, tool)
         case Mcp():
             _check_mcp(provider, tool)
         case ToolSearch():
+            # tool_search has no options to check.
             pass
         case _:
             assert_never(tool)
+
+
+def _check_file_search(kind: ProviderKind, tool: FileSearch) -> None:
+    """Refuse file_search options this provider cannot be sent (§2.5, step 10)."""
+    if not tool.stores or "" in tool.stores:
+        raise LlmProviderError.configuration(
+            "file_search needs at least one store, and none may be empty"
+        )
+    if kind is ProviderKind.OPENAI and isinstance(tool.filter, str):
+        raise LlmProviderError.configuration("OpenAI's file_search.filter is a JSON object")
+    if kind is ProviderKind.GEMINI and isinstance(tool.filter, dict):
+        raise LlmProviderError.configuration("Gemini's file_search.filter is a string")
 
 
 def _check_deferred(request: LlmRequest) -> None:
@@ -635,6 +684,7 @@ def _check_deferred(request: LlmRequest) -> None:
             case ToolSearch():
                 searched = True
             case WebSearch() | WebFetch() | CodeExecution() | FileSearch():
+                # These tools are never deferred, and load no other tool.
                 pass
             case _:
                 assert_never(provider_tool)
@@ -662,28 +712,39 @@ def _check_mcp(provider: LlmProvider, mcp: Mcp) -> None:
             raise LlmProviderError.configuration(
                 f"MCP server '{server.name}' needs an https:// URL with a host"
             )
-        tools = server.allowed_tools
-        if tools is not None:
-            if not tools or "" in tools or len(set(tools)) != len(tools):
-                raise LlmProviderError.configuration(
-                    f"allowed_tools of MCP server '{server.name}' must name each tool once, "
-                    "and at least one"
-                )
-            if kind is ProviderKind.GEMINI:
-                raise LlmProviderError.configuration(
-                    "Gemini has no field for an MCP server's allowed tools"
-                )
-        credential = server.authorization
-        if credential is not None:
-            if not isinstance(credential, OauthBearerCredential):
-                raise LlmProviderError.configuration(
-                    f"the authorization of MCP server '{server.name}' must be an oauth_bearer "
-                    "credential"
-                )
-            if credential.is_closed:
-                raise LlmProviderError.configuration(
-                    f"the authorization of MCP server '{server.name}' has been closed"
-                )
+        _check_mcp_allowed_tools(kind, server)
+        _check_mcp_authorization(server)
+
+
+def _check_mcp_allowed_tools(kind: ProviderKind, server: McpServer) -> None:
+    """An MCP server's allowed tools name each tool once, on a provider that takes them."""
+    tools = server.allowed_tools
+    if tools is None:
+        return
+    if not tools or "" in tools or len(set(tools)) != len(tools):
+        raise LlmProviderError.configuration(
+            f"allowed_tools of MCP server '{server.name}' must name each tool once, "
+            "and at least one"
+        )
+    if kind is ProviderKind.GEMINI:
+        raise LlmProviderError.configuration(
+            "Gemini has no field for an MCP server's allowed tools"
+        )
+
+
+def _check_mcp_authorization(server: McpServer) -> None:
+    """An MCP server's authorization is an open oauth_bearer credential."""
+    credential = server.authorization
+    if credential is None:
+        return
+    if not isinstance(credential, OauthBearerCredential):
+        raise LlmProviderError.configuration(
+            f"the authorization of MCP server '{server.name}' must be an oauth_bearer credential"
+        )
+    if credential.is_closed:
+        raise LlmProviderError.configuration(
+            f"the authorization of MCP server '{server.name}' has been closed"
+        )
 
 
 def _is_https_url(url: str) -> bool:
@@ -720,6 +781,8 @@ def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | W
                     "another provider tool"
                 )
         case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.ANTHROPIC:
+            # Anthropic and OpenRouter send every option; step 5 has refused web tools on
+            # openai_compatible, whose wire has no form for them.
             pass
         case _:
             assert_never(kind)
@@ -749,6 +812,7 @@ def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bo
             if is_error:
                 raise LlmProviderError.configuration("Anthropic takes only text in an error result")
         case ProviderKind.OPENAI | ProviderKind.GEMINI:
+            # OpenAI and Gemini take images and documents in any tool result.
             pass
         case _:
             assert_never(kind)
@@ -758,6 +822,7 @@ def _check_media(provider: LlmProvider, role: Role, block: ContentBlock) -> None
     """Refuse an image or a document no provider of this kind can be sent (§2.5, step 9)."""
     match block:
         case ImageBlock() | DocumentBlock():
+            # Checked below the match: the role of the message, then the source.
             pass
         case ToolResultBlock(is_error=is_error, media=media):
             for item in media:

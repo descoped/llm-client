@@ -16,6 +16,7 @@ from descoped_llm_client.adapters._common import (
     finished_gemini_candidate,
     gemini_token_counts,
     non_empty_str,
+    refuse_empty_texts,
 )
 from descoped_llm_client.egress import (
     CallSpec,
@@ -25,7 +26,7 @@ from descoped_llm_client.egress import (
     HttpSpeechStream,
     SseDecoder,
 )
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import SPEECH_CHUNKS, counted_tokens
 from descoped_llm_client.provider import (
     CancellationToken,
@@ -46,6 +47,9 @@ from descoped_llm_client.types import (
     SpeechUsage,
     _loads_strict_json,
 )
+
+#: The parse error of an answer, whole or streamed, that holds no audio.
+_NO_AUDIO = "the answer has no audio"
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +166,7 @@ def _preflight(
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise refuse("provider has been closed")
+        raise refuse(PROVIDER_CLOSED)
     req = request if isinstance(request, SpeechRequest) else SpeechRequest.from_dict(request)
     if _is_blank(req.model):
         raise refuse("request.model must not be empty")
@@ -170,23 +174,26 @@ def _preflight(
         raise refuse("request.input must be a text that is not empty")
     if not isinstance(req.format, SpeechFormat):
         raise refuse("request.format must be a SpeechFormat")
-    for name in ("voice", "instructions"):
-        text = getattr(req, name)
-        if text is not None and (not isinstance(text, str) or not text):
-            raise refuse(f"request.{name} must be a text that is not empty")
-    speed = req.speed
-    if speed is not None and not (
+    refuse_empty_texts(req, ("voice", "instructions"))
+    _check_speed(connection.kind, req.speed)
+    return req
+
+
+def _check_speed(kind: ProviderKind, speed: Any) -> None:
+    """request.speed: a finite number above 0, on a provider that has a field for it."""
+    if speed is None:
+        return
+    if not (
         isinstance(speed, int | float)
         and not isinstance(speed, bool)
         and math.isfinite(speed)
         and speed > 0
     ):
-        raise refuse("request.speed must be a finite number above 0")
-    if speed is not None and connection.kind is ProviderKind.GEMINI:
-        raise refuse(
+        raise LlmProviderError.configuration("request.speed must be a finite number above 0")
+    if kind is ProviderKind.GEMINI:
+        raise LlmProviderError.configuration(
             "this provider has no field for request.speed; ask for a pace in request.instructions"
         )
-    return req
 
 
 def openai_speech_body(request: SpeechRequest, preferences: Any) -> CallBody:
@@ -283,7 +290,7 @@ def read_audio(
     if media_type is None:
         raise LlmProviderError.parse(f"the answer is {essence}, not audio")
     if not raw:
-        raise LlmProviderError.parse("the answer has no audio")
+        raise LlmProviderError.parse(_NO_AUDIO)
     return SpeechResponse(raw, media_type)
 
 
@@ -310,7 +317,7 @@ class AudioDecoder:
 
     def finish(self) -> list[SpeechChunk]:
         if not self._heard:
-            raise LlmProviderError.parse("the answer has no audio")
+            raise LlmProviderError.parse(_NO_AUDIO)
         return [SpeechEndChunk()]
 
 
@@ -413,5 +420,5 @@ class GeminiSpeechEvents:
 
     def _end(self) -> list[SpeechChunk]:
         if not self._heard:
-            raise LlmProviderError.parse("the answer has no audio")
+            raise LlmProviderError.parse(_NO_AUDIO)
         return [SpeechEndChunk(self._model, self._usage)]

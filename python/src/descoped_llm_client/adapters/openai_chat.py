@@ -4,7 +4,7 @@ import json
 import math
 import uuid
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, ClassVar, assert_never
@@ -76,7 +76,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import LlmProviderError, RateLimitReason
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
@@ -111,6 +111,7 @@ from descoped_llm_client.types import (
     LlmRequest,
     LlmResponse,
     Mcp,
+    Message,
     MessageDeltaChunk,
     ModelIdChunk,
     ModelInfo,
@@ -133,10 +134,12 @@ from descoped_llm_client.types import (
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     TokenUsage,
+    ToolChoice,
     ToolChoiceAuto,
     ToolChoiceNone,
     ToolChoiceRequired,
     ToolChoiceTool,
+    ToolDefinition,
     ToolResultBlock,
     ToolSearch,
     ToolUseBlock,
@@ -176,6 +179,36 @@ class _ChatDialect(StrEnum):
     OPENROUTER = "openrouter"
 
 
+def _dialect_of(profile: ProviderProfile, credential: ProviderCredential | None) -> _ChatDialect:
+    """The Chat Completions dialect the profile speaks, once its kind is one this provider serves
+    and the credential it needs is given."""
+    if profile.kind is ProviderKind.OPENAI_COMPATIBLE:
+        if credential is None and not profile.allows_authless:
+            raise LlmProviderError.configuration("profile requires a credential")
+        return _ChatDialect.AZURE if profile.is_azure else _ChatDialect.GENERIC_COMPAT
+    if profile.kind is ProviderKind.OPENROUTER:
+        if credential is None:
+            raise LlmProviderError.configuration("openrouter requires an api_key credential")
+        return _ChatDialect.OPENROUTER
+    raise LlmProviderError.configuration(
+        "OpenAiChatProvider requires ProviderKind.OPENAI_COMPATIBLE or ProviderKind.OPENROUTER"
+    )
+
+
+def _own_api_key(kind: ProviderKind, credential: ProviderCredential) -> ApiKeyCredential:
+    """The provider's own copy of the credential; the Chat Completions dialects take only an
+    api_key."""
+    match credential:
+        case ApiKeyCredential():
+            return _clone_credential(credential)
+        case OauthBearerCredential() | GcpAdcCredential():
+            raise LlmProviderError.configuration(
+                f"{kind.value} requires api_key credential, got {credential.auth_mode().value}"
+            )
+        case _:
+            assert_never(credential)
+
+
 class OpenAiChatProvider(LlmProvider):
     """Chat Completions adapter for openai_compatible (generic, loopback, Azure) and openrouter."""
 
@@ -185,41 +218,8 @@ class OpenAiChatProvider(LlmProvider):
         credential: ProviderCredential | None = None,
         options: ClientOptions | None = None,
     ) -> None:
-        api_key_cred: ApiKeyCredential | None = None
-        if profile.kind is ProviderKind.OPENAI_COMPATIBLE:
-            dialect = _ChatDialect.AZURE if profile.is_azure else _ChatDialect.GENERIC_COMPAT
-            if credential is None and not profile.allows_authless:
-                raise LlmProviderError.configuration("profile requires a credential")
-            if credential is not None:
-                match credential:
-                    case ApiKeyCredential():
-                        api_key_cred = _clone_credential(credential)
-                    case OauthBearerCredential() | GcpAdcCredential():
-                        raise LlmProviderError.configuration(
-                            f"openai_compatible requires api_key credential, got "
-                            f"{credential.auth_mode().value}"
-                        )
-                    case _:
-                        assert_never(credential)
-        elif profile.kind is ProviderKind.OPENROUTER:
-            dialect = _ChatDialect.OPENROUTER
-            if credential is None:
-                raise LlmProviderError.configuration("openrouter requires an api_key credential")
-            match credential:
-                case ApiKeyCredential():
-                    api_key_cred = _clone_credential(credential)
-                case OauthBearerCredential() | GcpAdcCredential():
-                    raise LlmProviderError.configuration(
-                        f"openrouter requires api_key credential, got "
-                        f"{credential.auth_mode().value}"
-                    )
-                case _:
-                    assert_never(credential)
-        else:
-            raise LlmProviderError.configuration(
-                "OpenAiChatProvider requires ProviderKind.OPENAI_COMPATIBLE "
-                "or ProviderKind.OPENROUTER"
-            )
+        dialect = _dialect_of(profile, credential)
+        api_key_cred = None if credential is None else _own_api_key(profile.kind, credential)
 
         opts = options if options is not None else ClientOptions()
         self._profile = profile
@@ -228,13 +228,14 @@ class OpenAiChatProvider(LlmProvider):
             api_key_cred.auth_mode() if api_key_cred is not None else ProviderAuthMode.UNSPECIFIED
         )
         self._dialect = dialect
-        self._capabilities = (
-            opts.capabilities_override
-            if opts.capabilities_override is not None
-            else _OPENROUTER_CAPABILITIES
-            if dialect is _ChatDialect.OPENROUTER
-            else _DEFAULT_CAPABILITIES
-        )
+        capabilities = opts.capabilities_override
+        if capabilities is None:
+            capabilities = (
+                _OPENROUTER_CAPABILITIES
+                if dialect is _ChatDialect.OPENROUTER
+                else _DEFAULT_CAPABILITIES
+            )
+        self._capabilities = capabilities
         try:
             self._egress = HttpEgress(opts, profile)
         except BaseException:
@@ -499,7 +500,7 @@ class OpenAiChatProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_chat_body(
@@ -512,32 +513,6 @@ class OpenAiChatProvider(LlmProvider):
 
         model = req.model
         is_openrouter = self._dialect is _ChatDialect.OPENROUTER
-
-        def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
-            err_obj = val.get("error")
-            raw_error = raw_body.decode("utf-8", errors="replace")
-            if not isinstance(err_obj, dict) and is_openrouter:
-                # A provider that failed after part of the answer: the error is on the choice.
-                choices = val.get("choices")
-                choice = choices[0] if isinstance(choices, list) and choices else None
-                err_obj = choice.get("error") if isinstance(choice, dict) else None
-                # The detail of an error without a message: never the partial answer beside it.
-                raw_error = json.dumps({"error": err_obj})
-            if isinstance(err_obj, dict):
-                raise _classify_chat_error_object(
-                    err_obj,
-                    raw_error,
-                    model=model,
-                    is_openrouter=is_openrouter,
-                )
-            return _parse_chat_body(val, model, is_openrouter=is_openrouter)
-
         return await self._egress.unary(
             cancel,
             CallSpec.dispatch(model),
@@ -549,7 +524,7 @@ class OpenAiChatProvider(LlmProvider):
                 content=json_body(body),
             ),
             lambda resp: self._classify_error(resp, model),
-            parse,
+            lambda raw_body: _read_chat_answer(raw_body, model, is_openrouter=is_openrouter),
             lambda response: response.usage,
         )
 
@@ -561,7 +536,7 @@ class OpenAiChatProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_chat_body(
@@ -599,7 +574,7 @@ class OpenAiChatProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         return await self._egress.unary(
             cancel,
             CallSpec.list_models(),
@@ -621,6 +596,33 @@ class OpenAiChatProvider(LlmProvider):
                 self._credential.close()
         finally:
             await self._egress.aclose()
+
+
+def _read_chat_answer(raw_body: bytes, model: str, *, is_openrouter: bool) -> LlmResponse:
+    """One Chat Completions answer, or the error it carries."""
+    try:
+        val = _loads_strict_json(raw_body)
+    except (ValueError, RecursionError) as exc:
+        raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
+    if not isinstance(val, dict):
+        raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
+    err_obj = val.get("error")
+    raw_error = raw_body.decode("utf-8", errors="replace")
+    if not isinstance(err_obj, dict) and is_openrouter:
+        # A provider that failed after part of the answer: the error is on the choice.
+        choices = val.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices else None
+        err_obj = choice.get("error") if isinstance(choice, dict) else None
+        # The detail of an error without a message: never the partial answer beside it.
+        raw_error = json.dumps({"error": err_obj})
+    if isinstance(err_obj, dict):
+        raise _classify_chat_error_object(
+            err_obj,
+            raw_error,
+            model=model,
+            is_openrouter=is_openrouter,
+        )
+    return _parse_chat_body(val, model, is_openrouter=is_openrouter)
 
 
 def _provider_message(err_obj: dict[str, Any]) -> str | None:
@@ -753,6 +755,152 @@ def _media_part(block: ImageBlock | DocumentBlock, dialect: _ChatDialect) -> dic
             assert_never(block)
 
 
+def _system_message(msg: Message) -> dict[str, Any]:
+    """A system message: its text blocks, joined."""
+    sys_parts: list[str] = []
+    for block in msg.content:
+        match block:
+            case TextBlock(text=text):
+                sys_parts.append(text)
+            case (
+                ImageBlock()
+                | DocumentBlock()
+                | ToolUseBlock()
+                | ToolResultBlock()
+                | ThinkingBlock()
+                | RedactedThinkingBlock()
+                | ProviderToolBlock()
+            ):
+                raise LlmProviderError.internal(
+                    "system message may contain only text content blocks"
+                )
+            case _:
+                assert_never(block)
+    return {"role": "system", "content": "".join(sys_parts)}
+
+
+def _user_messages(msg: Message, dialect: _ChatDialect) -> list[dict[str, Any]]:
+    """A user message: one ``tool`` message per tool result, then the user's text and media, when
+    there are any."""
+    wire_messages: list[dict[str, Any]] = []
+    user_parts: list[str] = []
+    media_parts: list[dict[str, Any]] = []
+    has_media = False
+    for block in msg.content:
+        match block:
+            case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error, media=media):
+                content = tool_result_output(
+                    output,
+                    is_error=is_error,
+                    text_type="text",
+                    media=[_media_part(item, dialect) for item in media],
+                )
+                wire_messages.append({"role": "tool", "tool_call_id": tid, "content": content})
+            case TextBlock(text=text):
+                user_parts.append(text)
+                media_parts.append({"type": "text", "text": text})
+            case ImageBlock() | DocumentBlock():
+                has_media = True
+                media_parts.append(_media_part(block, dialect))
+            case ToolUseBlock() | ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
+                raise LlmProviderError.internal(
+                    "user message may contain only text, image, document or tool_result blocks"
+                )
+            case _:
+                assert_never(block)
+    user_text = "".join(user_parts)
+    if has_media:
+        wire_messages.append({"role": "user", "content": media_parts})
+    elif user_text:
+        wire_messages.append({"role": "user", "content": user_text})
+    return wire_messages
+
+
+def _assistant_message(
+    msg: Message, dialect: _ChatDialect, reasoning_field: ReasoningField | None
+) -> dict[str, Any]:
+    """An assistant message: its text, its tool calls and, where the dialect has a field for it,
+    its reasoning."""
+    asst_parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    reasoning_parts: list[str] = []
+    reasoning_details: list[dict[str, Any]] = []
+    for block in msg.content:
+        match block:
+            case TextBlock(text=text):
+                asst_parts.append(text)
+            case ToolUseBlock(id=id_, name=name, input=inp):
+                tool_calls.append(
+                    {
+                        "id": id_,
+                        "type": "function",
+                        "function": {"name": name, "arguments": json_in_string(inp)},
+                    }
+                )
+            # Never into the visible `content`. A block with another vendor's signature
+            # or encrypted value means nothing to this one, so it is left out.
+            case ThinkingBlock(text=text, signature=None, encrypted=None):
+                reasoning_parts.append(text)
+            case ThinkingBlock(encrypted=str(encrypted)):
+                reasoning_details.extend(_parse_reasoning_details(encrypted))
+            case ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
+                # Another vendor's thinking, and a provider tool's block, which Chat Completions
+                # has no field for: left out of the message.
+                pass
+            case ImageBlock() | DocumentBlock() | ToolResultBlock():
+                raise LlmProviderError.internal(
+                    "assistant message cannot contain image, document or tool_result blocks"
+                )
+            case _:
+                assert_never(block)
+    asst_text = "".join(asst_parts)
+    obj: dict[str, Any] = {"role": "assistant"}
+    if asst_text or not tool_calls:
+        obj["content"] = asst_text
+    if tool_calls:
+        obj["tool_calls"] = tool_calls
+    reasoning_text = "".join(reasoning_parts)
+    match dialect:
+        case _ChatDialect.OPENROUTER:
+            if reasoning_details:
+                obj["reasoning_details"] = reasoning_details
+            elif reasoning_text:
+                obj["reasoning"] = reasoning_text
+        case _ChatDialect.GENERIC_COMPAT | _ChatDialect.AZURE:
+            # Only in the field the profile names, which an Azure profile cannot: some
+            # servers refuse a field they do not know.
+            if reasoning_field is not None and reasoning_text:
+                obj[reasoning_field.value] = reasoning_text
+        case _:
+            assert_never(dialect)
+    return obj
+
+
+def _function_tool(tool: ToolDefinition) -> dict[str, Any]:
+    """A caller's function tool; ``strict`` when the caller leaves it open is whether its schema
+    conforms to strict mode."""
+    strict = is_strict_conformant(tool.input_schema) if tool.strict is None else tool.strict
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.input_schema,
+            "strict": strict,
+        },
+    }
+
+
+def _wire_tool_choice(tc: ToolChoice) -> str | dict[str, Any]:
+    match tc:
+        case ToolChoiceAuto() | ToolChoiceNone() | ToolChoiceRequired():
+            return tc.kind
+        case ToolChoiceTool(name=name):
+            return {"type": "function", "function": {"name": name}}
+        case _:
+            assert_never(tc)
+
+
 def _build_chat_body(
     request: LlmRequest,
     *,
@@ -765,128 +913,11 @@ def _build_chat_body(
     for msg in request.messages:
         match msg.role:
             case Role.SYSTEM:
-                sys_parts: list[str] = []
-                for block in msg.content:
-                    match block:
-                        case TextBlock(text=text):
-                            sys_parts.append(text)
-                        case (
-                            ImageBlock()
-                            | DocumentBlock()
-                            | ToolUseBlock()
-                            | ToolResultBlock()
-                            | ThinkingBlock()
-                            | RedactedThinkingBlock()
-                            | ProviderToolBlock()
-                        ):
-                            raise LlmProviderError.internal(
-                                "system message may contain only text content blocks"
-                            )
-                        case _:
-                            assert_never(block)
-                wire_messages.append({"role": "system", "content": "".join(sys_parts)})
+                wire_messages.append(_system_message(msg))
             case Role.USER:
-                user_parts: list[str] = []
-                media_parts: list[dict[str, Any]] = []
-                has_media = False
-                for block in msg.content:
-                    match block:
-                        case ToolResultBlock(
-                            tool_use_id=tid, output=output, is_error=is_error, media=media
-                        ):
-                            content = tool_result_output(
-                                output,
-                                is_error=is_error,
-                                text_type="text",
-                                media=[_media_part(item, dialect) for item in media],
-                            )
-                            wire_messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tid,
-                                    "content": content,
-                                }
-                            )
-                        case TextBlock(text=text):
-                            user_parts.append(text)
-                            media_parts.append({"type": "text", "text": text})
-                        case ImageBlock() | DocumentBlock():
-                            has_media = True
-                            media_parts.append(_media_part(block, dialect))
-                        case (
-                            ToolUseBlock()
-                            | ThinkingBlock()
-                            | RedactedThinkingBlock()
-                            | ProviderToolBlock()
-                        ):
-                            raise LlmProviderError.internal(
-                                "user message may contain only text, image, document "
-                                "or tool_result blocks"
-                            )
-                        case _:
-                            assert_never(block)
-                user_text = "".join(user_parts)
-                if has_media:
-                    wire_messages.append({"role": "user", "content": media_parts})
-                elif user_text:
-                    wire_messages.append({"role": "user", "content": user_text})
+                wire_messages.extend(_user_messages(msg, dialect))
             case Role.ASSISTANT:
-                asst_parts: list[str] = []
-                tool_calls: list[dict[str, Any]] = []
-                reasoning_parts: list[str] = []
-                reasoning_details: list[dict[str, Any]] = []
-                for block in msg.content:
-                    match block:
-                        case TextBlock(text=text):
-                            asst_parts.append(text)
-                        case ToolUseBlock(id=id_, name=name, input=inp):
-                            tool_calls.append(
-                                {
-                                    "id": id_,
-                                    "type": "function",
-                                    "function": {
-                                        "name": name,
-                                        "arguments": json_in_string(inp),
-                                    },
-                                }
-                            )
-                        # Never into the visible `content`. A block with another vendor's signature
-                        # or encrypted value means nothing to this one, so it is left out.
-                        case ThinkingBlock(text=text, signature=None, encrypted=None):
-                            reasoning_parts.append(text)
-                        case ThinkingBlock(encrypted=str(encrypted)):
-                            reasoning_details.extend(_parse_reasoning_details(encrypted))
-                        # Chat Completions has no block of its own for a provider's tools.
-                        case ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
-                            pass
-                        case ImageBlock() | DocumentBlock() | ToolResultBlock():
-                            raise LlmProviderError.internal(
-                                "assistant message cannot contain image, document "
-                                "or tool_result blocks"
-                            )
-                        case _:
-                            assert_never(block)
-                asst_text = "".join(asst_parts)
-                obj: dict[str, Any] = {"role": "assistant"}
-                if asst_text or not tool_calls:
-                    obj["content"] = asst_text
-                if tool_calls:
-                    obj["tool_calls"] = tool_calls
-                reasoning_text = "".join(reasoning_parts)
-                match dialect:
-                    case _ChatDialect.OPENROUTER:
-                        if reasoning_details:
-                            obj["reasoning_details"] = reasoning_details
-                        elif reasoning_text:
-                            obj["reasoning"] = reasoning_text
-                    case _ChatDialect.GENERIC_COMPAT | _ChatDialect.AZURE:
-                        # Only in the field the profile names, which an Azure profile cannot: some
-                        # servers refuse a field they do not know.
-                        if reasoning_field is not None and reasoning_text:
-                            obj[reasoning_field.value] = reasoning_text
-                    case _:
-                        assert_never(dialect)
-                wire_messages.append(obj)
+                wire_messages.append(_assistant_message(msg, dialect, reasoning_field))
             case _:
                 assert_never(msg.role)
 
@@ -908,38 +939,15 @@ def _build_chat_body(
 
     if request.tools or request.provider_tools:
         body["tools"] = [
-            *(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.input_schema,
-                        "strict": (
-                            is_strict_conformant(t.input_schema) if t.strict is None else t.strict
-                        ),
-                    },
-                }
-                for t in request.tools
-            ),
+            *(_function_tool(t) for t in request.tools),
             *(_openrouter_tool(t) for t in request.provider_tools),
         ]
     if request.tool_choice is not None:
-        tc = request.tool_choice
-        match tc:
-            case ToolChoiceAuto():
-                body["tool_choice"] = "auto"
-            case ToolChoiceNone():
-                body["tool_choice"] = "none"
-            case ToolChoiceRequired():
-                body["tool_choice"] = "required"
-            case ToolChoiceTool(name=name):
-                body["tool_choice"] = {"type": "function", "function": {"name": name}}
-            case _:
-                assert_never(tc)
+        body["tool_choice"] = _wire_tool_choice(request.tool_choice)
     rf = request.response_format
     match rf:
         case ResponseFormatAuto():
+            # The model answers as it likes: Chat Completions takes no response_format for it.
             pass
         case ResponseFormatJsonSchema(name=name, schema=schema):
             body["response_format"] = {
@@ -952,10 +960,7 @@ def _build_chat_body(
             }
         case _:
             assert_never(rf)
-    if request.sampling.temperature is not None:
-        body["temperature"] = request.sampling.temperature
-    if request.sampling.top_p is not None:
-        body["top_p"] = request.sampling.top_p
+    body.update(set_options(temperature=request.sampling.temperature, top_p=request.sampling.top_p))
     if request.reasoning is not None:
         match dialect:
             case _ChatDialect.OPENROUTER:
@@ -1027,15 +1032,21 @@ class _ReasoningDetails:
             last = self._items[-1] if self._items else None
             if text_key is None or last is None or not self._same_item(last, item):
                 self._items.append(dict(item))
+            else:
+                self._join(last, item, text_key)
+
+    @staticmethod
+    def _join(last: dict[str, Any], piece: dict[str, Any], text_key: str) -> None:
+        """Adds a piece to the item it continues: its text goes after the item's, and every
+        other key it sets replaces the item's."""
+        for key, value in piece.items():
+            if value is None:
                 continue
-            for key, value in item.items():
-                if value is None:
-                    continue
-                before = last.get(key)
-                if key == text_key and isinstance(before, str) and isinstance(value, str):
-                    last[key] = before + value
-                else:
-                    last[key] = value
+            before = last.get(key)
+            if key == text_key and isinstance(before, str) and isinstance(value, str):
+                last[key] = before + value
+            else:
+                last[key] = value
 
     @staticmethod
     def _same_item(last: dict[str, Any], item: dict[str, Any]) -> bool:
@@ -1058,15 +1069,17 @@ def _parse_chat_usage(usage_val: Any) -> TokenUsage:
     output_tokens = as_token_count(usage_val.get("completion_tokens"))
     details = usage_val.get("prompt_tokens_details")
     cached_tokens = as_token_count(details.get("cached_tokens")) if isinstance(details, dict) else 0
+    calls = usage_val.get("server_tool_use_details")
+    web_search_requests = (
+        as_token_count_or_none(calls.get("web_search_requests"))
+        if isinstance(calls, dict)
+        else None
+    )
     return TokenUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         cached_tokens=cached_tokens,
-        web_search_requests=(
-            as_token_count_or_none(calls.get("web_search_requests"))
-            if isinstance(calls := usage_val.get("server_tool_use_details"), dict)
-            else None
-        ),
+        web_search_requests=web_search_requests,
     )
 
 
@@ -1119,90 +1132,126 @@ def _map_chat_finish_reason(raw: Any) -> FinishReason:
     return FinishReasonEndTurn()
 
 
+def _first_choice(val: dict[str, Any]) -> dict[str, Any] | None:
+    """The first of an answer's or a chunk's ``choices``; Chat Completions asks for one."""
+    choices = val.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        return choices[0]
+    return None
+
+
+def _str_or_empty(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _tool_call_input(args_str: str, *, cut_off: bool) -> dict[str, Any] | None:
+    """A tool call's arguments as an object; None when the call is cut off before they are
+    whole, so it is dropped (spec §7)."""
+    if not args_str:
+        return None if cut_off else {}
+    try:
+        parsed = _loads_strict_json(args_str)
+    except (ValueError, RecursionError) as exc:
+        if cut_off:
+            return None
+        raise LlmProviderError.parse(
+            "Chat Completions tool arguments must be a JSON object"
+        ) from exc
+    if parsed is None and not cut_off:
+        parsed = {}  # a tool without arguments (spec §7)
+    if not isinstance(parsed, dict):
+        if cut_off:
+            return None
+        raise LlmProviderError.parse("Chat Completions tool arguments must be a JSON object")
+    return parsed
+
+
+def _tool_calls(tcs: Any, *, is_cut_off: bool) -> list[ContentBlock]:
+    """The tool calls of a message; the last one is dropped when the answer cut it off."""
+    if not isinstance(tcs, list):
+        return []
+    blocks: list[ContentBlock] = []
+    for i, tc in enumerate(tcs):
+        if not isinstance(tc, dict):
+            continue
+        func = tc.get("function")
+        func_dict = func if isinstance(func, dict) else {}
+        # Only the last call can be cut off (spec §7).
+        inp = _tool_call_input(
+            _str_or_empty(func_dict.get("arguments")), cut_off=is_cut_off and i == len(tcs) - 1
+        )
+        if inp is not None:
+            blocks.append(
+                ToolUseBlock(
+                    id=_str_or_empty(tc.get("id")),
+                    name=_str_or_empty(func_dict.get("name")),
+                    input=inp,
+                    signature=None,
+                )
+            )
+    return blocks
+
+
+def _refusal(msg: dict[str, Any]) -> str | None:
+    refusal = msg.get("refusal")
+    return refusal if isinstance(refusal, str) and refusal else None
+
+
+def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> None:
+    """OpenRouter's ``reasoning_details`` of a message, as the ``encrypted`` value of a thinking
+    block."""
+    encrypted = _ReasoningDetails.from_message(msg).take()
+    if encrypted is None:
+        return
+    # As the aggregator does: the value joins the thinking block it follows, and a
+    # tool call ends that block even when it is dropped as truncated.
+    tcs = msg.get("tool_calls")
+    called = isinstance(tcs, list) and bool(tcs)
+    last = content[-1] if content and not called else None
+    if isinstance(last, ThinkingBlock):
+        content[-1] = replace(last, encrypted=encrypted)
+    else:
+        content.append(ThinkingBlock(text="", encrypted=encrypted))
+
+
+def _message_content(
+    msg: dict[str, Any], *, is_cut_off: bool, is_openrouter: bool
+) -> list[ContentBlock]:
+    """The blocks of an answer's message: its reasoning, then its refusal, or else its text and
+    its tool calls."""
+    content: list[ContentBlock] = []
+    reasoning = _reasoning_text(msg)
+    if reasoning is not None:
+        content.append(ThinkingBlock(text=reasoning))
+    refusal = _refusal(msg)
+    if refusal is not None:
+        content.append(TextBlock(text=refusal))
+    else:
+        text = msg.get("content")
+        if isinstance(text, str) and text:
+            content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
+        content.extend(_tool_calls(msg.get("tool_calls"), is_cut_off=is_cut_off))
+    if is_openrouter:
+        _add_reasoning_details(content, msg)
+    return content
+
+
 def _parse_chat_body(
     val: dict[str, Any],
     fallback_model: str,
     *,
     is_openrouter: bool,
 ) -> LlmResponse:
+    choice = _first_choice(val)
+    raw_fr = choice.get("finish_reason") if choice is not None else None
+    msg = choice.get("message") if choice is not None else None
     content: list[ContentBlock] = []
     saw_refusal = False
-    saw_tool_call = False
-
-    choices = val.get("choices")
-    choice = (
-        choices[0]
-        if isinstance(choices, list) and choices and isinstance(choices[0], dict)
-        else None
-    )
-    raw_fr = choice.get("finish_reason") if choice is not None else None
-    is_cut_off = raw_fr in _ENDS_MID_CALL
-
-    if choice is not None:
-        msg = choice.get("message")
-        if isinstance(msg, dict):
-            reasoning = _reasoning_text(msg)
-            if reasoning is not None:
-                content.append(ThinkingBlock(text=reasoning))
-            refusal = msg.get("refusal")
-            if isinstance(refusal, str) and refusal:
-                saw_refusal = True
-                content.append(TextBlock(text=refusal))
-            else:
-                text = msg.get("content")
-                if isinstance(text, str) and text:
-                    content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
-                tcs = msg.get("tool_calls")
-                if isinstance(tcs, list):
-                    for i, tc in enumerate(tcs):
-                        if not isinstance(tc, dict):
-                            continue
-                        # Only the last call can be cut off (spec §7).
-                        cut_off = is_cut_off and i == len(tcs) - 1
-                        raw_id = tc.get("id")
-                        tc_id = raw_id if isinstance(raw_id, str) else ""
-                        func = tc.get("function")
-                        func_dict = func if isinstance(func, dict) else {}
-                        raw_name = func_dict.get("name")
-                        name = raw_name if isinstance(raw_name, str) else ""
-                        raw_args = func_dict.get("arguments")
-                        args_str = raw_args if isinstance(raw_args, str) else ""
-                        if not args_str:
-                            if cut_off:
-                                continue
-                            inp: dict[str, Any] = {}
-                        else:
-                            try:
-                                parsed = _loads_strict_json(args_str)
-                            except (ValueError, RecursionError) as exc:
-                                if cut_off:
-                                    continue
-                                raise LlmProviderError.parse(
-                                    "Chat Completions tool arguments must be a JSON object"
-                                ) from exc
-                            if parsed is None and not cut_off:
-                                parsed = {}  # a tool without arguments (spec §7)
-                            if not isinstance(parsed, dict):
-                                if cut_off:
-                                    continue
-                                raise LlmProviderError.parse(
-                                    "Chat Completions tool arguments must be a JSON object"
-                                )
-                            inp = parsed
-                        saw_tool_call = True
-                        content.append(ToolUseBlock(id=tc_id, name=name, input=inp, signature=None))
-            if is_openrouter:
-                encrypted = _ReasoningDetails.from_message(msg).take()
-                if encrypted is not None:
-                    # As the aggregator does: the value joins the thinking block it follows, and a
-                    # tool call ends that block even when it is dropped as truncated.
-                    tcs = msg.get("tool_calls")
-                    called = isinstance(tcs, list) and bool(tcs)
-                    last = content[-1] if content and not called else None
-                    if isinstance(last, ThinkingBlock):
-                        content[-1] = replace(last, encrypted=encrypted)
-                    else:
-                        content.append(ThinkingBlock(text="", encrypted=encrypted))
+    if isinstance(msg, dict):
+        content = _message_content(
+            msg, is_cut_off=raw_fr in _ENDS_MID_CALL, is_openrouter=is_openrouter
+        )
+        saw_refusal = _refusal(msg) is not None
 
     finish_reason: FinishReason
     if saw_refusal:
@@ -1210,6 +1259,7 @@ def _parse_chat_body(
     else:
         finish_reason = _map_chat_finish_reason(raw_fr)
     # As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
+    saw_tool_call = any(isinstance(block, ToolUseBlock) for block in content)
     if saw_tool_call and isinstance(finish_reason, FinishReasonEndTurn):
         finish_reason = FinishReasonToolUse()
 
@@ -1272,6 +1322,58 @@ def parse_openai_embeddings(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _ErrorFields:
+    """The fields of an ``error`` object, each kept only when it has the vendors' type."""
+
+    code: str | None
+    #: A number in ``code`` is the HTTP status of the failure.
+    status: int | None
+    error_type: str | None
+    #: The raw body when the object has no message.
+    message: str
+
+    @classmethod
+    def read(cls, err_obj: dict[str, Any], raw: str) -> _ErrorFields:
+        raw_code = err_obj.get("code")
+        is_status = isinstance(raw_code, int) and not isinstance(raw_code, bool)
+        raw_ty = err_obj.get("type")
+        raw_msg = err_obj.get("message")
+        return cls(
+            code=raw_code if isinstance(raw_code, str) else None,
+            status=raw_code if is_status else None,
+            error_type=raw_ty if isinstance(raw_ty, str) else None,
+            message=raw_msg if isinstance(raw_msg, str) else raw,
+        )
+
+
+def _rate_limit(fields: _ErrorFields, *, is_openrouter: bool) -> LlmProviderError | None:
+    """A rate limit, or the account's quota, which no retry overcomes (spec §6.2.4)."""
+    if not is_openrouter and is_openai_quota_code(fields.code):
+        return LlmProviderError.rate_limited(RateLimitReason.QUOTA)
+    if (
+        fields.status == 429
+        or fields.error_type == "rate_limit_error"
+        or fields.code == "rate_limit_exceeded"
+    ):
+        return LlmProviderError.rate_limited(RateLimitReason.RATE)
+    return None
+
+
+def _server_error(fields: _ErrorFields, formatted: str) -> LlmProviderError | None:
+    """A failure of the server, which is transient: by its status, or else by the vendor's type."""
+    # The vendor's type names the error; the status is a field of its own.
+    if fields.status is not None and 500 <= fields.status <= 599:
+        detail = f"{fields.error_type}: {formatted}" if fields.error_type else formatted
+        return LlmProviderError.transient(status=fields.status, detail=detail)
+    if fields.error_type in ("server_error", "api_error", "overloaded_error"):
+        return LlmProviderError.transient(
+            status=529 if fields.error_type == "overloaded_error" else 500,
+            detail=f"{fields.error_type}: {formatted}",
+        )
+    return None
+
+
 def _classify_chat_error_object(
     err_obj: dict[str, Any], raw: str, *, model: str, is_openrouter: bool
 ) -> LlmProviderError:
@@ -1283,37 +1385,24 @@ def _classify_chat_error_object(
     """
     if is_openrouter and (message := _provider_message(err_obj)) is not None:
         err_obj = {**err_obj, "message": message}
-    raw_code = err_obj.get("code")
-    code = raw_code if isinstance(raw_code, str) else None
-    status = raw_code if isinstance(raw_code, int) and not isinstance(raw_code, bool) else None
-    raw_ty = err_obj.get("type")
-    err_ty = raw_ty if isinstance(raw_ty, str) else None
-    raw_msg = err_obj.get("message")
-    msg = raw_msg if isinstance(raw_msg, str) else raw
-    if is_openrouter and status is not None:
-        or_err = _classify_openrouter_error_object(status, err_obj, raw, model)
+    fields = _ErrorFields.read(err_obj, raw)
+    if is_openrouter and fields.status is not None:
+        or_err = _classify_openrouter_error_object(fields.status, err_obj, raw, model)
         if or_err is not None:
             return or_err
-    if (status is None or status == 400) and is_openai_context_overflow(code, err_ty, msg):
+    if (fields.status is None or fields.status == 400) and is_openai_context_overflow(
+        fields.code, fields.error_type, fields.message
+    ):
         return LlmProviderError.context_exceeded(model=model)
-    quota = not is_openrouter and is_openai_quota_code(code)
-    if quota or status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
-        return LlmProviderError.rate_limited(
-            RateLimitReason.QUOTA if quota else RateLimitReason.RATE
-        )
-    formatted = f"{code}: {msg}" if code else msg
-    # The vendor's type names the error; the status is a field of its own.
-    if status is not None and 500 <= status <= 599:
-        return LlmProviderError.transient(
-            status=status, detail=f"{err_ty}: {formatted}" if err_ty else formatted
-        )
-    if err_ty in ("server_error", "api_error", "overloaded_error"):
-        return LlmProviderError.transient(
-            status=529 if err_ty == "overloaded_error" else 500,
-            detail=f"{err_ty}: {formatted}",
-        )
+    rate_limited = _rate_limit(fields, is_openrouter=is_openrouter)
+    if rate_limited is not None:
+        return rate_limited
+    formatted = f"{fields.code}: {fields.message}" if fields.code else fields.message
+    transient = _server_error(fields, formatted)
+    if transient is not None:
+        return transient
     return LlmProviderError.status_error(
-        status=status if status is not None else 400,
+        status=fields.status if fields.status is not None else 400,
         message=formatted,
     )
 
@@ -1337,22 +1426,8 @@ class _ChatStreamTranslator:
         data = ev.data.strip()
         if not data:
             return []
-        chunks: list[StreamingChunk] = []
         if data == "[DONE]":
-            if self._open_tool is not None:
-                self._open_tool = None
-                chunks.append(ToolUseStopChunk())
-            chunks.extend(self._take_reasoning_details())
-            if not self._finish_emitted:
-                self._finish_emitted = True
-                fr: FinishReason = (
-                    FinishReasonFiltered(reason=SafetyCategorySafety())
-                    if self._saw_refusal
-                    else FinishReasonEndTurn()
-                )
-                chunks.append(MessageDeltaChunk(finish_reason=fr, usage=None))
-            return chunks
-
+            return self._done()
         try:
             val = _loads_strict_json(data)
         except (ValueError, RecursionError) as exc:
@@ -1366,94 +1441,122 @@ class _ChatStreamTranslator:
                 err_obj, data, model=self._model, is_openrouter=self._is_openrouter
             )
 
-        m = val.get("model")
-        if isinstance(m, str) and m:
-            chunks.append(ModelIdChunk(model=m))
-        if self._is_openrouter:
-            route = _parse_openrouter_route(val)
-            if route is not None:
-                chunks.append(UpstreamRouteChunk(route=route))
-
-        choices = val.get("choices")
-        choice = (
-            choices[0]
-            if isinstance(choices, list) and choices and isinstance(choices[0], dict)
-            else None
-        )
+        chunks = self._names(val)
+        choice = _first_choice(val)
         if choice is not None:
             delta = choice.get("delta")
             if isinstance(delta, dict):
-                reasoning = _reasoning_text(delta)
-                if reasoning is not None:
-                    chunks.append(ThinkingDeltaChunk(text=reasoning))
-                if self._is_openrouter and not self._finish_emitted:
-                    self._reasoning_details.add_delta(delta)
-                refusal = delta.get("refusal")
-                if isinstance(refusal, str) and refusal:
-                    self._saw_refusal = True
-                    chunks.append(TextDeltaChunk(text=refusal))
-                text = delta.get("content")
-                if isinstance(text, str) and text:
-                    chunks.append(TextDeltaChunk(text=text))
-                chunks.extend(CitationChunk(citation=c) for c in _annotation_citations(delta))
-                tcs = delta.get("tool_calls")
-                if isinstance(tcs, list):
-                    for tc in tcs:
-                        if not isinstance(tc, dict):
-                            continue
-                        idx = as_nonneg_int(tc.get("index"))
-                        func = tc.get("function")
-                        func_dict = func if isinstance(func, dict) else {}
-                        raw_id = tc.get("id")
-                        explicit_id = raw_id if isinstance(raw_id, str) and raw_id else None
-                        raw_name = func_dict.get("name")
-                        name = raw_name if isinstance(raw_name, str) and raw_name else None
-                        if name is not None:
-                            is_same_open = (
-                                self._open_tool is not None
-                                and self._open_tool[0] == idx
-                                and (explicit_id is None or self._open_tool[1] == explicit_id)
-                            )
-                            if not is_same_open:
-                                if self._open_tool is not None:
-                                    chunks.append(ToolUseStopChunk())
-                                tc_id = (
-                                    explicit_id
-                                    if explicit_id is not None
-                                    else f"chat-call:{uuid.uuid4()}"
-                                )
-                                self._open_tool = (idx, tc_id)
-                                self._open_tool_args = []
-                                chunks.append(ToolUseStartChunk(id=tc_id, name=name))
-                        if self._open_tool is not None and self._open_tool[0] == idx:
-                            args = func_dict.get("arguments")
-                            if isinstance(args, str) and args:
-                                self._open_tool_args.append(args)
-                                chunks.append(ToolUseDeltaChunk(partial_args=args))
-
+                chunks.extend(self._delta(delta))
             raw_fr = choice.get("finish_reason")
             if isinstance(raw_fr, str):
-                if self._open_tool is not None:
-                    self._open_tool = None
-                    if raw_fr not in _ENDS_MID_CALL or _is_json_object(
-                        "".join(self._open_tool_args)
-                    ):
-                        chunks.append(ToolUseStopChunk())
-                chunks.extend(self._take_reasoning_details())
-                self._finish_emitted = True
-                fr = (
-                    FinishReasonFiltered(reason=SafetyCategorySafety())
-                    if self._saw_refusal
-                    else _map_chat_finish_reason(raw_fr)
-                )
-                chunks.append(
-                    MessageDeltaChunk(
-                        finish_reason=fr,
-                        usage=None,
-                    )
-                )
+                chunks.extend(self._finish(raw_fr))
 
         usage_val = val.get("usage")
         if usage_val is not None:
             chunks.append(MessageDeltaChunk(finish_reason=None, usage=_parse_chat_usage(usage_val)))
+        return chunks
+
+    def _done(self) -> list[StreamingChunk]:
+        """``[DONE]``: the open call and the answer end, if no finish reason ended them."""
+        chunks: list[StreamingChunk] = []
+        if self._open_tool is not None:
+            self._open_tool = None
+            chunks.append(ToolUseStopChunk())
+        chunks.extend(self._take_reasoning_details())
+        if not self._finish_emitted:
+            self._finish_emitted = True
+            fr: FinishReason = (
+                FinishReasonFiltered(reason=SafetyCategorySafety())
+                if self._saw_refusal
+                else FinishReasonEndTurn()
+            )
+            chunks.append(MessageDeltaChunk(finish_reason=fr, usage=None))
+        return chunks
+
+    def _names(self, val: dict[str, Any]) -> list[StreamingChunk]:
+        """The model a chunk names, and on OpenRouter the route it took."""
+        chunks: list[StreamingChunk] = []
+        m = val.get("model")
+        if isinstance(m, str) and m:
+            chunks.append(ModelIdChunk(model=m))
+        route = _parse_openrouter_route(val) if self._is_openrouter else None
+        if route is not None:
+            chunks.append(UpstreamRouteChunk(route=route))
+        return chunks
+
+    def _delta(self, delta: dict[str, Any]) -> list[StreamingChunk]:
+        """A choice's delta: reasoning, refusal, text, citations and pieces of tool calls."""
+        chunks: list[StreamingChunk] = []
+        reasoning = _reasoning_text(delta)
+        if reasoning is not None:
+            chunks.append(ThinkingDeltaChunk(text=reasoning))
+        if self._is_openrouter and not self._finish_emitted:
+            self._reasoning_details.add_delta(delta)
+        refusal = _refusal(delta)
+        if refusal is not None:
+            self._saw_refusal = True
+            chunks.append(TextDeltaChunk(text=refusal))
+        text = delta.get("content")
+        if isinstance(text, str) and text:
+            chunks.append(TextDeltaChunk(text=text))
+        chunks.extend(CitationChunk(citation=c) for c in _annotation_citations(delta))
+        tcs = delta.get("tool_calls")
+        if isinstance(tcs, list):
+            for tc in tcs:
+                if isinstance(tc, dict):
+                    chunks.extend(self._tool_call_delta(tc))
+        return chunks
+
+    def _tool_call_delta(self, tc: dict[str, Any]) -> list[StreamingChunk]:
+        """A piece of a tool call: its name starts it, its arguments continue the open call."""
+        chunks: list[StreamingChunk] = []
+        idx = as_nonneg_int(tc.get("index"))
+        func = tc.get("function")
+        func_dict = func if isinstance(func, dict) else {}
+        raw_name = func_dict.get("name")
+        if isinstance(raw_name, str) and raw_name:
+            raw_id = tc.get("id")
+            explicit_id = raw_id if isinstance(raw_id, str) and raw_id else None
+            chunks.extend(self._start_call(idx, explicit_id, raw_name))
+        if self._open_tool is not None and self._open_tool[0] == idx:
+            args = func_dict.get("arguments")
+            if isinstance(args, str) and args:
+                self._open_tool_args.append(args)
+                chunks.append(ToolUseDeltaChunk(partial_args=args))
+        return chunks
+
+    def _start_call(self, idx: int, explicit_id: str | None, name: str) -> list[StreamingChunk]:
+        """A named piece starts a call, and ends the open one, unless it repeats the open call's
+        index and id."""
+        open_tool = self._open_tool
+        if (
+            open_tool is not None
+            and open_tool[0] == idx
+            and (explicit_id is None or open_tool[1] == explicit_id)
+        ):
+            return []
+        chunks: list[StreamingChunk] = [] if open_tool is None else [ToolUseStopChunk()]
+        tc_id = explicit_id if explicit_id is not None else f"chat-call:{uuid.uuid4()}"
+        self._open_tool = (idx, tc_id)
+        self._open_tool_args = []
+        chunks.append(ToolUseStartChunk(id=tc_id, name=name))
+        return chunks
+
+    def _finish(self, raw_fr: str) -> list[StreamingChunk]:
+        """A choice's finish reason: the open call ends, unless the answer cut off its
+        arguments, and so does the answer."""
+        chunks: list[StreamingChunk] = []
+        if self._open_tool is not None:
+            self._open_tool = None
+            args = "".join(self._open_tool_args)
+            if raw_fr not in _ENDS_MID_CALL or _is_json_object(args):
+                chunks.append(ToolUseStopChunk())
+        chunks.extend(self._take_reasoning_details())
+        self._finish_emitted = True
+        fr = (
+            FinishReasonFiltered(reason=SafetyCategorySafety())
+            if self._saw_refusal
+            else _map_chat_finish_reason(raw_fr)
+        )
+        chunks.append(MessageDeltaChunk(finish_reason=fr, usage=None))
         return chunks

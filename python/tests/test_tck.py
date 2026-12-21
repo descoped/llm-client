@@ -1290,10 +1290,10 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
     )
     for i, (exp, got) in enumerate(zip(exp_attempts, recorder.attempts, strict=True)):
         # safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+        mismatch = f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
         headers_differ = "safe_headers" in exp and exp["safe_headers"] != got.get("safe_headers")
-        assert not headers_differ and _is_subset(exp, got), (
-            f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
-        )
+        assert not headers_differ, mismatch
+        assert _is_subset(exp, got), mismatch
     assert len(recorder.calls) == 1, f"observer: expected one call event, got {recorder.calls}"
     call = {
         **recorder.calls[0],
@@ -2422,13 +2422,13 @@ def test_review_regressions_fail_closed() -> None:
     assert isinstance(trunc_stream_resp.finish_reason, FinishReasonMaxTokens)
 
     # Midstream error events in OpenAI Chat and OpenAI Responses translators.
+    chat_tr = _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna")
+    chat_event = SseEvent(
+        event=None,
+        data='{"error":{"type":"server_error","message":"upstream boom"}}',
+    )
     with pytest.raises(LlmProviderError) as chat_err:
-        _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna").translate(
-            SseEvent(
-                event=None,
-                data='{"error":{"type":"server_error","message":"upstream boom"}}',
-            )
-        )
+        chat_tr.translate(chat_event)
     assert chat_err.value.kind == "transient"
 
     resp_tr = _ResponsesStreamTranslator(model="gpt-6.2-sol")
@@ -2482,8 +2482,9 @@ async def test_cancel_or_on_discard_closes_same_tick_resource() -> None:
     async def _discard(val: str) -> None:
         discarded.append(val)
 
+    resource = _fast_resource()
     with pytest.raises(LlmProviderError) as exc_info:
-        await cancel_or(token, _fast_resource(), on_discard=_discard)
+        await cancel_or(token, resource, on_discard=_discard)
     assert exc_info.value.kind == "cancelled"
     assert discarded == ["leaked-response"]
 
@@ -2561,18 +2562,18 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
             provider_b, req_b = await _make_provider()
             tok = CancellationToken() if use_token else None
             async with provider_b:
+                dispatching = provider_b.dispatch(req_b, cancel=tok)
+                deadline = asyncio.timeout(0.06)
                 with pytest.raises(TimeoutError):
-                    async with asyncio.timeout(0.06):
-                        await provider_b.dispatch(req_b, cancel=tok)
+                    async with deadline:
+                        await dispatching
 
         # (b2) asyncio.wait_for raises TimeoutError.
         provider_w, req_w = await _make_provider()
         async with provider_w:
+            dispatching = provider_w.dispatch(req_w, cancel=CancellationToken())
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(
-                    provider_w.dispatch(req_w, cancel=CancellationToken()),
-                    timeout=0.06,
-                )
+                await asyncio.wait_for(dispatching, timeout=0.06)
 
         # (c) asyncio.TaskGroup sibling failure cancels dispatch cleanly without
         # leaking LlmProviderError('request cancelled') into the ExceptionGroup.
@@ -2583,10 +2584,13 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
                 await asyncio.sleep(0.06)
                 raise ValueError("sibling failure")
 
-            with pytest.raises(ExceptionGroup) as eg_info:
+            async def _dispatch_beside_a_failing_sibling() -> None:
                 async with asyncio.TaskGroup() as tg:
                     tg.create_task(provider_tg.dispatch(req_tg, cancel=CancellationToken()))
                     tg.create_task(_boom())
+
+            with pytest.raises(ExceptionGroup) as eg_info:
+                await _dispatch_beside_a_failing_sibling()
 
             sub_excs = eg_info.value.exceptions
             assert len(sub_excs) == 1

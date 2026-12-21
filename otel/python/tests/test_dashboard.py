@@ -34,7 +34,8 @@ def test_dashboard_names() -> None:
     for query in queries:
         used = set(re.findall(r"\b((?:gen_ai|io_descoped)\w+)\{", query))
         used |= set(re.findall(r"^label_values\((\w+)", query))
-        assert used and used <= metrics, query
+        assert used, query
+        assert used <= metrics, query
         matched = set(re.findall(r"(\w+)\s*(?:=~|!~|!=|=)\s*\"", query))
         for group in re.findall(r"by \(([^)]*)\)", query):
             matched |= {label.strip() for label in group.split(",")}
