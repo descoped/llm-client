@@ -491,7 +491,7 @@ Wrap it in `async with` so early exits close the stream cleanly.
 
 See [Decisions](decisions.md) for question kinds, answers, request checks, errors, and a complete Python example.
 
-`provider.decider()` returns a `Decider`, or `None` on every kind but `system_one` and `openrouter`.
+`provider.decider()` returns a `Decider`, or `None` on every kind but `system_one`, `openrouter`, and `openai`.
 `system_one(base_url=...)` without an API key builds one for a keyless local server. `decide` takes a `DecisionRequest`
 or its JSON form as a mapping. Answers are frozen dataclasses (`YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer`,
 `RefusedAnswer`) to match with `match`, and an answer field the provider did not send is `None`.

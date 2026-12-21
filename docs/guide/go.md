@@ -618,9 +618,9 @@ return os.WriteFile("shipped.pcm", audio, 0o644)
 
 See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
 
-`Decider()` returns `(Decider, bool)`, and only a `system_one` or an `openrouter` provider has one. `SystemOne("",
-WithBaseURL(baseURL))` builds one for a keyless local server. `DecisionState`, `Question`, and `Answer` are sealed
-interfaces to switch on by type; an answer field the provider did not send is a `nil` pointer.
+`Decider()` returns `(Decider, bool)`, and only a `system_one`, `openrouter`, or `openai` provider has one.
+`SystemOne("", WithBaseURL(baseURL))` builds one for a keyless local server. `DecisionState`, `Question`, and `Answer`
+are sealed interfaces to switch on by type; an answer field the provider did not send is a `nil` pointer.
 
 ```go
 provider, err := llmclient.SystemOne("", llmclient.WithBaseURL("http://localhost:11434"))

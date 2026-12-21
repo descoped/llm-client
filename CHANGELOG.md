@@ -32,7 +32,7 @@ All notable changes to `descoped/llm-client` are documented here.
   of question is `status` with its message, and nothing is refused before the call for a model's name. A provider's
   over-context error that OpenRouter wraps in its message is `context_exceeded`, and the over-context phrases of the
   decision protocol now also hold DeepInfra's `prompt tokens exceed max_num_batched_tokens`.
-- **Decisions through OpenAI (Rust):** an `openai` provider gives out a `Decider` too, beside its chat, over OpenAI's
+- **Decisions through OpenAI:** an `openai` provider gives out a `Decider` too, beside its chat, over OpenAI's
   generally available `POST /v1/decisions` route ([the specification](spec/v0.1.md#76-decider-contract)). The
   questions go as a list named by their ids (`predicate`, `choice` with its choices, `score` with its levels), a
   text state as `input` and a JSON state as one `input_json` part. Its capabilities have every question type, a

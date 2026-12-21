@@ -30,9 +30,9 @@ A `Provider` is the connection to one provider instance: its profile, its creden
 
 An absent accessor means the provider does not offer that kind of call; the provider kind and its credential decide it,
 never a model name. Every adapter but `system_one` gives out a chat; `system_one` gives out only a decider, and
-`openrouter` is the other kind that has one. A call interface shares the provider's credential, limiter, retry policy,
-timeouts, and observer, and has no close of its own: after the provider is closed, its calls fail with `configuration`.
-[Names across languages](names.md#core-call-interface) gives each language's spelling.
+`openrouter` and `openai` have one beside their chat. A call interface shares the provider's credential, limiter, retry
+policy, timeouts, and observer, and has no close of its own: after the provider is closed, its calls fail with
+`configuration`. [Names across languages](names.md#core-call-interface) gives each language's spelling.
 
 ## Provider kinds
 
@@ -41,7 +41,7 @@ credential to `create_provider` fails closed with a configuration error.
 
 | Kind | Wire API | Default endpoint | Accepted credentials |
 |---|---|---|---|
-| `openai` | OpenAI Responses (`POST /v1/responses`) | `https://api.openai.com` | `api_key` (`Authorization: Bearer`) |
+| `openai` | OpenAI Responses (`POST /v1/responses`), and decisions (`POST /v1/decisions`) | `https://api.openai.com` | `api_key` (`Authorization: Bearer`) |
 | `openai_compatible` | Chat Completions (`POST /v1/chat/completions`, or Azure deployment URL) | None (`base_url` required) | `api_key` (`Bearer`, or `api-key` for Azure); omitted on loopback non-Azure |
 | `gemini` | Gemini Generative Language (`:generateContent`, `:streamGenerateContent?alt=sse`) | `https://generativelanguage.googleapis.com`; Vertex uses `https://{location}-aiplatform.googleapis.com` or `https://aiplatform.googleapis.com` for `global` | `api_key` (`x-goog-api-key`), `oauth_bearer`, or `gcp_adc` (Vertex AI) |
 | `anthropic` | Anthropic Messages (`POST /v1/messages`) | `https://api.anthropic.com` | `api_key` (`x-api-key`) or `oauth_bearer` |

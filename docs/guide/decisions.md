@@ -15,6 +15,7 @@ request about one state.
 |---|---|---|
 | `system_one` | `POST /v1/systemone`: TypeSafe's System One decision protocol, at TypeSafe or a local server | `list_models` only |
 | `openrouter` | `POST /decisions`: OpenRouter's decision models, with the same questions and answers | Chat and the kind's other calls |
+| `openai` | `POST /v1/decisions`: OpenAI's Decisions API | Chat and the kind's other calls |
 
 Every other kind has no decider.
 
@@ -123,17 +124,20 @@ array and is sent as JSON.
 
 ## Capabilities
 
-`decider.capabilities()` returns `DecisionCapabilities`, which the provider kind decides, never a model name. The
-deciders of `system_one` and `openrouter` have every question type and every flag set. A model may still not take a
-kind of question. The provider then says so in its answer: `refused` for that question, or an error for the call, which
-on OpenRouter is a `400` that reads as `status`.
+`decider.capabilities()` returns `DecisionCapabilities`, which the provider kind decides, never a model name. Every
+decider has all three question types, and every flag is set but `yes_no_definitions` on `openai`. A model may still not
+take a kind of question. The provider then says so in its answer: `refused` for that question, or an error for the call,
+which on OpenRouter is a `400` that reads as `status`. A model without decisions is a `404` from OpenAI, also `status`.
 
 | Field | Meaning |
 |---|---|
 | `question_types` | The question kinds the wire has a form for |
-| `yes_no_definitions` | Whether a `yes_no` question can carry `true_means` and `false_means` |
+| `yes_no_definitions` | Whether a `yes_no` question can carry `true_means` and `false_means`; `false` on `openai` |
 | `state_json` | Whether a `json` state is sent as JSON; `false` means as its JSON text |
 | `refusal` | Whether the wire can answer a question with a refusal |
+
+OpenAI has no field for what a yes and a no mean, so `decide` refuses a question that carries them. Put the meaning in
+`instructions`, or ask a `choice` of two options with their descriptions.
 
 ## Request checks
 
@@ -145,6 +149,7 @@ on OpenRouter is a `400` that reads as `status`.
 - blank `instructions`, `true_means`, `false_means`, option `name`, option `description`, or level;
 - fewer than 2 or more than 255 options, or a repeated option name; fewer than 2 or more than 10 levels;
 - a question kind, or `yes_no` definitions, that the capabilities lack;
+- on `openai`, a `json` state that is an array holding anything but objects;
 - an unknown key in the request, its state, a question, or an option.
 
 The limits of a model, such as its context or the options it takes, are not checked: the provider refuses what it does
@@ -156,7 +161,7 @@ read from its JSON form.
 | Condition | Error |
 |---|---|
 | The answer has `truncated: true` | `context_exceeded`: the model did not read the whole state |
-| An error text that says the state does not fit the model (TypeSafe, llama.cpp, Ollama, or a provider behind OpenRouter) | `context_exceeded` |
+| An error text that says the state does not fit the model (TypeSafe, llama.cpp, Ollama, OpenAI, or a provider behind OpenRouter) | `context_exceeded` |
 | A question without an answer, an answer to a question not asked, or an answer of the wrong kind | `parse` |
 | A probability or `confidence` outside `0` to `1`, a `choice` that is no option, or a `score` outside the levels | `parse` |
 | `probabilities` without exactly one entry per option or level, or not adding up to `1` within `1e-6` | `parse` |
@@ -179,7 +184,9 @@ direct factory takes an optional API key and a `base_url`; an OAuth token goes t
 
 An `openrouter` decider uses what the provider's chat uses: the `api_key`, the attribution headers, and the [provider
 preferences](retries-and-timeouts.md#clientoptions) of `ClientOptions`. To run the example above there, build the
-provider with `openrouter(api_key)` and name one of OpenRouter's decision models in `model`.
+provider with `openrouter(api_key)` and name one of OpenRouter's decision models in `model`. An `openai` decider uses
+the provider's `api_key` in the same way; the example runs there with `openai(api_key)`, a model such as `gpt-6-luna`,
+and no `true_means`.
 
 On `system_one`, `list_models` reads the `models` list of `GET /v1/models`, for each `name` only. TypeSafe and
 `llama-server` send that list; Ollama sends only OpenAI's `data` list, which fails with `parse`.
