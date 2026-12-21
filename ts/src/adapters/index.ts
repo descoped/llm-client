@@ -7,7 +7,7 @@ import { observed } from "../observer.js";
 import { type ClientOptions, type Provider, resolveClientOptions } from "../provider.js";
 import { AnthropicProvider } from "./anthropic.js";
 import { GeminiProvider } from "./gemini.js";
-import { OpenAiChatProvider } from "./openai_chat.js";
+import { OpenAiChatProvider, parseOpenRouterDecision } from "./openai_chat.js";
 import { OpenAiResponsesProvider } from "./openai_responses.js";
 import { parseSystemOneAnswer, SystemOneProvider } from "./system_one.js";
 
@@ -75,11 +75,12 @@ export function parseDecision(
   switch (kind) {
     case "system_one":
       return parseSystemOneAnswer(request, body);
+    case "openrouter":
+      return parseOpenRouterDecision(request, body);
     case "openai":
     case "openai_compatible":
     case "gemini":
     case "anthropic":
-    case "openrouter":
       throw LlmClientError.configuration(`a ${kind} provider has no decider`);
     default:
       return assertNever(kind, "unhandled ProviderKind");
@@ -186,7 +187,10 @@ export function anthropic(apiKey: string, options?: DirectFactoryOptions): Provi
   }
 }
 
-/** Direct factory for OpenRouter. */
+/**
+ * Direct factory for OpenRouter. The provider gives out a `chat` and, over OpenRouter's `/decisions` route, a
+ * `decider` (`spec/v0.1.md` §7.6).
+ */
 export function openrouter(apiKey: string, options?: DirectFactoryOptions): Provider {
   const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
   const profile = createProfileOrConfigError({

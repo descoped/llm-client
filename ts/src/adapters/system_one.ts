@@ -1,6 +1,7 @@
 // TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
 // and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for the
-// model list. A `system_one` provider gives out a `Decider` and no other call interface.
+// model list. A `system_one` provider gives out a `Decider` and no other call interface. OpenRouter's decision route
+// speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here.
 
 import {
   cloneCredential,
@@ -38,6 +39,7 @@ import {
   parseWireJson,
   writtenAsInteger,
   type JsonObject,
+  type JsonValue,
   type ModelInfo,
 } from "../types.js";
 import {
@@ -58,13 +60,15 @@ export const SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
 const SUM_TOLERANCE = 1e-6;
 
 /**
- * The phrases of an error that says the state does not fit the model: TypeSafe's code, llama.cpp's `500` and
- * Ollama's `400`. Matched on the lowercased text of the error.
+ * The phrases of an error that says the state does not fit the model: TypeSafe's code, llama.cpp's `500`,
+ * Ollama's `400` and DeepInfra's `400` for a decision model, which reads a prompt in one step. Matched on the
+ * lowercased text of the error.
  */
 const CONTEXT_EXCEEDED_PHRASES = [
   "max_tokens_exceeded",
   "is too large to process",
   "the prompt is longer than the context length",
+  "prompt tokens exceed max_num_batched_tokens",
 ] as const;
 
 /** A JSON body is read as UTF-8 as it is: a byte order mark is not JSON (RFC 8259 §8.1). */
@@ -207,7 +211,7 @@ export class SystemOneProvider implements Provider {
 }
 
 /** Every question type, definitions, JSON state and refusals: the wire has a form for each. */
-function systemOneCapabilities(): DecisionCapabilities {
+export function systemOneCapabilities(): DecisionCapabilities {
   return {
     question_types: new Set(ALL_QUESTION_TYPES),
     yes_no_definitions: true,
@@ -218,15 +222,19 @@ function systemOneCapabilities(): DecisionCapabilities {
 
 /**
  * The body of `POST /v1/systemone`, with the members of `questions` and of a choice's `criteria` in the order
- * given, and any that `provider_options` adds after them. A JavaScript object puts keys that look like array
- * indexes first, so the order is written here, not left to `JSON.stringify`.
+ * given, and any that `provider_options` adds after them. `provider` is OpenRouter's preferences object. A
+ * JavaScript object puts keys that look like array indexes first, so the order is written here, not left to
+ * `JSON.stringify`.
  */
-export function systemOneBody(request: DecisionRequest): string {
+export function systemOneBody(request: DecisionRequest, provider?: JsonValue): string {
   const questions = Object.fromEntries(
     request.questions.map((question) => [question.id, wireQuestion(question)]),
   );
   const state = request.state.kind === "text" ? request.state.text : request.state.value;
-  const body = withOptions({ model: request.model, state, questions }, request);
+  const body = withOptions(
+    { model: request.model, state, questions, ...(provider !== undefined ? { provider } : {}) },
+    request,
+  );
   const byId = new Map(request.questions.map((question) => [question.id, question]));
   const ids = request.questions.map((question) => question.id);
   return requireWellFormedJson(
@@ -294,10 +302,20 @@ function writeObject(
 
 /** The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, "Reading the answer"). */
 export function parseSystemOneAnswer(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
+  return readDecision(request, readDecisionBody(raw));
+}
+
+/** The body of a `2xx` answer: a JSON object, each key once, nested at most `MAX_STATE_DEPTH` levels. */
+export function readDecisionBody(raw: Uint8Array): Record<string, unknown> {
   const body = readUniqueKeys(raw);
   if (!isPlainObject(body)) {
     throw LlmClientError.parse("the decision answer is not a JSON object");
   }
+  return body;
+}
+
+/** The answer to `request` in a body `readDecisionBody` read. */
+export function readDecision(request: DecisionRequest, body: Record<string, unknown>): DecisionResponse {
   if (body["truncated"] === true) {
     throw LlmClientError.contextExceeded(request.model);
   }
@@ -638,13 +656,24 @@ export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
 /** A non-`2xx` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a model name. */
 export function classifySystemOneError(resp: ErrorResponse, model: string): LlmClientError {
   const text = errorText(resp.body);
-  if (resp.status !== 429 && resp.status >= 400) {
-    const lower = text.toLowerCase();
-    if (CONTEXT_EXCEEDED_PHRASES.some((phrase) => lower.includes(phrase))) {
-      return LlmClientError.contextExceeded(model);
-    }
-  }
-  return classifyGenericStatus(resp, text);
+  return systemOneContextExceeded(resp.status, text, model) ?? classifyGenericStatus(resp, text);
+}
+
+/**
+ * `context_exceeded` when an error of `status`, `400` or above but not `429`, says in `text` that the state does
+ * not fit the model (`spec/v0.1.md` §7.6, System One rule 2), whatever the status says; `undefined` otherwise.
+ */
+export function systemOneContextExceeded(
+  status: number,
+  text: string,
+  model: string,
+): LlmClientError | undefined {
+  const lower = text.toLowerCase();
+  return status !== 429 &&
+    status >= 400 &&
+    CONTEXT_EXCEEDED_PHRASES.some((phrase) => lower.includes(phrase))
+    ? LlmClientError.contextExceeded(model)
+    : undefined;
 }
 
 /** The text of an error body, read from the shapes the servers of the protocol send. */

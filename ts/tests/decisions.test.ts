@@ -6,6 +6,8 @@ import {
   createProvider,
   decisionAnswer,
   LlmClientError,
+  openaiCompatible,
+  openrouter,
   parseDecision,
   parseDecisionRequest,
   ProviderCredential,
@@ -20,6 +22,7 @@ import {
   type Provider,
 } from "../src/index.js";
 import { errorText, systemOneBody } from "../src/adapters/system_one.js";
+import { openRouterErrorMessage } from "../src/adapters/openai_chat.js";
 
 const ALL: DecisionCapabilities = {
   question_types: new Set(["yes_no", "choice", "score"]),
@@ -63,17 +66,27 @@ function refusal(fn: () => unknown): LlmClientError {
   throw new Error("expected a refusal");
 }
 
+interface Seen {
+  path: string | undefined;
+  body: string;
+  authorization: string | undefined;
+}
+
 async function withServer(
   status: number,
   body: string,
-  run: (baseUrl: string, seen: { body: string; authorization: string | undefined }[]) => Promise<void>,
+  run: (baseUrl: string, seen: Seen[]) => Promise<void>,
 ): Promise<void> {
-  const seen: { body: string; authorization: string | undefined }[] = [];
+  const seen: Seen[] = [];
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      seen.push({ body: Buffer.concat(chunks).toString("utf8"), authorization: req.headers.authorization });
+      seen.push({
+        path: req.url,
+        body: Buffer.concat(chunks).toString("utf8"),
+        authorization: req.headers.authorization,
+      });
       res.writeHead(status, { "content-type": "application/json" });
       res.end(body);
     });
@@ -104,6 +117,11 @@ describe("the system_one request body", () => {
     expect(body).toContain('"criteria":{"10":null,"2":"two","__proto__":null,"1":"one"}');
     expect(body).toContain('"criteria":{"true":"yes"}},"0":{}}');
     expect(body.endsWith(',"seed":7}')).toBe(true);
+  });
+
+  it("writes OpenRouter's provider preferences after the questions, and provider_options after them", () => {
+    const body = systemOneBody({ ...REQUEST, provider_options: { seed: 7 } }, { sort: "price" });
+    expect(body.endsWith('"criteria":{"true":"yes"}}},"provider":{"sort":"price"},"seed":7}')).toBe(true);
   });
 
   it("refuses provider_options that would change what the request wrote", () => {
@@ -258,7 +276,9 @@ describe("a system_one provider", () => {
       using provider = createProvider(profile, credential, { observer });
       const response = await provider.decider!.decide(REQUEST);
       expect(response.answers.map((a) => a.id)).toEqual(["10", "b", "2"]);
-      expect(seen).toEqual([{ body: systemOneBody(REQUEST), authorization: "Bearer tok-decision" }]);
+      expect(seen).toEqual([
+        { path: "/v1/systemone", body: systemOneBody(REQUEST), authorization: "Bearer tok-decision" },
+      ]);
       expect(ends).toMatchObject([
         {
           operation: "decide",
@@ -308,6 +328,96 @@ describe("a system_one provider", () => {
     await withServer(200, '{"models":[{"name":"laya","description":"d"}],"data":[{"id":"x"}]}', async (baseUrl) => {
       using provider = systemOne(undefined, { base_url: baseUrl });
       expect(await provider.listModels()).toEqual([{ id: "laya" }]);
+    });
+  });
+});
+
+/** OpenRouter's answer (spec §7.6, OpenRouter): System One's, with the cost and the receipt. */
+const OPENROUTER_ANSWER =
+  '{"model":"m-1","answers":{"q":{"type":"noul","noul":0.5}},"usage":{"input_tokens":3,"cost":1.1e-7},' +
+  '"id":"gen-dec-1","provider":"P","truncated":false}';
+
+const YES_NO: DecisionRequest = {
+  model: "m",
+  state: { kind: "text", text: "s" },
+  questions: [{ kind: "yes_no", id: "q", instructions: "Q?" }],
+};
+
+describe("an openrouter provider", () => {
+  it("gives out a decider beside its chat; an openai_compatible provider gives out none", () => {
+    using provider = openrouter("sk-or-canary");
+    expect(provider.chat).toBeDefined();
+    expect(provider.decider?.capabilities()).toEqual(ALL);
+    using compatible = openaiCompatible("http://127.0.0.1:8080");
+    expect(compatible.chat).toBeDefined();
+    expect(compatible.decider).toBeUndefined();
+  });
+
+  it("reads the cost and the receipt into upstream_route, and leaves them where they were", () => {
+    const raw = new TextEncoder().encode(OPENROUTER_ANSWER);
+    const response = parseDecision("openrouter", YES_NO, raw);
+    expect(response.upstream_route).toEqual({ settled_cost_usd: "0.00000011", provider_receipt: "gen-dec-1" });
+    expect(response.usage).toEqual({ input_tokens: 3, vendor: { cost: 1.1e-7 } });
+    expect(response.vendor).toEqual({ id: "gen-dec-1", provider: "P", truncated: false });
+    expect(parseDecision("system_one", YES_NO, raw).upstream_route).toBeUndefined();
+  });
+
+  it("reads the provider's text after OpenRouter's message, or the body's own text", () => {
+    const raw =
+      '{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":' +
+      '"{\\"error\\":{\\"message\\":\\"9 prompt tokens exceed max_num_batched_tokens=8\\"}}"}}}';
+    expect(openRouterErrorMessage(new TextEncoder().encode(raw))).toBe(
+      "Provider returned error: 9 prompt tokens exceed max_num_batched_tokens=8",
+    );
+    expect(openRouterErrorMessage(new TextEncoder().encode('{"error":{"code":400}}'))).toBe(
+      '{"error":{"code":400}}',
+    );
+    expect(openRouterErrorMessage(new TextEncoder().encode("Bad Gateway"))).toBe("Bad Gateway");
+  });
+
+  it("posts System One's body to /decisions with its bearer key, and reports decide", async () => {
+    await withServer(200, OPENROUTER_ANSWER, async (baseUrl, seen) => {
+      const ends: CallEndEvent[] = [];
+      const observer: LlmObserver = { onAttemptEnd: () => {}, onCallEnd: (e) => ends.push(e) };
+      using provider = openrouter("sk-or-decide", { base_url: baseUrl, observer });
+      const response = await provider.decider!.decide(YES_NO);
+      expect(response.upstream_route?.provider_receipt).toBe("gen-dec-1");
+      expect(seen).toEqual([
+        { path: "/decisions", body: systemOneBody(YES_NO), authorization: "Bearer sk-or-decide" },
+      ]);
+      expect(ends).toMatchObject([
+        { operation: "decide", provider_kind: "openrouter", model: "m", outcome: "ok" },
+      ]);
+    });
+  });
+
+  it("reads an over-context phrase in a wrapped provider error as context_exceeded", async () => {
+    const body = JSON.stringify({
+      error: {
+        message: `HTTP 400: ${JSON.stringify({ detail: "9 prompt tokens exceed max_num_batched_tokens=8" })}`,
+        code: 400,
+      },
+    });
+    await withServer(400, body, async (baseUrl) => {
+      using provider = openrouter("sk-or-decide", { base_url: baseUrl });
+      await expect(provider.decider!.decide(YES_NO)).rejects.toMatchObject({
+        error: { kind: "context_exceeded", model: "m" },
+      });
+    });
+  });
+
+  it("refuses before any call once closed, without showing its key", async () => {
+    await withServer(200, OPENROUTER_ANSWER, async (baseUrl, seen) => {
+      const provider = openrouter("sk-or-canary", { base_url: baseUrl });
+      const { decider } = provider;
+      provider.close();
+      const err = await decider!.decide(YES_NO).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toMatchObject({ kind: "configuration" });
+      expect(JSON.stringify(err)).not.toContain("sk-or-canary");
+      expect(seen).toEqual([]);
     });
   });
 });
