@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import {
   checkDecisionRequest,
   createProvider,
+  createRequest,
   decisionAnswer,
   LlmClientError,
+  openai,
   openaiCompatible,
   openrouter,
   parseDecision,
@@ -15,6 +17,7 @@ import {
   RecordingProvider,
   ReplayProvider,
   systemOne,
+  userMessage,
   type CallEndEvent,
   type DecisionCapabilities,
   type DecisionRequest,
@@ -417,6 +420,96 @@ describe("an openrouter provider", () => {
       );
       expect(err).toMatchObject({ kind: "configuration" });
       expect(JSON.stringify(err)).not.toContain("sk-or-canary");
+      expect(seen).toEqual([]);
+    });
+  });
+});
+
+const OPENAI_ANSWER =
+  '{"model":"m-1","answers":[{"type":"predicate","name":"q","probability":0.5}],"usage":{"input_tokens":3}}';
+
+const OVER_CONTEXT = {
+  message: "Decision input exceeds the token limit.",
+  type: "invalid_request_error",
+  param: null,
+  code: null,
+};
+
+describe("an openai provider", () => {
+  it("gives out a decider beside its chat, without definitions of yes and no", () => {
+    using provider = openai("sk-decide");
+    expect(provider.chat).toBeDefined();
+    expect(provider.decider?.capabilities()).toEqual({ ...ALL, yes_no_definitions: false });
+  });
+
+  it("reads an option named __proto__ as a name of its own", () => {
+    const [, choice] = REQUEST.questions;
+    const raw =
+      '{"answers":[{"type":"choice","name":"b","choice":"__proto__","probabilities":[' +
+      '{"value":"__proto__","probability":0.5},{"value":"2","probability":0.25},{"value":"10","probability":0.25}]}]}';
+    const response = parseDecision(
+      "openai",
+      { ...REQUEST, questions: [choice!] },
+      new TextEncoder().encode(raw),
+    );
+    expect(response.answers).toEqual([
+      {
+        kind: "choice",
+        id: "b",
+        choice: "__proto__",
+        probabilities: [
+          { name: "10", probability: 0.25 },
+          { name: "2", probability: 0.25 },
+          { name: "__proto__", probability: 0.5 },
+        ],
+      },
+    ]);
+  });
+
+  it("reports decide with its usage", async () => {
+    await withServer(200, OPENAI_ANSWER, async (baseUrl) => {
+      const ends: CallEndEvent[] = [];
+      const observer: LlmObserver = { onAttemptEnd: () => {}, onCallEnd: (e) => ends.push(e) };
+      using provider = openai("sk-decide", { base_url: baseUrl, observer });
+      await provider.decider!.decide(YES_NO);
+      expect(ends).toMatchObject([
+        { operation: "decide", provider_kind: "openai", model: "m", outcome: "ok", usage: { input_tokens: 3 } },
+      ]);
+    });
+  });
+
+  it.each([
+    [400, { ...OVER_CONTEXT, code: "", type: null }, "context_exceeded"],
+    [400, { ...OVER_CONTEXT, code: "other" }, "status"],
+    [400, { ...OVER_CONTEXT, type: "other_error" }, "status"],
+    [422, OVER_CONTEXT, "status"],
+  ])("reads the over-context message by its status, code and type (%i %o)", async (status, error, kind) => {
+    await withServer(status, JSON.stringify({ error }), async (baseUrl) => {
+      using provider = openai("sk-decide", { base_url: baseUrl });
+      await expect(provider.decider!.decide(YES_NO)).rejects.toMatchObject({ error: { kind } });
+    });
+  });
+
+  it("leaves the over-context message of a decision to decisions, not to chat", async () => {
+    await withServer(400, JSON.stringify({ error: OVER_CONTEXT }), async (baseUrl) => {
+      using provider = openai("sk-decide", { base_url: baseUrl });
+      await expect(
+        provider.chat!.dispatch(createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] })),
+      ).rejects.toMatchObject({ error: { kind: "status" } });
+    });
+  });
+
+  it("refuses before any call once closed, without showing its key", async () => {
+    await withServer(200, OPENAI_ANSWER, async (baseUrl, seen) => {
+      const provider = openai("sk-decide-canary", { base_url: baseUrl });
+      const { decider } = provider;
+      provider.close();
+      const err = await decider!.decide(YES_NO).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toMatchObject({ kind: "configuration" });
+      expect(JSON.stringify(err)).not.toContain("sk-decide-canary");
       expect(seen).toEqual([]);
     });
   });

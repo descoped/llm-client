@@ -728,26 +728,34 @@ export function parseOpenAiError(
   body: Uint8Array,
   model: string,
 ): OpenAiErrorParseResult {
-  const raw = decodeUtf8Lossy(body);
-  let val: unknown;
-  try {
-    val = parseWireJson(raw);
-  } catch {
-    return { kind: "message", message: raw };
-  }
-  const root = asRecord(val);
-  const errObj = asRecord(root?.["error"]);
-  // An empty code or type counts as absent (spec §7).
-  const code = asNonEmptyString(errObj?.["code"]);
-  const ty = asNonEmptyString(errObj?.["type"]);
-  const message = asString(errObj?.["message"]) ?? raw;
+  const { code, type, message = decodeUtf8Lossy(body) } = openAiErrorFields(body);
 
-  if (status === 400 && isOpenAiContextOverflow(code, ty, message)) {
+  if (status === 400 && isOpenAiContextOverflow(code, type, message)) {
     return { kind: "classified", error: LlmClientError.contextExceeded(model) };
   }
 
-  const formatted = code !== undefined && code.length > 0 ? `${code}: ${message}` : message;
+  const formatted = code !== undefined ? `${code}: ${message}` : message;
   return { kind: "message", message: formatted };
+}
+
+/** What OpenAI's `error` object says; an empty code or type counts as absent (spec §7), as all do without one. */
+export function openAiErrorFields(body: Uint8Array): {
+  readonly code?: string | undefined;
+  readonly type?: string | undefined;
+  readonly message?: string | undefined;
+} {
+  let val: unknown;
+  try {
+    val = parseWireJson(decodeUtf8Lossy(body));
+  } catch {
+    return {};
+  }
+  const error = asRecord(asRecord(val)?.["error"]);
+  return {
+    code: asNonEmptyString(error?.["code"]),
+    type: asNonEmptyString(error?.["type"]),
+    message: asString(error?.["message"]),
+  };
 }
 
 /** The objects of a list; another entry is an object without fields, so what it lacks is refused. */

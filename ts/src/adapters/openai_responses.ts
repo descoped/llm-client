@@ -5,9 +5,16 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
+import {
+  checkDecisionRequest,
+  parseDecisionRequest,
+  type DecisionRequest,
+  type DecisionResponse,
+} from "../decision.js";
 import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
+import { decisionTokens } from "../observer.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   OPENAI_COMPUTER_CALL,
@@ -16,6 +23,7 @@ import {
   toolsetsById,
   type ChunkStream,
   type ClientOptions,
+  type Decider,
   type Embedder,
   type ImageGenerator,
   type Transcriber,
@@ -74,6 +82,13 @@ import { withOptions } from "./provider_options.js";
 import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
 import { HttpImageGenerator, openAiImageBody, refusedPromptIn } from "./images.js";
 import { parseOpenAiEmbeddings, parseOpenAiImages, parseOpenAiTranscript } from "./openai_chat.js";
+import {
+  checkOpenAiState,
+  openAiDecisionBody,
+  openAiDecisionCapabilities,
+  openAiDecisionOverContext,
+  parseOpenAiDecision,
+} from "./openai_decisions.js";
 import { HttpTranscriber, openAiTranscriptionBody } from "./transcription.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
@@ -101,6 +116,7 @@ export class OpenAiResponsesProvider implements Provider {
   readonly embedder: Embedder;
   readonly transcriber: Transcriber;
   readonly imageGenerator: ImageGenerator;
+  readonly decider: Decider;
   #closed = false;
 
   constructor(
@@ -174,6 +190,10 @@ export class OpenAiResponsesProvider implements Provider {
         refusedPromptIn(resp.body) ?? classifyResponsesError(resp, model),
       read: (raw, { model }) => parseOpenAiImages(raw, model, false),
     });
+    this.decider = {
+      capabilities: openAiDecisionCapabilities,
+      decide: (request, signal) => this.#decide(request, signal),
+    };
   }
 
   name(): string {
@@ -240,6 +260,34 @@ export class OpenAiResponsesProvider implements Provider {
     return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
+  /** One decision over OpenAI's `POST {base}/v1/decisions` (`spec/v0.1.md` §7.6, OpenAI). */
+  async #decide(unchecked: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionResponse> {
+    refuseCancelledOrClosed(signal, this.#closed);
+    // A caller without types may pass anything.
+    const request = parseDecisionRequest(unchecked);
+    checkDecisionRequest(request, openAiDecisionCapabilities());
+    checkOpenAiState(request.state);
+    const body = openAiDecisionBody(request);
+    return this.#egress.unary(
+      signal,
+      CallSpec.decide(request.model),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+      () => ({
+        url: this.#decisionsUrl(),
+        method: "POST",
+        headers: {
+          authorization: this.#buildAuthHeader(),
+          "content-type": "application/json",
+        },
+        body: jsonBody(body),
+      }),
+      (resp) =>
+        openAiDecisionOverContext(resp, request.model) ?? classifyResponsesError(resp, request.model),
+      (raw) => parseOpenAiDecision(request, raw),
+      (response) => decisionTokens(response.usage),
+    );
+  }
+
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
     refuseCancelledOrClosed(signal, this.#closed);
     return this.#egress.unary(
@@ -271,6 +319,11 @@ export class OpenAiResponsesProvider implements Provider {
   #endpointUrl(): string {
     const base = this.#profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL;
     return `${base}/v1/responses`;
+  }
+
+  #decisionsUrl(): string {
+    const base = this.#profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL;
+    return `${base}/v1/decisions`;
   }
 
   #modelsUrl(): string {

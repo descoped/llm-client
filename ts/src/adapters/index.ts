@@ -8,6 +8,7 @@ import { type ClientOptions, type Provider, resolveClientOptions } from "../prov
 import { AnthropicProvider } from "./anthropic.js";
 import { GeminiProvider } from "./gemini.js";
 import { OpenAiChatProvider, parseOpenRouterDecision } from "./openai_chat.js";
+import { parseOpenAiDecision } from "./openai_decisions.js";
 import { OpenAiResponsesProvider } from "./openai_responses.js";
 import { parseSystemOneAnswer, SystemOneProvider } from "./system_one.js";
 
@@ -78,6 +79,7 @@ export function parseDecision(
     case "openrouter":
       return parseOpenRouterDecision(request, body);
     case "openai":
+      return parseOpenAiDecision(request, body);
     case "openai_compatible":
     case "gemini":
     case "anthropic":
