@@ -2,12 +2,12 @@
 title: "llm-client"
 description: >-
   Call any LLM the same way from Rust, TypeScript, Python, Java, Kotlin and Go. One typed API reaches the hosted
-  vendors and the models you run yourself, with chat, streaming, tools, reasoning, embeddings, speech and images.
+  vendors and the models you run yourself, and its calls work the same way in every language.
 eyebrow: "A direct LLM client, with no framework in between"
 headline: "Call any LLM the same way from Rust, TypeScript, Python, Java, Kotlin and Go"
 subline: >-
   One typed API reaches Anthropic, OpenAI, Gemini, OpenRouter and Azure OpenAI, and the open-weight models you run
-  yourself with Ollama, vLLM or llama.cpp. Chat, streaming, tools, reasoning, embeddings, speech and images work the
+  yourself with Ollama, LM Studio or llama.cpp. Chat, streaming, tools, reasoning, embeddings, speech and images work the
   same way in every language, because every implementation passes one shared test suite.
 primary-label: "Get started"
 primary-href: "/docs/guide/getting-started/"

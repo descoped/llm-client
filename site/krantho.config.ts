@@ -2,7 +2,7 @@ import { defineKranthoConfig } from '@krantho/config'
 
 const description =
   'Call any LLM the same way from Rust, TypeScript, Python, Java, Kotlin and Go. One typed API reaches the hosted ' +
-  'vendors and the models you run yourself, with chat, streaming, tools, reasoning, embeddings, speech and images.'
+  'vendors and the models you run yourself, and its calls work the same way in every language.'
 
 /**
  * The site of llm-client: a landing page and the documentation. The documentation pages are the markdown files
