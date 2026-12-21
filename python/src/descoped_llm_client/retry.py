@@ -164,7 +164,7 @@ class _RetryParams:
         exponent = min(max(attempt - 1, 0), 1023)
         base = float(self.backoff_base_ms)
         ceiling = float(self.backoff_ceiling_ms)
-        cap = 0.0 if base == 0.0 else min(base * 2.0**exponent, ceiling)
+        cap = min(base * 2.0**exponent, ceiling)
         r = self.random()
         if not (isinstance(r, (int, float)) and 0.0 <= r < 1.0):
             r = 0.0

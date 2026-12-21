@@ -293,8 +293,10 @@ async def test_a_cancelled_or_dropped_waiter_leaves_the_queue() -> None:
 
     # Native task cancellation withdraws it too, and propagates as asyncio cancellation.
     acquiring = limiter.acquire(_call(), None)
+    deadline = asyncio.timeout(0.02)
     with pytest.raises(TimeoutError):
-        await asyncio.wait_for(acquiring, 0.02)
+        async with deadline:
+            await acquiring
     assert limiter.snapshot(_call()).waiting == 0
 
     held.release(AttemptOutcome(http_status=200))
@@ -319,8 +321,10 @@ async def test_native_cancellation_while_waiting_for_admission_withdraws() -> No
     provider = _unreachable_provider(ClientOptions(limiter=limiter))
     try:
         dispatching = provider.dispatch(_request())
+        deadline = asyncio.timeout(0.05)
         with pytest.raises(TimeoutError):
-            await asyncio.wait_for(dispatching, 0.05)
+            async with deadline:
+                await dispatching
     finally:
         await provider.aclose()
     assert limiter.snapshot(_loopback_call()).waiting == 0

@@ -24,7 +24,7 @@ from descoped_llm_client.adapters._common import (
     read_answer,
 )
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress, parse_proto_seconds
-from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import CancellationToken, Transcriber, _is_blank
 from descoped_llm_client.types import (
@@ -138,7 +138,7 @@ def _preflight(
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise LlmProviderError.configuration(PROVIDER_CLOSED)
+        raise LlmProviderError.configuration(_PROVIDER_CLOSED)
     req = (
         request
         if isinstance(request, TranscriptionRequest)

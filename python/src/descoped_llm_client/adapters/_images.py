@@ -25,7 +25,7 @@ from descoped_llm_client.adapters._common import (
     refuse_empty_texts,
 )
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
-from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import (
     _IMAGE_MEDIA_TYPE,
@@ -129,7 +129,7 @@ def _preflight(
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise LlmProviderError.configuration(PROVIDER_CLOSED)
+        raise LlmProviderError.configuration(_PROVIDER_CLOSED)
     req = request if isinstance(request, ImageRequest) else ImageRequest.from_dict(request)
     _check_request(req)
     _check_fields(connection.kind, req)

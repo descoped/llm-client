@@ -55,9 +55,8 @@ def _jcs_number(val: int | float) -> str:
             raise ValueError(f"integer too large for JCS: {val!r}") from exc
     if not math.isfinite(val):
         raise ValueError(f"non-finite number not allowed in JCS: {val!r}")
-    if val == 0.0:
-        return "0"
-    sign = "-" if math.copysign(1.0, val) < 0 else ""
+    # -0.0 < 0 is false, so -0 takes no sign and prints as 0 (RFC 8785, section 3.2.2.3).
+    sign = "-" if val < 0 else ""
     a = abs(val)
     # Exact up to 2^53; above it ES prints shortest round-trip digits padded with zeros (repr path).
     if a == math.trunc(a) and a <= 2**53:

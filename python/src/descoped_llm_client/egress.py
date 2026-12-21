@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Generic, NoReturn, Protocol, Self, TypeVa
 
 import httpx
 
-from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError, UpstreamTimeoutPhase
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, UpstreamTimeoutPhase
 from descoped_llm_client.limiter import AttemptOutcome, CallInfo, Limiter, Permit
 from descoped_llm_client.observed import CHAT_CHUNKS, StreamItem
 from descoped_llm_client.observer import Operation, RetrySource, RetryWait, active, attempt_end
@@ -806,7 +806,7 @@ class HttpEgress:
         url_error: str | None = None
         try:
             if self._client.is_closed:
-                raise LlmProviderError.configuration(PROVIDER_CLOSED)
+                raise LlmProviderError.configuration(_PROVIDER_CLOSED)
             return build_request(self._client)
         except (httpx.InvalidURL, UnicodeError) as exc:
             # A URL httpx refuses (a bad IPv6 literal, an xn-- label that is not IDNA); nothing is
@@ -852,13 +852,13 @@ class HttpEgress:
                 attempt_end(None, {}, time.monotonic() - sent_at, None, queued)
                 permit.release(_outcome_error(exc))
                 raise
-            error = exchange.outcome
-            if isinstance(error, httpx.Response):
+            outcome = exchange.outcome
+            if isinstance(outcome, httpx.Response):
                 attempt_end(exchange.status, exchange.safe_headers, exchange.duration, None, queued)
-                await self._accept(call, permit, error)
-                return error, permit
-            permit.release(error, exchange.retry_after_ms)
-            delay_ms = self._retry_delay(call, attempt, exchange, error, queued)
+                await self._accept(call, permit, outcome)
+                return outcome, permit
+            permit.release(outcome, exchange.retry_after_ms)
+            delay_ms = self._retry_delay(call, attempt, outcome, exchange, queued)
             await self._wait(cancel, deadline, phase, delay_ms)
 
     def _attempt_timeout(
@@ -950,14 +950,15 @@ class HttpEgress:
         self,
         call: CallSpec,
         attempt: int,
-        exchange: _Exchange,
         error: LlmProviderError,
+        exchange: _Exchange,
         queued: float | None,
     ) -> int:
         """Decides on a failed attempt (spec §6.2.1, step 5) and reports its end: the delay before
-        the next attempt, or the call's error when it stops. Only a failure that is retryable in
-        kind asks the policy: a non-2xx, non-3xx status, a transport error or a timeout, all
-        before any 2xx head; never a cancellation or a refused redirect."""
+        the next attempt, or the call's error when it stops. ``error`` is the attempt's outcome;
+        ``exchange`` gives its head, its time and its delay hint. Only a failure that is
+        retryable in kind asks the policy: a non-2xx, non-3xx status, a transport error or a
+        timeout, all before any 2xx head; never a cancellation or a refused redirect."""
         status = exchange.status
         end = (status, exchange.safe_headers, exchange.duration)
         redirect = status is not None and 300 <= status < 400

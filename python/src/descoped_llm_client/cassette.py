@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.provider import (
     CancellationToken,
     Embedder,
@@ -47,9 +47,8 @@ def _jcs_number(val: int | float) -> str:
         raise LlmProviderError.internal(
             f"non-finite floating point number not allowed in JCS: {val!r}"
         )
-    if val == 0.0:
-        return "0"
-    sign = "-" if math.copysign(1.0, val) < 0 else ""
+    # -0.0 < 0 is false, so -0 takes no sign and prints as 0 (RFC 8785, section 3.2.2.3).
+    sign = "-" if val < 0 else ""
     a = abs(val)
     # Integers up to 2^53 are exact. Above that, ECMAScript Number::toString (RFC 8785) prints the
     # shortest round-trip digits padded with zeros, which the repr() path below produces; int(a)
@@ -300,7 +299,7 @@ class ReplayProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         req = coerce_request(request)
         digest = request_digest(req)
         q = self._queues.get(digest)
@@ -317,7 +316,7 @@ class ReplayProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
 
     async def list_models(
@@ -327,7 +326,7 @@ class ReplayProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         raise LlmProviderError.configuration("ReplayProvider does not support list_models")
 
     async def aclose(self) -> None:

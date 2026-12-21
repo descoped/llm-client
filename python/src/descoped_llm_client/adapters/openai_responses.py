@@ -60,7 +60,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError, RateLimitReason
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     OPENAI_COMPUTER_CALL,
@@ -299,7 +299,7 @@ class OpenAiResponsesProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_responses_body(req, stream=False)
@@ -338,7 +338,7 @@ class OpenAiResponsesProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_responses_body(req, stream=True)
@@ -367,7 +367,7 @@ class OpenAiResponsesProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         return await self._egress.unary(
             cancel,
             CallSpec.list_models(),
@@ -448,15 +448,16 @@ def _deferred(defer_loading: bool | None) -> bool | None:
     return True if defer_loading is True else None
 
 
-def _include_of(tool: ProviderTool) -> tuple[str, ...]:
-    """What OpenAI adds to its answer only when asked: what the tool found."""
+def _include_of(tool: ProviderTool) -> str | None:
+    """What OpenAI adds to its answer only when asked: what the tool found; None when the tool's
+    answer holds it already."""
     match tool:
         case CodeExecution():
-            return ("code_interpreter_call.outputs",)
+            return "code_interpreter_call.outputs"
         case FileSearch():
-            return ("file_search_call.results",)
+            return "file_search_call.results"
         case WebSearch() | WebFetch() | Mcp() | ToolSearch():
-            return ()
+            return None
         case _:
             assert_never(tool)
 
@@ -718,7 +719,9 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
         # OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
         if isinstance(provider_tool, WebSearch) and provider_tool.max_uses is not None:
             body["max_tool_calls"] = provider_tool.max_uses
-    if include := [name for tool in request.provider_tools for name in _include_of(tool)]:
+    if include := [
+        name for tool in request.provider_tools if (name := _include_of(tool)) is not None
+    ]:
         body["include"] = include
     if request.tool_choice is not None:
         body["tool_choice"] = _wire_tool_choice(request.tool_choice)
@@ -749,7 +752,7 @@ def _parse_responses_usage(usage_val: Any) -> TokenUsage:
     )
 
 
-#: The event, and the status, of a response that failed.
+#: The event of a response that failed, and the detail of its error when the response names none.
 _RESPONSE_FAILED = "response.failed"
 
 #: The status each of the vendor's server-side error types and codes stands for: 529 when

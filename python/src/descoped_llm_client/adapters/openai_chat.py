@@ -76,7 +76,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError, RateLimitReason
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
@@ -500,7 +500,7 @@ class OpenAiChatProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_chat_body(
@@ -536,7 +536,7 @@ class OpenAiChatProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_chat_body(
@@ -574,7 +574,7 @@ class OpenAiChatProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         return await self._egress.unary(
             cancel,
             CallSpec.list_models(),
@@ -893,8 +893,12 @@ def _function_tool(tool: ToolDefinition) -> dict[str, Any]:
 
 def _wire_tool_choice(tc: ToolChoice) -> str | dict[str, Any]:
     match tc:
-        case ToolChoiceAuto() | ToolChoiceNone() | ToolChoiceRequired():
-            return tc.kind
+        case ToolChoiceAuto():
+            return "auto"
+        case ToolChoiceNone():
+            return "none"
+        case ToolChoiceRequired():
+            return "required"
         case ToolChoiceTool(name=name):
             return {"type": "function", "function": {"name": name}}
         case _:

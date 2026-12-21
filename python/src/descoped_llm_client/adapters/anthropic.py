@@ -34,7 +34,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
@@ -244,7 +244,7 @@ class AnthropicProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_anthropic_body(req, stream=False)
@@ -284,7 +284,7 @@ class AnthropicProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_anthropic_body(req, stream=True)
@@ -314,7 +314,7 @@ class AnthropicProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration(PROVIDER_CLOSED)
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
 
         models: list[ModelInfo] = []
         seen_cursors: set[str] = set()

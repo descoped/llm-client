@@ -42,20 +42,6 @@
     "reason": "dataclasses.replace is typed (obj: _DataclassT, /, **changes) -> _DataclassT in typeshed, so it returns the ImageResponse it is given; ty check accepts it"
   },
   {
-    "key": "AaKWJhVKd-j9UU8pVKyZ",
-    "rule": "python:S8495",
-    "file": "python/src/descoped_llm_client/adapters/openai_responses.py",
-    "resolution": "falsepositive",
-    "reason": "_include_of returns a variable-length sequence of include names, annotated tuple[str, ...]; its only caller iterates it and never unpacks it"
-  },
-  {
-    "key": "AaKWJhV5d-j9UU8pVKzO",
-    "rule": "python:S1244",
-    "file": "python/src/descoped_llm_client/cassette.py",
-    "resolution": "falsepositive",
-    "reason": "RFC 8785 section 3.2.2.3 prints both +0 and -0 as 0, and val == 0.0 is the exact IEEE 754 test for either zero; no rounded value is compared"
-  },
-  {
     "key": "AaKWJhVzd-j9UU8pVKzE",
     "rule": "python:S7503",
     "file": "python/src/descoped_llm_client/egress.py",
@@ -70,24 +56,10 @@
     "reason": "LlmProvider.dispatch_stream is an async interface method that every adapter, ObservedProvider and the cassette providers override with async def and callers await; this is its refusing default"
   },
   {
-    "key": "AaKWJhV_d-j9UU8pVKzU",
-    "rule": "python:S1244",
-    "file": "python/src/descoped_llm_client/retry.py",
-    "resolution": "falsepositive",
-    "reason": "an exact test for zero, which floating point holds exactly: base is float(backoff_base_ms), so it is 0.0 only when the caller's backoff_base is 0, and no rounding can make it so"
-  },
-  {
     "key": "AaKWJhUmd-j9UU8pVKxo",
     "rule": "python:S5779",
     "file": "python/tests/test_tck.py",
     "resolution": "falsepositive",
     "reason": "the AssertionError is not swallowed: the handler records the case in failed, and test_tck_conformance_100_percent ends with assert not failed, so a wrong result fails the test"
-  },
-  {
-    "key": "AaKWJhWZd-j9UU8pVKzo",
-    "rule": "python:S1244",
-    "file": "tck/verify_parity.py",
-    "resolution": "falsepositive",
-    "reason": "RFC 8785 section 3.2.2.3 prints both +0 and -0 as 0, and val == 0.0 is the exact IEEE 754 test for either zero; no rounded value is compared"
   }
 ]
