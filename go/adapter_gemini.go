@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -50,15 +49,8 @@ func NewGeminiProvider(
 	isVertex := false
 	var vertexProject, vertexLocation string
 
-	if keyBytes, ok := cred.exposeAPIKey(); ok {
-		defer clear(keyBytes)
-		authHeaderName = "x-goog-api-key"
-		authHeaderVal = make([]byte, len(keyBytes))
-		copy(authHeaderVal, keyBytes)
-	} else if tokBytes, ok := cred.exposeOAuthBearer(); ok {
-		defer clear(tokBytes)
-		authHeaderName = "Authorization"
-		authHeaderVal = bearerAuthorization(tokBytes)
+	if name, value, _, ok := vendorKeyOrBearer(cred, "x-goog-api-key"); ok {
+		authHeaderName, authHeaderVal = name, value
 	} else if proj, loc, tokBytes, hasTok, ok := cred.exposeGCPADC(); ok {
 		if !hasTok {
 			return nil, NewConfigurationError("gcp_adc credential requires an access_token")
@@ -73,23 +65,20 @@ func NewGeminiProvider(
 		return nil, NewConfigurationError("gemini provider requires a valid credential")
 	}
 
-	caps := options.CapabilitiesOverride.Clone()
-	if caps == nil {
-		caps = NewCapabilitySet(
-			CapabilityBasicCompletion,
-			CapabilityStreaming,
-			CapabilityToolUse,
-			CapabilityStructuredOutputs,
-			CapabilityMultiTurnReasoning,
-			CapabilityPromptCaching,
-			CapabilityWebSearch,
-			CapabilityWebFetch,
-			CapabilityCodeExecution,
-			CapabilityMCP,
-			CapabilityComputerUse,
-			CapabilityFileSearch,
-		)
-	}
+	caps := providerCapabilities(options,
+		CapabilityBasicCompletion,
+		CapabilityStreaming,
+		CapabilityToolUse,
+		CapabilityStructuredOutputs,
+		CapabilityMultiTurnReasoning,
+		CapabilityPromptCaching,
+		CapabilityWebSearch,
+		CapabilityWebFetch,
+		CapabilityCodeExecution,
+		CapabilityMCP,
+		CapabilityComputerUse,
+		CapabilityFileSearch,
+	)
 
 	return &GeminiProvider{
 		profile:        profile,
@@ -247,25 +236,7 @@ func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	}
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint := p.endpointURL(req.Model, false)
-			bodyBytes, err := attemptBody(bodyMap, "Gemini request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := decodeJSONMap(rawBody)
@@ -276,6 +247,20 @@ func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 		},
 		responseUsage,
 	)
+}
+
+// attemptRequest builds the request of a dispatch, streamed or not, at each attempt (spec §6.2.1).
+func (p *GeminiProvider) attemptRequest(req LlmRequest, body map[string]any, stream bool) func(context.Context) (*http.Request, error) {
+	what := "Gemini request"
+	if stream {
+		what = "Gemini stream request"
+	}
+	return attemptPost{
+		request: req,
+		url:     func() (string, error) { return p.endpointURL(req.Model, stream), nil },
+		encode:  func() ([]byte, error) { return attemptBody(body, what) },
+		headers: func(r *http.Request) error { return p.applyHeaders(r, stream) },
+	}.build
 }
 
 func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -294,25 +279,7 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 	}
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint := p.endpointURL(req.Model, true)
-			bodyBytes, err := attemptBody(bodyMap, "Gemini stream request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, true); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 	)
 	if err != nil {

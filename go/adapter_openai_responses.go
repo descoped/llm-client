@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -35,37 +34,25 @@ func NewOpenAIResponsesProvider(
 	if profile == nil || profile.Kind() != ProviderKindOpenAI {
 		return nil, NewConfigurationError("OpenAIResponsesProvider requires ProviderKindOpenAI")
 	}
-	if cred == nil {
-		return nil, NewConfigurationError("openai provider requires an api_key credential")
+	authHeader, err := apiKeyBearer(cred, "openai provider")
+	if err != nil {
+		return nil, err
 	}
-	keyBytes, ok := cred.exposeAPIKey()
-	if !ok {
-		return nil, NewConfigurationError(fmt.Sprintf(
-			"openai provider requires api_key credential, got %s",
-			cred.AuthMode(),
-		))
-	}
-	defer clear(keyBytes)
 
-	authHeader := bearerAuthorization(keyBytes)
-
-	caps := options.CapabilitiesOverride.Clone()
-	if caps == nil {
-		caps = NewCapabilitySet(
-			CapabilityBasicCompletion,
-			CapabilityStreaming,
-			CapabilityToolUse,
-			CapabilityStructuredOutputs,
-			CapabilityMultiTurnReasoning,
-			CapabilityPromptCaching,
-			CapabilityWebSearch,
-			CapabilityCodeExecution,
-			CapabilityMCP,
-			CapabilityToolSearch,
-			CapabilityComputerUse,
-			CapabilityFileSearch,
-		)
-	}
+	caps := providerCapabilities(options,
+		CapabilityBasicCompletion,
+		CapabilityStreaming,
+		CapabilityToolUse,
+		CapabilityStructuredOutputs,
+		CapabilityMultiTurnReasoning,
+		CapabilityPromptCaching,
+		CapabilityWebSearch,
+		CapabilityCodeExecution,
+		CapabilityMCP,
+		CapabilityToolSearch,
+		CapabilityComputerUse,
+		CapabilityFileSearch,
+	)
 
 	return &OpenAIResponsesProvider{
 		profile:      profile,
@@ -216,25 +203,7 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 	}
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			url := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Responses request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := decodeJSONMap(rawBody)
@@ -245,6 +214,20 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 		},
 		responseUsage,
 	)
+}
+
+// attemptRequest builds the request of a dispatch, streamed or not, at each attempt (spec §6.2.1).
+func (p *OpenAIResponsesProvider) attemptRequest(req LlmRequest, body map[string]any, stream bool) func(context.Context) (*http.Request, error) {
+	what := "Responses request"
+	if stream {
+		what = "Responses stream request"
+	}
+	return attemptPost{
+		request: req,
+		url:     func() (string, error) { return p.endpointURL(), nil },
+		encode:  func() ([]byte, error) { return attemptBody(body, what) },
+		headers: func(r *http.Request) error { return p.applyHeaders(r, stream) },
+	}.build
 }
 
 func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -263,25 +246,7 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 	}
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			url := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Responses stream request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, true); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 	)
 	if err != nil {

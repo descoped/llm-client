@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -170,28 +169,13 @@ func (t *httpTranscriber) Transcribe(ctx context.Context, req TranscriptionReque
 	}
 	return unaryCall(t.egress, ctx, transcribeCall(req.Model),
 		// Built at each attempt, once admitted (spec §6.2.1).
-		func(reqCtx context.Context) (*http.Request, error) {
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint, err := t.url(req.Model)
-			if err != nil {
-				return nil, err
-			}
-			content, err := payload.encode()
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := t.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			httpReq.Header.Set(headerContentType, payload.contentType)
-			return httpReq, nil
-		},
+		attemptPost{
+			request:     req,
+			url:         func() (string, error) { return t.url(req.Model) },
+			encode:      payload.encode,
+			headers:     func(r *http.Request) error { return t.applyHeaders(r, false) },
+			contentType: payload.contentType,
+		}.build,
 		func(r errorResponse) *LlmProviderError { return t.classifyError(r, req.Model) },
 		func(raw []byte) (*TranscriptionResponse, error) {
 			resp, err := t.read(raw, req.Model)

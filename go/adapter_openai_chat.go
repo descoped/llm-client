@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,16 +83,13 @@ func NewOpenAICompatibleProvider(
 		}
 	}
 
-	caps := options.CapabilitiesOverride.Clone()
-	if caps == nil {
-		caps = NewCapabilitySet(
-			CapabilityBasicCompletion,
-			CapabilityStreaming,
-			CapabilityToolUse,
-			CapabilityStructuredOutputs,
-			CapabilityMultiTurnReasoning,
-		)
-	}
+	caps := providerCapabilities(options,
+		CapabilityBasicCompletion,
+		CapabilityStreaming,
+		CapabilityToolUse,
+		CapabilityStructuredOutputs,
+		CapabilityMultiTurnReasoning,
+	)
 
 	return &OpenAIChatProvider{
 		profile:      profile,
@@ -117,32 +113,20 @@ func NewOpenRouterProvider(
 	if profile == nil || profile.Kind() != ProviderKindOpenRouter {
 		return nil, NewConfigurationError("NewOpenRouterProvider requires ProviderKindOpenRouter")
 	}
-	if cred == nil {
-		return nil, NewConfigurationError("openrouter requires an api_key credential")
+	authHeader, err := apiKeyBearer(cred, "openrouter")
+	if err != nil {
+		return nil, err
 	}
-	keyBytes, ok := cred.exposeAPIKey()
-	if !ok {
-		return nil, NewConfigurationError(fmt.Sprintf(
-			"openrouter requires api_key credential, got %s",
-			cred.AuthMode(),
-		))
-	}
-	defer clear(keyBytes)
 
-	authHeader := bearerAuthorization(keyBytes)
-
-	caps := options.CapabilitiesOverride.Clone()
-	if caps == nil {
-		caps = NewCapabilitySet(
-			CapabilityBasicCompletion,
-			CapabilityStreaming,
-			CapabilityToolUse,
-			CapabilityStructuredOutputs,
-			CapabilityMultiTurnReasoning,
-			CapabilityWebSearch,
-			CapabilityWebFetch,
-		)
-	}
+	caps := providerCapabilities(options,
+		CapabilityBasicCompletion,
+		CapabilityStreaming,
+		CapabilityToolUse,
+		CapabilityStructuredOutputs,
+		CapabilityMultiTurnReasoning,
+		CapabilityWebSearch,
+		CapabilityWebFetch,
+	)
 
 	return &OpenAIChatProvider{
 		profile:      profile,
@@ -413,27 +397,12 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 // chatRequest builds the request of a dispatch at each attempt, once it is admitted (spec §6.2.1): its text
 // checked, its URL written and its body encoded.
 func (p *OpenAIChatProvider) chatRequest(req LlmRequest, body map[string]any, stream bool) func(context.Context) (*http.Request, error) {
-	return func(reqCtx context.Context) (*http.Request, error) {
-		if err := requireWellFormed(req); err != nil {
-			return nil, err
-		}
-		endpoint, err := p.endpointURL("chat/completions")
-		if err != nil {
-			return nil, err
-		}
-		bodyBytes, err := attemptBody(body, "Chat Completions request")
-		if err != nil {
-			return nil, err
-		}
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyHeaders(httpReq, stream); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	}
+	return attemptPost{
+		request: req,
+		url:     func() (string, error) { return p.endpointURL("chat/completions") },
+		encode:  func() ([]byte, error) { return attemptBody(body, "Chat Completions request") },
+		headers: func(r *http.Request) error { return p.applyHeaders(r, stream) },
+	}.build
 }
 
 func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any, error) {

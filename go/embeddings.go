@@ -118,27 +118,12 @@ func (e *httpEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*Embedd
 	}
 	return unaryCall(e.egress, ctx, embedCall(req.Model),
 		// Built at each attempt, once admitted (spec §6.2.1).
-		func(reqCtx context.Context) (*http.Request, error) {
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint, err := e.url(req.Model)
-			if err != nil {
-				return nil, err
-			}
-			payload, err := attemptBody(body, "embeddings request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := e.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		attemptPost{
+			request: req,
+			url:     func() (string, error) { return e.url(req.Model) },
+			encode:  func() ([]byte, error) { return attemptBody(body, "embeddings request") },
+			headers: func(r *http.Request) error { return e.applyHeaders(r, false) },
+		}.build,
 		func(r errorResponse) *LlmProviderError {
 			if tooLong := e.textTooLong(r, req.Model); tooLong != nil {
 				return tooLong

@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -52,44 +51,28 @@ func NewAnthropicProvider(
 		return nil, NewConfigurationError("anthropic provider requires a credential")
 	}
 
-	var authHeaderName string
-	var authHeaderVal []byte
-	sendOAuthBeta := false
-
-	if keyBytes, ok := cred.exposeAPIKey(); ok {
-		defer clear(keyBytes)
-		authHeaderName = "x-api-key"
-		authHeaderVal = make([]byte, len(keyBytes))
-		copy(authHeaderVal, keyBytes)
-	} else if tokBytes, ok := cred.exposeOAuthBearer(); ok {
-		defer clear(tokBytes)
-		authHeaderName = "Authorization"
-		authHeaderVal = bearerAuthorization(tokBytes)
-		sendOAuthBeta = true
-	} else {
+	authHeaderName, authHeaderVal, sendOAuthBeta, ok := vendorKeyOrBearer(cred, "x-api-key")
+	if !ok {
 		return nil, NewConfigurationError(fmt.Sprintf(
 			"anthropic provider rejects credential auth mode %q",
 			cred.AuthMode(),
 		))
 	}
 
-	caps := options.CapabilitiesOverride.Clone()
-	if caps == nil {
-		caps = NewCapabilitySet(
-			CapabilityBasicCompletion,
-			CapabilityStreaming,
-			CapabilityToolUse,
-			CapabilityStructuredOutputs,
-			CapabilityMultiTurnReasoning,
-			CapabilityPromptCaching,
-			CapabilityWebSearch,
-			CapabilityWebFetch,
-			CapabilityCodeExecution,
-			CapabilityMCP,
-			CapabilityToolSearch,
-			CapabilityComputerUse,
-		)
-	}
+	caps := providerCapabilities(options,
+		CapabilityBasicCompletion,
+		CapabilityStreaming,
+		CapabilityToolUse,
+		CapabilityStructuredOutputs,
+		CapabilityMultiTurnReasoning,
+		CapabilityPromptCaching,
+		CapabilityWebSearch,
+		CapabilityWebFetch,
+		CapabilityCodeExecution,
+		CapabilityMCP,
+		CapabilityToolSearch,
+		CapabilityComputerUse,
+	)
 
 	return &AnthropicProvider{
 		profile:        profile,
@@ -229,28 +212,8 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 	if err != nil {
 		return nil, err
 	}
-	mcp := hasMCP(req)
-
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Anthropic request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, false, mcp); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := decodeJSONMap(rawBody)
@@ -261,6 +224,21 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 		},
 		responseUsage,
 	)
+}
+
+// attemptRequest builds the request of a dispatch, streamed or not, at each attempt (spec §6.2.1).
+func (p *AnthropicProvider) attemptRequest(req LlmRequest, body map[string]any, stream bool) func(context.Context) (*http.Request, error) {
+	what := "Anthropic request"
+	if stream {
+		what = "Anthropic stream request"
+	}
+	mcp := hasMCP(req)
+	return attemptPost{
+		request: req,
+		url:     func() (string, error) { return p.endpointURL(), nil },
+		encode:  func() ([]byte, error) { return attemptBody(body, what) },
+		headers: func(r *http.Request) error { return p.applyHeaders(r, stream, mcp) },
+	}.build
 }
 
 func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -277,28 +255,8 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 	if err != nil {
 		return nil, err
 	}
-	mcp := hasMCP(req)
-
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Anthropic stream request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, true, mcp); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 	)
 	if err != nil {

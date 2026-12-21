@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -481,6 +483,82 @@ func bearerAuthorization(token []byte) []byte {
 	value := make([]byte, 0, len(bearerScheme)+len(token))
 	value = append(value, bearerScheme...)
 	return append(value, token...)
+}
+
+// vendorKeyOrBearer is the auth header of a provider that takes an api_key in a header of its own, keyHeader, or
+// an oauth_bearer token as a bearer token in Authorization (RFC 6750). ok is false for any other credential. The
+// value is a copy the provider owns and wipes when it closes.
+func vendorKeyOrBearer(cred *ProviderCredential, keyHeader string) (name string, value []byte, bearer, ok bool) {
+	if key, isKey := cred.exposeAPIKey(); isKey {
+		defer clear(key)
+		return keyHeader, slices.Clone(key), false, true
+	}
+	if token, isToken := cred.exposeOAuthBearer(); isToken {
+		defer clear(token)
+		return "Authorization", bearerAuthorization(token), true, true
+	}
+	return "", nil, false, false
+}
+
+// apiKeyBearer is the Authorization value of a provider that takes nothing but an api_key, which it sends as a
+// bearer token (RFC 6750). provider names it in the error for a missing or other credential.
+func apiKeyBearer(cred *ProviderCredential, provider string) ([]byte, error) {
+	if cred == nil {
+		return nil, NewConfigurationError(provider + " requires an api_key credential")
+	}
+	key, ok := cred.exposeAPIKey()
+	if !ok {
+		return nil, NewConfigurationError(fmt.Sprintf("%s requires api_key credential, got %s", provider, cred.AuthMode()))
+	}
+	defer clear(key)
+	return bearerAuthorization(key), nil
+}
+
+// providerCapabilities is what a provider advertises: ClientOptions.CapabilitiesOverride when it is set, in place
+// of the provider's own defaults.
+func providerCapabilities(options ClientOptions, defaults ...ProviderCapability) CapabilitySet {
+	if caps := options.CapabilitiesOverride.Clone(); caps != nil {
+		return caps
+	}
+	return NewCapabilitySet(defaults...)
+}
+
+// attemptPost is the POST of one attempt, built in step 2 of the attempt loop, once the attempt is admitted
+// (spec §6.2.1): the call's request checked for well-formed text (spec §7), then its URL written, its body
+// encoded (an MCP server's token read as it is) and its headers set. Every operation of every provider builds
+// its request this way, so a request that cannot be built fails the same way whatever it came through.
+type attemptPost struct {
+	request any
+	url     func() (string, error)
+	encode  func() ([]byte, error)
+	headers func(*http.Request) error
+	// contentType, when set, is the body's own type, set after headers.
+	contentType string
+}
+
+func (a attemptPost) build(ctx context.Context) (*http.Request, error) {
+	if err := requireWellFormed(a.request); err != nil {
+		return nil, err
+	}
+	endpoint, err := a.url()
+	if err != nil {
+		return nil, err
+	}
+	content, err := a.encode()
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(content))
+	if err != nil {
+		return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+	}
+	if err := a.headers(httpReq); err != nil {
+		return nil, err
+	}
+	if a.contentType != "" {
+		httpReq.Header.Set(headerContentType, a.contentType)
+	}
+	return httpReq, nil
 }
 
 // mcpToken is the place of an MCP server's token in a request body, prefix before it: it holds the

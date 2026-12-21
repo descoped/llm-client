@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -362,28 +361,13 @@ func checkSpeechRequest(kind ProviderKind, req SpeechRequest) error {
 func (g *httpSpeechGenerator) request(
 	req SpeechRequest, payload callBody, url func(SpeechRequest) (string, error), events bool,
 ) func(context.Context) (*http.Request, error) {
-	return func(reqCtx context.Context) (*http.Request, error) {
-		if err := requireWellFormed(req); err != nil {
-			return nil, err
-		}
-		endpoint, err := url(req)
-		if err != nil {
-			return nil, err
-		}
-		content, err := payload.encode()
-		if err != nil {
-			return nil, err
-		}
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := g.applyHeaders(httpReq, events); err != nil {
-			return nil, err
-		}
-		httpReq.Header.Set(headerContentType, payload.contentType)
-		return httpReq, nil
-	}
+	return attemptPost{
+		request:     req,
+		url:         func() (string, error) { return url(req) },
+		encode:      payload.encode,
+		headers:     func(r *http.Request) error { return g.applyHeaders(r, events) },
+		contentType: payload.contentType,
+	}.build
 }
 
 // checkSpeechStreamRequest is checkSpeechRequest, and wav on Gemini, whose pieces do not join into one file.

@@ -226,28 +226,13 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 	}
 	return unaryCall(g.egress, ctx, generateImageCall(req.Model),
 		// Built at each attempt, once admitted (spec §6.2.1).
-		func(reqCtx context.Context) (*http.Request, error) {
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			endpoint, err := g.url(req)
-			if err != nil {
-				return nil, err
-			}
-			content, err := payload.encode()
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := g.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			httpReq.Header.Set(headerContentType, payload.contentType)
-			return httpReq, nil
-		},
+		attemptPost{
+			request:     req,
+			url:         func() (string, error) { return g.url(req) },
+			encode:      payload.encode,
+			headers:     func(r *http.Request) error { return g.applyHeaders(r, false) },
+			contentType: payload.contentType,
+		}.build,
 		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
 		func(raw []byte) (*ImageResponse, error) { return g.read(raw, req.Model) },
 		imageCallUsage,
