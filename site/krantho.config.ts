@@ -1,8 +1,8 @@
 import { defineKranthoConfig } from '@krantho/config'
 
 const description =
-  'One typed API for frontier and open-weight models in Rust, TypeScript, Python, Java, Kotlin and Go, with chat, ' +
-  'streaming, tools, reasoning, embeddings, speech and images, held to one shared test suite.'
+  'Call any LLM the same way from Rust, TypeScript, Python, Java, Kotlin and Go. One typed API reaches the hosted ' +
+  'vendors and the models you run yourself, with chat, streaming, tools, reasoning, embeddings, speech and images.'
 
 /**
  * The site of llm-client: a landing page and the documentation. The documentation pages are the markdown files
