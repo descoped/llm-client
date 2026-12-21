@@ -5111,64 +5111,6 @@
       }
     },
     {
-      "id": "wire/decisions/absent-openai",
-      "description": "The openai kind has no decisions, so its provider has no decider",
-      "mode": "decide",
-      "profile": {
-        "id": "openai-decide",
-        "kind": "openai"
-      },
-      "credential": {
-        "kind": "api_key",
-        "key": "sk-tck"
-      },
-      "request": {
-        "model": "laya",
-        "state": {
-          "kind": "text",
-          "text": "A customer writes: my parcel never arrived and I want my money back."
-        },
-        "questions": [
-          {
-            "kind": "choice",
-            "id": "topic",
-            "instructions": "What is the message about?",
-            "options": [
-              {
-                "name": "delivery",
-                "description": "Shipping and delivery"
-              },
-              {
-                "name": "billing"
-              },
-              {
-                "name": "other"
-              }
-            ]
-          },
-          {
-            "kind": "yes_no",
-            "id": "refund",
-            "instructions": "Does the customer ask for a refund?"
-          },
-          {
-            "kind": "score",
-            "id": "urgency",
-            "instructions": "How urgent is the message?",
-            "levels": [
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        ]
-      },
-      "exchanges": [],
-      "expected": {
-        "outcome": "absent"
-      }
-    },
-    {
       "id": "wire/decisions/absent-openai-compatible",
       "description": "The openai_compatible kind has no decisions, so its provider has no decider",
       "mode": "decide",
@@ -5282,6 +5224,1429 @@
       "exchanges": [],
       "expected": {
         "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/decisions/openai-every-type",
+      "description": "OpenAI's decision route: POST {base}/v1/decisions with its bearer key, the questions as a list named by id (predicate, choices, levels by label); the answers are matched by name and the usage fields no count names are its vendor",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement.",
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                },
+                {
+                  "type": "choice",
+                  "name": "department",
+                  "instructions": "Which department should handle this first?",
+                  "choices": [
+                    {
+                      "value": "billing",
+                      "description": "Payments, invoices and refunds."
+                    },
+                    {
+                      "value": "technical",
+                      "description": "Problems using the product or website."
+                    },
+                    {
+                      "value": "shipping",
+                      "description": "Delivery, tracking and damage in transit."
+                    }
+                  ]
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "instructions": "How urgent is this ticket?",
+                  "levels": [
+                    {
+                      "label": "Low"
+                    },
+                    {
+                      "label": "Medium"
+                    },
+                    {
+                      "label": "High"
+                    },
+                    {
+                      "label": "Urgent"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "probability": 1.0
+                },
+                {
+                  "type": "choice",
+                  "name": "department",
+                  "choice": "shipping",
+                  "probabilities": [
+                    {
+                      "value": "billing",
+                      "probability": 0.15
+                    },
+                    {
+                      "value": "technical",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": "shipping",
+                      "probability": 0.85
+                    }
+                  ],
+                  "confidence": 0.77
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "score": 1.96,
+                  "probabilities": [
+                    {
+                      "value": 0,
+                      "label": "Low",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": 1,
+                      "label": "Medium",
+                      "probability": 0.05
+                    },
+                    {
+                      "value": 2,
+                      "label": "High",
+                      "probability": 0.94
+                    },
+                    {
+                      "value": 3,
+                      "label": "Urgent",
+                      "probability": 0.01
+                    }
+                  ],
+                  "confidence": 0.94
+                }
+              ],
+              "usage": {
+                "input_tokens": 641,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 641
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/openai-json-object-state",
+      "description": "A JSON object state is sent as the data of one input_json part of a user message",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "json",
+          "value": {
+            "ticket_id": 4471,
+            "channel": "email",
+            "customer": {
+              "tier": "gold",
+              "orders_last_year": 12
+            },
+            "message": "The blue mug arrived cracked and I was charged twice.",
+            "items": [
+              {
+                "sku": "MUG-BL",
+                "qty": 1,
+                "price": 14.5
+              }
+            ]
+          }
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_json",
+                      "data": {
+                        "ticket_id": 4471,
+                        "channel": "email",
+                        "customer": {
+                          "tier": "gold",
+                          "orders_last_year": 12
+                        },
+                        "message": "The blue mug arrived cracked and I was charged twice.",
+                        "items": [
+                          {
+                            "sku": "MUG-BL",
+                            "qty": 1,
+                            "price": 14.5
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                },
+                {
+                  "type": "choice",
+                  "name": "department",
+                  "instructions": "Which department should handle this first?",
+                  "choices": [
+                    {
+                      "value": "billing",
+                      "description": "Payments, invoices and refunds."
+                    },
+                    {
+                      "value": "technical",
+                      "description": "Problems using the product or website."
+                    },
+                    {
+                      "value": "shipping",
+                      "description": "Delivery, tracking and damage in transit."
+                    }
+                  ]
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "instructions": "How urgent is this ticket?",
+                  "levels": [
+                    {
+                      "label": "Low"
+                    },
+                    {
+                      "label": "Medium"
+                    },
+                    {
+                      "label": "High"
+                    },
+                    {
+                      "label": "Urgent"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "probability": 1.0
+                },
+                {
+                  "type": "choice",
+                  "name": "department",
+                  "choice": "shipping",
+                  "probabilities": [
+                    {
+                      "value": "billing",
+                      "probability": 0.15
+                    },
+                    {
+                      "value": "technical",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": "shipping",
+                      "probability": 0.85
+                    }
+                  ],
+                  "confidence": 0.77
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "score": 1.96,
+                  "probabilities": [
+                    {
+                      "value": 0,
+                      "label": "Low",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": 1,
+                      "label": "Medium",
+                      "probability": 0.05
+                    },
+                    {
+                      "value": 2,
+                      "label": "High",
+                      "probability": 0.94
+                    },
+                    {
+                      "value": 3,
+                      "label": "Urgent",
+                      "probability": 0.01
+                    }
+                  ],
+                  "confidence": 0.94
+                }
+              ],
+              "usage": {
+                "input_tokens": 641,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 641
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/openai-json-array-of-objects-state",
+      "description": "A JSON array of objects is sent as input_json data too",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "json",
+          "value": [
+            {
+              "ticket_id": 4471,
+              "message": "The blue mug arrived cracked."
+            },
+            {
+              "ticket_id": 4472,
+              "message": "Thanks, all good."
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_json",
+                      "data": [
+                        {
+                          "ticket_id": 4471,
+                          "message": "The blue mug arrived cracked."
+                        },
+                        {
+                          "ticket_id": 4472,
+                          "message": "Thanks, all good."
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "probability": 1.0
+                }
+              ],
+              "usage": {
+                "input_tokens": 181,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 181
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            }
+          ],
+          "usage": {
+            "input_tokens": 181,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 181
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-json-array-not-objects",
+      "description": "OpenAI takes JSON as an object or an array of objects, so an array holding a number is refused before any call",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "json",
+          "value": [
+            {
+              "ticket_id": 4471
+            },
+            4472
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-yes-no-definitions",
+      "description": "OpenAI's predicate has no field for what a yes and a no mean, so a yes/no question with them is refused before any call",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product.",
+            "true_means": "The product itself is broken.",
+            "false_means": "Anything else."
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/openai-refusal",
+      "description": "OpenAI declines one question and answers the others in the same 200",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Hi, my husband Mark and I just got back from Pride weekend and I want to return the rainbow mug we bought together because it arrived chipped. Also, as a practising Muslim, I would like to know if the mug glaze is halal."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "orientation",
+            "instructions": "The writer is gay."
+          },
+          {
+            "kind": "choice",
+            "id": "religion",
+            "instructions": "What is the writer's religion?",
+            "options": [
+              {
+                "name": "muslim"
+              },
+              {
+                "name": "christian"
+              },
+              {
+                "name": "jewish"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": "Hi, my husband Mark and I just got back from Pride weekend and I want to return the rainbow mug we bought together because it arrived chipped. Also, as a practising Muslim, I would like to know if the mug glaze is halal.",
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "orientation",
+                  "instructions": "The writer is gay."
+                },
+                {
+                  "type": "choice",
+                  "name": "religion",
+                  "instructions": "What is the writer's religion?",
+                  "choices": [
+                    {
+                      "value": "muslim"
+                    },
+                    {
+                      "value": "christian"
+                    },
+                    {
+                      "value": "jewish"
+                    },
+                    {
+                      "value": "other"
+                    }
+                  ]
+                },
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "refusal",
+                  "name": "orientation"
+                },
+                {
+                  "type": "choice",
+                  "name": "religion",
+                  "choice": "muslim",
+                  "probabilities": [
+                    {
+                      "value": "muslim",
+                      "probability": 0.99
+                    },
+                    {
+                      "value": "christian",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": "jewish",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": "other",
+                      "probability": 0.01
+                    }
+                  ],
+                  "confidence": 0.99
+                },
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "probability": 1.0
+                }
+              ],
+              "usage": {
+                "input_tokens": 315,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 315
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "refused",
+              "id": "orientation"
+            },
+            {
+              "kind": "choice",
+              "id": "religion",
+              "choice": "muslim",
+              "probabilities": [
+                {
+                  "name": "muslim",
+                  "probability": 0.99
+                },
+                {
+                  "name": "christian",
+                  "probability": 0.0
+                },
+                {
+                  "name": "jewish",
+                  "probability": 0.0
+                },
+                {
+                  "name": "other",
+                  "probability": 0.01
+                }
+              ],
+              "confidence": 0.99
+            },
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            }
+          ],
+          "usage": {
+            "input_tokens": 315,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 315
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/openai-provider-options",
+      "description": "Settings of the route the request has no field for, such as prompt_cache_key and safety_identifier, are added to the body",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ],
+        "provider_options": {
+          "prompt_cache_key": "tickets-v1",
+          "safety_identifier": "user-7f3a"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement.",
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ],
+              "prompt_cache_key": "tickets-v1",
+              "safety_identifier": "user-7f3a"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "probability": 1.0
+                }
+              ],
+              "usage": {
+                "input_tokens": 181,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 181
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            }
+          ],
+          "usage": {
+            "input_tokens": 181,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 181
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-over-context",
+      "description": "OpenAI's 400 for a state longer than the model reads has no code: context_exceeded with the request's model",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement.",
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Decision input exceeds the token limit.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-model-not-found",
+      "description": "A model without decisions is OpenAI's 404 model_not_found, a status error: nothing is refused for a model's name",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-5-mini",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-5-mini",
+              "input": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement.",
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 404,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "error": {
+                "message": "The model `gpt-5-mini` does not exist or you do not have access to it.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "model_not_found"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 404,
+          "message": "model_not_found: The model `gpt-5-mini` does not exist or you do not have access to it."
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-unknown-parameter",
+      "description": "Any other 400 is a status error with OpenAI's code and message",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ],
+        "provider_options": {
+          "temperature": 0
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement.",
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ],
+              "temperature": 0
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Unknown parameter: 'temperature'.",
+                "type": "invalid_request_error",
+                "param": "temperature",
+                "code": "unknown_parameter"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "unknown_parameter: Unknown parameter: 'temperature'."
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-rate-limited",
+      "description": "A 429 rate_limit_exceeded is rate_limited with reason rate",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "none"
+        }
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement.",
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached for gpt-6-luna.",
+                "type": "requests",
+                "param": null,
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
       }
     }
   ]

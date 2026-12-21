@@ -9170,101 +9170,6 @@
       }
     },
     {
-      "id": "vectors/decisions/err-kind-without-decider",
-      "description": "A kind without a decider has no answer to read",
-      "operation": "parse_decision",
-      "provider_kind": "openai",
-      "request": {
-        "model": "laya",
-        "state": {
-          "kind": "text",
-          "text": "A customer writes: my parcel never arrived and I want my money back."
-        },
-        "questions": [
-          {
-            "kind": "choice",
-            "id": "topic",
-            "instructions": "What is the message about?",
-            "options": [
-              {
-                "name": "delivery",
-                "description": "Shipping and delivery"
-              },
-              {
-                "name": "billing"
-              },
-              {
-                "name": "other"
-              }
-            ]
-          },
-          {
-            "kind": "yes_no",
-            "id": "refund",
-            "instructions": "Does the customer ask for a refund?"
-          },
-          {
-            "kind": "score",
-            "id": "urgency",
-            "instructions": "How urgent is the message?",
-            "levels": [
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        ]
-      },
-      "body_json": {
-        "model": "laya-2",
-        "answers": {
-          "refund": {
-            "type": "noul",
-            "noul": 0.875,
-            "confidence": 0.75
-          },
-          "topic": {
-            "type": "choice",
-            "choice": "delivery",
-            "probabilities": {
-              "delivery": 0.75,
-              "billing": 0.125,
-              "other": 0.125
-            },
-            "confidence": 0.5
-          },
-          "urgency": {
-            "type": "score",
-            "score": 1.25,
-            "legend": {
-              "0": "low",
-              "1": "medium",
-              "2": "high"
-            },
-            "probabilities": {
-              "0": 0.125,
-              "1": 0.5,
-              "2": 0.375
-            },
-            "confidence": 0.25
-          }
-        },
-        "usage": {
-          "input_tokens": 120,
-          "output_tokens": 3,
-          "input_tokens_details": {
-            "cached_tokens": 64
-          }
-        }
-      },
-      "expected": {
-        "ok": false,
-        "error": {
-          "kind": "configuration"
-        }
-      }
-    },
-    {
       "id": "vectors/decisions/parse-openrouter-cost-and-receipt",
       "description": "OpenRouter's answer (jev-latest): usage.cost is upstream_route.settled_cost_usd, the shortest decimal of the number, and the response id its provider_receipt; cost, is_byok and cost_details stay in the vendor of usage, and id and provider in the response's vendor",
       "operation": "parse_decision",
@@ -9879,6 +9784,4122 @@
         "ok": false,
         "error": {
           "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-every-type",
+      "description": "OpenAI's answer (gpt-6-luna): a predicate, a choice and a score, matched by name; the score's labels are left out, and cache_write_tokens, output_tokens_details and total_tokens are in the vendor of usage",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-refusal",
+      "description": "OpenAI declines one question with {type: refusal, name} and answers the others in the same body",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Hi, my husband Mark and I just got back from Pride weekend and I want to return the rainbow mug we bought together because it arrived chipped. Also, as a practising Muslim, I would like to know if the mug glaze is halal."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "orientation",
+            "instructions": "The writer is gay."
+          },
+          {
+            "kind": "choice",
+            "id": "religion",
+            "instructions": "What is the writer's religion?",
+            "options": [
+              {
+                "name": "muslim"
+              },
+              {
+                "name": "christian"
+              },
+              {
+                "name": "jewish"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "refusal",
+            "name": "orientation"
+          },
+          {
+            "type": "choice",
+            "name": "religion",
+            "choice": "muslim",
+            "probabilities": [
+              {
+                "value": "muslim",
+                "probability": 0.99
+              },
+              {
+                "value": "christian",
+                "probability": 0.0
+              },
+              {
+                "value": "jewish",
+                "probability": 0.0
+              },
+              {
+                "value": "other",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.99
+          },
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          }
+        ],
+        "usage": {
+          "input_tokens": 315,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 315
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "refused",
+              "id": "orientation"
+            },
+            {
+              "kind": "choice",
+              "id": "religion",
+              "choice": "muslim",
+              "probabilities": [
+                {
+                  "name": "muslim",
+                  "probability": 0.99
+                },
+                {
+                  "name": "christian",
+                  "probability": 0.0
+                },
+                {
+                  "name": "jewish",
+                  "probability": 0.0
+                },
+                {
+                  "name": "other",
+                  "probability": 0.01
+                }
+              ],
+              "confidence": 0.99
+            },
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            }
+          ],
+          "usage": {
+            "input_tokens": 315,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 315
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-answers-matched-by-name",
+      "description": "Answers in another order are matched by name and returned in the order asked",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          },
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-probabilities-in-another-order",
+      "description": "The entries of probabilities are matched by value and returned in the order of the options and levels",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "shipping",
+                "probability": 0.85
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "billing",
+                "probability": 0.15
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-vendor-fields",
+      "description": "Fields no answer field names are the answer's vendor, name and type left out; top-level fields other than model, answers and usage, truncated among them, are the response's vendor",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0,
+            "rationale": "r-1"
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        },
+        "id": "dec_1",
+        "truncated": true
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0,
+              "vendor": {
+                "rationale": "r-1"
+              }
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          },
+          "vendor": {
+            "id": "dec_1",
+            "truncated": true
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-null-is-absent",
+      "description": "A field whose value is null is absent",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": null,
+            "confidence": null
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": null,
+            "probabilities": null,
+            "confidence": null
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": null,
+            "probabilities": null,
+            "confidence": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged"
+            },
+            {
+              "kind": "choice",
+              "id": "department"
+            },
+            {
+              "kind": "score",
+              "id": "urgency"
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-level-value-written-as-float",
+      "description": "A level's value is a number equal to its index, also when it is written with a fraction",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0.0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1.0,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2.0,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3.0,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-without-usage-or-model",
+      "description": "Without usage and model the response has neither",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged",
+              "probability": 1.0
+            },
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "shipping",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.15
+                },
+                {
+                  "name": "technical",
+                  "probability": 0.0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.85
+                }
+              ],
+              "confidence": 0.77
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.96,
+              "probabilities": [
+                0.0,
+                0.05,
+                0.94,
+                0.01
+              ],
+              "confidence": 0.94
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-answers-object",
+      "description": "answers as an object by id (System One's shape) is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": {
+          "damaged": {
+            "type": "predicate",
+            "probability": 1.0
+          }
+        },
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-no-answers",
+      "description": "A body without answers is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-answer-not-object",
+      "description": "An answer that is not an object is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          "urgency"
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-answer-without-name",
+      "description": "An answer without a name is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-answer-name-null",
+      "description": "An answer whose name is null, as OpenAI answers an unnamed question, is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": null,
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-answer-unknown-name",
+      "description": "An answer to a question not asked is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          },
+          {
+            "type": "predicate",
+            "name": "refund",
+            "probability": 1.0
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-answer-repeated-name",
+      "description": "Two answers to one question are parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          },
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 0.0
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-missing-answer",
+      "description": "A question without an answer is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-wrong-type",
+      "description": "An answer whose type is not the question's (noul for a yes/no) is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "noul",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-choice-boolean",
+      "description": "A choice that is a boolean is not the name of an option: parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": true,
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-choice-not-offered",
+      "description": "A choice that is not the name of an option is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "returns",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-probabilities-object",
+      "description": "Probabilities as an object by name (System One's shape) is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": {
+              "billing": 0.15,
+              "technical": 0.0,
+              "shipping": 0.85
+            },
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-probability-entry-not-object",
+      "description": "An entry of probabilities that is not an object is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              0.15,
+              0.0,
+              0.85
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-unknown-option-value",
+      "description": "An entry whose value is not an option is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "returns",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-repeated-option-value",
+      "description": "An option given twice in probabilities is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "billing",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-missing-level",
+      "description": "Probabilities without an entry for every level is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-level-value-fraction",
+      "description": "A level's value that is not a whole number is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0.5,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-level-value-string",
+      "description": "A level's value written as a string is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": "0",
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-level-value-out-of-range",
+      "description": "A level's value past the last index is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 4,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-sum-off",
+      "description": "Probabilities that do not add up to 1 are parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.25
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-probability-above-one",
+      "description": "A predicate's probability above 1 is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.5
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-confidence-negative",
+      "description": "A confidence below 0 is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": -0.1
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 1.96,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-score-above-top-level",
+      "description": "A score above the last level's index is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": 1.0
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": "shipping",
+            "probabilities": [
+              {
+                "value": "billing",
+                "probability": 0.15
+              },
+              {
+                "value": "technical",
+                "probability": 0.0
+              },
+              {
+                "value": "shipping",
+                "probability": 0.85
+              }
+            ],
+            "confidence": 0.77
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": 3.5,
+            "probabilities": [
+              {
+                "value": 0,
+                "label": "Low",
+                "probability": 0.0
+              },
+              {
+                "value": 1,
+                "label": "Medium",
+                "probability": 0.05
+              },
+              {
+                "value": 2,
+                "label": "High",
+                "probability": 0.94
+              },
+              {
+                "value": 3,
+                "label": "Urgent",
+                "probability": 0.01
+              }
+            ],
+            "confidence": 0.94
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        }
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openai-repeated-key",
+      "description": "An object with a key twice is parse",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_text": "{\"model\":\"gpt-6-luna\",\"answers\":[{\"type\":\"predicate\",\"name\":\"damaged\",\"probability\":1.0,\"probability\":0.0},{\"type\":\"choice\",\"name\":\"department\",\"choice\":\"shipping\",\"probabilities\":[{\"value\":\"billing\",\"probability\":0.15},{\"value\":\"technical\",\"probability\":0.0},{\"value\":\"shipping\",\"probability\":0.85}],\"confidence\":0.77},{\"type\":\"score\",\"name\":\"urgency\",\"score\":1.96,\"probabilities\":[{\"value\":0,\"label\":\"Low\",\"probability\":0.0},{\"value\":1,\"label\":\"Medium\",\"probability\":0.05},{\"value\":2,\"label\":\"High\",\"probability\":0.94},{\"value\":3,\"label\":\"Urgent\",\"probability\":0.01}],\"confidence\":0.94}]}",
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "parse"
         }
       }
     }
