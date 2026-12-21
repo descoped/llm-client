@@ -112,7 +112,7 @@ async def main() -> None:
             LlmRequest(model="gpt-5.4", messages=[Message.user("hi")], max_tokens=16)
         )
     except LlmProviderError as exc:
-        print(f"post-close error: kind={exc.detail.kind} message={exc.detail.message}")
+        print(f"post-close error: {exc}")
 
     safe = capture_safe_headers({
         "Authorization": "Bearer sk-secret-example-key",
@@ -132,7 +132,7 @@ Observed output:
 ```text
 str=<redacted:api_key> repr=<redacted:api_key> auth_mode=api_key
 credential closed=True
-post-close error: kind=configuration message=provider has been closed
+post-close error: configuration error: provider has been closed
 safe_headers={'x-request-id': 'req-42', 'retry-after': '5', 'x-ratelimit-remaining-requests': '10', 'request-id': '<non-ascii>'}
 ```
 
