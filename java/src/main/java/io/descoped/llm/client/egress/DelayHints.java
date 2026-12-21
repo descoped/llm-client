@@ -259,7 +259,7 @@ final class DelayHints {
                 List.of(IMF_FIXDATE_FORMATTER, rfc850Formatter, ASCTIME_FORMATTER)) {
             try {
                 return Optional.of(ZonedDateTime.parse(value, fmt).toInstant());
-            } catch (DateTimeParseException ignored) {
+            } catch (DateTimeParseException _) {
                 // Try the next RFC 9110 form.
             }
         }

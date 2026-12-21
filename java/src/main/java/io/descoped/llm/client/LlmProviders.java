@@ -893,7 +893,7 @@ public final class LlmProviders {
                 case ProviderCredential.GcpAdc adc ->
                         adc.withAccessTokenBytes(bytes -> cloneToOwnedSecret(bytes, storage));
             };
-        } catch (IllegalStateException ex) {
+        } catch (IllegalStateException _) {
             throw new LlmProviderError.Configuration("credential has been closed").toException();
         }
     }
@@ -932,14 +932,14 @@ public final class LlmProviders {
                             String value = valuePrefix.isEmpty() ? raw : valuePrefix + raw;
                             try {
                                 builder.header(headerName, value);
-                            } catch (IllegalArgumentException ex) {
+                            } catch (IllegalArgumentException _) {
                                 throw new LlmProviderError.Configuration(
                                                 "credential contains invalid HTTP header bytes")
                                         .toException();
                             }
                             return null;
                         });
-            } catch (IllegalStateException ex) {
+            } catch (IllegalStateException _) {
                 throw new LlmProviderError.Configuration("provider has been closed").toException();
             }
         }

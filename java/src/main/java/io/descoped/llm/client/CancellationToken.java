@@ -54,7 +54,7 @@ public final class CancellationToken {
             for (Runnable listener : listeners) {
                 try {
                     listener.run();
-                } catch (RuntimeException ignored) {
+                } catch (RuntimeException _) {
                     // Best-effort wakeup of all listeners.
                 }
             }
@@ -123,7 +123,7 @@ public final class CancellationToken {
             if (woken || isCancelled()) {
                 throw new LlmProviderError.Cancelled().toException();
             }
-        } catch (InterruptedException ex) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             throw new LlmProviderError.Cancelled().toException();
         }

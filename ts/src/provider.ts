@@ -23,7 +23,6 @@ import type {
   ModelInfo,
   ProviderCapability,
   ProviderTool,
-  ToolChoice,
   StreamingChunk,
   ContentBlock,
   Message,

@@ -95,7 +95,7 @@ public final class ResilientRetry implements RetryPolicy {
         if (!RetryParams.retries(context.error(), true)) {
             return RetryDecision.stop();
         }
-        RetryDecision decision = params.delay(context).orElse(RetryDecision.STOP);
+        RetryDecision decision = params.delay(context).orElseGet(RetryDecision::stop);
         return switch (decision) {
             case RetryDecision.Stop stop -> stop;
             case RetryDecision.Retry(var delay, _) -> {

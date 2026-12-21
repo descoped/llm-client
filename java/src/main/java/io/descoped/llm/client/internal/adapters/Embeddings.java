@@ -243,7 +243,7 @@ final class Embeddings {
         try {
             // The decoder takes a text without its padding; the length shows that it is missing.
             bytes = text.length() % 4 == 0 ? Base64.getDecoder().decode(text) : null;
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException _) {
             bytes = null;
         }
         if (bytes == null || bytes.length % Float.BYTES != 0) {

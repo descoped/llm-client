@@ -104,8 +104,7 @@ class OpenTelemetryObserverTest {
                                 SdkMeterProvider.builder().registerMetricReader(reader).build())
                         .build()) {
             Span parent = sdk.getTracer("app").spanBuilder("handle request").startSpan();
-            try (Scope scope = parent.makeCurrent()) {
-                assertFalse(scope == null);
+            try (Scope _ = parent.makeCurrent()) {
                 assertEquals("hi", streamAfterA429(new OpenTelemetryObserver(sdk)));
             }
 

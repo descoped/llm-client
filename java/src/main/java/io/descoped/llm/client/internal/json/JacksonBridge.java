@@ -152,7 +152,7 @@ public final class JacksonBridge {
     }
 
     private static JsonValue.JsonObject toObject(JsonNode node) {
-        LinkedHashMap<String, JsonValue> fields = new LinkedHashMap<>(node.size());
+        LinkedHashMap<String, JsonValue> fields = LinkedHashMap.newLinkedHashMap(node.size());
         for (Map.Entry<String, JsonNode> entry : node.properties()) {
             fields.put(entry.getKey(), fromNode(entry.getValue()));
         }

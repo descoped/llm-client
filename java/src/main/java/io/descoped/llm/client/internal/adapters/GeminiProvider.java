@@ -597,7 +597,7 @@ public final class GeminiProvider implements LlmProvider {
         try {
             UUID.fromString(rest);
             return true;
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException _) {
             return false;
         }
     }
@@ -1288,7 +1288,7 @@ public final class GeminiProvider implements LlmProvider {
                 String formatted = errStatus.isEmpty() ? msg : errStatus + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);
             }
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException _) {
             // Non-JSON error body.
         }
         return HttpEgress.classifyGenericStatus(resp, raw);

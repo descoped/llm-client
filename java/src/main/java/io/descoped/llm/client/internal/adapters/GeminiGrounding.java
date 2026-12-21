@@ -16,7 +16,7 @@ import java.util.Optional;
  * and the answer's text, which the places in it refer to.
  */
 final class GeminiGrounding {
-    private static final List<String> METADATA = List.of("groundingMetadata", "urlContextMetadata");
+    private static final List<String> METADATA_FIELDS = List.of("groundingMetadata", "urlContextMetadata");
 
     private final Map<String, Map<String, JsonValue>> metadata = new LinkedHashMap<>();
     private final StringBuilder answer = new StringBuilder();
@@ -42,7 +42,7 @@ final class GeminiGrounding {
 
     /** Joins the lists and lets any other later value replace the earlier one. */
     void add(JsonValue.JsonObject candidate) {
-        for (String name : METADATA) {
+        for (String name : METADATA_FIELDS) {
             candidate
                     .getObject(name)
                     .ifPresent(

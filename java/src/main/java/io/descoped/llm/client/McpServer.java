@@ -164,7 +164,7 @@ public record McpServer(
         }
         try {
             return bearer.withSecretBytes(bytes -> new String(bytes, StandardCharsets.UTF_8));
-        } catch (IllegalStateException ex) {
+        } catch (IllegalStateException _) {
             throw new LlmProviderError.Configuration(
                             "an MCP server's authorization has been closed")
                     .toException();

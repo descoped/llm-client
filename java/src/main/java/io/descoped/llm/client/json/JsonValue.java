@@ -199,7 +199,7 @@ public sealed interface JsonValue
             return new JsonArray(out);
         }
         if (value instanceof Map<?, ?> map) {
-            LinkedHashMap<String, JsonValue> out = new LinkedHashMap<>(map.size());
+            LinkedHashMap<String, JsonValue> out = LinkedHashMap.newLinkedHashMap(map.size());
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 if (!(entry.getKey() instanceof String key)) {
                     throw new IllegalArgumentException("JSON object keys must be strings");
@@ -272,7 +272,7 @@ public sealed interface JsonValue
             Objects.requireNonNull(value, "value");
             try {
                 return ofLong(value.longValueExact());
-            } catch (ArithmeticException ex) {
+            } catch (ArithmeticException _) {
                 return new JsonNumber(null, null, new BigDecimal(value));
             }
         }
@@ -315,7 +315,7 @@ public sealed interface JsonValue
             if (bigDecimalVal != null) {
                 try {
                     return Optional.of(bigDecimalVal.longValueExact());
-                } catch (ArithmeticException ex) {
+                } catch (ArithmeticException _) {
                     return Optional.empty();
                 }
             }
@@ -475,7 +475,7 @@ public sealed interface JsonValue
          */
         public JsonObject {
             Objects.requireNonNull(fields, "fields");
-            LinkedHashMap<String, JsonValue> copy = new LinkedHashMap<>(fields.size());
+            LinkedHashMap<String, JsonValue> copy = LinkedHashMap.newLinkedHashMap(fields.size());
             for (Map.Entry<String, JsonValue> entry : fields.entrySet()) {
                 Objects.requireNonNull(entry.getKey(), "field key");
                 copy.put(entry.getKey(), entry.getValue() == null ? NULL : entry.getValue());

@@ -1,5 +1,6 @@
 package io.descoped.llm.client;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,12 +58,10 @@ final class JSpecifyContractTest {
                         .map(ModuleDescriptor.Exports::source)
                         .collect(Collectors.toSet());
 
-        assertTrue(
-                anchoredPackages.equals(exportedPackages),
-                "Anchor list must match all exported packages: expected "
-                        + exportedPackages
-                        + ", got "
-                        + anchoredPackages);
+        assertEquals(
+                exportedPackages,
+                anchoredPackages,
+                "Anchor list must match all exported packages");
 
         for (Class<?> anchor : anchors) {
             Package pkg = anchor.getPackage();

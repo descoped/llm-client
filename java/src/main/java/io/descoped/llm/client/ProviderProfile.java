@@ -201,7 +201,7 @@ public final class ProviderProfile {
         ProviderKind kind;
         try {
             kind = ProviderKind.fromWireValue(kindStr);
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException _) {
             throw new ProfileError.InvalidId("invalid kind").toException();
         }
 
@@ -246,7 +246,7 @@ public final class ProviderProfile {
                                                     .toException());
             try {
                 reasoningField = ReasoningField.fromWireValue(rfStr);
-            } catch (IllegalArgumentException ex) {
+            } catch (IllegalArgumentException _) {
                 throw new ProfileError.InvalidId("invalid reasoning_field").toException();
             }
         }
@@ -263,7 +263,7 @@ public final class ProviderProfile {
                                                     .toException());
             try {
                 defaultReasoning = ReasoningEffort.fromWireValue(drStr);
-            } catch (IllegalArgumentException ex) {
+            } catch (IllegalArgumentException _) {
                 throw new ProfileError.InvalidId("invalid default_reasoning").toException();
             }
         }
@@ -455,7 +455,7 @@ public final class ProviderProfile {
         URI uri;
         try {
             uri = new URI(raw);
-        } catch (URISyntaxException ex) {
+        } catch (URISyntaxException _) {
             throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
         }
         String scheme = uri.getScheme();

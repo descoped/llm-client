@@ -908,7 +908,7 @@ function partKey(event: Record<string, unknown>): string {
 
 class ResponsesStreamTranslator {
   readonly #model: string;
-  #openItems = new Map<number, { kind: string; args: string }>();
+  readonly #openItems = new Map<number, { kind: string; args: string }>();
   #sawRefusal = false;
   #sawToolCall = false;
   readonly #text = new TextBlocks();

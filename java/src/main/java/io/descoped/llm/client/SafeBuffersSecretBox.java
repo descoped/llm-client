@@ -45,9 +45,9 @@ final class SafeBuffersSecretBox implements SecretBox {
                     }
                     try {
                         m = SecretMemory.create(Map.of());
-                    } catch (IllegalCallerException err) {
+                    } catch (IllegalCallerException _) {
                         throw new LlmProviderError.Configuration(NATIVE_ACCESS_MSG).toException();
-                    } catch (SafeBuffersException err) {
+                    } catch (SafeBuffersException _) {
                         throw new LlmProviderError.Configuration(ALLOCATION_FAILED_MSG)
                                 .toException();
                     }
@@ -61,9 +61,9 @@ final class SafeBuffersSecretBox implements SecretBox {
     static SecretBox fromBytes(byte[] bytes) {
         try {
             return new SafeBuffersSecretBox(memory().fromBytes(bytes));
-        } catch (IllegalCallerException err) {
+        } catch (IllegalCallerException _) {
             throw new LlmProviderError.Configuration(NATIVE_ACCESS_MSG).toException();
-        } catch (SafeBuffersException err) {
+        } catch (SafeBuffersException _) {
             throw new LlmProviderError.Configuration(ALLOCATION_FAILED_MSG).toException();
         }
     }
@@ -71,9 +71,9 @@ final class SafeBuffersSecretBox implements SecretBox {
     static SecretBox fromChars(char[] chars) {
         try {
             return new SafeBuffersSecretBox(memory().fromChars(chars));
-        } catch (IllegalCallerException err) {
+        } catch (IllegalCallerException _) {
             throw new LlmProviderError.Configuration(NATIVE_ACCESS_MSG).toException();
-        } catch (SafeBuffersException err) {
+        } catch (SafeBuffersException _) {
             throw new LlmProviderError.Configuration(ALLOCATION_FAILED_MSG).toException();
         }
     }

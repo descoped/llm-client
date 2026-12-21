@@ -42,7 +42,7 @@ class LoopbackProxyTest {
                                 try {
                                     proxy.accept().close();
                                     proxied.incrementAndGet();
-                                } catch (IOException ignored) {
+                                } catch (IOException _) {
                                     // closed at the end of the test
                                 }
                             });

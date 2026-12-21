@@ -6,6 +6,8 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
+- **Breaking in Java:** the constant `RetryDecision.STOP` is gone; `RetryDecision.stop()` is the one way to stop, as the
+  other languages have one. The decision is a record, so any two stops are equal.
 - **Breaking, all five languages:** `list_models` tells what the provider publishes about each model. Until now
   `ModelInfo.capabilities` held the adapter's own set for every entry, so a transcription or embedding model was listed
   with the same tools and reasoning as a chat model.

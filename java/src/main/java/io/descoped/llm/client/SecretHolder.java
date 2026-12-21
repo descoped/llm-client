@@ -45,7 +45,7 @@ final class SecretHolder {
             case SAFE_BUFFERS -> {
                 try {
                     yield safeBuffersSupplier.get();
-                } catch (LinkageError err) {
+                } catch (LinkageError _) {
                     throw new LlmProviderError.Configuration(SAFE_BUFFERS_MISSING_MSG)
                             .toException();
                 }
