@@ -333,21 +333,34 @@ def parse_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
 
 
 def _usage(usage: object) -> DecisionUsage | None:
-    """The counts the provider reports; None when it reports no ``input_tokens``."""
+    """The counts the provider reports; None when it reports no ``input_tokens``. Its fields that
+    no count names are its ``vendor``, ``input_tokens_details`` among them without
+    ``cached_tokens`` when anything else is left in it."""
     if not isinstance(usage, dict):
         return None
     input_tokens = as_token_count_or_none(usage.get("input_tokens"))
     if input_tokens is None:
         return None
-    details = usage.get("input_tokens_details")
+    output_tokens = as_token_count_or_none(usage.get("output_tokens"))
+    cached_input_tokens = None
+    vendor: dict[str, Any] = {}
+    for name, value in usage.items():
+        match name:
+            case "input_tokens" | "output_tokens":
+                pass
+            case "input_tokens_details":
+                if isinstance(value, dict):
+                    details = {k: v for k, v in value.items() if k != "cached_tokens"}
+                    cached_input_tokens = as_token_count_or_none(value.get("cached_tokens"))
+                    if details:
+                        vendor[name] = details
+            case _:
+                vendor[name] = value
     return DecisionUsage(
         input_tokens=input_tokens,
-        output_tokens=as_token_count_or_none(usage.get("output_tokens")),
-        cached_input_tokens=(
-            as_token_count_or_none(details.get("cached_tokens"))
-            if isinstance(details, dict)
-            else None
-        ),
+        output_tokens=output_tokens,
+        cached_input_tokens=cached_input_tokens,
+        vendor=vendor,
     )
 
 

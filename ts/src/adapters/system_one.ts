@@ -428,18 +428,36 @@ class Fields {
   }
 }
 
-/** `usage`, read as token counts; absent without `input_tokens` (spec §7.6). */
+/**
+ * `usage`, read as token counts; absent without `input_tokens` (spec §7.6). Its fields that no count names are
+ * its `vendor`, `input_tokens_details` among them without `cached_tokens` when anything else is left in it.
+ */
 function decisionUsage(usage: Record<string, unknown> | undefined): DecisionUsage | undefined {
   const inputTokens = nonNegIntField(usage, "input_tokens");
-  if (inputTokens === undefined) {
+  if (usage === undefined || inputTokens === undefined) {
     return undefined;
   }
   const outputTokens = nonNegIntField(usage, "output_tokens");
-  const cachedTokens = nonNegIntField(asRecord(usage?.["input_tokens_details"]), "cached_tokens");
+  const details = asRecord(usage["input_tokens_details"]);
+  const cachedTokens = nonNegIntField(details, "cached_tokens");
+  const vendor = Object.entries(usage).flatMap(([name, value]): Array<[string, unknown]> => {
+    switch (name) {
+      case "input_tokens":
+      case "output_tokens":
+        return [];
+      case "input_tokens_details": {
+        const rest = Object.entries(details ?? {}).filter(([detail]) => detail !== "cached_tokens");
+        return rest.length > 0 ? [[name, Object.fromEntries(rest)]] : [];
+      }
+      default:
+        return [[name, value]];
+    }
+  });
   return {
     input_tokens: inputTokens,
     ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
     ...(cachedTokens !== undefined ? { cached_input_tokens: cachedTokens } : {}),
+    ...(vendor.length > 0 ? { vendor: Object.fromEntries(vendor) as JsonObject } : {}),
   };
 }
 

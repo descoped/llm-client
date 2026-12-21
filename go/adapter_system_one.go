@@ -454,7 +454,8 @@ func parseSystemOneAnswer(req DecisionRequest, raw []byte) (*DecisionResponse, e
 }
 
 // decisionUsage reads usage.input_tokens, usage.output_tokens and usage.input_tokens_details.cached_tokens as
-// token counts (spec §7); nil when there is no input_tokens count.
+// token counts (spec §7); nil when there is no input_tokens count. The fields of usage that no count names are
+// its Vendor, input_tokens_details among them without cached_tokens when anything else is left in it.
 func decisionUsage(body map[string]any) *DecisionUsage {
 	usage, _ := jsonMap(body, "usage")
 	input, ok := jsonTokenCount(usage, "input_tokens")
@@ -465,9 +466,22 @@ func decisionUsage(body map[string]any) *DecisionUsage {
 	if n, ok := jsonTokenCount(usage, "output_tokens"); ok {
 		out.OutputTokens = &n
 	}
-	details, _ := jsonMap(usage, "input_tokens_details")
-	if n, ok := jsonTokenCount(details, "cached_tokens"); ok {
-		out.CachedInputTokens = &n
+	vendor := maps.Clone(usage)
+	delete(vendor, "input_tokens")
+	delete(vendor, "output_tokens")
+	delete(vendor, "input_tokens_details")
+	if details, ok := jsonMap(usage, "input_tokens_details"); ok {
+		if n, ok := jsonTokenCount(details, "cached_tokens"); ok {
+			out.CachedInputTokens = &n
+		}
+		rest := maps.Clone(details)
+		delete(rest, "cached_tokens")
+		if len(rest) > 0 {
+			vendor["input_tokens_details"] = rest
+		}
+	}
+	if len(vendor) > 0 {
+		out.Vendor = vendor
 	}
 	return out
 }

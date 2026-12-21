@@ -343,6 +343,8 @@ class DecisionUsage:
     input_tokens: int
     output_tokens: int | None = None
     cached_input_tokens: int | None = None
+    #: The fields of the provider's ``usage`` that no count here names, as received (a cost).
+    vendor: dict[str, Any] = field(default_factory=dict)
 
     def to_token_usage(self) -> TokenUsage:
         """The observer's and the limiter's usage (spec §6.5): a count not reported is 0 there."""
@@ -371,7 +373,8 @@ class DecisionResponse:
         return next((answer for answer in self.answers if answer.id == id), None)
 
     def to_dict(self) -> dict[str, Any]:
-        """The JSON form (`spec/v0.1.md` §7.6); an empty ``vendor`` is left out."""
+        """The JSON form (`spec/v0.1.md` §7.6); an empty ``vendor``, here or in ``usage``, is left
+        out."""
         usage = (
             None
             if self.usage is None
@@ -379,6 +382,7 @@ class DecisionResponse:
                 input_tokens=self.usage.input_tokens,
                 output_tokens=self.usage.output_tokens,
                 cached_input_tokens=self.usage.cached_input_tokens,
+                vendor=self.usage.vendor or None,
             )
         )
         return _present(
