@@ -128,22 +128,27 @@ final class SecurityAndRegressionTest {
     @Test
     void closeWipesTheSecretOnceAndForAll() {
         ProviderCredential.ApiKey apiCred = ProviderCredential.apiKey(API_CANARY);
+        try {
+            // Closing wipes the secret memory and invalidates subsequent secret access.
+            assertFalse(apiCred.isClosed());
+            apiCred.close();
+            assertTrue(apiCred.isClosed());
+            apiCred.close(); // idempotent
+
+            IllegalStateException afterClose =
+                    assertThrows(
+                            IllegalStateException.class,
+                            () -> apiCred.withSecretBytes(b -> b.length));
+            assertFalse(afterClose.getMessage().contains(API_CANARY));
+        } finally {
+            apiCred.close();
+        }
+
         ProviderCredential.OauthBearer oauthCred = ProviderCredential.oauthBearer(OAUTH_CANARY);
-        ProviderCredential.GcpAdc adcCred =
-                ProviderCredential.gcpAdc("my-proj-1", "us-central1", ADC_CANARY);
-        // Closing wipes the secret memory and invalidates subsequent secret access.
-        assertFalse(apiCred.isClosed());
-        apiCred.close();
-        assertTrue(apiCred.isClosed());
-        apiCred.close(); // idempotent
-
-        IllegalStateException afterClose =
-                assertThrows(
-                        IllegalStateException.class, () -> apiCred.withSecretBytes(b -> b.length));
-        assertFalse(afterClose.getMessage().contains(API_CANARY));
-
         oauthCred.close();
         assertTrue(oauthCred.isClosed());
+        ProviderCredential.GcpAdc adcCred =
+                ProviderCredential.gcpAdc("my-proj-1", "us-central1", ADC_CANARY);
         adcCred.close();
         assertTrue(adcCred.isClosed());
     }
@@ -253,32 +258,42 @@ final class SecurityAndRegressionTest {
                                     .baseUrl(baseUrl)
                                     .build());
             ProviderCredential.ApiKey callerCred = ProviderCredential.apiKey("sk-ant-tck");
-            Provider provider = LlmProviders.create(profile, callerCred);
-
-            // Caller immediately closes and wipes its own credential.
-            callerCred.close();
+            Provider provider;
+            try {
+                provider = LlmProviders.create(profile, callerCred);
+            } finally {
+                // Caller immediately closes and wipes its own credential.
+                callerCred.close();
+            }
             assertTrue(callerCred.isClosed());
 
-            LlmRequest req =
-                    LlmRequest.builder(
-                                    "claude-sonnet-4-5",
-                                    List.of(
-                                            Message.system("You are terse."),
-                                            Message.user("Hi")),
-                                    64)
-                            .build();
+            try {
+                LlmRequest req =
+                        LlmRequest.builder(
+                                        "claude-sonnet-4-5",
+                                        List.of(
+                                                Message.system("You are terse."),
+                                                Message.user("Hi")),
+                                        64)
+                                .build();
 
-            // Provider still succeeds using its own guarded native Secret copy.
-            LlmResponse resp = provider.chat().orElseThrow().dispatch(req, CancellationToken.none());
-            assertEquals("claude-sonnet-4-5-202610", resp.modelId());
+                // Provider still succeeds using its own guarded native Secret copy.
+                LlmResponse resp =
+                        provider.chat().orElseThrow().dispatch(req, CancellationToken.none());
+                assertEquals("claude-sonnet-4-5-202610", resp.modelId());
 
-            // Closing the provider wipes its owned Secret; subsequent dispatch fails closed.
-            provider.close();
-            CancellationToken none = CancellationToken.none();
-            LlmProviderException afterProviderClose =
-                    assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(req, none));
-            assertInstanceOf(LlmProviderError.Configuration.class, afterProviderClose.error());
-            assertFalse(afterProviderClose.getMessage().contains("sk-ant-tck"));
+                // Closing the provider wipes its owned Secret; subsequent dispatch fails closed.
+                provider.close();
+                CancellationToken none = CancellationToken.none();
+                LlmProviderException afterProviderClose =
+                        assertThrows(
+                                LlmProviderException.class,
+                                () -> provider.chat().orElseThrow().dispatch(req, none));
+                assertInstanceOf(LlmProviderError.Configuration.class, afterProviderClose.error());
+                assertFalse(afterProviderClose.getMessage().contains("sk-ant-tck"));
+            } finally {
+                provider.close();
+            }
         }
     }
 
@@ -363,23 +378,32 @@ final class SecurityAndRegressionTest {
         List<String> failures = new ArrayList<>();
         for (WipeCase c : cases) {
             ProviderCredential credential = c.credential().get();
-            byte[] credentialBytes =
-                    heapBytes(
-                            credential instanceof ProviderCredential.GcpAdc
-                                    ? field(credential, "accessTokenSecret")
-                                    : field(field(credential, "secret"), "secret"));
-            Provider provider = LlmProviders.create(c.profile(), credential);
-            credential.close();
+            byte[] credentialBytes;
+            Provider provider;
+            try {
+                credentialBytes =
+                        heapBytes(
+                                credential instanceof ProviderCredential.GcpAdc
+                                        ? field(credential, "accessTokenSecret")
+                                        : field(field(credential, "secret"), "secret"));
+                provider = LlmProviders.create(c.profile(), credential);
+            } finally {
+                credential.close();
+            }
             if (!allZero(credentialBytes)) {
                 failures.add(c.name() + ": credential close must zero its bytes");
             }
-            byte[] ownedBytes = heapBytes(field(field(provider, "authApplier"), "ownedSecret"));
-            if (allZero(ownedBytes)) {
-                failures.add(c.name() + ": the provider's copy must hold the secret before close");
-            }
-            provider.close();
-            if (!allZero(ownedBytes)) {
-                failures.add(c.name() + ": provider close must zero its own copy");
+            try {
+                byte[] ownedBytes = heapBytes(field(field(provider, "authApplier"), "ownedSecret"));
+                if (allZero(ownedBytes)) {
+                    failures.add(c.name() + ": the provider's copy must hold the secret before close");
+                }
+                provider.close();
+                if (!allZero(ownedBytes)) {
+                    failures.add(c.name() + ": provider close must zero its own copy");
+                }
+            } finally {
+                provider.close();
             }
         }
         assertEquals(List.of(), failures);

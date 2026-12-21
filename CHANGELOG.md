@@ -23,6 +23,11 @@ All notable changes to `descoped/llm-client` are documented here.
   - Go's `ChatOnly`, embedded by a provider of your own, is now `NoCalls`, which has none of the call interfaces; the
     provider defines the ones it has. Java's one-argument `dispatch` and `dispatchStream` overloads are on `Chat`.
 
+### Fixed
+
+- The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
+  left for the garbage collector to wipe.
+
 ## 0.2.0 - 2026-12-21
 
 Published: Rust, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry

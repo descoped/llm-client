@@ -331,55 +331,59 @@ final class FacadeErgonomicsTest {
         CancellationToken cancelled = CancellationToken.create();
         cancelled.cancel();
 
-        for (Provider provider : providers) {
-            // The chat is taken before the close: closing the provider ends it.
-            Chat chat = provider.chat().orElseThrow();
-            provider.close();
-            provider.close(); // idempotent
+        try {
+            for (Provider provider : providers) {
+                // The chat is taken before the close: closing the provider ends it.
+                Chat chat = provider.chat().orElseThrow();
+                provider.close();
+                provider.close(); // idempotent
 
-            // 1. Closed beats preflight (dispatch, dispatchStream, listModels).
-            LlmProviderException dispatchClosed =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> chat.dispatch(invalidPreflightReq));
-            assertInstanceOf(LlmProviderError.Configuration.class, dispatchClosed.error());
-            assertTrue(
-                    dispatchClosed.getMessage().contains("closed"),
-                    "expected closed error before preflight for " + provider.name());
+                // 1. Closed beats preflight (dispatch, dispatchStream, listModels).
+                LlmProviderException dispatchClosed =
+                        assertThrows(
+                                LlmProviderException.class,
+                                () -> chat.dispatch(invalidPreflightReq));
+                assertInstanceOf(LlmProviderError.Configuration.class, dispatchClosed.error());
+                assertTrue(
+                        dispatchClosed.getMessage().contains("closed"),
+                        "expected closed error before preflight for " + provider.name());
 
-            LlmProviderException streamClosed =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> chat.dispatchStream(invalidPreflightReq));
-            assertInstanceOf(LlmProviderError.Configuration.class, streamClosed.error());
-            assertTrue(
-                    streamClosed.getMessage().contains("closed"),
-                    "expected closed error before preflight for " + provider.name());
+                LlmProviderException streamClosed =
+                        assertThrows(
+                                LlmProviderException.class,
+                                () -> chat.dispatchStream(invalidPreflightReq));
+                assertInstanceOf(LlmProviderError.Configuration.class, streamClosed.error());
+                assertTrue(
+                        streamClosed.getMessage().contains("closed"),
+                        "expected closed error before preflight for " + provider.name());
 
-            LlmProviderException listClosed =
-                    assertThrows(LlmProviderException.class, provider::listModels);
-            assertInstanceOf(LlmProviderError.Configuration.class, listClosed.error());
-            assertTrue(
-                    listClosed.getMessage().contains("closed"),
-                    "expected closed error on listModels for " + provider.name());
+                LlmProviderException listClosed =
+                        assertThrows(LlmProviderException.class, provider::listModels);
+                assertInstanceOf(LlmProviderError.Configuration.class, listClosed.error());
+                assertTrue(
+                        listClosed.getMessage().contains("closed"),
+                        "expected closed error on listModels for " + provider.name());
 
-            // 2. Cancellation beats closed (dispatch, dispatchStream, listModels).
-            LlmProviderException dispatchCancel =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> chat.dispatch(invalidPreflightReq, cancelled));
-            assertInstanceOf(LlmProviderError.Cancelled.class, dispatchCancel.error());
+                // 2. Cancellation beats closed (dispatch, dispatchStream, listModels).
+                LlmProviderException dispatchCancel =
+                        assertThrows(
+                                LlmProviderException.class,
+                                () -> chat.dispatch(invalidPreflightReq, cancelled));
+                assertInstanceOf(LlmProviderError.Cancelled.class, dispatchCancel.error());
 
-            LlmProviderException streamCancel =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> chat.dispatchStream(invalidPreflightReq, cancelled));
-            assertInstanceOf(LlmProviderError.Cancelled.class, streamCancel.error());
+                LlmProviderException streamCancel =
+                        assertThrows(
+                                LlmProviderException.class,
+                                () -> chat.dispatchStream(invalidPreflightReq, cancelled));
+                assertInstanceOf(LlmProviderError.Cancelled.class, streamCancel.error());
 
-            LlmProviderException listCancel =
-                    assertThrows(
-                            LlmProviderException.class, () -> provider.listModels(cancelled));
-            assertInstanceOf(LlmProviderError.Cancelled.class, listCancel.error());
+                LlmProviderException listCancel =
+                        assertThrows(
+                                LlmProviderException.class, () -> provider.listModels(cancelled));
+                assertInstanceOf(LlmProviderError.Cancelled.class, listCancel.error());
+            }
+        } finally {
+            providers.forEach(Provider::close);
         }
     }
 

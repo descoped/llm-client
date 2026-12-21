@@ -13,6 +13,7 @@ import io.descoped.llm.client.streaming.ChunkStream;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -52,9 +53,10 @@ class ProviderOptionsPreflightTest {
                 if (mcp && kind.name().equals("openai_compatible")) {
                     continue; // It has no MCP tool.
                 }
-                LlmRequest request = collidingRequest(kind.field(), mcp);
                 String label = kind.name() + (mcp ? " with an MCP server" : "");
-                try (Provider provider = kind.make().apply(options)) {
+                try (ProviderCredential mcpToken = ProviderCredential.oauthBearer("mcp-token");
+                        Provider provider = kind.make().apply(options)) {
+                    LlmRequest request = collidingRequest(kind.field(), mcp ? mcpToken : null);
                     acquired.set(0);
                     assertInstanceOf(
                             LlmProviderError.Configuration.class,
@@ -76,19 +78,15 @@ class ProviderOptionsPreflightTest {
         }
     }
 
-    private static LlmRequest collidingRequest(String field, boolean mcp) {
+    private static LlmRequest collidingRequest(
+            String field, @Nullable ProviderCredential mcpToken) {
         LlmRequest.Builder builder =
                 LlmRequest.builder("m", List.of(Message.user("hi")), 16)
                         .providerOptions(
                                 JsonValue.objectBuilder().put(field, "taken").build());
-        if (mcp) {
+        if (mcpToken != null) {
             McpServer server =
-                    new McpServer(
-                            "docs",
-                            "https://mcp.example.com/mcp",
-                            ProviderCredential.oauthBearer("mcp-token"),
-                            null,
-                            null);
+                    new McpServer("docs", "https://mcp.example.com/mcp", mcpToken, null, null);
             builder.providerTools(List.of(new ProviderTool.Mcp(List.of(server))));
         }
         return builder.build();
