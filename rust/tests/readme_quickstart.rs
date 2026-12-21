@@ -6,11 +6,12 @@
 #![allow(dead_code)]
 
 use descoped_llm_client::{
-    CancellationToken, Chat, ChatCapability, ClientOptions, ContentBlock, LlmRequest, Message,
-    ModelSpec, Provider, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
-    RecordingProvider, ReplayProvider, ResponseFormat, StreamingChunk, ToolChoice, ToolDefinition,
-    collect_stream, create_provider, gemini, openai, openai_compatible, refuse_ambiguous_routes,
-    resolve_model_route,
+    Answer, CancellationToken, Chat, ChatCapability, ClientOptions, ContentBlock, DecisionRequest,
+    DecisionState, LlmRequest, Message, ModelSpec, Provider, ProviderCredential, ProviderKind,
+    ProviderProfile, ProviderProfileParams, Question, RecordingProvider, ReplayProvider,
+    ResponseFormat, StreamingChunk, ToolChoice, ToolDefinition, collect_stream, create_provider,
+    gemini, openai, openai_compatible, refuse_ambiguous_routes, resolve_model_route,
+    system_one_with,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -196,4 +197,51 @@ async fn multi_provider_routing_example(
 fn readme_quickstart_snippets_compile_and_route() {
     let provider = local_openai_compatible_example().expect("local loopback factory");
     assert_eq!(provider.kind(), ProviderKind::OpenaiCompatible);
+}
+
+async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
+    // Keyless on a loopback address; `system_one(key)` targets https://api.typesafe.ai.
+    let provider = system_one_with(
+        None,
+        Some("http://localhost:11434".into()),
+        ClientOptions::default(),
+    )?;
+    let decider = provider.decider().ok_or("the provider has no decider")?;
+    let request = DecisionRequest::new(
+        "hf.co/ggml-org/Laya-GGUF:latest",
+        DecisionState::text(
+            "My parcel arrived with the screen cracked. I need a replacement before Friday.",
+        ),
+        vec![
+            Question::yes_no("complaint", "The customer is complaining."),
+            Question::choice(
+                "team",
+                "Which team should handle this ticket?",
+                ["billing", "shipping", "returns"],
+            ),
+            Question::score(
+                "urgency",
+                "How urgent is this ticket?",
+                ["low", "medium", "high"],
+            ),
+        ],
+    );
+    let response = decider.decide(request, &CancellationToken::new()).await?;
+    for answer in &response.answers {
+        // Each field is what the provider sent, `None` when it sent none.
+        match answer {
+            Answer::YesNo {
+                id, probability, ..
+            } => println!("{id}: yes {probability:?}"),
+            Answer::Choice {
+                id,
+                choice,
+                confidence,
+                ..
+            } => println!("{id}: {choice:?} ({confidence:?})"),
+            Answer::Score { id, score, .. } => println!("{id}: {score:?}"),
+            Answer::Refused { id, .. } => println!("{id}: refused"),
+        }
+    }
+    Ok(())
 }

@@ -161,6 +161,59 @@ fn local_openai_compatible_example() -> Result<Arc<dyn Provider>, Box<dyn std::e
 }
 ```
 
+### Decisions (`system_one`)
+
+A `system_one` provider speaks TypeSafe's System One decision protocol and gives out a `Decider` and no chat. `decide` asks typed questions about one state and returns the probabilities the model sent ([Decisions](../docs/guide/decisions.md)).
+
+```rust
+async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
+    // Keyless on a loopback address; `system_one(key)` targets https://api.typesafe.ai.
+    let provider = system_one_with(
+        None,
+        Some("http://localhost:11434".into()),
+        ClientOptions::default(),
+    )?;
+    let decider = provider.decider().ok_or("the provider has no decider")?;
+    let request = DecisionRequest::new(
+        "hf.co/ggml-org/Laya-GGUF:latest",
+        DecisionState::text(
+            "My parcel arrived with the screen cracked. I need a replacement before Friday.",
+        ),
+        vec![
+            Question::yes_no("complaint", "The customer is complaining."),
+            Question::choice(
+                "team",
+                "Which team should handle this ticket?",
+                ["billing", "shipping", "returns"],
+            ),
+            Question::score(
+                "urgency",
+                "How urgent is this ticket?",
+                ["low", "medium", "high"],
+            ),
+        ],
+    );
+    let response = decider.decide(request, &CancellationToken::new()).await?;
+    for answer in &response.answers {
+        // Each field is what the provider sent, `None` when it sent none.
+        match answer {
+            Answer::YesNo {
+                id, probability, ..
+            } => println!("{id}: yes {probability:?}"),
+            Answer::Choice {
+                id,
+                choice,
+                confidence,
+                ..
+            } => println!("{id}: {choice:?} ({confidence:?})"),
+            Answer::Score { id, score, .. } => println!("{id}: {score:?}"),
+            Answer::Refused { id, .. } => println!("{id}: refused"),
+        }
+    }
+    Ok(())
+}
+```
+
 ### Multi-provider routing recipe
 
 For applications serving multiple providers, validate your profile table once at startup with `refuse_ambiguous_routes`, then resolve each model call deterministically via `resolve_model_route`:
