@@ -1,0 +1,882 @@
+//! TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
+//! and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for
+//! the model list. A `system_one` provider gives out a [`Decider`] and no other call interface.
+
+use crate::adapters::provider_options::with_options;
+use crate::adapters::token_count;
+use crate::credential::{ProviderAuthMode, ProviderCredential};
+use crate::decision::{
+    Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
+    DecisionState, DecisionUsage, Question, QuestionType, check_decision_request,
+};
+use crate::egress::{
+    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+};
+use crate::error::LlmProviderError;
+use crate::profile::{ProviderKind, ProviderProfile};
+use crate::provider::{ClientOptions, Decider, Provider};
+use crate::types::ModelInfo;
+use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value, json};
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
+
+pub const SYSTEM_ONE_DEFAULT_BASE_URL: &str = "https://api.typesafe.ai";
+
+/// How far the probabilities of one answer may add up away from 1.
+const SUM_TOLERANCE: f64 = 1e-6;
+
+/// The phrases of an error that says the state does not fit the model: TypeSafe's code, llama.cpp's `500` and
+/// Ollama's `400`. Matched on the lowercased text of the error.
+const CONTEXT_EXCEEDED_PHRASES: [&str; 3] = [
+    "max_tokens_exceeded",
+    "is too large to process",
+    "the prompt is longer than the context length",
+];
+
+/// What every call needs: where the provider is, the credential and the egress. The provider and its decider
+/// share one, so there is one copy of the secret, wiped when the last of them is dropped.
+struct Connection {
+    profile: ProviderProfile,
+    credential: Option<ProviderCredential>,
+    egress: HttpEgress,
+}
+
+pub struct SystemOneProvider {
+    connection: Arc<Connection>,
+}
+
+impl SystemOneProvider {
+    pub fn new(
+        profile: ProviderProfile,
+        credential: Option<ProviderCredential>,
+        options: ClientOptions,
+    ) -> Result<Self, LlmProviderError> {
+        if profile.kind() != ProviderKind::SystemOne {
+            return Err(LlmProviderError::configuration(
+                "SystemOneProvider requires ProviderKind::SystemOne",
+            ));
+        }
+        match &credential {
+            Some(cred) => {
+                auth_header(cred)?;
+            }
+            None if !profile.allows_authless() => {
+                return Err(LlmProviderError::configuration(
+                    "system_one requires an api_key credential unless its base_url is a loopback address",
+                ));
+            }
+            None => {}
+        }
+        let egress = HttpEgress::new(options, &profile)?;
+        Ok(Self {
+            connection: Arc::new(Connection {
+                profile,
+                credential,
+                egress,
+            }),
+        })
+    }
+}
+
+fn auth_header(
+    cred: &ProviderCredential,
+) -> Result<reqwest::header::HeaderValue, LlmProviderError> {
+    let Some(key) = cred.expose_api_key() else {
+        return Err(LlmProviderError::configuration(format!(
+            "system_one requires an api_key credential, got {}",
+            cred.auth_mode().as_str()
+        )));
+    };
+    sensitive_header_value(Zeroizing::new(format!("Bearer {key}")))
+}
+
+impl Connection {
+    fn url(&self, path: &str) -> String {
+        let base = self
+            .profile
+            .base_url()
+            .unwrap_or(SYSTEM_ONE_DEFAULT_BASE_URL);
+        format!("{base}{path}")
+    }
+
+    fn apply_auth(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        match &self.credential {
+            Some(cred) => Ok(req.header("authorization", auth_header(cred)?)),
+            None => Ok(req),
+        }
+    }
+
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.credential
+            .as_ref()
+            .map_or(ProviderAuthMode::Unspecified, ProviderCredential::auth_mode)
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for SystemOneProvider {
+    fn name(&self) -> &str {
+        self.connection.profile.id()
+    }
+
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::SystemOne
+    }
+
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.connection.auth_mode()
+    }
+
+    fn decider(&self) -> Option<Arc<dyn Decider>> {
+        Some(self.connection.clone())
+    }
+
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        let connection = &self.connection;
+        let url = connection.url("/v1/models");
+        connection
+            .egress
+            .unary(
+                cancel,
+                &CallSpec::list_models(),
+                |client| connection.apply_auth(client.get(&url)),
+                |resp| classify_error(resp, ""),
+                parse_models,
+                |_| None,
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl Decider for Connection {
+    fn capabilities(&self) -> DecisionCapabilities {
+        DecisionCapabilities {
+            question_types: QuestionType::ALL.into_iter().collect(),
+            yes_no_definitions: true,
+            state_json: true,
+            refusal: true,
+        }
+    }
+
+    async fn decide(
+        &self,
+        request: DecisionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<DecisionResponse, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        check_decision_request(&request, &self.capabilities())?;
+        let body = request_body(&request)?;
+        let url = self.url("/v1/systemone");
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::decide(&request.model),
+                |client| {
+                    let req = client
+                        .post(&url)
+                        .header("content-type", "application/json")
+                        .body(body.clone());
+                    self.apply_auth(req)
+                },
+                |resp| classify_error(resp, &request.model),
+                |raw| parse_answer(&request, raw),
+                |response| response.usage.map(Into::into),
+            )
+            .await
+    }
+}
+
+/// The body of `POST /v1/systemone`, with the members of `questions` and of a choice's `criteria` in the order
+/// given, and any that `provider_options` adds after them.
+fn request_body(request: &DecisionRequest) -> Result<String, LlmProviderError> {
+    let questions: Map<String, Value> = request
+        .questions
+        .iter()
+        .map(|question| (question.id().to_owned(), wire_question(question)))
+        .collect();
+    let state = match &request.state {
+        DecisionState::Text { text } => Value::String(text.clone()),
+        DecisionState::Json { value } => value.clone(),
+    };
+    let body = with_options(
+        json!({ "model": request.model, "state": state, "questions": questions }),
+        &request.provider_options,
+    )?;
+    let by_id: HashMap<&str, &Question> = request
+        .questions
+        .iter()
+        .map(|question| (question.id(), question))
+        .collect();
+    let ids: Vec<&str> = request.questions.iter().map(Question::id).collect();
+    let mut out = String::new();
+    let Value::Object(top) = &body else {
+        return Err(LlmProviderError::internal(
+            "the decision body is not a JSON object",
+        ));
+    };
+    write_object(
+        &mut out,
+        top,
+        &[],
+        &mut |out, key, value| match (key, value) {
+            ("questions", Value::Object(questions)) => {
+                write_object(out, questions, &ids, &mut |out, id, value| match (
+                    by_id.get(id),
+                    value,
+                ) {
+                    (Some(Question::Choice { options, .. }), Value::Object(fields)) => {
+                        let names: Vec<&str> = options.iter().map(|o| o.name.as_str()).collect();
+                        write_object(
+                            out,
+                            fields,
+                            &[],
+                            &mut |out, key, value| match (key, value) {
+                                ("criteria", Value::Object(criteria)) => {
+                                    write_object(out, criteria, &names, &mut write_value);
+                                }
+                                _ => write_value(out, key, value),
+                            },
+                        );
+                    }
+                    _ => write_value(out, id, value),
+                });
+            }
+            _ => write_value(out, key, value),
+        },
+    );
+    Ok(out)
+}
+
+fn wire_question(question: &Question) -> Value {
+    match question {
+        Question::YesNo {
+            instructions,
+            true_means,
+            false_means,
+            ..
+        } => {
+            let mut wire = json!({ "type": "noul", "instructions": instructions });
+            let mut criteria = Map::new();
+            if let Some(text) = true_means {
+                criteria.insert("true".into(), json!(text));
+            }
+            if let Some(text) = false_means {
+                criteria.insert("false".into(), json!(text));
+            }
+            if !criteria.is_empty() {
+                wire["criteria"] = Value::Object(criteria);
+            }
+            wire
+        }
+        Question::Choice {
+            instructions,
+            options,
+            ..
+        } => {
+            let criteria: Map<String, Value> = options
+                .iter()
+                .map(|option| (option.name.clone(), json!(option.description)))
+                .collect();
+            json!({ "type": "choice", "instructions": instructions, "criteria": criteria })
+        }
+        Question::Score {
+            instructions,
+            levels,
+            ..
+        } => json!({ "type": "score", "instructions": instructions, "criteria": levels }),
+    }
+}
+
+/// Writes `map` with the keys of `first` that it has first, in that order, then the others; `member` writes
+/// each value.
+fn write_object(
+    out: &mut String,
+    map: &Map<String, Value>,
+    first: &[&str],
+    member: &mut dyn FnMut(&mut String, &str, &Value),
+) {
+    let rest = map
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !first.contains(k));
+    out.push('{');
+    let keys = first.iter().copied().filter(|k| map.contains_key(*k));
+    for (i, (key, value)) in keys
+        .chain(rest)
+        .filter_map(|key| Some((key, map.get(key)?)))
+        .enumerate()
+    {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&Value::String(key.to_owned()).to_string());
+        out.push(':');
+        member(out, key, value);
+    }
+    out.push('}');
+}
+
+fn write_value(out: &mut String, _key: &str, value: &Value) {
+    out.push_str(&value.to_string());
+}
+
+/// The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, "Reading the answer").
+pub(crate) fn parse_answer(
+    request: &DecisionRequest,
+    raw: &[u8],
+) -> Result<DecisionResponse, LlmProviderError> {
+    let parse = |detail: String| LlmProviderError::parse(detail);
+    let body = serde_json::from_slice::<UniqueKeys>(raw)
+        .map_err(|e| parse(format!("invalid decision JSON: {e}")))?
+        .0;
+    let Value::Object(mut body) = body else {
+        return Err(parse("the decision answer is not a JSON object".into()));
+    };
+    if body.get("truncated") == Some(&Value::Bool(true)) {
+        return Err(LlmProviderError::ContextExceeded {
+            model: request.model.clone(),
+            limit_tokens: None,
+            requested_tokens: None,
+        });
+    }
+    let model = match body.remove("model") {
+        Some(Value::String(model)) if !model.is_empty() => Some(model),
+        _ => None,
+    };
+    let usage = body.remove("usage").and_then(|usage| {
+        Some(DecisionUsage {
+            input_tokens: usage.get("input_tokens").and_then(token_count)?,
+            output_tokens: usage.get("output_tokens").and_then(token_count),
+            cached_input_tokens: usage
+                .pointer("/input_tokens_details/cached_tokens")
+                .and_then(token_count),
+        })
+    });
+    let Some(Value::Object(mut answers)) = body.remove("answers") else {
+        return Err(parse("the decision answer has no object of answers".into()));
+    };
+    if let Some(id) = answers
+        .keys()
+        .find(|id| !request.questions.iter().any(|q| q.id() == id.as_str()))
+    {
+        return Err(parse(format!("an answer for {id:?}, which was not asked")));
+    }
+    let answers = request
+        .questions
+        .iter()
+        .map(|question| {
+            let id = question.id();
+            match answers.remove(id) {
+                Some(Value::Object(answer)) => read_answer(question, answer),
+                Some(_) => Err(parse(format!("the answer to {id:?} is not an object"))),
+                None => Err(parse(format!("no answer to {id:?}"))),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(DecisionResponse {
+        model,
+        answers,
+        usage,
+        vendor: body,
+    })
+}
+
+/// One answer, of the question's type or a refusal.
+fn read_answer(
+    question: &Question,
+    mut answer: Map<String, Value>,
+) -> Result<Answer, LlmProviderError> {
+    let id = question.id().to_owned();
+    let wire_type = match question {
+        Question::YesNo { .. } => "noul",
+        Question::Choice { .. } => "choice",
+        Question::Score { .. } => "score",
+    };
+    let parse = |detail: String| LlmProviderError::parse(format!("the answer to {id:?}: {detail}"));
+    let found = answer.remove("type");
+    match found.as_ref().and_then(Value::as_str) {
+        Some("refusal") => {
+            return Ok(Answer::Refused { id, vendor: answer });
+        }
+        Some(t) if t == wire_type => {}
+        _ => {
+            return Err(parse(format!(
+                "its type is {}, not {wire_type} or refusal",
+                found.map_or_else(|| "absent".to_owned(), |t| t.to_string())
+            )));
+        }
+    }
+    let confidence = take(&mut answer, "confidence")
+        .map(|v| {
+            probability(&v).ok_or_else(|| parse("confidence is not a number from 0 to 1".into()))
+        })
+        .transpose()?;
+    match question {
+        Question::YesNo { .. } => {
+            let probability = take(&mut answer, "noul")
+                .map(|v| {
+                    probability(&v).ok_or_else(|| parse("noul is not a number from 0 to 1".into()))
+                })
+                .transpose()?;
+            Ok(Answer::YesNo {
+                id: id.clone(),
+                probability,
+                confidence,
+                vendor: answer,
+            })
+        }
+        Question::Choice { options, .. } => {
+            let choice = match take(&mut answer, "choice") {
+                None => None,
+                Some(Value::String(name)) if options.iter().any(|o| o.name == name) => Some(name),
+                Some(_) => return Err(parse("choice is not the name of an option".into())),
+            };
+            let probabilities = take(&mut answer, "probabilities")
+                .map(|v| {
+                    let names = options.iter().map(|o| o.name.as_str());
+                    let read = keyed(&v, names).map_err(&parse)?;
+                    Ok::<_, LlmProviderError>(
+                        options
+                            .iter()
+                            .zip(read)
+                            .map(|(option, probability)| ChoiceProbability {
+                                name: option.name.clone(),
+                                probability,
+                            })
+                            .collect(),
+                    )
+                })
+                .transpose()?;
+            Ok(Answer::Choice {
+                id: id.clone(),
+                choice,
+                probabilities,
+                confidence,
+                vendor: answer,
+            })
+        }
+        Question::Score { levels, .. } => {
+            // The levels again by index: the caller has them.
+            answer.remove("legend");
+            let top = (levels.len() - 1) as f64;
+            let score = take(&mut answer, "score")
+                .map(|v| {
+                    v.as_f64()
+                        .filter(|s| (0.0..=top).contains(s))
+                        .ok_or_else(|| parse(format!("score is not a number from 0 to {top}")))
+                })
+                .transpose()?;
+            let probabilities = take(&mut answer, "probabilities")
+                .map(|v| {
+                    let indexes: Vec<String> = (0..levels.len()).map(|i| i.to_string()).collect();
+                    keyed(&v, indexes.iter().map(String::as_str)).map_err(&parse)
+                })
+                .transpose()?;
+            Ok(Answer::Score {
+                id: id.clone(),
+                score,
+                probabilities,
+                confidence,
+                vendor: answer,
+            })
+        }
+    }
+}
+
+/// A field of an answer; one whose value is null is absent.
+fn take(answer: &mut Map<String, Value>, name: &str) -> Option<Value> {
+    answer.remove(name).filter(|v| !v.is_null())
+}
+
+/// The probabilities of an object whose keys are exactly `keys`, in their order, adding up to 1.
+fn keyed<'a>(
+    value: &Value,
+    keys: impl ExactSizeIterator<Item = &'a str>,
+) -> Result<Vec<f64>, String> {
+    let Value::Object(map) = value else {
+        return Err("probabilities is not an object".into());
+    };
+    if map.len() != keys.len() {
+        return Err("probabilities does not have one entry per option or level".into());
+    }
+    let read = keys
+        .map(|key| {
+            let p = map
+                .get(key)
+                .ok_or_else(|| format!("probabilities has no entry for {key:?}"))?;
+            probability(p)
+                .ok_or_else(|| format!("the probability of {key:?} is not a number from 0 to 1"))
+        })
+        .collect::<Result<Vec<f64>, String>>()?;
+    let sum: f64 = read.iter().sum();
+    if (sum - 1.0).abs() > SUM_TOLERANCE {
+        return Err(format!("the probabilities add up to {sum}, not 1"));
+    }
+    Ok(read)
+}
+
+fn probability(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|p| (0.0..=1.0).contains(p))
+}
+
+/// A JSON value read with every object's keys checked: a key given twice is an error, so a wrong answer is not
+/// read as a right one.
+struct UniqueKeys(Value);
+
+impl<'de> Deserialize<'de> for UniqueKeys {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer
+            .deserialize_any(UniqueKeysVisitor)
+            .map(UniqueKeys)
+    }
+}
+
+struct UniqueKeysVisitor;
+
+impl<'de> Visitor<'de> for UniqueKeysVisitor {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(Value::Number(v.into()))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(Value::Number(v.into()))
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Value, E> {
+        Number::from_f64(v)
+            .map(Value::Number)
+            .ok_or_else(|| E::custom("a number that is not finite"))
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(Value::String(v.to_owned()))
+    }
+
+    fn visit_string<E>(self, v: String) -> Result<Value, E> {
+        Ok(Value::String(v))
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(UniqueKeys(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
+        let mut map = Map::new();
+        while let Some(key) = access.next_key::<String>()? {
+            let UniqueKeys(value) = access.next_value()?;
+            if map.contains_key(&key) {
+                return Err(A::Error::custom(format!("the key {key:?} is given twice")));
+            }
+            map.insert(key, value);
+        }
+        Ok(Value::Object(map))
+    }
+}
+
+/// `GET /v1/models` in TypeSafe's shape: `models[].name`.
+fn parse_models(raw: &[u8]) -> Result<Vec<ModelInfo>, LlmProviderError> {
+    let body: Value = serde_json::from_slice(raw)
+        .map_err(|e| LlmProviderError::parse(format!("invalid models list JSON: {e}")))?;
+    let models = body
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| LlmProviderError::parse("models list response missing 'models' array"))?;
+    models
+        .iter()
+        .map(|entry| {
+            let name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| {
+                    LlmProviderError::parse("models list entry missing non-empty 'name'")
+                })?;
+            Ok(ModelInfo {
+                id: name.to_owned(),
+                ..ModelInfo::default()
+            })
+        })
+        .collect()
+}
+
+/// A non-`2xx` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a model name.
+fn classify_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    let text = error_text(resp.body);
+    if resp.status != 429 && resp.status >= 400 {
+        let lower = text.to_lowercase();
+        if CONTEXT_EXCEEDED_PHRASES
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+        {
+            return LlmProviderError::ContextExceeded {
+                model: model.to_owned(),
+                limit_tokens: None,
+                requested_tokens: None,
+            };
+        }
+    }
+    classify_generic_status(resp, text)
+}
+
+/// The text of an error body, read from the shapes the servers of the protocol send.
+fn error_text(body: &[u8]) -> String {
+    let raw = || String::from_utf8_lossy(body).into_owned();
+    let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body) else {
+        return raw();
+    };
+    let detail = fields.get("detail");
+    let error = fields.get("error");
+    if let Some(Value::String(text)) = detail {
+        return text.clone();
+    }
+    if let Some(Value::Array(entries)) = detail
+        && let Some(text) = validation_text(entries)
+    {
+        return text;
+    }
+    if let Some(Value::Object(object)) = detail {
+        return coded_message(object).unwrap_or_else(|| detail.map_or_else(raw, Value::to_string));
+    }
+    if let Some(Value::Object(object)) = error
+        && let Some(text) = coded_message(object)
+    {
+        return text;
+    }
+    if let Some(text) = coded_message(&fields) {
+        return text;
+    }
+    if let Some(Value::String(text)) = error {
+        return text.clone();
+    }
+    raw()
+}
+
+/// FastAPI's validation entries: each `msg`, after its `loc` joined with `.` and `: `.
+fn validation_text(entries: &[Value]) -> Option<String> {
+    let texts: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| {
+            let message = entry.get("msg")?.as_str()?;
+            let location: Option<Vec<String>> = entry
+                .get("loc")
+                .and_then(Value::as_array)
+                .filter(|loc| !loc.is_empty())
+                .and_then(|loc| {
+                    loc.iter()
+                        .map(|part| match part {
+                            Value::String(s) => Some(s.clone()),
+                            Value::Number(n) if n.is_i64() || n.is_u64() => Some(n.to_string()),
+                            Value::Null
+                            | Value::Bool(_)
+                            | Value::Number(_)
+                            | Value::Array(_)
+                            | Value::Object(_) => None,
+                        })
+                        .collect()
+                });
+            Some(match location {
+                Some(parts) => format!("{}: {message}", parts.join(".")),
+                None => message.to_owned(),
+            })
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("; "))
+}
+
+/// An object's `message` string, after its `code`, or else its `type`, and `: ` when that is a non-empty string.
+fn coded_message(object: &Map<String, Value>) -> Option<String> {
+    let message = object.get("message")?.as_str()?;
+    let named = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    Some(match named("code").or_else(|| named("type")) {
+        Some(prefix) => format!("{prefix}: {message}"),
+        None => message.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decision::{ChoiceOption, DecisionState};
+
+    fn error_response(status: u16, body: &[u8]) -> ErrorResponse<'_> {
+        ErrorResponse {
+            status,
+            body,
+            retry_after: None,
+            kind: ProviderKind::SystemOne,
+        }
+    }
+
+    #[test]
+    fn the_body_keeps_the_order_of_questions_and_options() {
+        let request = DecisionRequest::new(
+            "m",
+            DecisionState::text("s"),
+            vec![
+                Question::score("z", "x", ["low", "high"]),
+                Question::choice(
+                    "b",
+                    "x",
+                    [
+                        ChoiceOption::new("zeta"),
+                        ChoiceOption::new("alpha").with_description("A"),
+                    ],
+                ),
+                Question::yes_no("a", "x"),
+            ],
+        );
+        let body = request_body(&request).unwrap();
+        assert_eq!(
+            body,
+            r#"{"model":"m","questions":{"z":{"criteria":["low","high"],"instructions":"x","type":"score"},"b":{"criteria":{"zeta":null,"alpha":"A"},"instructions":"x","type":"choice"},"a":{"instructions":"x","type":"noul"}},"state":"s"}"#
+        );
+        let mut options = Map::new();
+        options.insert(
+            "questions".into(),
+            json!({"b": {"criteria": {"beta": "B"}}, "y": {}}),
+        );
+        let body = request_body(&request.with_provider_options(options)).unwrap();
+        assert!(
+            body.contains(r#""criteria":{"zeta":null,"alpha":"A","beta":"B"}"#)
+                && body.contains(r#""type":"noul"},"y":{}}"#),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn error_text_reads_each_shape() {
+        let cases: [(&str, &str); 9] = [
+            (r#"{"detail":"bad"}"#, "bad"),
+            (
+                r#"{"detail":[{"loc":["body",0],"msg":"m1"},{"loc":[],"msg":"m2"},{"msg":7}]}"#,
+                "body.0: m1; m2",
+            ),
+            (r#"{"detail":{"code":"c","message":"m"}}"#, "c: m"),
+            (r#"{"detail":{"reason":"r"}}"#, r#"{"reason":"r"}"#),
+            (
+                r#"{"error":{"code":500,"message":"m","type":"server_error"}}"#,
+                "server_error: m",
+            ),
+            (
+                r#"{"object":"error","message":"m","type":"","code":400}"#,
+                "m",
+            ),
+            (r#"{"error":"plain"}"#, "plain"),
+            (r#"{"detail":[{"loc":["a"]}],"error":"e"}"#, "e"),
+            ("Bad Gateway", "Bad Gateway"),
+        ];
+        for (body, text) in cases {
+            assert_eq!(error_text(body.as_bytes()), text, "{body}");
+        }
+    }
+
+    #[test]
+    fn over_context_is_keyed_on_the_text_not_the_status() {
+        for (status, body) in [
+            (
+                400,
+                r#"{"detail":{"code":"max_tokens_exceeded","message":"m"}}"#,
+            ),
+            (
+                500,
+                r#"{"error":{"message":"input (9 tokens) is too large to process"}}"#,
+            ),
+            (
+                400,
+                r#"{"error":"The prompt is longer than the context length"}"#,
+            ),
+        ] {
+            assert!(matches!(
+                classify_error(&error_response(status, body.as_bytes()), "m"),
+                LlmProviderError::ContextExceeded { .. }
+            ));
+        }
+        assert!(matches!(
+            classify_error(
+                &error_response(429, br#"{"detail":"max_tokens_exceeded"}"#),
+                "m"
+            ),
+            LlmProviderError::RateLimited { .. }
+        ));
+    }
+
+    #[test]
+    fn a_key_given_twice_is_refused_at_any_depth() {
+        assert!(serde_json::from_str::<UniqueKeys>(r#"{"a":[{"b":1,"b":2}]}"#).is_err());
+        let UniqueKeys(value) =
+            serde_json::from_str(r#"{"a":[{"b":1.5,"c":-2,"d":null,"e":true}]}"#).unwrap();
+        assert_eq!(value, json!({"a":[{"b":1.5,"c":-2,"d":null,"e":true}]}));
+    }
+
+    #[test]
+    fn the_factory_gives_a_decider_and_nothing_else() {
+        use crate::adapters::system_one_with;
+        let remote = system_one_with(None, None, ClientOptions::default());
+        assert!(matches!(
+            remote,
+            Err(LlmProviderError::Configuration { .. })
+        ));
+        let local = system_one_with(
+            None,
+            Some("http://127.0.0.1:11434".into()),
+            ClientOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(local.kind(), ProviderKind::SystemOne);
+        assert_eq!(local.auth_mode(), ProviderAuthMode::Unspecified);
+        assert!(local.decider().is_some());
+        assert!(local.chat().is_none());
+        assert!(local.embedder().is_none());
+        assert!(local.transcriber().is_none());
+        assert!(local.image_generator().is_none());
+        assert!(local.speech_generator().is_none());
+        let hosted = crate::adapters::system_one("ts-key").unwrap();
+        assert_eq!(hosted.auth_mode(), ProviderAuthMode::ApiKey);
+    }
+
+    #[test]
+    fn a_credential_other_than_an_api_key_is_refused() {
+        let token = ProviderCredential::oauth_bearer("tok-canary").unwrap();
+        let err = auth_header(&token).unwrap_err();
+        assert!(!err.to_string().contains("tok-canary"));
+    }
+}

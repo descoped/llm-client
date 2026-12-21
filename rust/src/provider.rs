@@ -1,5 +1,6 @@
 use crate::aggregator::StreamAggregator;
 use crate::credential::ProviderAuthMode;
+use crate::decision::{DecisionCapabilities, DecisionRequest, DecisionResponse};
 use crate::error::LlmProviderError;
 use crate::limiter::Limiter;
 use crate::observer::LlmObserver;
@@ -143,6 +144,11 @@ pub trait Provider: Send + Sync {
     fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
         None
     }
+
+    /// The provider's decisions (`spec/v0.1.md` §7.6); `None` when it has none.
+    fn decider(&self) -> Option<Arc<dyn Decider>> {
+        None
+    }
 }
 
 /// Sends a conversation and returns the model's answer, with the provider's credential, limiter, retry
@@ -216,6 +222,22 @@ pub trait SpeechGenerator: Send + Sync {
     ) -> Result<SpeechStream, LlmProviderError>;
 }
 
+/// Answers typed questions about one state with probabilities, with the provider's credential, limiter, retry
+/// policy and observer (`spec/v0.1.md` §7.6). [`Provider::decider`] gives it out.
+#[async_trait::async_trait]
+pub trait Decider: Send + Sync {
+    /// What the provider's wire can send, the same for every model.
+    fn capabilities(&self) -> DecisionCapabilities;
+
+    /// Asks every question of `request` about its state in one call, and gives one answer per question in the
+    /// order asked.
+    async fn decide(
+        &self,
+        request: DecisionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<DecisionResponse, LlmProviderError>;
+}
+
 /// Turns a recording into text, with the provider's credential, limiter, retry policy and observer
 /// (`spec/v0.1.md` §7.3). [`Provider::transcriber`] gives it out.
 #[async_trait::async_trait]
@@ -286,7 +308,7 @@ fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmPro
                 ));
             }
         }
-        ProviderKind::Gemini | ProviderKind::Anthropic => {}
+        ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::SystemOne => {}
     }
     Ok(())
 }
@@ -303,6 +325,11 @@ pub fn preflight_check(
 ) -> Result<(), LlmProviderError> {
     if cancel.is_cancelled() {
         return Err(LlmProviderError::Cancelled);
+    }
+    if kind == ProviderKind::SystemOne {
+        return Err(LlmProviderError::configuration(
+            "a system_one provider has no chat",
+        ));
     }
     if request.model.trim().is_empty() {
         return Err(LlmProviderError::configuration(
@@ -366,7 +393,8 @@ pub fn preflight_check(
         ProviderKind::Openai
         | ProviderKind::OpenaiCompatible
         | ProviderKind::Openrouter
-        | ProviderKind::Anthropic => {}
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => {}
     }
     for message in &request.messages {
         for block in &message.content {
@@ -390,7 +418,9 @@ pub fn preflight_check(
 fn has_computer_use(kind: ProviderKind) -> bool {
     match kind {
         ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
-        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => false,
+        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter | ProviderKind::SystemOne => {
+            false
+        }
     }
 }
 
@@ -413,7 +443,8 @@ fn check_computer_use(kind: ProviderKind, request: &LlmRequest) -> Result<(), Ll
         | ProviderKind::OpenaiCompatible
         | ProviderKind::Openrouter
         | ProviderKind::Gemini
-        | ProviderKind::Anthropic => None,
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => None,
     };
     refused.map_or(Ok(()), |message| {
         Err(LlmProviderError::configuration(message))
@@ -453,7 +484,8 @@ fn check_result_data(kind: ProviderKind, request: &LlmRequest) -> Result<(), Llm
             | ProviderKind::OpenaiCompatible
             | ProviderKind::Openrouter
             | ProviderKind::Gemini
-            | ProviderKind::Anthropic => None,
+            | ProviderKind::Anthropic
+            | ProviderKind::SystemOne => None,
         };
         if let Some(message) = refused {
             return Err(LlmProviderError::configuration(message));
@@ -520,31 +552,39 @@ fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
             | ProviderKind::Gemini
             | ProviderKind::Anthropic
             | ProviderKind::Openrouter => true,
-            ProviderKind::OpenaiCompatible => false,
+            ProviderKind::OpenaiCompatible | ProviderKind::SystemOne => false,
         },
         ProviderTool::WebFetch(_) => match kind {
             ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::Openrouter => true,
-            ProviderKind::Openai | ProviderKind::OpenaiCompatible => false,
+            ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::SystemOne => {
+                false
+            }
         },
         ProviderTool::CodeExecution(_) => match kind {
             ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
-            ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => false,
+            ProviderKind::Openrouter | ProviderKind::OpenaiCompatible | ProviderKind::SystemOne => {
+                false
+            }
         },
         ProviderTool::FileSearch(_) => match kind {
             ProviderKind::Openai | ProviderKind::Gemini => true,
-            ProviderKind::Anthropic | ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => {
-                false
-            }
+            ProviderKind::Anthropic
+            | ProviderKind::Openrouter
+            | ProviderKind::OpenaiCompatible
+            | ProviderKind::SystemOne => false,
         },
         ProviderTool::Mcp(_) => match kind {
             ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
-            ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => false,
+            ProviderKind::Openrouter | ProviderKind::OpenaiCompatible | ProviderKind::SystemOne => {
+                false
+            }
         },
         ProviderTool::ToolSearch(_) => match kind {
             ProviderKind::Openai | ProviderKind::Anthropic => true,
-            ProviderKind::Gemini | ProviderKind::Openrouter | ProviderKind::OpenaiCompatible => {
-                false
-            }
+            ProviderKind::Gemini
+            | ProviderKind::Openrouter
+            | ProviderKind::OpenaiCompatible
+            | ProviderKind::SystemOne => false,
         },
     }
 }
@@ -619,7 +659,10 @@ fn check_provider_tool(
                 ));
             }
         }
-        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter | ProviderKind::Anthropic => {}
+        ProviderKind::OpenaiCompatible
+        | ProviderKind::Openrouter
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => {}
     }
     Ok(())
 }
@@ -654,7 +697,8 @@ fn check_file_search(kind: ProviderKind, search: &FileSearch) -> Result<(), LlmP
             | ProviderKind::Gemini
             | ProviderKind::Anthropic
             | ProviderKind::Openrouter
-            | ProviderKind::OpenaiCompatible,
+            | ProviderKind::OpenaiCompatible
+            | ProviderKind::SystemOne,
             Some(FileFilter::Expression(_) | FileFilter::Object(_)) | None,
         ) => Ok(()),
     }
@@ -825,7 +869,8 @@ fn check_result_media(
         ProviderKind::Openai
         | ProviderKind::Openrouter
         | ProviderKind::Gemini
-        | ProviderKind::Anthropic => None,
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => None,
     };
     refused.map_or(Ok(()), |message| {
         Err(LlmProviderError::configuration(message))

@@ -2,6 +2,7 @@ pub mod adapters;
 pub mod aggregator;
 pub mod cassette;
 pub mod credential;
+pub mod decision;
 pub(crate) mod egress;
 pub mod error;
 pub mod limiter;
@@ -18,12 +19,18 @@ pub use adapters::{
     anthropic, anthropic_with, azure_openai, azure_openai_with, body_delay_hint, create_provider,
     gemini, gemini_vertex, gemini_vertex_with, gemini_with, openai, openai_compatible,
     openai_compatible_with, openai_with, openrouter, openrouter_with, rate_limit_reason,
+    system_one, system_one_with,
 };
 pub use aggregator::StreamAggregator;
 pub use cassette::{
     CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
 };
 pub use credential::{ProviderAuthMode, ProviderCredential};
+pub use decision::{
+    Answer, ChoiceOption, ChoiceProbability, DecisionCapabilities, DecisionRequest,
+    DecisionResponse, DecisionState, DecisionUsage, Question, QuestionType, check_decision_request,
+    parse_decision,
+};
 pub use egress::{
     MAX_DATA_RESPONSE_BODY_BYTES, MAX_ERROR_BODY_BYTES, MAX_RESPONSE_BODY_BYTES,
     capture_safe_headers, parse_delay_hint,
@@ -39,8 +46,8 @@ pub use limiter::{
 pub use observer::{AttemptEndEvent, CallEndEvent, CallOutcome, LlmObserver, Operation, RetryWait};
 pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningField};
 pub use provider::{
-    Chat, ChunkStream, ClientOptions, Embedder, ImageGenerator, MAX_MODEL_LIST_PAGES, Provider,
-    SpeechGenerator, SpeechStream, Transcriber, collect_stream, preflight_check,
+    Chat, ChunkStream, ClientOptions, Decider, Embedder, ImageGenerator, MAX_MODEL_LIST_PAGES,
+    Provider, SpeechGenerator, SpeechStream, Transcriber, collect_stream, preflight_check,
 };
 pub use retry::{
     NoRetry, RandomSource, RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext,

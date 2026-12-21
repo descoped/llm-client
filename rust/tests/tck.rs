@@ -8,6 +8,10 @@ use descoped_llm_client::cassette::{
     CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
 };
 use descoped_llm_client::credential::{ProviderAuthMode, ProviderCredential};
+use descoped_llm_client::decision::{
+    Answer, DecisionCapabilities, DecisionRequest, DecisionResponse, DecisionState, Question,
+    QuestionType, check_decision_request, parse_decision,
+};
 use descoped_llm_client::error::{
     AggregatorError, CoercionError, LlmProviderError, ModelRouteError, ProfileError,
     UpstreamTimeoutPhase,
@@ -854,6 +858,7 @@ fn operation_from(v: &Value) -> Operation {
         "generate_image" => Operation::GenerateImage,
         "generate_speech" => Operation::GenerateSpeech,
         "generate_speech_stream" => Operation::GenerateSpeechStream,
+        "decide" => Operation::Decide,
         other => panic!("unknown operation {other}"),
     }
 }
@@ -1158,6 +1163,54 @@ fn run_cassette_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<
     }
 }
 
+/// `decisions.json` (spec §7.6, §8.1): the rules of a decision request and the reading of an answer.
+fn run_decision_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/decisions.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        match run_decision_case(case) {
+            Ok(()) => passed.push(id),
+            Err(msg) => {
+                eprintln!("FAIL {id}: {msg}");
+                failed.push(id);
+            }
+        }
+    }
+}
+
+fn run_decision_case(case: &Value) -> Result<(), String> {
+    let request: DecisionRequest = serde_json::from_value(case["request"].clone())
+        .map_err(|e| format!("parse request: {e}"))?;
+    let exp = &case["expected"];
+    let expect_ok = exp["ok"].as_bool().unwrap();
+    match case["operation"].as_str().unwrap() {
+        "check_decision_request" => {
+            let capabilities: DecisionCapabilities =
+                serde_json::from_value(case["capabilities"].clone())
+                    .map_err(|e| format!("parse capabilities: {e}"))?;
+            match (check_decision_request(&request, &capabilities), expect_ok) {
+                (Ok(()), true) => Ok(()),
+                (Err(e), false) => verify_expected_error(&e, &exp["error"]),
+                (result, _) => Err(format!("got {result:?}, expected {exp}")),
+            }
+        }
+        "parse_decision" => {
+            let kind: ProviderKind = serde_json::from_value(case["provider_kind"].clone())
+                .map_err(|e| format!("parse provider_kind: {e}"))?;
+            let body = match case.get("body_text").and_then(Value::as_str) {
+                Some(text) => text.as_bytes().to_vec(),
+                None => serde_json::to_vec(&case["body_json"]).unwrap(),
+            };
+            match (parse_decision(kind, &request, &body), expect_ok) {
+                (Ok(response), true) => check_response(&response, exp, "response"),
+                (Err(e), false) => verify_expected_error(&e, &exp["error"]),
+                (result, _) => Err(format!("got {result:?}, expected {exp}")),
+            }
+        }
+        other => Err(format!("unknown operation {other}")),
+    }
+}
+
 fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
     let doc = load_json(&root.join("tck/vectors/request-decoding.json"));
     for case in doc["cases"].as_array().unwrap() {
@@ -1172,6 +1225,9 @@ fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &
             Some("speech_request") => serde_json::from_value::<SpeechRequest>(request).map(|_| ()),
             Some("transcription_request") => {
                 serde_json::from_value::<TranscriptionRequest>(request).map(|_| ())
+            }
+            Some("decision_request") => {
+                serde_json::from_value::<DecisionRequest>(request).map(|_| ())
             }
             Some(other) => panic!("{id}: unknown type {other}"),
         };
@@ -1245,6 +1301,12 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
                 "list_models" => replayer.list_models(&cancel).await.map(|_| None),
                 "embedder" => {
                     if replayer.embedder().is_some() == (step["expected_absent"] == true) {
+                        return Err(format!("step {i}: expected {step}"));
+                    }
+                    continue;
+                }
+                "decider" => {
+                    if replayer.decider().is_some() == (step["expected_absent"] == true) {
                         return Err(format!("step {i}: expected {step}"));
                     }
                     continue;
@@ -1891,7 +1953,10 @@ async fn run_call(
     mode: &str,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    let chat = provider.chat().ok_or_else(|| "no chat".to_string())?;
+    let exp = &sc["expected"];
+    let Some(chat) = expected_part(provider.chat(), exp, "chat")? else {
+        return Ok(());
+    };
     let mut request: LlmRequest = scenario_request(sc, "LlmRequest")?;
     set_mcp_authorization(&mut request, sc.get("mcp_authorization"))?;
     let drop_after = sc
@@ -1910,7 +1975,6 @@ async fn run_call(
         },
         other => return Err(format!("unknown mode {other}")),
     };
-    let exp = &sc["expected"];
     check_chunks(&received, exp, "chunks")?;
     check_stream_outcome(outcome, abandoned, exp, |resp| match exp.get("response") {
         Some(_) => check_response(&resp, exp, "response"),
@@ -2043,6 +2107,16 @@ async fn execute_wire_scenario(
             check_outcome(outcome, exp, |r| check_response(&r, exp, "speech_response"))?;
         }
         "generate_speech_stream" => run_speech_stream(provider, sc, &cancel).await?,
+        "decide" => {
+            let Some(decider) = expected_part(provider.decider(), exp, "decider")? else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "DecisionRequest")?;
+            let outcome = decider.decide(request, &cancel).await;
+            check_outcome(outcome, exp, |r: DecisionResponse| {
+                check_response(&r, exp, "decision_response")
+            })?;
+        }
         "list_models" => {
             let outcome = provider.list_models(&cancel).await;
             check_outcome(outcome, exp, |models| check_models(&models, &exp["models"]))?;
@@ -2323,6 +2397,7 @@ async fn tck_conformance_100_percent() {
     run_safe_header_vectors(&root, &mut passed, &mut failed, &mut not_applicable);
     run_cassette_vectors(&root, &mut passed, &mut failed);
     run_request_decoding_vectors(&root, &mut passed, &mut failed);
+    run_decision_vectors(&root, &mut passed, &mut failed);
     run_cassette_replay_vectors(&root, &mut passed, &mut failed, &mut not_applicable).await;
     run_response_helper_vectors(&root, &mut passed, &mut failed);
     run_message_helper_vectors(&root, &mut passed, &mut failed);
@@ -2628,7 +2703,42 @@ fn closed_vocabulary_exhaustive_canaries() {
             | ProviderKind::OpenaiCompatible
             | ProviderKind::Gemini
             | ProviderKind::Anthropic
-            | ProviderKind::Openrouter => {}
+            | ProviderKind::Openrouter
+            | ProviderKind::SystemOne => {}
+        }
+    }
+    for t in QuestionType::ALL {
+        match t {
+            QuestionType::YesNo | QuestionType::Choice | QuestionType::Score => {}
+        }
+    }
+    for q in [
+        Question::yes_no("a", "x"),
+        Question::choice("b", "x", ["p", "q"]),
+        Question::score("c", "x", ["low", "high"]),
+    ] {
+        match q {
+            Question::YesNo { .. } | Question::Choice { .. } | Question::Score { .. } => {}
+        }
+    }
+    for s in [DecisionState::text("x"), DecisionState::json(json!({}))] {
+        match s {
+            DecisionState::Text { .. } | DecisionState::Json { .. } => {}
+        }
+    }
+    let answers: Vec<Answer> = serde_json::from_value(json!([
+        {"kind": "yes_no", "id": "a"},
+        {"kind": "choice", "id": "b"},
+        {"kind": "score", "id": "c"},
+        {"kind": "refused", "id": "d"}
+    ]))
+    .unwrap();
+    for a in answers {
+        match a {
+            Answer::YesNo { .. }
+            | Answer::Choice { .. }
+            | Answer::Score { .. }
+            | Answer::Refused { .. } => {}
         }
     }
     for p in UpstreamTimeoutPhase::ALL {

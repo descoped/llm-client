@@ -2,7 +2,7 @@ use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{
-    Chat, ChunkStream, Embedder, ImageGenerator, Provider, SpeechGenerator, Transcriber,
+    Chat, ChunkStream, Decider, Embedder, ImageGenerator, Provider, SpeechGenerator, Transcriber,
 };
 use crate::types::{ChatCapability, LlmRequest, LlmResponse, ModelInfo};
 use serde::{Deserialize, Serialize};
@@ -240,6 +240,11 @@ impl Provider for RecordingProvider {
     /// The inner provider's; its calls are not recorded.
     fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         self.inner.transcriber()
+    }
+
+    /// The inner provider's; its calls are not recorded.
+    fn decider(&self) -> Option<Arc<dyn Decider>> {
+        self.inner.decider()
     }
 }
 

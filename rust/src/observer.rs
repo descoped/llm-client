@@ -2,11 +2,12 @@
 //! attempt and how each call ended. Events carry closed, secret-free data and nothing else.
 
 use crate::credential::ProviderAuthMode;
+use crate::decision::{DecisionCapabilities, DecisionRequest, DecisionResponse};
 use crate::egress::{StreamItem, capture_safe_headers};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{
-    Chat, ChunkStream, Embedder, ImageGenerator, Provider, SpeechGenerator, SpeechStream,
+    Chat, ChunkStream, Decider, Embedder, ImageGenerator, Provider, SpeechGenerator, SpeechStream,
     Transcriber,
 };
 use crate::retry::RetrySource;
@@ -47,6 +48,7 @@ pub enum Operation {
     GenerateImage,
     GenerateSpeech,
     GenerateSpeechStream,
+    Decide,
 }
 
 /// The wait the retry policy decided on after an attempt (§6.2).
@@ -214,6 +216,11 @@ struct ObservedTranscriber {
     calls: Arc<Calls>,
 }
 
+struct ObservedDecider {
+    inner: Arc<dyn Decider>,
+    calls: Arc<Calls>,
+}
+
 /// Starts the calls of one provider and of what it gives out: they report to one observer and share the ids.
 struct Calls {
     observer: Arc<dyn LlmObserver>,
@@ -369,6 +376,14 @@ impl Provider for ObservedProvider {
     fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
         let inner = self.inner.speech_generator()?;
         Some(Arc::new(ObservedSpeechGenerator {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+
+    fn decider(&self) -> Option<Arc<dyn Decider>> {
+        let inner = self.inner.decider()?;
+        Some(Arc::new(ObservedDecider {
             inner,
             calls: Arc::clone(&self.calls),
         }))
@@ -531,6 +546,28 @@ impl Embedder for ObservedEmbedder {
             .begin(Operation::Embed, Some(request.model.clone()));
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.embed(request, cancel))
+            .await;
+        call.finish_result(&result, |response| response.usage.map(Into::into));
+        result
+    }
+}
+
+#[async_trait::async_trait]
+impl Decider for ObservedDecider {
+    fn capabilities(&self) -> DecisionCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn decide(
+        &self,
+        request: DecisionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<DecisionResponse, LlmProviderError> {
+        let mut call = self
+            .calls
+            .begin(Operation::Decide, Some(request.model.clone()));
+        let result = CALL
+            .scope(Arc::clone(&call.state), self.inner.decide(request, cancel))
             .await;
         call.finish_result(&result, |response| response.usage.map(Into::into));
         result

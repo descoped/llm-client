@@ -13,15 +13,18 @@ pub enum ProviderKind {
     Gemini,
     Anthropic,
     Openrouter,
+    /// TypeSafe's System One decision protocol (spec §7.6): decisions and no chat.
+    SystemOne,
 }
 
 impl ProviderKind {
-    pub const ALL: [ProviderKind; 5] = [
+    pub const ALL: [ProviderKind; 6] = [
         ProviderKind::Openai,
         ProviderKind::OpenaiCompatible,
         ProviderKind::Gemini,
         ProviderKind::Anthropic,
         ProviderKind::Openrouter,
+        ProviderKind::SystemOne,
     ];
 
     pub fn catalog_provider(self) -> &'static str {
@@ -30,6 +33,7 @@ impl ProviderKind {
             Self::Gemini => "gemini",
             Self::Anthropic => "anthropic",
             Self::Openrouter => "openrouter",
+            Self::SystemOne => "system_one",
         }
     }
 }
@@ -204,8 +208,15 @@ impl ProviderProfile {
             }
         };
 
-        let allows_authless =
-            params.kind == ProviderKind::OpenaiCompatible && is_loopback && api_version.is_none();
+        // A local server often runs without a key (spec §2.2).
+        let allows_authless = match params.kind {
+            ProviderKind::OpenaiCompatible => is_loopback && api_version.is_none(),
+            ProviderKind::SystemOne => is_loopback,
+            ProviderKind::Openai
+            | ProviderKind::Gemini
+            | ProviderKind::Anthropic
+            | ProviderKind::Openrouter => false,
+        };
 
         let mut seen_serves = HashSet::with_capacity(params.serves.len());
         let mut serves = Vec::with_capacity(params.serves.len());
