@@ -348,7 +348,7 @@ final class ReadmeQuickstartTest {
                         List.of(new CassetteEntry(JcsCanonicalizer.requestDigest(req), expected)));
         try (ReplayProvider replayer = ReplayProvider.fromCassette(selected.kind(), cassette)) {
             LlmResponse resp = replayer.dispatch(req);
-            assertTrue(resp.text().equals("Hi!"));
+            assertEquals("Hi!", resp.text());
         }
     }
 

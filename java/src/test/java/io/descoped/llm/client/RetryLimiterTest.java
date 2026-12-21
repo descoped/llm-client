@@ -60,9 +60,6 @@ final class RetryLimiterTest {
         public void onAttemptEnd(AttemptEndEvent event) {
             events.add(event);
         }
-
-        @Override
-        public void onCallEnd(CallEndEvent event) {}
     }
 
     private record Observed(LlmProviderError error, List<AttemptEndEvent> attempts) {}
@@ -75,17 +72,13 @@ final class RetryLimiterTest {
                         ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
                                 .baseUrl("http://127.0.0.1:1")
                                 .build());
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+        CancellationToken cancel = CancellationToken.create();
         try (LlmProvider provider =
                 LlmProviders.create(profile, null, options.observer(observer).build())) {
             LlmProviderException ex =
                     assertThrows(
-                            LlmProviderException.class,
-                            () ->
-                                    provider.dispatch(
-                                            LlmRequest.builder(
-                                                            "m", List.of(Message.user("ping")), 16)
-                                                    .build(),
-                                            CancellationToken.create()));
+                            LlmProviderException.class, () -> provider.dispatch(request, cancel));
             return new Observed(ex.error(), List.copyOf(observer.events));
         }
     }
@@ -124,12 +117,24 @@ final class RetryLimiterTest {
                     }
                 };
         String limited =
-                "HTTP/1.1 429 Too Many Requests\r\nretry-after-ms: 1\r\ncontent-length: 0\r\n"
-                        + "connection: close\r\n\r\n";
+                """
+                HTTP/1.1 429 Too Many Requests\r
+                retry-after-ms: 1\r
+                content-length: 0\r
+                connection: close\r
+                \r
+                """;
         String streamed =
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
-                        + "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},"
-                        + "\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                """
+                HTTP/1.1 200 OK\r
+                content-type: text/event-stream\r
+                connection: close\r
+                \r
+                data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}
+
+                data: [DONE]
+
+                """;
         try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getLoopbackAddress());
                 ExecutorService server = Executors.newSingleThreadExecutor()) {
             Future<?> served =
@@ -504,11 +509,11 @@ final class RetryLimiterTest {
     @Test
     void aWaitingAttemptIsRefusedAfterMaxQueueWait() {
         AimdLimiter limiter = onePlace(Duration.ofMillis(50));
-        limiter.acquire(call("m"), CancellationToken.none());
+        CallInfo info = call("m");
+        CancellationToken none = CancellationToken.none();
+        limiter.acquire(info, none);
         LlmProviderException ex =
-                assertThrows(
-                        LlmProviderException.class,
-                        () -> limiter.acquire(call("m"), CancellationToken.none()));
+                assertThrows(LlmProviderException.class, () -> limiter.acquire(info, none));
         assertEquals(new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null), ex.error());
         assertEquals(0, limiter.snapshot(call("m")).waiting());
     }
@@ -543,7 +548,7 @@ final class RetryLimiterTest {
         assertEquals(0, snapshot.waiting());
     }
 
-    private static void assertCancelled(Future<Permit> future) throws Exception {
+    private static void assertCancelled(Future<Permit> future) {
         ExecutionException ex =
                 assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
         LlmProviderException cause = assertInstanceOf(LlmProviderException.class, ex.getCause());

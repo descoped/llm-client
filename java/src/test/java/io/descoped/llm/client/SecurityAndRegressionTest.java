@@ -58,54 +58,79 @@ import org.junit.jupiter.api.Test;
  */
 final class SecurityAndRegressionTest {
 
+    private static final String API_CANARY = "sk-canary-never-leak-774411";
+    private static final String OAUTH_CANARY = "oauth-canary-never-leak-885522";
+    private static final String ADC_CANARY = "ya29.adc-canary-never-leak-996633";
+    private static final String NON_ASCII_CANARY = "sk-nonascii-canary-caf\u00e9";
+
+    private static void assertNoCanary(String text) {
+        assertFalse(text.contains(API_CANARY));
+        assertFalse(text.contains(OAUTH_CANARY));
+        assertFalse(text.contains(ADC_CANARY));
+    }
+
     @Test
-    void credentialSecretCanaryNeverLeaksAndWipesOnClose() {
-        String apiCanary = "sk-canary-never-leak-774411";
-        String oauthCanary = "oauth-canary-never-leak-885522";
-        String adcCanary = "ya29.adc-canary-never-leak-996633";
-
-        ProviderCredential.ApiKey apiCred = ProviderCredential.apiKey(apiCanary);
-        ProviderCredential.OauthBearer oauthCred = ProviderCredential.oauthBearer(oauthCanary);
-        ProviderCredential.GcpAdc adcCred =
-                ProviderCredential.gcpAdc("my-proj-1", "us-central1", adcCanary);
-
-        // 1. toString() and redactedString() always emit <redacted:kind>, never secrets.
-        assertEquals("<redacted:api_key>", apiCred.toString());
-        assertEquals("<redacted:oauth_bearer>", oauthCred.toString());
-        assertEquals("<redacted:gcp_adc>", adcCred.toString());
-        assertFalse(apiCred.toString().contains(apiCanary));
-        assertFalse(oauthCred.toString().contains(oauthCanary));
-        assertFalse(adcCred.toString().contains(adcCanary));
-
-        // 2. Serialization via JsonCodec or JsonValue.fromJava is refused fail-closed without leaking secrets.
-        for (ProviderCredential cred : List.of(apiCred, oauthCred, adcCred)) {
-            UnsupportedOperationException ex =
-                    assertThrows(
-                            UnsupportedOperationException.class, () -> JsonCodec.stringify(cred));
-            assertFalse(ex.getMessage().contains(apiCanary));
-            assertFalse(ex.getMessage().contains(oauthCanary));
-            assertFalse(ex.getMessage().contains(adcCanary));
-
-            IllegalArgumentException ex2 =
-                    assertThrows(IllegalArgumentException.class, () -> JsonValue.fromJava(cred));
-            assertFalse(ex2.getMessage().contains(apiCanary));
-            assertFalse(ex2.getMessage().contains(oauthCanary));
-            assertFalse(ex2.getMessage().contains(adcCanary));
+    void credentialStringFormsAreRedacted() {
+        try (ProviderCredential.ApiKey apiCred = ProviderCredential.apiKey(API_CANARY);
+                ProviderCredential.OauthBearer oauthCred =
+                        ProviderCredential.oauthBearer(OAUTH_CANARY);
+                ProviderCredential.GcpAdc adcCred =
+                        ProviderCredential.gcpAdc("my-proj-1", "us-central1", ADC_CANARY)) {
+            // toString() and redactedString() always emit <redacted:kind>, never secrets.
+            assertEquals("<redacted:api_key>", apiCred.toString());
+            assertEquals("<redacted:oauth_bearer>", oauthCred.toString());
+            assertEquals("<redacted:gcp_adc>", adcCred.toString());
+            assertNoCanary(apiCred.toString());
+            assertNoCanary(oauthCred.toString());
+            assertNoCanary(adcCred.toString());
         }
+    }
 
-        // 3. Incompatible provider construction error never leaks secret bytes.
+    @Test
+    void credentialSerializationIsRefusedWithoutTheSecret() {
+        try (ProviderCredential.ApiKey apiCred = ProviderCredential.apiKey(API_CANARY);
+                ProviderCredential.OauthBearer oauthCred =
+                        ProviderCredential.oauthBearer(OAUTH_CANARY);
+                ProviderCredential.GcpAdc adcCred =
+                        ProviderCredential.gcpAdc("my-proj-1", "us-central1", ADC_CANARY)) {
+            // Serialization via JsonCodec or JsonValue.fromJava is refused fail-closed.
+            for (ProviderCredential cred : List.of(apiCred, oauthCred, adcCred)) {
+                UnsupportedOperationException ex =
+                        assertThrows(
+                                UnsupportedOperationException.class,
+                                () -> JsonCodec.stringify(cred));
+                assertNoCanary(ex.getMessage());
+                IllegalArgumentException ex2 =
+                        assertThrows(IllegalArgumentException.class, () -> JsonValue.fromJava(cred));
+                assertNoCanary(ex2.getMessage());
+            }
+        }
+    }
+
+    @Test
+    void incompatibleCredentialErrorHidesTheSecret() {
         ProviderProfile openaiProfile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder("openai-main", ProviderKind.OPENAI)
                                 .build());
-        LlmProviderException incompat =
-                assertThrows(
-                        LlmProviderException.class,
-                        () -> LlmProviders.create(openaiProfile, oauthCred));
-        assertInstanceOf(LlmProviderError.Configuration.class, incompat.error());
-        assertFalse(incompat.getMessage().contains(oauthCanary));
+        try (ProviderCredential.OauthBearer oauthCred =
+                ProviderCredential.oauthBearer(OAUTH_CANARY)) {
+            LlmProviderException incompat =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> LlmProviders.create(openaiProfile, oauthCred));
+            assertInstanceOf(LlmProviderError.Configuration.class, incompat.error());
+            assertFalse(incompat.getMessage().contains(OAUTH_CANARY));
+        }
+    }
 
-        // 4. Closing wipes guarded native secret memory and invalidates subsequent secret access.
+    @Test
+    void closeWipesTheSecretOnceAndForAll() {
+        ProviderCredential.ApiKey apiCred = ProviderCredential.apiKey(API_CANARY);
+        ProviderCredential.OauthBearer oauthCred = ProviderCredential.oauthBearer(OAUTH_CANARY);
+        ProviderCredential.GcpAdc adcCred =
+                ProviderCredential.gcpAdc("my-proj-1", "us-central1", ADC_CANARY);
+        // Closing wipes the secret memory and invalidates subsequent secret access.
         assertFalse(apiCred.isClosed());
         apiCred.close();
         assertTrue(apiCred.isClosed());
@@ -114,27 +139,30 @@ final class SecurityAndRegressionTest {
         IllegalStateException afterClose =
                 assertThrows(
                         IllegalStateException.class, () -> apiCred.withSecretBytes(b -> b.length));
-        assertFalse(afterClose.getMessage().contains(apiCanary));
+        assertFalse(afterClose.getMessage().contains(API_CANARY));
 
         oauthCred.close();
         assertTrue(oauthCred.isClosed());
         adcCred.close();
         assertTrue(adcCred.isClosed());
+    }
 
-        // 5. Validation error on CR/LF injection never echoes secret canary.
+    @Test
+    void headerInjectionIsRefusedWithoutEchoingTheSecret() {
         LlmProviderException crlfErr =
                 assertThrows(
                         LlmProviderException.class,
                         () -> ProviderCredential.apiKey("sk-secret-canary\r\nX-Evil: 1"));
         assertInstanceOf(LlmProviderError.Configuration.class, crlfErr.error());
         assertFalse(crlfErr.getMessage().contains("sk-secret-canary"));
+    }
 
-        // 6. Non-ASCII credential fails closed without echoing secret bytes (String and char[]).
-        String nonAsciiCanary = "sk-nonascii-canary-caf\u00e9";
+    @Test
+    void nonAsciiCredentialIsRefusedWithoutEchoingTheSecret() {
         LlmProviderException nonAsciiErr =
                 assertThrows(
                         LlmProviderException.class,
-                        () -> ProviderCredential.apiKey(nonAsciiCanary));
+                        () -> ProviderCredential.apiKey(NON_ASCII_CANARY));
         assertInstanceOf(LlmProviderError.Configuration.class, nonAsciiErr.error());
         assertFalse(nonAsciiErr.getMessage().contains("sk-nonascii-canary"));
         assertFalse(nonAsciiErr.getMessage().contains("caf\u00e9"));
@@ -142,11 +170,14 @@ final class SecurityAndRegressionTest {
         LlmProviderException nonAsciiOauth =
                 assertThrows(
                         LlmProviderException.class,
-                        () -> ProviderCredential.oauthBearer(nonAsciiCanary));
+                        () -> ProviderCredential.oauthBearer(NON_ASCII_CANARY));
         assertInstanceOf(LlmProviderError.Configuration.class, nonAsciiOauth.error());
         assertFalse(nonAsciiOauth.getMessage().contains("sk-nonascii-canary"));
+    }
 
-        // 7. char[] overloads wipe caller buffer in-place on both success and validation failure.
+    @Test
+    void charArrayOverloadsWipeTheCallerBuffer() {
+        // On success and on a validation failure alike.
         char[] validChars = "sk-char-wipe-canary-123".toCharArray();
         try (ProviderCredential.ApiKey charCred = ProviderCredential.apiKey(validChars)) {
             assertEquals("<redacted:api_key>", charCred.toString());
@@ -154,7 +185,7 @@ final class SecurityAndRegressionTest {
                 assertEquals('\0', c);
             }
         }
-        char[] badChars = nonAsciiCanary.toCharArray();
+        char[] badChars = NON_ASCII_CANARY.toCharArray();
         LlmProviderException badCharErr =
                 assertThrows(
                         LlmProviderException.class, () -> ProviderCredential.apiKey(badChars));
@@ -242,10 +273,9 @@ final class SecurityAndRegressionTest {
 
             // Closing the provider wipes its owned Secret; subsequent dispatch fails closed.
             provider.close();
+            CancellationToken none = CancellationToken.none();
             LlmProviderException afterProviderClose =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> provider.dispatch(req, CancellationToken.none()));
+                    assertThrows(LlmProviderException.class, () -> provider.dispatch(req, none));
             assertInstanceOf(LlmProviderError.Configuration.class, afterProviderClose.error());
             assertFalse(afterProviderClose.getMessage().contains("sk-ant-tck"));
         }
@@ -334,9 +364,11 @@ final class SecurityAndRegressionTest {
             ProviderCredential credential = c.credential().get();
             byte[] credentialBytes =
                     heapBytes(
-                            credential instanceof ProviderCredential.GcpAdc
-                                    ? field(credential, "accessTokenSecret")
-                                    : field(credential, "secret"));
+                            field(
+                                    credential,
+                                    credential instanceof ProviderCredential.GcpAdc
+                                            ? "accessTokenSecret"
+                                            : "secret"));
             LlmProvider provider = LlmProviders.create(c.profile(), credential);
             credential.close();
             if (!allZero(credentialBytes)) {
@@ -589,31 +621,24 @@ final class SecurityAndRegressionTest {
     @Test
     void reviewRegressionsFailClosed() {
         // 1. Unknown fields on core request/sampling/profile structs fail closed.
+        JsonValue misspelledSampling =
+                JsonCodec.parse(
+                        """
+                        {
+                          "model": "gpt-6.2-sol",
+                          "messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
+                          "max_tokens": 64,
+                          "sampling": {"temprature": 0.2}
+                        }
+                        """);
         LlmProviderException unknownSampling =
                 assertThrows(
-                        LlmProviderException.class,
-                        () ->
-                                LlmRequest.fromJson(
-                                        JsonCodec.parse(
-                                                """
-                                                {
-                                                  "model": "gpt-6.2-sol",
-                                                  "messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
-                                                  "max_tokens": 64,
-                                                  "sampling": {"temprature": 0.2}
-                                                }
-                                                """)));
+                        LlmProviderException.class, () -> LlmRequest.fromJson(misspelledSampling));
         assertTrue(unknownSampling.getMessage().contains("unknown field"));
 
+        Map<String, String> extraField = Map.of("id", "p1", "kind", "openai", "extra", "bad");
         ProfileException unknownProfile =
-                assertThrows(
-                        ProfileException.class,
-                        () ->
-                                ProviderProfile.fromMap(
-                                        Map.of(
-                                                "id", "p1",
-                                                "kind", "openai",
-                                                "extra", "bad")));
+                assertThrows(ProfileException.class, () -> ProviderProfile.fromMap(extraField));
         assertInstanceOf(ProfileError.UnknownField.class, unknownProfile.error());
 
         // 2. Hostile Vertex project/location values must be rejected.
@@ -689,10 +714,11 @@ final class SecurityAndRegressionTest {
                                           "capabilities": ["basic_completion"]
                                         }
                                         """)));
+        List<ProviderProfile> profiles = List.of(profile);
         ModelRouteException routeErr =
                 assertThrows(
                         ModelRouteException.class,
-                        () -> ModelRouter.resolveModelRoute("shared", catalog, List.of(profile)));
+                        () -> ModelRouter.resolveModelRoute("shared", catalog, profiles));
         assertInstanceOf(ModelRouteError.AmbiguousProvider.class, routeErr.error());
 
         // 5. Chat Completions fails closed on invalid block placement (e.g. tool_result in assistant).
@@ -713,23 +739,19 @@ final class SecurityAndRegressionTest {
                                                                     "c1", "out", false)))),
                                     32)
                             .build();
+            CancellationToken none = CancellationToken.none();
             LlmProviderException badBlock =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> compat.dispatch(badReq, CancellationToken.none()));
+                    assertThrows(LlmProviderException.class, () -> compat.dispatch(badReq, none));
             assertInstanceOf(LlmProviderError.Internal.class, badBlock.error());
         }
 
         // 6. IPv4-mapped IPv6 loopback [::ffff:127.0.0.1] must fail closed as InsecureBaseUrl.
+        ProviderProfileParams mappedParams =
+                ProviderProfileParams.builder("v4mapped", ProviderKind.OPENAI_COMPATIBLE)
+                        .baseUrl("http://[::ffff:127.0.0.1]:8080")
+                        .build();
         ProfileException mappedLoopback =
-                assertThrows(
-                        ProfileException.class,
-                        () ->
-                                ProviderProfile.of(
-                                        ProviderProfileParams.builder(
-                                                        "v4mapped", ProviderKind.OPENAI_COMPATIBLE)
-                                                .baseUrl("http://[::ffff:127.0.0.1]:8080")
-                                                .build()));
+                assertThrows(ProfileException.class, () -> ProviderProfile.of(mappedParams));
         assertInstanceOf(ProfileError.InsecureBaseUrl.class, mappedLoopback.error());
     }
 

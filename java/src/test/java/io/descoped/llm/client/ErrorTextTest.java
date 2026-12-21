@@ -60,10 +60,9 @@ class ErrorTextTest {
         try (LlmProvider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1")) {
             LlmRequest req =
                     LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
+            CancellationToken none = CancellationToken.none();
             LlmProviderException ex =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> provider.dispatch(req, CancellationToken.none()));
+                    assertThrows(LlmProviderException.class, () -> provider.dispatch(req, none));
             assertFalse(
                     (ex + " " + ex.getMessage() + " " + ex.error()).contains("/v1/chat/completions"),
                     () -> "error leaked the request URL: " + ex);
@@ -95,21 +94,18 @@ class ErrorTextTest {
                     "https://-a.com",
                     "https://ex%41mple.com"
                 }) {
+            ProviderProfileParams params =
+                    ProviderProfileParams.builder("p", ProviderKind.OPENAI_COMPATIBLE)
+                            .baseUrl(raw)
+                            .build();
             ProfileException ex =
-                    assertThrows(
-                            ProfileException.class,
-                            () ->
-                                    ProviderProfile.of(
-                                            ProviderProfileParams.builder(
-                                                            "p", ProviderKind.OPENAI_COMPATIBLE)
-                                                    .baseUrl(raw)
-                                                    .build()),
-                            raw);
+                    assertThrows(ProfileException.class, () -> ProviderProfile.of(params), raw);
             assertInstanceOf(ProfileError.InvalidBaseUrl.class, ex.error(), raw);
+            // The factory refuses the URL, so there is no provider to close.
             LlmProviderException direct =
                     assertThrows(
                             LlmProviderException.class,
-                            () -> LlmProviders.openaiCompatible(raw).close(),
+                            () -> LlmProviders.openaiCompatible(raw),
                             raw);
             assertInstanceOf(LlmProviderError.Configuration.class, direct.error(), raw);
         }

@@ -25,9 +25,8 @@ final class McpPreflightTest {
         // A port nothing listens on: a request that passes pre-flight fails on the network.
         try (LlmProvider provider =
                 LlmProviders.anthropic("sk-ant-test", "http://127.0.0.1:9", null)) {
-            return assertThrows(
-                            LlmProviderException.class,
-                            () -> provider.dispatch(request, CancellationToken.none()))
+            CancellationToken none = CancellationToken.none();
+            return assertThrows(LlmProviderException.class, () -> provider.dispatch(request, none))
                     .error();
         }
     }
