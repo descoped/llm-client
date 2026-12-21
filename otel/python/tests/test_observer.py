@@ -67,8 +67,10 @@ async def test_the_span_is_a_child_of_the_callers_and_covers_the_retry() -> None
     call, outer = exporter.get_finished_spans()
     assert call.parent is not None
     assert call.parent.span_id == parent.get_span_context().span_id
-    assert call.start_time is not None and call.end_time is not None
-    assert outer.start_time is not None and outer.end_time is not None
+    assert call.start_time is not None
+    assert call.end_time is not None
+    assert outer.start_time is not None
+    assert outer.end_time is not None
     # Event times are whole milliseconds, so the start can be off by one.
     assert outer.start_time - 1_000_000 <= call.start_time
     assert call.end_time <= outer.end_time
