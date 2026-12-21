@@ -108,7 +108,8 @@ func parseTCKCredential(m map[string]any) (*ProviderCredential, error) {
 }
 
 // setMCPAuthorization gives the request's MCP servers the credentials the scenario names
-// (mcp_authorization), which the JSON form of a request cannot hold.
+// (mcp_authorization), which the JSON form of a request cannot hold. An entry with closed: true is
+// closed once set.
 func setMCPAuthorization(req LlmRequest, auth any) error {
 	byName, _ := auth.(map[string]any)
 	for name, value := range byName {
@@ -121,9 +122,27 @@ func setMCPAuthorization(req LlmRequest, auth any) error {
 		if err != nil {
 			return fmt.Errorf("mcp_authorization: %w", err)
 		}
+		if closed, _ := spec["closed"].(bool); closed {
+			if err := credential.Close(); err != nil {
+				return fmt.Errorf("mcp_authorization: %w", err)
+			}
+		}
 		server.Authorization = credential
 	}
 	return nil
+}
+
+// closeMCPAuthorization closes the credentials setMCPAuthorization gave the request's MCP servers.
+func closeMCPAuthorization(req LlmRequest) {
+	for _, tool := range req.ProviderTools {
+		if mcp, ok := tool.(MCPTool); ok {
+			for _, server := range mcp.Servers {
+				if server.Authorization != nil {
+					_ = server.Authorization.Close()
+				}
+			}
+		}
+	}
 }
 
 // findMCPServer is the request's MCP server of that name, nil when there is none.
@@ -717,6 +736,9 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 		if err := json.Unmarshal(reqBytes, &req); err != nil {
 			t.Fatalf("%s: unmarshal LlmRequest: %v", id, err)
 		}
+		if err := setMCPAuthorization(req, c["mcp_authorization"]); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
 		marshaled, err := json.Marshal(req)
 		if err != nil {
 			t.Fatalf("%s: marshal LlmRequest: %v", id, err)
@@ -735,7 +757,34 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 		}
 		expCanon, _ := jsonString(c, "expected_canonical_json")
 		expSha, _ := jsonString(c, "expected_sha256_hex")
-		if canon == expCanon && sha == expSha {
+		ok := canon == expCanon && sha == expSha
+		// An MCP server's token is never in the JSON form, so neither in the digest, and formatting
+		// the request shows it redacted (spec §1.6).
+		if secrets, has := jsonSlice(c, "must_not_contain"); has {
+			forms := []struct{ name, text string }{
+				{"JSON", string(marshaled)},
+				{"canonical JSON", canon},
+				{"%v", fmt.Sprintf("%v", req)},
+				{"%+v", fmt.Sprintf("%+v", req)},
+			}
+			// A failure names the form and the secret's place in must_not_contain, never its text.
+			for i, secret := range secrets {
+				for _, form := range forms {
+					if strings.Contains(form.text, secret.(string)) {
+						t.Logf("FAIL %s: the %s form holds must_not_contain[%d]", id, form.name, i)
+						ok = false
+					}
+				}
+			}
+			for _, form := range forms[2:] {
+				if !strings.Contains(form.text, "<redacted:oauth_bearer>") {
+					t.Logf("FAIL %s: %s shows no <redacted:oauth_bearer>", id, form.name)
+					ok = false
+				}
+			}
+		}
+		closeMCPAuthorization(req)
+		if ok {
 			*passed = append(*passed, id)
 		} else {
 			t.Logf("FAIL %s\ncanon got: %s\ncanon exp: %s\nsha got: %s\nsha exp: %s", id, canon, expCanon, sha, expSha)

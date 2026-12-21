@@ -1121,12 +1121,36 @@ fn run_cassette_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<
         .filter(|c| c.get("cassette").is_none())
     {
         let id = case["id"].as_str().unwrap().to_string();
-        let req: LlmRequest = serde_json::from_value(case["request"].clone()).unwrap();
+        let mut req: LlmRequest = serde_json::from_value(case["request"].clone()).unwrap();
+        set_mcp_authorization(&mut req, case.get("mcp_authorization")).unwrap();
+        let json = serde_json::to_string(&req).unwrap();
         let raw_val = serde_json::to_value(&req).unwrap();
         let canon = jcs_canonicalize(&raw_val).unwrap();
         let sha = request_digest(&req).unwrap();
-        let ok = canon == case["expected_canonical_json"].as_str().unwrap()
+        let mut ok = canon == case["expected_canonical_json"].as_str().unwrap()
             && sha == case["expected_sha256_hex"].as_str().unwrap();
+        // An MCP server's token is never in the JSON form, so neither in the digest, and formatting
+        // the request shows it redacted (spec §1.6).
+        if let Some(secrets) = case.get("must_not_contain").and_then(Value::as_array) {
+            let debug = format!("{req:?}");
+            // A failure names the form and the secret's place in must_not_contain, never its text.
+            for (i, secret) in secrets.iter().map(|s| s.as_str().unwrap()).enumerate() {
+                for (form, text) in [
+                    ("JSON", &json),
+                    ("canonical JSON", &canon),
+                    ("Debug", &debug),
+                ] {
+                    if text.contains(secret) {
+                        eprintln!("FAIL {id}: the {form} form holds must_not_contain[{i}]");
+                        ok = false;
+                    }
+                }
+            }
+            if !debug.contains("<redacted:oauth_bearer>") {
+                eprintln!("FAIL {id}: Debug shows no <redacted:oauth_bearer>");
+                ok = false;
+            }
+        }
         if !ok {
             eprintln!(
                 "FAIL {id}\ncanon got: {canon}\ncanon exp: {}\nsha got: {sha}",
@@ -1273,8 +1297,12 @@ async fn run_wire_suites(
         for sc in doc["scenarios"].as_array().unwrap() {
             let id = sc["id"].as_str().unwrap().to_string();
             // Rust has no close (spec §2.5): a running call borrows its provider, and ownership
-            // makes a later call a compile error.
-            if !sc["client_options"]["close_after_ms"].is_null() {
+            // makes a later call a compile error; the request owns an MCP server's credential, so
+            // a closed one cannot be set.
+            let closes_mcp_authorization = sc["mcp_authorization"]
+                .as_object()
+                .is_some_and(|auth| auth.values().any(|cred| cred["closed"] == true));
+            if !sc["client_options"]["close_after_ms"].is_null() || closes_mcp_authorization {
                 not_applicable.push(id);
                 continue;
             }

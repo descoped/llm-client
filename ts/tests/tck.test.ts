@@ -168,17 +168,20 @@ function deepEqual(a: unknown, b: unknown): boolean {
 
 /**
  * The request with the credentials the scenario names for its MCP servers (`mcp_authorization`),
- * which the JSON form of a request cannot hold.
+ * which the JSON form of a request cannot hold. An entry with `closed: true` is closed once set.
  */
 function withMcpAuthorization(request: LlmRequest, auth: unknown): LlmRequest {
   if (auth === undefined || auth === null) {
     return request;
   }
   const remaining = new Map(
-    Object.entries(auth as Record<string, Record<string, unknown>>).map(([name, value]) => [
-      name,
-      parseCredentialFixture(value),
-    ]),
+    Object.entries(auth as Record<string, Record<string, unknown>>).map(([name, value]) => {
+      const credential = parseCredentialFixture(value);
+      if (value["closed"] === true) {
+        credential.close();
+      }
+      return [name, credential];
+    }),
   );
   const providerTools = (request.provider_tools ?? []).map((tool) =>
     tool.kind !== "mcp"
@@ -1088,8 +1091,10 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
     cases: Array<{
       id: string;
       request: unknown;
+      mcp_authorization?: unknown;
       expected_canonical_json: string;
       expected_sha256_hex: string;
+      must_not_contain?: string[];
     }>;
   };
 
@@ -1097,10 +1102,39 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
     if ("cassette" in c) {
       continue;
     }
-    const req = parseLlmRequest(c.request);
+    const req = withMcpAuthorization(parseLlmRequest(c.request), c.mcp_authorization);
     const canon = jcsCanonicalize(requestToJson(req));
     const sha = requestDigest(req);
-    const ok = canon === c.expected_canonical_json && sha === c.expected_sha256_hex;
+    let ok = canon === c.expected_canonical_json && sha === c.expected_sha256_hex;
+    // An MCP server's token is never in the JSON form, so neither in the digest, and formatting
+    // the request shows it redacted (spec §1.6).
+    if (c.must_not_contain !== undefined) {
+      const shown = inspect(req, { depth: null });
+      const forms: Array<[string, string]> = [
+        // The object itself, not requestToJson: a toJSON that let the token through shows here.
+        ["JSON", JSON.stringify(req)],
+        ["canonical JSON", canon],
+        ["util.inspect", shown],
+      ];
+      // A failure names the form and the secret's place in must_not_contain, never its text.
+      for (const [i, secret] of c.must_not_contain.entries()) {
+        for (const [form, text] of forms) {
+          if (text.includes(secret)) {
+            console.error(`FAIL ${c.id}: the ${form} form holds must_not_contain[${i}]`);
+            ok = false;
+          }
+        }
+      }
+      if (!shown.includes("<redacted:oauth_bearer>")) {
+        console.error(`FAIL ${c.id}: util.inspect shows no <redacted:oauth_bearer>`);
+        ok = false;
+      }
+    }
+    for (const tool of req.provider_tools ?? []) {
+      if (tool.kind === "mcp") {
+        tool.servers.forEach((server) => server.authorization?.close());
+      }
+    }
     if (ok) {
       passed.push(c.id);
     } else {

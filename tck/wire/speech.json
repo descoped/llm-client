@@ -3237,6 +3237,34 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/speech/err-stream-closed",
+      "description": "A speech generator taken before its provider was closed refuses a stream",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "openrouter-speech",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     }
   ]
 }

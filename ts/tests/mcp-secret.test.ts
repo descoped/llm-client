@@ -1,7 +1,8 @@
 // An MCP server's `authorization` is a secret inside a request (spec §1.6, §2.4): it formats
 // redacted, the JSON form leaves it out, and so the `request_digest` does not hold it. A closed
-// one is refused pre-flight (§2.5, step 10). The TCK cannot state this, because the JSON form of a
-// request has no place for the token.
+// one is refused pre-flight (§2.5, step 10). The TCK pins the same in
+// `vectors/cassette/jcs-mcp-request-with-authorization` and
+// `wire/preflight/err-mcp-authorization-closed`.
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { inspect } from "node:util";

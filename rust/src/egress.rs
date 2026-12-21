@@ -25,8 +25,8 @@ pub const MAX_ERROR_BODY_BYTES: usize = 1_048_576;
 
 /// Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`.
 pub const MAX_RESPONSE_BODY_BYTES: usize = 33_554_432;
-/// The limit of an `embed` answer, whose content is data: the vectors of one full OpenAI call are
-/// 118 MiB as JSON numbers.
+/// The limit of an answer whose content is data, that of `embed`, `generate_image`, `generate_speech`
+/// and `generate_speech_stream`: the vectors of one full OpenAI call are 118 MiB as JSON numbers.
 pub const MAX_DATA_RESPONSE_BODY_BYTES: usize = 268_435_456;
 
 /// Builds a `HeaderValue` marked sensitive (`set_sensitive(true)`) from a `Zeroizing<String>`
