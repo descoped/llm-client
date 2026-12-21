@@ -308,8 +308,9 @@ links.
 ## Releases and packaging
 
 Public releases are triggered manually by the owner from `main` using the release workflows described in
-[`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across all five packages (supporting six
-languages) and bumps all five to that version, but publishes only the packages it changes: the `Published:` line of the
+[`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across the five client packages
+(supporting six languages) and the five OpenTelemetry packages in `otel/`, and bumps all ten to that version, but
+publishes only the packages it changes: the `Published:` line of the
 version's `CHANGELOG.md` section names them, and each release workflow refuses any other
 (`.github/scripts/check-release.sh`, `just release-check <version>`). A package that is not published skips that
 version on its registry. Every release workflow accepts `dry_run=true` to verify packaging, signing, and metadata
@@ -322,11 +323,17 @@ without publishing or pushing tags.
 | Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) (import `descoped_llm_client`) | `.github/workflows/publish-python.yml` | PyPI (environment `pypi`, OIDC trusted publishing, PEP 740 attestations) |
 | Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (module `io.descoped.llm.client`) | `.github/workflows/release.yml` | Maven Central (and SNAPSHOTs on `https://maven.descoped.io/` from `main`) |
 | Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) | `.github/workflows/publish-go.yml` | Go module proxy via tag `go/v<version>` (environment `go`) |
+| Rust OpenTelemetry | `descoped-llm-client-otel` | `.github/workflows/publish-otel-rust.yml` | crates.io (environment `crates-io`, OIDC trusted publishing) |
+| TypeScript OpenTelemetry | `@descoped/llm-client-otel` | `.github/workflows/publish-otel-ts.yml` | npm (environment `npm`, `--provenance`, OIDC trusted publishing) |
+| Python OpenTelemetry | `descoped-llm-client-otel` | `.github/workflows/publish-otel-python.yml` | PyPI (environment `pypi`, OIDC trusted publishing, PEP 740 attestations) |
+| Java OpenTelemetry | `io.descoped.llm:llm-client-otel` | `.github/workflows/release.yml` | Maven Central, a bundle of its own |
+| Go OpenTelemetry | `github.com/descoped/llm-client/otel/go` | `.github/workflows/publish-otel-go.yml` | Go module proxy via tag `otel/go/v<version>` (environment `go`) |
 
-`release.yml` builds `java/` on Temurin JDK 25 with the `central` and `sign` profiles, checks the signed bundle against
-`.github/scripts/check-central-bundle.sh` and `keys.openpgp.org`, uploads it via the Central Portal publisher API
-(`step=central`), and creates the GitHub release from `CHANGELOG.md` once `repo1.maven.org` serves the POM
-(`step=github-release`). `publish-rust.yml` and `publish-ts.yml` build and pack in a job without their registry
+`release.yml` builds `java/` and `otel/java/` on Temurin JDK 25 with the `central` and `sign` profiles, one bundle
+each, checks each signed bundle against `.github/scripts/check-central-bundle.sh` and `keys.openpgp.org`, uploads each
+via the Central Portal publisher API (`step=central`), and creates the GitHub release from `CHANGELOG.md` once
+`repo1.maven.org` serves the POMs (`step=github-release`). `publish-rust.yml` and `publish-ts.yml` and their
+OpenTelemetry counterparts build and pack in a job without their registry
 environment or `id-token`, and publish from a second job that compiles nothing and runs no dependency code
 (`cargo publish --no-verify` of the verified commit, `npm publish` of the packed tarball), as `publish-python.yml`
 uploads the wheel and sdist built in its own `build` job. See [Getting started](../guide/getting-started.md) for

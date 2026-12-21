@@ -163,6 +163,12 @@ All notable changes to `descoped/llm-client` are documented here.
   limiter. It is an observer in a package of its own, so the client gets no new dependency. Prompts, answers and headers
   are never reported. `otel/grafana` holds a Grafana dashboard for their metrics: calls, errors, duration, tokens, rate
   limits, retries and waiting time, by application, provider and model.
+- **Releases:** the OpenTelemetry packages are published like the clients, with the same version and tag:
+  `descoped-llm-client-otel` on crates.io and PyPI, `@descoped/llm-client-otel` on npm,
+  `io.descoped.llm:llm-client-otel` on Maven Central, and `github.com/descoped/llm-client/otel/go` by the tag
+  `otel/go/v<version>`. The `Published:` line names them as `Rust OpenTelemetry`, `TypeScript OpenTelemetry`,
+  `Python OpenTelemetry`, `Java OpenTelemetry` and `Go OpenTelemetry`. Each requires the client from this release on,
+  the first whose attempt event names its provider (and in Go the first whose observer gets the caller's context).
 - **All five languages:** an attempt event names its provider and model: `provider` (the profile `id`), `provider_kind`
   and `model`, as the call event already does. An observer shared by several providers could not tell whose rate limit
   it saw, because the call number starts again in each provider. Code that builds an `AttemptEndEvent` itself, such as a
