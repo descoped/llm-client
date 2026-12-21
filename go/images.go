@@ -337,8 +337,8 @@ func checkImageSource(kind ProviderKind, image MediaSource) error {
 		}
 		return nil
 	case Base64Source:
-		if !imageMediaType.MatchString(source.MediaType) {
-			return NewConfigurationError("an image must have an image media type, such as image/png")
+		if err := checkImageType(source.MediaType); err != nil {
+			return err
 		}
 		if _, ok := decodeBase64(source.Data); !ok {
 			return NewConfigurationError("the data of an image must be base64 and not empty")

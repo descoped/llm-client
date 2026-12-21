@@ -62,6 +62,26 @@ func TestDecisionRequestJSONForm(t *testing.T) {
 	}
 }
 
+func TestDecisionStateOfPartsJSONForm(t *testing.T) {
+	want := `{"kind":"parts","parts":[{"kind":"text","text":"a"},{"kind":"json","value":{"b":1}},` +
+		`{"kind":"image","source":{"kind":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}`
+	got, err := json.Marshal(PartsState{Parts: []StatePart{
+		TextPart{Text: "a"},
+		JSONPart{Value: map[string]any{"b": 1}},
+		ImagePart{Source: Base64Source{MediaType: "image/png", Data: "iVBORw0KGgo="}},
+	}})
+	if err != nil || string(got) != want {
+		t.Fatalf("got %s, %v", got, err)
+	}
+	back, err := UnmarshalDecisionState(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := json.Marshal(back); string(again) != want {
+		t.Fatalf("round trip: %s", again)
+	}
+}
+
 func TestDecisionStateDepthCountsContainersOnly(t *testing.T) {
 	if depthExceeds(map[string]any{"a": json.Number("1")}, 1) {
 		t.Fatal("a flat object is one level")
@@ -91,6 +111,18 @@ func TestDecisionStructureIsCheckedBeforeCapabilities(t *testing.T) {
 	if pe := requireDecisionErrorKind(t, err, ErrKindConfiguration); !strings.Contains(pe.Error(), "no yes_no questions") {
 		t.Fatal(pe)
 	}
+	noParts := allDecisionCapabilities()
+	for message, parts := range map[string][]StatePart{
+		"at least one part":      nil,
+		"no state made of parts": {TextPart{Text: "x"}},
+	} {
+		req := textDecision(YesNoQuestion{ID: "a", Instructions: "x"})
+		req.State = PartsState{Parts: parts}
+		err = CheckDecisionRequest(req, noParts)
+		if pe := requireDecisionErrorKind(t, err, ErrKindConfiguration); !strings.Contains(pe.Error(), message) {
+			t.Fatal(pe)
+		}
+	}
 }
 
 // Go only: a nil or pointer variant, and a JSON state encoding/json cannot write, are refused as configuration.
@@ -103,10 +135,19 @@ func TestDecisionRequestRefusesWhatIsNoValue(t *testing.T) {
 		"pointer question": {Model: "m", State: TextState{Text: "s"}, Questions: []Question{&yesNo}},
 		"NaN in the state": {Model: "m", State: JSONState{Value: []any{math.NaN()}}, Questions: []Question{yesNo}},
 		"a huge number":    {Model: "m", State: JSONState{Value: []any{json.Number("1e400")}}, Questions: []Question{yesNo}},
+		"nil part":         {Model: "m", State: PartsState{Parts: []StatePart{nil}}, Questions: []Question{yesNo}},
+		"pointer part":     {Model: "m", State: PartsState{Parts: []StatePart{&TextPart{Text: "s"}}}, Questions: []Question{yesNo}},
+		"nil source":       {Model: "m", State: PartsState{Parts: []StatePart{ImagePart{}}}, Questions: []Question{yesNo}},
+		"pointer source":   {Model: "m", State: PartsState{Parts: []StatePart{ImagePart{Source: &URLSource{URL: "u"}}}}, Questions: []Question{yesNo}},
+		"NaN in a part":    {Model: "m", State: PartsState{Parts: []StatePart{JSONPart{Value: []any{math.NaN()}}}}, Questions: []Question{yesNo}},
 		"a channel":        {Model: "m", State: JSONState{Value: map[string]any{"c": make(chan int)}}, Questions: []Question{yesNo}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			requireDecisionErrorKind(t, CheckDecisionRequest(req, allDecisionCapabilities()), ErrKindConfiguration)
+			err := CheckDecisionRequest(req, openAIDecider{}.Capabilities())
+			requireDecisionErrorKind(t, err, ErrKindConfiguration)
+			if strings.Contains(err.Error(), "unknown") {
+				t.Fatal(err)
+			}
 		})
 	}
 	// A struct is written as an object, so it is a state.
