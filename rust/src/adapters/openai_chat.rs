@@ -3,17 +3,20 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value, images,
     is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put, speech,
-    tool_result_output, transcription, url_citation, wire_location,
+    system_one, tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
+use crate::decision::{
+    DecisionCapabilities, DecisionRequest, DecisionResponse, check_decision_request,
+};
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
 };
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{
-    Chat, ChunkStream, ClientOptions, Embedder, ImageGenerator, Provider, SpeechGenerator,
+    Chat, ChunkStream, ClientOptions, Decider, Embedder, ImageGenerator, Provider, SpeechGenerator,
     SpeechStream, Transcriber, preflight_check,
 };
 use crate::schema::is_strict_conformant;
@@ -338,6 +341,14 @@ impl Provider for OpenAiChatProvider {
 
     fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
         Some(self.connection.clone())
+    }
+
+    /// OpenRouter's decision route; Chat Completions has none.
+    fn decider(&self) -> Option<Arc<dyn Decider>> {
+        match self.connection.dialect {
+            ChatDialect::OpenRouter => Some(self.connection.clone()),
+            ChatDialect::GenericCompat | ChatDialect::Azure => None,
+        }
     }
 
     async fn list_models(
@@ -682,6 +693,83 @@ impl Embedder for Connection {
             )
             .await
     }
+}
+
+/// OpenRouter's decision route, which speaks the System One protocol (`spec/v0.1.md` §7.6, OpenRouter). Only an
+/// `openrouter` provider gives it out.
+#[async_trait::async_trait]
+impl Decider for Connection {
+    fn capabilities(&self) -> DecisionCapabilities {
+        system_one::capabilities()
+    }
+
+    async fn decide(
+        &self,
+        request: DecisionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<DecisionResponse, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        check_decision_request(&request, &Decider::capabilities(self))?;
+        let preferences = self
+            .egress
+            .options()
+            .openrouter_provider_preferences
+            .as_ref();
+        let body = system_one::request_body(&request, preferences)?;
+        let url = self.endpoint_url("decisions")?;
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::decide(&request.model),
+                |client| {
+                    let req = client.post(&url).body(body.clone());
+                    self.apply_headers(req, false)
+                },
+                |resp| {
+                    system_one::context_exceeded(
+                        resp.status,
+                        &error_message(resp.body),
+                        &request.model,
+                    )
+                    .unwrap_or_else(|| self.classify_error(resp, &request.model))
+                },
+                |raw| parse_decision_answer(&request, raw),
+                |response| response.usage.as_ref().map(Into::into),
+            )
+            .await
+    }
+}
+
+/// The answer to `request` in the body of a `2xx` answer from OpenRouter's decision route: System One's, with
+/// the cost and the receipt in `upstream_route` as on its chat.
+pub(crate) fn parse_decision_answer(
+    request: &DecisionRequest,
+    raw: &[u8],
+) -> Result<DecisionResponse, LlmProviderError> {
+    let body = system_one::read_body(raw)?;
+    let upstream_route = openrouter_route(&body);
+    Ok(DecisionResponse {
+        upstream_route,
+        ..system_one::read_decision(request, body)?
+    })
+}
+
+/// The message of an OpenRouter error body: `error.message` with the provider's text after it, or the body's own
+/// text when it has no `error.message` string.
+fn error_message(body: &[u8]) -> String {
+    let named = with_provider_message(body);
+    let body = named.as_deref().unwrap_or(body);
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .as_ref()
+        .and_then(|v| v.pointer("/error/message"))
+        .and_then(Value::as_str)
+        .map_or_else(
+            || String::from_utf8_lossy(body).into_owned(),
+            ToOwned::to_owned,
+        )
 }
 
 /// The error body with the provider's own message after `OpenRouter`'s (spec §7, Provider errors), or `None`
@@ -1200,6 +1288,12 @@ fn parse_chat_usage(usage_val: Option<&Value>) -> TokenUsage {
 }
 
 pub(super) fn parse_openrouter_route(val: &Value) -> Option<UpstreamRoute> {
+    val.as_object().and_then(openrouter_route)
+}
+
+/// `usage.cost` as the settled cost and the response `id` as the receipt (spec §7, OpenRouter); `None` when the
+/// body has neither.
+fn openrouter_route(val: &Map<String, Value>) -> Option<UpstreamRoute> {
     let settled_cost_usd = val.get("usage").and_then(|u| u.get("cost")).and_then(|c| {
         if let Some(s) = c.as_str() {
             Some(s.to_string())
@@ -1685,5 +1779,55 @@ impl ChatStreamTranslator {
         }
 
         Ok(chunks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decision::DecisionState;
+
+    fn request() -> DecisionRequest {
+        DecisionRequest::new(
+            "m",
+            DecisionState::text("s"),
+            vec![crate::decision::Question::yes_no("q", "Q?")],
+        )
+    }
+
+    #[test]
+    fn only_openrouter_gives_out_a_decider() {
+        let openrouter = crate::adapters::openrouter("sk-or-canary").unwrap();
+        assert!(openrouter.decider().is_some());
+        assert!(openrouter.chat().is_some());
+        let compatible = crate::adapters::openai_compatible("http://127.0.0.1:8080", None).unwrap();
+        assert!(compatible.decider().is_none());
+    }
+
+    #[test]
+    fn the_decision_answer_carries_the_cost_and_the_receipt() {
+        let body = br#"{"model":"m-1","answers":{"q":{"type":"noul","noul":0.5}},"usage":{"input_tokens":3,"cost":1.1e-7},"id":"gen-dec-1","provider":"P"}"#;
+        let response = parse_decision_answer(&request(), body).unwrap();
+        assert_eq!(
+            response.upstream_route,
+            Some(UpstreamRoute {
+                settled_cost_usd: Some("0.00000011".into()),
+                provider_receipt: Some("gen-dec-1".into()),
+            })
+        );
+        assert_eq!(response.usage.unwrap().vendor["cost"], json!(1.1e-7));
+        assert_eq!(response.vendor["id"], json!("gen-dec-1"));
+        let system_one = system_one::parse_answer(&request(), body).unwrap();
+        assert_eq!(system_one.upstream_route, None);
+    }
+
+    #[test]
+    fn the_error_message_holds_the_provider_text() {
+        let raw = br#"{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"error\":{\"message\":\"9 prompt tokens exceed max_num_batched_tokens=8\"}}"}}}"#;
+        assert_eq!(
+            error_message(raw),
+            "Provider returned error: 9 prompt tokens exceed max_num_batched_tokens=8"
+        );
+        assert_eq!(error_message(b"Bad Gateway"), "Bad Gateway");
     }
 }

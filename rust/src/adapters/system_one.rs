@@ -1,6 +1,7 @@
 //! TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
 //! and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for
-//! the model list. A `system_one` provider gives out a [`Decider`] and no other call interface.
+//! the model list. A `system_one` provider gives out a [`Decider`] and no other call interface. OpenRouter's
+//! decision route speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here.
 
 use crate::adapters::provider_options::with_options;
 use crate::adapters::token_count;
@@ -29,12 +30,14 @@ pub const SYSTEM_ONE_DEFAULT_BASE_URL: &str = "https://api.typesafe.ai";
 /// How far the probabilities of one answer may add up away from 1.
 const SUM_TOLERANCE: f64 = 1e-6;
 
-/// The phrases of an error that says the state does not fit the model: TypeSafe's code, llama.cpp's `500` and
-/// Ollama's `400`. Matched on the lowercased text of the error.
-const CONTEXT_EXCEEDED_PHRASES: [&str; 3] = [
+/// The phrases of an error that says the state does not fit the model: TypeSafe's code, llama.cpp's `500`,
+/// Ollama's `400` and DeepInfra's `400` for a decision model, which reads a prompt in one step. Matched on the
+/// lowercased text of the error.
+const CONTEXT_EXCEEDED_PHRASES: [&str; 4] = [
     "max_tokens_exceeded",
     "is too large to process",
     "the prompt is longer than the context length",
+    "prompt tokens exceed max_num_batched_tokens",
 ];
 
 /// What every call needs: where the provider is, the credential and the egress. The provider and its decider
@@ -164,12 +167,7 @@ impl Provider for SystemOneProvider {
 #[async_trait::async_trait]
 impl Decider for Connection {
     fn capabilities(&self) -> DecisionCapabilities {
-        DecisionCapabilities {
-            question_types: QuestionType::ALL.into_iter().collect(),
-            yes_no_definitions: true,
-            state_json: true,
-            refusal: true,
-        }
+        capabilities()
     }
 
     async fn decide(
@@ -181,7 +179,7 @@ impl Decider for Connection {
             return Err(LlmProviderError::Cancelled);
         }
         check_decision_request(&request, &self.capabilities())?;
-        let body = request_body(&request)?;
+        let body = request_body(&request, None)?;
         let url = self.url("/v1/systemone");
         self.egress
             .unary(
@@ -202,9 +200,22 @@ impl Decider for Connection {
     }
 }
 
+/// What the protocol can send: every question type, definitions of yes and no, a JSON state and a refusal.
+pub(crate) fn capabilities() -> DecisionCapabilities {
+    DecisionCapabilities {
+        question_types: QuestionType::ALL.into_iter().collect(),
+        yes_no_definitions: true,
+        state_json: true,
+        refusal: true,
+    }
+}
+
 /// The body of `POST /v1/systemone`, with the members of `questions` and of a choice's `criteria` in the order
-/// given, and any that `provider_options` adds after them.
-fn request_body(request: &DecisionRequest) -> Result<String, LlmProviderError> {
+/// given, and any that `provider_options` adds after them. `provider` is OpenRouter's preferences object.
+pub(crate) fn request_body(
+    request: &DecisionRequest,
+    provider: Option<&Value>,
+) -> Result<String, LlmProviderError> {
     let questions: Map<String, Value> = request
         .questions
         .iter()
@@ -214,10 +225,11 @@ fn request_body(request: &DecisionRequest) -> Result<String, LlmProviderError> {
         DecisionState::Text { text } => Value::String(text.clone()),
         DecisionState::Json { value } => value.clone(),
     };
-    let body = with_options(
-        json!({ "model": request.model, "state": state, "questions": questions }),
-        &request.provider_options,
-    )?;
+    let mut body = json!({ "model": request.model, "state": state, "questions": questions });
+    if let Some(provider) = provider {
+        body["provider"] = provider.clone();
+    }
+    let body = with_options(body, &request.provider_options)?;
     let by_id: HashMap<&str, &Question> = request
         .questions
         .iter()
@@ -341,11 +353,27 @@ pub(crate) fn parse_answer(
     request: &DecisionRequest,
     raw: &[u8],
 ) -> Result<DecisionResponse, LlmProviderError> {
-    let parse = |detail: String| LlmProviderError::parse(detail);
-    let body = read_unique_keys(raw).map_err(|e| parse(format!("invalid decision JSON: {e}")))?;
-    let Value::Object(mut body) = body else {
-        return Err(parse("the decision answer is not a JSON object".into()));
+    read_decision(request, read_body(raw)?)
+}
+
+/// The body of a `2xx` answer: a JSON object, each key once, nested at most [`MAX_STATE_DEPTH`] levels.
+pub(crate) fn read_body(raw: &[u8]) -> Result<Map<String, Value>, LlmProviderError> {
+    let body = read_unique_keys(raw)
+        .map_err(|e| LlmProviderError::parse(format!("invalid decision JSON: {e}")))?;
+    let Value::Object(body) = body else {
+        return Err(LlmProviderError::parse(
+            "the decision answer is not a JSON object",
+        ));
     };
+    Ok(body)
+}
+
+/// The answer to `request` in a body [`read_body`] read.
+pub(crate) fn read_decision(
+    request: &DecisionRequest,
+    mut body: Map<String, Value>,
+) -> Result<DecisionResponse, LlmProviderError> {
+    let parse = |detail: String| LlmProviderError::parse(detail);
     if body.get("truncated") == Some(&Value::Bool(true)) {
         return Err(LlmProviderError::ContextExceeded {
             model: request.model.clone(),
@@ -383,6 +411,7 @@ pub(crate) fn parse_answer(
         model,
         answers,
         usage,
+        upstream_route: None,
         vendor: body,
     })
 }
@@ -682,20 +711,24 @@ fn parse_models(raw: &[u8]) -> Result<Vec<ModelInfo>, LlmProviderError> {
 /// A non-`2xx` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a model name.
 fn classify_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
     let text = error_text(resp.body);
-    if resp.status != 429 && resp.status >= 400 {
-        let lower = text.to_lowercase();
-        if CONTEXT_EXCEEDED_PHRASES
+    context_exceeded(resp.status, &text, model)
+        .unwrap_or_else(|| classify_generic_status(resp, text))
+}
+
+/// `context_exceeded` when an error of `status`, `400` or above but not `429`, says in `text` that the state does
+/// not fit the model (`spec/v0.1.md` §7.6, System One rule 2), whatever the status says.
+pub(crate) fn context_exceeded(status: u16, text: &str, model: &str) -> Option<LlmProviderError> {
+    let lower = text.to_lowercase();
+    (status != 429
+        && status >= 400
+        && CONTEXT_EXCEEDED_PHRASES
             .iter()
-            .any(|phrase| lower.contains(phrase))
-        {
-            return LlmProviderError::ContextExceeded {
-                model: model.to_owned(),
-                limit_tokens: None,
-                requested_tokens: None,
-            };
-        }
-    }
-    classify_generic_status(resp, text)
+            .any(|phrase| lower.contains(phrase)))
+    .then(|| LlmProviderError::ContextExceeded {
+        model: model.to_owned(),
+        limit_tokens: None,
+        requested_tokens: None,
+    })
 }
 
 /// The text of an error body, read from the shapes the servers of the protocol send.
@@ -810,7 +843,7 @@ mod tests {
                 Question::yes_no("a", "x"),
             ],
         );
-        let body = request_body(&request).unwrap();
+        let body = request_body(&request, None).unwrap();
         assert_eq!(
             body,
             r#"{"model":"m","questions":{"z":{"criteria":["low","high"],"instructions":"x","type":"score"},"b":{"criteria":{"zeta":null,"alpha":"A"},"instructions":"x","type":"choice"},"a":{"instructions":"x","type":"noul"}},"state":"s"}"#
@@ -820,10 +853,15 @@ mod tests {
             "questions".into(),
             json!({"b": {"criteria": {"beta": "B"}}, "y": {}}),
         );
-        let body = request_body(&request.with_provider_options(options)).unwrap();
+        let body = request_body(
+            &request.with_provider_options(options),
+            Some(&json!({"sort": "price"})),
+        )
+        .unwrap();
         assert!(
             body.contains(r#""criteria":{"zeta":null,"alpha":"A","beta":"B"}"#)
-                && body.contains(r#""type":"noul"},"y":{}}"#),
+                && body.contains(r#""type":"noul"},"y":{}}"#)
+                && body.contains(r#""provider":{"sort":"price"}"#),
             "{body}"
         );
     }
@@ -869,6 +907,10 @@ mod tests {
             (
                 400,
                 r#"{"error":"The prompt is longer than the context length"}"#,
+            ),
+            (
+                400,
+                r#"{"error":{"message":"question 'q': 9 prompt tokens exceed max_num_batched_tokens=8","type":"BadRequestError","code":400}}"#,
             ),
         ] {
             assert!(matches!(
