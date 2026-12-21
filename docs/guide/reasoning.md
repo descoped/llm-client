@@ -18,24 +18,24 @@ how each provider kind maps to an endpoint.
 
 | Provider kind | Field | `none` | `minimal` to `max` |
 | --- | --- | --- | --- |
-| `openai` (Responses) | `reasoning.effort` | `"none"` | the level as it is |
-| `openai_compatible` (Chat Completions, Azure) | `reasoning_effort` | `"none"` | the level as it is |
-| `openrouter` | `reasoning.effort` | `"none"` | the level as it is |
-| `gemini` | `generationConfig.thinkingConfig` | refused before the network (`configuration`) | `includeThoughts: true` and `thinkingLevel` in capitals (`"MINIMAL"` to `"MAX"`) |
-| `anthropic` | `thinking` and `output_config.effort` | `thinking: {"type": "disabled"}` | `thinking: {"type": "adaptive"}` and the level as `effort`; `minimal` is sent as `"low"` |
+| `openai` (Responses) | `reasoning.effort` | `"none"` | verbatim effort string |
+| `openai_compatible` (Chat Completions, Azure) | `reasoning_effort` | `"none"` | verbatim effort string |
+| `openrouter` | `reasoning.effort` | `"none"` | verbatim effort string |
+| `gemini` | `generationConfig.thinkingConfig` | rejected during preflight (`configuration`) | `includeThoughts: true` and uppercase `thinkingLevel` (`"MINIMAL"` to `"MAX"`) |
+| `anthropic` | `thinking` and `output_config.effort` | `thinking: {"type": "disabled"}` | `thinking: {"type": "adaptive"}` and `output_config.effort`; `minimal` maps to `"low"` |
 
-Gemini has no thinking level that turns thinking off, so `none` fails as `configuration` before any call; leave
-`reasoning` unset for the model's default, or use `minimal`. Anthropic has no effort level below `low`, so `minimal`
-maps to `low`. When `response_format` is `json_schema`, Anthropic merges `effort` and `format` into one `output_config`
-object and never sends `budget_tokens`.
+Gemini has no thinking level that disables reasoning, so `none` fails preflight with `configuration`; leave `reasoning`
+unset for the model default or use `minimal`. Anthropic has no effort level below `low`, so `minimal` maps to `low`.
+When `response_format` is `json_schema`, Anthropic merges `effort` and `format` into a single `output_config` object and
+never sends `budget_tokens`.
 
-Which levels a model accepts is decided by the vendor: many models have no `xhigh` or `max`, and some cannot turn
-reasoning off. A level the model does not accept returns HTTP `400`, which surfaces as a `status` error without retries.
+Supported effort levels vary by model: many models reject `xhigh` or `max`, and some cannot disable reasoning.
+Unsupported levels return HTTP `400`, surfacing as a non-retried `status` error.
 
 ## Thinking blocks in responses
 
-Responses represent reasoning output with `ContentBlock` variants of their own, alongside `text` and `tool_use`
-blocks. See [Responses](responses.md) for the full `LlmResponse` layout.
+Reasoning output is represented by dedicated `ContentBlock` variants alongside `text` and `tool_use` blocks. See
+[Responses](responses.md) for the full `LlmResponse` layout.
 
 - `thinking` carries `text` plus optional opaque `signature` and `encrypted` strings. Anthropic populates `signature`,
   Gemini populates `signature` from `thoughtSignature`, OpenAI Responses populates `encrypted` from `encrypted_content`,
@@ -59,13 +59,13 @@ Always pass `response.to_assistant_message()` back in `messages` when continuing
   parts. It omits `redacted_thinking`.
 - **OpenAI Responses** replays `thinking` blocks that have non-empty `text` or an `encrypted` payload as
   `type: "reasoning"` input items with `summary` and optional `encrypted_content`. It omits `redacted_thinking`.
-- **OpenRouter** replays the `encrypted` payload as `reasoning_details`, unmodified and in order, or plain thinking text
-  as `reasoning` when there is no payload. The payload comes last in the response, often as a `thinking` block
-  with empty `text`.
-- **OpenAI-compatible** servers get plain thinking text back only when the profile sets `reasoning_field`, because they
-  differ in the message field they take and some refuse one they do not know. DeepSeek, Moonshot and Z.ai take
-  `reasoning_content`, and DeepSeek requires it in a conversation with tools. Cerebras takes `reasoning`. The direct
-  factory has no parameter for it: build the profile and pass it to `create_provider`.
+- **OpenRouter** replays the `encrypted` payload verbatim as `reasoning_details` in order, or plain thinking text as
+  `reasoning` when no encrypted payload is present. The encrypted payload arrives last in the response, often in a
+  `thinking` block with empty `text`.
+- **OpenAI-compatible** servers receive plain thinking text on replay only when the profile sets `reasoning_field`,
+  because vendors use incompatible field names and some reject unknown fields. DeepSeek, Moonshot, and Z.ai expect
+  `reasoning_content` (required by DeepSeek in multi-turn tool loops); Cerebras expects `reasoning`. Direct factories
+  omit this parameter; construct a `ProviderProfile` and pass it to `create_provider`.
 
 OpenRouter and OpenAI-compatible requests omit `redacted_thinking` and any `thinking` block that carries another
 vendor's `signature` or `encrypted` payload.

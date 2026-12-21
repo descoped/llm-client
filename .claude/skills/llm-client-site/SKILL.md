@@ -3,13 +3,13 @@ name: llm-client-site
 description: >-
   The standard and the way of working for the llm-client documentation site (site/, published on GitHub Pages at
   llmc.descoped.io) and above all its landing page: say what the library does, why it is built that way and how it is
-  used, in plain English with no problem-and-solution framing, for developers and AI assistants, one section at a time,
-  measured at real widths before anyone sees it. Also covers the krantho static site's files, the sidebar groups,
-  the Pages workflow, the section contract of the landing page, figures, and the checks. Use whenever a task touches
-  site/, content/landing/home.md, app/page.tsx, app/globals.css, components/, .github/workflows/pages.yml, the
-  sidebar or look of the documentation pages, llms.txt or the sitemap, or asks to build, finish, redesign, reword,
-  review or publish the llm-client website or landing page, even when the word site is not used. The text of the
-  documentation pages themselves is the llm-client-docs skill.
+  used, in direct engineering English with no problem-and-solution framing, for AI developers and coding assistants,
+  one section at a time, measured at real widths before anyone sees it. Also covers the krantho static site's files,
+  the sidebar groups, the Pages workflow, the section contract of the landing page, figures, and the checks. Use
+  whenever a task touches site/, content/landing/home.md, app/page.tsx, app/globals.css, components/,
+  .github/workflows/pages.yml, the sidebar or look of the documentation pages, llms.txt or the sitemap, or asks to
+  build, finish, redesign, reword, review or publish the llm-client website or landing page, even when the word site
+  is not used. The text of the documentation pages themselves is the llm-client-docs skill.
 ---
 
 # The llm-client site
@@ -61,20 +61,20 @@ The sections, each answering one question a developer arriving from a search has
 section contract; renaming one means renaming it in `krantho.collections.ts` too. What each section is about, what in
 the code backs it and its row kind are in `references/landing-sections.md`.
 
-1. One call that works with every vendor
-2. How a call travels from your code to the vendor
-3. The same library in six languages
-4. What comes back is typed
-5. Streaming ends in the same response as a plain call
-6. Embeddings, transcription, speech and images from the same provider
-7. Tools the vendor runs during a call
-8. Checked before anything is sent
-9. Retries, timeouts and cancellation
-10. Watch every attempt with one hook
-11. Test your code without a network
-12. One specification and one test suite for every language
-13. What llm-client leaves out on purpose
-14. Written for developers and AI assistants
+1. One unified API across every vendor
+2. Request lifecycle and architecture
+3. Pre-flight validation and secret safety
+4. Typed responses and verbatim multi-turn replay
+5. Streaming with unary parity
+6. Embeddings, transcription, speech and images
+7. Provider-hosted tools and computer use
+8. Pluggable retries, timeouts and limiters
+9. Observability with hooks and OpenTelemetry
+10. Native clients for six languages
+11. Offline testing with cross-language cassettes
+12. One specification, one conformance suite
+13. Strict scope, zero framework lock-in
+14. Documentation for developers and AI assistants
 15. Add it to your project
 
 The page is made of what the code does (the product inventory), not of sentences lifted from the documentation. Every
@@ -83,16 +83,26 @@ repeat a charge") is a claim too, and is run, not reasoned.
 
 ### The voice on the landing page
 
-A narrator who explains: what it does first, then why, then how, then what the reader gets. Marketing that sells,
-made only of what the code does, and written for an engineer.
+Direct, precise engineering English for AI developers: state what it does, why it is built that way, and how to use
+it, backed only by what the code does.
 
-- Plain, professional English, subject-verb-object. Headings are sentences in sentence case that say something, never
-  an inverted or clipped phrase ("Checked before anything is sent", not "Pre-flight checks").
-- The reader's words first. A library word (profile, aggregator, preflight, TCK) appears when the story needs it, is
-  explained in the same breath and links to the glossary.
-- One idea a sentence, about 25 words at most, three sentences a paragraph.
-- No mannered devices: no colon that reveals the point, no "not X but Y", no asides between dashes, no stock phrases,
-  no rhetorical questions, no adjective without a fact, no claim of speed or scale without a measurement.
+- **Use standard engineering terminology.** Write for engineers who know HTTP, JSON, SDKs, retries, observability and
+  LLM APIs. Use crisp, direct technical terms (`pre-flight validation`, `pluggable`, `observability`, `text-to-speech`,
+  `image editing`, `local servers`, `conformance suite`, `custom providers`) instead of folksy circumlocutions
+  (never "a server of your own", "changes images you have", "reads a text aloud", "a provider you write yourself", or
+  "tools the vendor runs during a call").
+- **Scannable noun-phrase headings in sentence case.** Headings should be short, concrete and immediately scannable
+  (`Pre-flight validation and secret safety`, `Pluggable retries, timeouts and limiters`, `Observability with hooks
+  and OpenTelemetry`). Avoid abstract or wordy relative-clause headings ("Retries, timeouts and limiters you can
+  replace", "Checked before anything is sent").
+- **Introduce library-specific terms cleanly.** Standard engineering terms need no paraphrase; library-specific terms
+  (`profile`, `aggregator`, `preflight`, `TCK`, `cassette`) are explained once in context and linked to the glossary.
+- **Short, concrete sentences.** One idea per sentence (about 25 words max), at most three sentences per paragraph.
+- **Zero marketing hype or generated filler.** No stock buzzwords ("seamless", "powerful", "robust", "leverage",
+  "enterprise-grade", "battle-tested"), no generated-sounding rhetorical devices (a colon that reveals the point,
+  "not X but Y", asides between dashes, rhetorical questions), no unmeasured claims of speed or scale, and no counting
+  library parts (the only count on the landing page is the six languages). Use British English (`behaviour`, `honours`)
+  consistently with the rest of the repository.
 - A list item is a bold lead on its own line, then its words; neither ends with a full stop.
 
 ### The layout
@@ -166,8 +176,11 @@ Report what was measured, with the numbers, and anything that does not hold yet.
 
 ## Mistakes already made elsewhere
 
-- Counting the library's parts ("seven factories", "four layers") instead of saying what they do; the only count
-  on the page is the six languages. Cute headings ("More than chat"): headings state what the library provides.
+- Awkward circumlocutions that avoid standard engineering terms ("a server of your own" instead of "local servers",
+  "changes images you have" instead of "image editing", "reads a text aloud" instead of "text-to-speech", "retries you
+  can replace" instead of "pluggable retries") or abstract sentence-headings where a crisp noun phrase scans faster.
+- Cute headings ("More than chat") or counting library parts ("seven factories", "four layers"); the only count on
+  the landing page is the six languages.
 - A colour, a width or cards changed on their own and nothing else revisited: the page never reached one finished state.
 - Copy picked from the docs instead of built from the product: true sentences, no story.
 - Clipped headings, mannered devices and the project's internal words on a page for newcomers.

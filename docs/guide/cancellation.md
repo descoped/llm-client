@@ -1,6 +1,6 @@
 ---
 title: Cancellation
-description: Cancel requests, streams and retry waits in each language so every abort surfaces as cancelled.
+description: Cooperative cancellation primitives, lifecycle checkpoints, and uniform cancelled errors across languages.
 order: 20
 section: Reliability and security
 ---
@@ -11,7 +11,7 @@ Every network operation (`dispatch`, `dispatch_stream`, `embed`, `transcribe`, `
 `generate_speech_stream`, and `list_models`) accepts a cooperative cancellation handle. Each implementation uses its
 ecosystem's native cancellation primitive and maps cooperative aborts to `LlmProviderError.cancelled`.
 
-## Primitives across languages
+## Cancellation primitives
 
 See [Names across languages](names.md) for full type and method signatures in every language.
 
@@ -23,14 +23,14 @@ See [Names across languages](names.md) for full type and method signatures in ev
 | Java | `CancellationToken` (`create()` / `none()`) | Optional via default overloads (`dispatch(request)`, `dispatchStream(request)`, `listModels()`) passing `none()` | Also honours thread interrupts (`Thread.currentThread().isInterrupted()`) and restores the interrupt flag on `InterruptedException`. Calling `cancel()` on `none()` throws `UnsupportedOperationException`. |
 | Go | `context.Context` | Required (`nil` falls back to `context.Background()`) | Any done caller context (`context.Canceled` or `context.DeadlineExceeded`) returns `*LlmProviderError` with `Kind == ErrKindCancelled`. Internal `ClientOptions` and transport timeouts return `ErrKindUpstreamTimeout`. |
 
-## Lifecycle rules
+## Cancellation checkpoints
 
 Every implementation enforces the same cancellation checkpoints across unary calls, streaming calls, and model
 listings.
 
-- **Checked first on entry.** Each of these calls checks cancellation before the closed-provider check, before preflight
-  validation, and before any network call. A pre-cancelled call sends zero HTTP requests, and
-  `ReplayProvider` checks cancellation before reading a cassette entry.
+- **Checked first on entry.** Each operation checks cancellation before the closed-provider check, preflight
+  validation, and network I/O. A pre-cancelled call sends zero HTTP requests, and `ReplayProvider` checks cancellation
+  before reading a cassette entry.
 - **Wakes immediately during retry waits and admission.** When a call is sleeping for a retry delay or waiting in the
   limiter's `acquire`, cancelling ends the wait immediately without sending the next attempt. See
   [Retries and timeouts](retries-and-timeouts.md).
@@ -43,7 +43,7 @@ listings.
   [Errors](errors.md)). The sole exception is native Python `asyncio.CancelledError`, which is re-raised verbatim so
   `asyncio.timeout`, `asyncio.wait_for`, and `asyncio.TaskGroup` follow Python 3.11+ structured concurrency rules.
 
-## Cancelling a request in Python
+## Example
 
 The example below creates one pre-cancelled `CancellationToken` and one token cancelled after 80 ms while a request is
 in flight. Both calls fail with `LlmProviderError` carrying `kind == "cancelled"`.
@@ -97,18 +97,18 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Running this script against the local loopback test server (`tck/server`, scenario
-`wire/openai-responses/err-cancel-in-flight`, which delays response headers by 1500 ms) prints the following output.
+Observed output against `tck/server` (scenario `wire/openai-responses/err-cancel-in-flight`, which delays response
+headers by 1500 ms):
 
 ```text
 pre-cancelled: kind=cancelled detail=CancelledErrorDetail(kind='cancelled')
 in-flight: kind=cancelled detail=CancelledErrorDetail(kind='cancelled')
 ```
 
-The first call returns immediately with zero outbound HTTP requests. The second call aborts the open HTTP request at
-80 ms instead of waiting for the delayed response.
+The first call fails immediately with zero outbound HTTP requests. The second aborts the in-flight HTTP request at 80 ms
+instead of waiting for delayed headers.
 
-## Language guides
+## Next
 
 Language-specific cancellation idioms appear in [Rust](rust.md), [TypeScript](typescript.md), [Python](python.md),
 [Java and Kotlin](java.md), and [Go](go.md).

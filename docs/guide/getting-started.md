@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Add llm-client to your project and run a first call against a vendor or local test server.
+description: Install llm-client and dispatch a first request against a hosted vendor or local server.
 order: 1
 ---
 
@@ -12,11 +12,11 @@ order: 1
 [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), plus the Go module proxy
 ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go)).
 
-## Add llm-client to your project
+## Installation
 
-Every language builds independently with its own toolchain.
+Each language builds independently with its own toolchain.
 
-| Language | Package | Toolchain | Add to your project | Guide |
+| Language | Package | Toolchain | Install command | Guide |
 |---|---|---|---|---|
 | Rust | [`descoped-llm-client`](https://crates.io/crates/descoped-llm-client) | Rust 2024 | `cargo add descoped-llm-client` | [Rust](rust.md) |
 | TypeScript | [`@descoped/llm-client`](https://www.npmjs.com/package/@descoped/llm-client) | Node 24+, pnpm | `pnpm add @descoped/llm-client` | [TypeScript](typescript.md) |
@@ -24,14 +24,14 @@ Every language builds independently with its own toolchain.
 | Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) | Java 25+ / Kotlin JVM 25+ | Add `io.descoped.llm:llm-client` from Maven Central | [Java and Kotlin](java.md) |
 | Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) | Go 1.26 | `go get github.com/descoped/llm-client/go@latest` | [Go](go.md) |
 
-The Java module (`io.descoped.llm.client`) requires `tools.jackson.core:jackson-databind` 3.x on the module or
-classpath. It stores secrets in private heap byte arrays by default and wipes them on close. Optional off-heap native
-storage through `io.descoped.safe:safe-buffers` is described in [Java and Kotlin](java.md).
+The Java module (`io.descoped.llm.client`) requires `tools.jackson.core:jackson-databind` 3.x on the module path or
+classpath. Secrets default to private heap byte arrays wiped on close. Optional off-heap native storage via
+`io.descoped.safe:safe-buffers` is documented in [Java and Kotlin](java.md).
 
-## Run a first call
+## First request
 
-The example below uses the Python package. Every request sets `model`, `messages`, and `max_tokens`. The `openai`
-factory reads your key, calls `/v1/responses`, and wipes its copy of the key on exit.
+The example below uses the Python package. Every request explicitly specifies `model`, `messages`, and `max_tokens`. The
+`openai` factory reads the API key, calls `/v1/responses`, and wipes its copy of the key on exit.
 
 ```python
 import asyncio
@@ -63,21 +63,20 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Leave `OPENAI_BASE_URL` unset to call `https://api.openai.com`. Set `OPENAI_BASE_URL` to a loopback session URL to test
+Leave `OPENAI_BASE_URL` unset to target `https://api.openai.com`. Set `OPENAI_BASE_URL` to a loopback session URL to run
 against the repository's local loopback test server (`tck/server`).
 
-This output was recorded against a local loopback test server (`tck/server`). The run set `OPENAI_API_KEY=test-key` and
-pointed `OPENAI_BASE_URL` at the session URL.
+Observed output from `tck/server` with `OPENAI_API_KEY=test-key` and `OPENAI_BASE_URL` set to the session URL:
 
 ```text
 RFC 8785 defines canonical JSON serialization for deterministic hashing.
 model=gpt-6-luna finish=end_turn in=18 out=12
 ```
 
-## Call a local loopback server without a key
+## Keyless local loopback requests
 
-The `openai_compatible` factory allows omitting `api_key` only for exact loopback hosts (`localhost`, `127.0.0.1`, or
-`[::1]`). Pass the server origin without `/v1`, because the adapter appends `/v1/chat/completions` automatically.
+The `openai_compatible` factory permits omitting `api_key` only on exact loopback hosts (`localhost`, `127.0.0.1`, or
+`[::1]`). Pass the server origin without `/v1`; the adapter appends `/v1/chat/completions` automatically.
 
 ```python
 async with openai_compatible("http://127.0.0.1:11434") as provider:
@@ -86,12 +85,13 @@ async with openai_compatible("http://127.0.0.1:11434") as provider:
     print(response.text)
 ```
 
-For Anthropic, Gemini, Vertex AI, OpenRouter, Azure OpenAI, and credential rules, see [Providers](providers.md).
+For Anthropic, Gemini, Vertex AI, OpenRouter, Azure OpenAI, and credential rules, see
+[Providers and endpoints](providers.md).
 
 ## Next
 
-- [How it works](../how-it-works.md) traces a call from your code through egress and back.
-- [Providers](providers.md) covers the provider kinds, profiles, and credentials.
-- [Streaming](streaming.md) shows chunk streams and `collect_stream`.
-- Language guides show each concept in native idioms for [Rust](rust.md), [TypeScript](typescript.md),
-  [Python](python.md), [Java and Kotlin](java.md), and [Go](go.md).
+- [How it works](../how-it-works.md) traces request lifecycle, egress, and response flow.
+- [Providers and endpoints](providers.md) covers provider kinds, profiles, and endpoint validation.
+- [Streaming](streaming.md) covers chunk streams and `collect_stream`.
+- Language guides cover native idioms for [Rust](rust.md), [TypeScript](typescript.md), [Python](python.md),
+  [Java and Kotlin](java.md), and [Go](go.md).

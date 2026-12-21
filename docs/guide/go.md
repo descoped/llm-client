@@ -2,7 +2,7 @@
 title: Go
 description: >-
   Go 1.26 idioms and runnable examples for providers, requests, tools, reasoning, structured output, streaming,
-  errors, retries, cancellation and observers.
+  errors, retries, limiters, cancellation, and observers.
 order: 29
 section: Languages
 ---
@@ -27,7 +27,7 @@ Import the package as `llmclient`.
 import llmclient "github.com/descoped/llm-client/go"
 ```
 
-## Building a provider and closing
+## Providers and closing
 
 See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire protocols, profile
 validation, and credential rules.
@@ -37,7 +37,7 @@ Direct factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`,
 and `AzureOpenAI` take their endpoint positionally and reject `WithBaseURL` with `ErrKindConfiguration`.
 
 Always call `defer provider.Close()` and `defer cred.Close()` on standalone credentials. `Close` zeroes the library's
-`[]byte` copy of the secret in place with `clear` and closes idle connections, while your original Go `string` stays in
+`[]byte` copy of the secret in place with `clear` and closes idle connections, while the original Go `string` remains in
 caller memory. Both `ProviderCredential` and concrete providers emit redacted forms through `String`, `GoString`,
 `Format`, and `LogValue`, and reject `MarshalJSON` and `MarshalText`.
 
@@ -82,10 +82,10 @@ defer prov.Close()
 
 See [Retries and timeouts](retries-and-timeouts.md) for default durations and retry rules.
 
-`ClientOptions` represents timeouts as `time.Duration` fields (`ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`
-and `StreamIdle`). Because Go struct literals leave omitted fields at zero, a zero duration falls back to its normative
-default, and a negative one fails with `ErrKindConfiguration`. A nil `RetryPolicy` selects `RateLimitRetry` with its
-defaults, and a nil `Limiter` means no admission step; see [Retries and limiters](#retries-and-limiters).
+`ClientOptions` uses `time.Duration` fields (`ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`, and `StreamIdle`).
+Zero durations fall back to their normative defaults; negative durations fail with `ErrKindConfiguration`. A nil
+`RetryPolicy` defaults to `RateLimitRetry`, and a nil `Limiter` disables admission control; see
+[Retries and limiters](#retries-and-limiters).
 
 ## Requests and responses
 
@@ -95,10 +95,11 @@ and response contracts.
 Build requests as `LlmRequest` struct literals with `MaxTokens` (`uint32`) and message helpers (`SystemMessage`,
 `UserMessage`, `AssistantMessage`, `ToolResultMessage`, `ToolErrorMessage`, and `ToolResultsMessage`). Pass sealed
 interfaces (`ContentBlock`, `MediaSource`, `ToolChoice`, and `ResponseFormat`) as struct values rather than pointers,
-because pointer variants fail pre-flight with `ErrKindConfiguration`. A `Message.Role` other than `RoleSystem`,
-`RoleUser` or `RoleAssistant` (the zero value `""` included) and a `Reasoning` outside the `ReasoningEffort` constants
-fail pre-flight the same way. Schemas (`ToolDefinition.InputSchema`, `ResponseFormatJSONSchema.Schema`) are judged by
-the JSON they marshal to, so typed maps, structs and `json.RawMessage` all work.
+because pointer variants fail pre-flight with `ErrKindConfiguration`. Any `Message.Role` other than `RoleSystem`,
+`RoleUser`, or `RoleAssistant` (including the zero value `""`) or any `Reasoning` value outside the `ReasoningEffort`
+constants fails pre-flight validation with `ErrKindConfiguration`. Schemas (`ToolDefinition.InputSchema`,
+`ResponseFormatJSONSchema.Schema`) are validated against their marshaled JSON, so typed maps, structs, and
+`json.RawMessage` are all accepted.
 
 Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `reply.DecodeJSON(&dst)`, and
 `reply.ToAssistantMessage()`. `DecodeJSON` passes `reply.Text()` directly to `encoding/json.Unmarshal` without stripping
@@ -144,7 +145,7 @@ history := append(req.Messages, reply.ToAssistantMessage())
 fmt.Printf("text=%s ok=%v answer=%d turns=%d\n", reply.Text(), ans.OK, ans.Answer, len(history))
 ```
 
-Running this code against a `ReplayProvider` seeded with `{"ok":true,"answer":42}` prints the line below.
+Output from a `ReplayProvider` seeded with `{"ok":true,"answer":42}`:
 
 ```text
 text={"ok":true,"answer":42} ok=true answer=42 turns=3
@@ -152,16 +153,16 @@ text={"ok":true,"answer":42} ok=true answer=42 turns=3
 
 ## Tool use
 
-See [Tool use](tool-use.md) for tool choice, the tool loop and what preflight refuses.
+See [Tool use](tool-use.md) for tool choice, tool-loop mechanics, and pre-flight validation.
 
-A `ToolDefinition` has `Name`, `Description` and `InputSchema`; `Strict` and `DeferLoading` are `*bool`, unset when
-nil. `ToolChoice` takes `ToolChoiceAuto{}`, `ToolChoiceNone{}`, `ToolChoiceRequired{}` or `ToolChoiceTool{Name: ...}`.
-`reply.ToolUses()` returns `[]ToolUseBlock`, and each call's `Input` is a `map[string]any`.
+`ToolDefinition` holds `Name`, `Description`, and `InputSchema`; `Strict` and `DeferLoading` are optional `*bool`
+pointers. `ToolChoice` accepts `ToolChoiceAuto{}`, `ToolChoiceNone{}`, `ToolChoiceRequired{}`, or
+`ToolChoiceTool{Name: ...}`. `reply.ToolUses()` returns `[]ToolUseBlock`, with each call's `Input` as `map[string]any`.
 
-`ToolResultsMessage(results...)` takes `ToolResultBlock` values and returns `(Message, error)`; called with none, it
-fails with `ErrKindConfiguration`. A result's `Media` holds `ImageBlock` and `DocumentBlock` values, and `Data` a
-provider's own fields as a `map[string]any`. A type switch on `reply.FinishReason` finds a reply cut short
-(`FinishReasonMaxTokens`, `FinishReasonFiltered`), which can miss a later call; see
+`ToolResultsMessage(results...)` accepts `ToolResultBlock` values and returns `(Message, error)`, failing with
+`ErrKindConfiguration` if empty. `ToolResultBlock.Media` carries `ImageBlock` and `DocumentBlock` values, while `Data`
+holds provider-specific fields as `map[string]any`. Type-switch on `reply.FinishReason` to detect truncated replies
+(`FinishReasonMaxTokens`, `FinishReasonFiltered`) that may omit trailing tool calls; see
 [truncated tool calls](tool-use.md#wire-and-replay-guarantees).
 
 ```go
@@ -217,8 +218,8 @@ for range 5 {
 return errors.New("no answer after 5 rounds")
 ```
 
-Running it against `tck/server`, with a scenario written for this example that answers one `get_weather` call and then
-text, prints:
+Output recorded against `tck/server` using a scripted scenario that returns one `get_weather` tool call followed by
+text:
 
 ```text
 tool_call=get_weather id=call_oslo_1 input=map[city:Oslo]
@@ -228,19 +229,19 @@ finish=end_turn
 
 ## Provider tools
 
-See [Provider tools](provider-tools.md) for which provider runs which tool, the options, and what preflight refuses.
+See [Provider tools](provider-tools.md) for provider support, tool options, and pre-flight validation.
 
-`LlmRequest.ProviderTools` is a `[]ProviderTool` of `WebSearchTool`, `WebFetchTool`, `CodeExecutionTool`,
-`FileSearchTool`, `MCPTool` and `ToolSearchTool` values, never pointers. An option left nil is not sent; Go's
-`new(expr)` fills a pointer field, as in `MaxUses: new(uint32(2))`. A domain list that is not nil but empty is refused.
-`FileSearchTool.Filter` is a `FileFilterObject` on `openai` and a `FileFilterExpression` on `gemini`.
-`MCPServer.Authorization` is a `*ProviderCredential` of kind `oauth_bearer` that stays yours to close after the call.
+`LlmRequest.ProviderTools` holds `WebSearchTool`, `WebFetchTool`, `CodeExecutionTool`, `FileSearchTool`, `MCPTool`, and
+`ToolSearchTool` struct values (never pointers). Nil optional fields are omitted; use Go's `new(expr)` to populate
+pointer fields (for example, `MaxUses: new(uint32(2))`). Non-nil empty domain lists fail pre-flight validation.
+`FileSearchTool.Filter` takes a `FileFilterObject` on `openai` and a `FileFilterExpression` on `gemini`.
+`MCPServer.Authorization` takes an `oauth_bearer` `*ProviderCredential`; the caller remains responsible for closing it.
 
-The reply holds `ProviderToolBlock` values (`Provider` and `Data`) and the `Citations` of each `TextBlock`, whose
-fields are nil when not given. `Citation.Start` and `End` count runes, so slice `[]rune(block.Text)`, not the string.
-`reply.ContainerID()` returns a `*string` to set as `CodeExecutionTool.Container` in the next request, and
-`reply.Usage.WebSearchRequests` is a `*uint64`. On `FinishReasonPaused`, append `reply.ToAssistantMessage()` and send
-the request again.
+Responses include `ProviderToolBlock` values (`Provider`, `Data`) and per-`TextBlock` `Citations` (with nil fields when
+omitted). `Citation.Start` and `End` are rune offsets, so slice `[]rune(block.Text)` rather than the byte string.
+`reply.ContainerID()` returns a `*string` for `CodeExecutionTool.Container` on subsequent requests, and
+`reply.Usage.WebSearchRequests` is a `*uint64`. On a paused turn (`FinishReasonPaused`), append
+`reply.ToAssistantMessage()` and re-dispatch the request.
 
 ```go
 reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
@@ -276,8 +277,7 @@ if n := reply.Usage.WebSearchRequests; n != nil {
 }
 ```
 
-Running it against `tck/server`, with a scenario that answers as the `wire/anthropic/web-search-unary` scenario does,
-prints:
+Output recorded against `tck/server` using a response matching `wire/anthropic/web-search-unary`:
 
 ```text
 The newest stable Rust is 1.100.1, from November 27.
@@ -289,13 +289,13 @@ searches=1
 
 ## Computer use
 
-See [Computer use](computer-use.md) for the environments, the actions of each provider and the safety checks.
+See [Computer use](computer-use.md) for environments, provider action schemas, and safety acknowledgements.
 
-Set `LlmRequest.ComputerUse` to `&llmclient.ComputerUse{Environment: llmclient.ComputerEnvironmentBrowser}`
-(`ComputerEnvironmentMobile` and `ComputerEnvironmentDesktop` are the others), with `ExcludedActions` where the provider
-takes them. Each action is a `ToolUseBlock` in `reply.ToolUses()`; on `openai` and `anthropic` its `Toolset` is set,
-while your own tools leave it nil. Answer each call in the loop of [Tool use](#tool-use) with a `ToolResultBlock` that
-carries the screenshot in `Media`, and a consent the person gave in `Data`.
+Set `LlmRequest.ComputerUse` to `&llmclient.ComputerUse{Environment: llmclient.ComputerEnvironmentBrowser}` (or
+`ComputerEnvironmentMobile` / `ComputerEnvironmentDesktop`), optionally setting `ExcludedActions` where supported. Each
+computer action arrives as a `ToolUseBlock` in `reply.ToolUses()`; `openai` and `anthropic` populate `Toolset`, whereas
+custom function tools leave it nil. Respond to each action in the [Tool use](#tool-use) loop with a `ToolResultBlock`
+carrying the screenshot in `Media` and any provider-specific safety acknowledgement in `Data`.
 
 ```go
 // answer carries out a computer action in your browser and returns the new screenshot.
@@ -313,8 +313,7 @@ func answer(call llmclient.ToolUseBlock) (llmclient.ToolResultBlock, error) {
 }
 ```
 
-Running the tool use loop with `answer` against `tck/server`, with a scenario written for this example where `openai`
-asks for one screenshot, prints:
+Output recorded against `tck/server` using a scripted OpenAI scenario that requests a single screenshot:
 
 ```text
 computer: map[actions:[map[type:screenshot]]]
@@ -323,14 +322,15 @@ The button is green.
 
 ## Reasoning
 
-See [Reasoning](reasoning.md) for how each provider takes the effort and replays thinking.
+See [Reasoning](reasoning.md) for provider effort mappings and thinking-block replay rules.
 
-`LlmRequest.Reasoning` is a `*ReasoningEffort`: nil sends no reasoning fields, and `new(llmclient.ReasoningMedium)`
-sets one of `ReasoningNone`, `ReasoningMinimal`, `ReasoningLow`, `ReasoningMedium`, `ReasoningHigh`, `ReasoningXhigh`
-and `ReasoningMax`. Thinking comes back as `ThinkingBlock` (`Text`, and `Signature` and `Encrypted` as `*string`) and
-`RedactedThinkingBlock` (`Data`); `reply.Thinking()` joins the thinking text. For an `openai_compatible` server that
-takes thinking back, set `ProviderProfileParams.ReasoningField` to `ReasoningFieldReasoningContent` or
-`ReasoningFieldReasoning` and build the provider with `CreateProvider`; `OpenAICompatible` has no option for it.
+`LlmRequest.Reasoning` is a `*ReasoningEffort`: nil omits reasoning fields, while `new(llmclient.ReasoningMedium)`
+selects from `ReasoningNone`, `ReasoningMinimal`, `ReasoningLow`, `ReasoningMedium`, `ReasoningHigh`, `ReasoningXhigh`,
+and `ReasoningMax`. Responses contain `ThinkingBlock` (`Text`, plus `*string` `Signature` and `Encrypted`) and
+`RedactedThinkingBlock` (`Data`); `reply.Thinking()` concatenates the thinking text. For `openai_compatible` servers
+that accept replayed reasoning fields, set `ProviderProfileParams.ReasoningField` to `ReasoningFieldReasoningContent` or
+`ReasoningFieldReasoning` and construct the provider with `CreateProvider` (`OpenAICompatible` does not expose this
+option).
 
 ```go
 req := llmclient.LlmRequest{
@@ -362,8 +362,8 @@ if err != nil {
 fmt.Printf("follow-up: %s\n", second.Text())
 ```
 
-Running it against `tck/server`, with a scenario written for this example that also checks the signed thinking block
-in the second request, prints:
+Output recorded against `tck/server` using a scripted scenario that verifies the replayed signed thinking block on the
+second turn:
 
 ```text
 thinking: Check 18 (even), then 19 (prime). (signed: true)
@@ -373,17 +373,18 @@ follow-up: 23
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the schema dialect and tool coercion.
+See [Structured output](structured-output.md) for the cross-provider schema dialect and tool coercion.
 
-The example in [Requests and responses](#requests-and-responses) sends a `ResponseFormatJSONSchema` and decodes the
-reply with `DecodeJSON`. `ValidateDialect(schema)` checks a schema yourself and returns a `*DialectViolation` (`Path`,
-`Reason`), nil when the schema passes. Compare it with nil before you store it in an `error` variable, which would
-otherwise hold a typed nil that is not `nil`. Preflight runs the same check and returns `ErrKindConfiguration`.
+[Requests and responses](#requests-and-responses) demonstrates `ResponseFormatJSONSchema` and `DecodeJSON`. Call
+`ValidateDialect(schema)` to check a schema directly; it returns a `*DialectViolation` (`Path`, `Reason`), or `nil` when
+valid. Compare the result against `nil` before assigning it to an `error` variable to avoid a typed-nil interface value.
+Pre-flight runs the same check and returns `ErrKindConfiguration`.
 
-For a provider without structured output, or a schema outside the dialect, opt into tool coercion.
-`CoerceViaToolUse(name, description, schema)` returns a `ToolDefinition` and a forced `ToolChoice` without checking
-the dialect, and `ExtractCoercedResponse(reply, name)` returns the input of the call. It fails with a `*CoercionError`
-whose `Kind` is `CoercionErrNoToolUseBlock` or `CoercionErrToolNameMismatch`, the second with `Expected` and `Found`.
+For providers without native structured output or schemas outside the cross-provider dialect, use tool coercion.
+`CoerceViaToolUse(name, description, schema)` builds a `ToolDefinition` and forced `ToolChoice` without dialect
+validation, and `ExtractCoercedResponse(reply, name)` extracts the tool call arguments. Extraction failures return
+`*CoercionError` with `Kind` set to `CoercionErrNoToolUseBlock` or `CoercionErrToolNameMismatch` (the latter populating
+`Expected` and `Found`).
 
 ```go
 schema := map[string]any{
@@ -419,8 +420,7 @@ if errors.As(err, &ce) {
 fmt.Println(data)
 ```
 
-Running it against `tck/server`, with a scenario written for this example that answers with one `report_weather`
-call, prints:
+Output recorded against `tck/server` using a scripted `report_weather` tool call:
 
 ```text
 map[city:Oslo temp_c:12]
@@ -428,9 +428,10 @@ map[city:Oslo temp_c:12]
 
 ## Embeddings
 
-See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+See [Embeddings](embeddings.md) for request fields, long inputs, and vector comparison.
 
-`Embedder()` returns an `Embedder` and whether the provider has one. Each vector is a `[]float32`.
+`Embedder()` returns `(Embedder, bool)`, indicating whether the provider supports embeddings. Each embedding vector is a
+`[]float32`.
 
 ```go
 provider, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))
@@ -457,15 +458,15 @@ fmt.Printf("vectors: %d of %d numbers\n", len(reply.Embeddings), len(reply.Embed
 vectors: 3 of 1536 numbers
 ```
 
-`Embedder` is a method of the `LlmProvider` interface, and so are `Transcriber`, `ImageGenerator` and `SpeechGenerator`
-below. A provider you write yourself embeds `llmclient.ChatOnly` for those it does not have (see
-[A provider you write yourself](#a-provider-you-write-yourself)).
+`Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator` are methods on `LlmProvider`. Custom providers can
+embed `llmclient.ChatOnly` to return `(nil, false)` for unsupported modalities (see
+[Custom providers](#custom-providers)).
 
 ## Transcription
 
-See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+See [Transcription](transcription.md) for request fields, supported media types, and provider options.
 
-`Transcriber()` returns a `Transcriber` and whether the provider has one.
+`Transcriber()` returns `(Transcriber, bool)`, indicating whether the provider supports speech-to-text.
 
 ```go
 provider, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))
@@ -502,9 +503,9 @@ The quick brown fox jumps.
 
 ## Images
 
-See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+See [Images](images.md) for request parameters, provider options, image editing, and refusals.
 
-`ImageGenerator()` returns an `ImageGenerator` and whether the provider has one.
+`ImageGenerator()` returns `(ImageGenerator, bool)`, indicating whether the provider supports image generation.
 
 ```go
 provider, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))
@@ -536,11 +537,11 @@ fmt.Println(reply.Images[0].MediaType)
 image/jpeg
 ```
 
-## Text to speech
+## Text-to-speech
 
-See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+See [Text-to-speech](speech.md) for request fields, provider options, and audio output formats.
 
-`SpeechGenerator()` returns a `SpeechGenerator` and whether the provider has one.
+`SpeechGenerator()` returns `(SpeechGenerator, bool)`, indicating whether the provider supports text-to-speech.
 
 ```go
 provider, err := llmclient.Gemini(os.Getenv("GEMINI_API_KEY"))
@@ -572,8 +573,8 @@ fmt.Println(speech.MediaType)
 audio/wav
 ```
 
-`GenerateSpeechStream` gives the same audio as it is made, as a `*SpeechStream` of `SpeechAudioChunk` and
-`SpeechEndChunk`. `Close` ends the call early.
+`GenerateSpeechStream` streams synthesized audio incrementally as a `*SpeechStream` yielding `SpeechAudioChunk` and
+`SpeechEndChunk`. Calling `Close` cancels the in-flight request.
 
 ```go
 stream, err := generator.GenerateSpeechStream(ctx, llmclient.SpeechRequest{
@@ -634,8 +635,7 @@ fmt.Printf("\ncollect: model=%s in=%d out=%d\n",
     reply.ModelID, reply.Usage.InputTokens, reply.Usage.OutputTokens)
 ```
 
-Running this snippet against the local loopback test server (`tck/server`, scenario `smoke/openai`) produces the output
-below.
+Output recorded against `tck/server` (scenario `smoke/openai`):
 
 ```text
 PONG
@@ -677,17 +677,16 @@ for {
 }
 ```
 
-## A provider you write yourself
+## Custom providers
 
-A provider of your own, such as a test double, implements `LlmProvider`. The struct `llmclient.ChatOnly` has the
-methods `Embedder`, `Transcriber`, `ImageGenerator` and `SpeechGenerator`, and each reports none: embed it for the kinds
-of call your provider does not have.
+Custom `LlmProvider` implementations (such as test doubles or wrappers) can embed `llmclient.ChatOnly`, which implements
+`Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator` returning `(nil, false)` for unsupported modalities.
 
-Its `DispatchStream` returns `NewChunkStream(ctx, chunks)`, where `chunks` is an `iter.Seq2[StreamingChunk, error]`. The
-stream reads it as it reads the library's own: one chunk at a time, `cancelled` once `ctx` is done, and `Close` returns
-when `chunks` has. A provider that wraps another passes the other stream's `All()`, with its chunks changed.
-`NewSpeechStream` does the same for a `SpeechGenerator` of your own. A `ChunkStream{}` or `SpeechStream{}` made without
-them fails every call with `configuration`.
+Return `NewChunkStream(ctx, chunks)` from `DispatchStream`, where `chunks` is an `iter.Seq2[StreamingChunk, error]`. The
+returned stream pulls one chunk at a time, surfaces `ErrKindCancelled` when `ctx` is done, and blocks `Close` until the
+iterator finishes. Wrapper providers can forward and transform an inner stream via its `All()` iterator. Use
+`NewSpeechStream` for custom `SpeechGenerator` streams. Zero-value `ChunkStream{}` and `SpeechStream{}` instances fail
+every operation with `ErrKindConfiguration`.
 
 ```go
 type scripted struct {
@@ -769,15 +768,16 @@ if errors.As(err, &pe) {
 
 ## Retries and limiters
 
-See [Retry policies](retries-and-timeouts.md#retry-policies) for what each policy retries, and [Limiters](limiters.md)
-for how `AimdLimiter` admits attempts.
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for policy behaviour and
+`AimdLimiter` admission control.
 
-`ClientOptions.RetryPolicy` takes `NewRateLimitRetry(params)`, `NewResilientRetry(params, maxElapsed, budget)` or
-`NoRetry{}`, and `ClientOptions.Limiter` takes `NewAimdLimiter(params)`. `RetryParams`, `RetryBudgetParams` and
-`AimdParams` use their fields as given, unlike `ClientOptions`, so start from `DefaultRetryParams()`,
-`DefaultRetryBudgetParams()` or `DefaultAimdParams()` and change what you need; a zero `MaxRetries` means one attempt.
-The constructors refuse bad parameters with `ErrKindConfiguration`. One `*ResilientRetry` or `*AimdLimiter` passed
-to several providers shares its retry budget or its limits, and `limiter.Snapshot(info)` reads a key's state.
+Configure `ClientOptions.RetryPolicy` with `NewRateLimitRetry(params)`, `NewResilientRetry(params, maxElapsed, budget)`,
+or `NoRetry{}`, and `ClientOptions.Limiter` with `NewAimdLimiter(params)`. Unlike `ClientOptions`, `RetryParams`,
+`RetryBudgetParams`, and `AimdParams` do not apply zero-value defaults; start from `DefaultRetryParams()`,
+`DefaultRetryBudgetParams()`, or `DefaultAimdParams()` and override specific fields (`MaxRetries: 0` permits one attempt
+with no retries). Constructors reject invalid parameters with `ErrKindConfiguration`. Sharing a `*ResilientRetry` or
+`*AimdLimiter` across providers shares its retry budget or concurrency limits, and `limiter.Snapshot(info)` inspects
+per-key state.
 
 ```go
 params := llmclient.DefaultRetryParams()
@@ -822,19 +822,18 @@ snap := limiter.Snapshot(key)
 fmt.Printf("text=%s limit=%g in_flight=%d\n", reply.Text(), snap.Limit, snap.InFlight)
 ```
 
-Running it against `tck/server` (scenario `wire/openai-responses/retry-429-then-ok`, a `429` with `Retry-After: 0` and
-then a `200`) prints the line below. The `429` had a delay hint, so the key's limit was cut from `64` to `32`.
+Output recorded against `tck/server` (scenario `wire/openai-responses/retry-429-then-ok`: `429` with `Retry-After: 0`,
+then `200`). The `429` halves the key's concurrency limit from `64` to `32`:
 
 ```text
 text=Pong limit=32 in_flight=0
 ```
 
-A policy of your own implements `Decide(RetryContext) RetryDecision` and returns `RetryDecisionStop{}` or
-`RetryDecisionRetry{Delay: ..., Source: ...}` with a `Delay` in whole milliseconds; it adds `OnSuccess(CallInfo)`
-(`SuccessRecorder`) when it keeps state across calls. A limiter of your own implements
-`Acquire(ctx, CallInfo) (Permit, error)` and `Permit.Release(AttemptOutcome)`. `Acquire` returns
-`NewCancelledError()` at once when `ctx` is done, and refuses an attempt with
-`NewRateLimitedErrorWithReason(llmclient.RateLimitReasonLimiter, nil)`.
+Custom retry policies implement `Decide(RetryContext) RetryDecision`, returning `RetryDecisionStop{}` or
+`RetryDecisionRetry{Delay: ..., Source: ...}` with `Delay` in whole milliseconds; stateful policies also implement
+`OnSuccess(CallInfo)` (`SuccessRecorder`). Custom limiters implement `Acquire(ctx, CallInfo) (Permit, error)` and
+`Permit.Release(AttemptOutcome)`. `Acquire` returns `NewCancelledError()` immediately when `ctx` is done, and rejects
+throttled attempts with `NewRateLimitedErrorWithReason(llmclient.RateLimitReasonLimiter, nil)`.
 
 ## Cancellation
 
@@ -874,8 +873,8 @@ See [Observer](observer.md) and [Cassettes](cassettes.md) for event fields, safe
 Implement `LlmObserver` (`OnAttemptEnd(ctx, AttemptEndEvent)` and `OnCallEnd(ctx, CallEndEvent)`) and attach it through
 `WithClientOptions(ClientOptions{Observer: ...})` or `CreateProvider`. Concrete adapter constructors reject
 `ClientOptions.Observer` with `ErrKindConfiguration`. Callbacks run synchronously on the calling goroutine, and panics
-inside a callback are recovered. `ctx` is the context passed to the call, so a trace span or a request id in it is
-available; it may already be cancelled.
+inside a callback are recovered. `ctx` is the call's context (providing access to trace spans or request IDs, though it
+may already be cancelled).
 
 Wrap any `LlmProvider` with `NewRecordingProvider` to capture successful `Dispatch` calls, export the cassette with
 `IntoCassette`, and replay offline with `NewReplayProvider`. Calling `recorder.Close()` closes the wrapped provider too.
@@ -936,15 +935,15 @@ live="Hello!" replayed="Hello!" entries=1
 
 ## OpenTelemetry
 
-`github.com/descoped/llm-client/otel/go` is an optional module with one observer. It reports every call as an
-OpenTelemetry span and as metrics; see [Observer](observer.md#opentelemetry) for what that means. It is a module of its
-own, so the client module keeps its zero dependencies. Your application chooses the SDK and where the data goes.
+`github.com/descoped/llm-client/otel/go` is a separate optional module providing an OpenTelemetry observer that emits
+spans and metrics for every call; see [Observer](observer.md#opentelemetry). Keeping it in a separate module preserves
+the core client's zero external dependencies while leaving SDK and exporter configuration to the application.
 
 ```sh
 go get github.com/descoped/llm-client/otel/go
 ```
 
-`NewObserver` takes `Options`. Its zero value uses the global tracer and meter providers of your application:
+`NewObserver` accepts `Options`; a zero-value `Options{}` uses the application's global tracer and meter providers:
 
 ```go
 observer, err := llmclientotel.NewObserver(llmclientotel.Options{})
@@ -955,8 +954,8 @@ provider, err := llmclient.OpenAI(apiKey,
 	llmclient.WithClientOptions(llmclient.ClientOptions{Observer: observer}))
 ```
 
-The [module's README](../../otel/go/README.md) has a complete program that sends to an OTLP collector, and the
-[contract for all languages](../../otel/README.md) names every span, metric and attribute.
+See the [module README](../../otel/go/README.md) for a complete OTLP export example, and the
+[cross-language OpenTelemetry contract](../../otel/README.md) for all span, metric, and attribute names.
 
 ## Next
 

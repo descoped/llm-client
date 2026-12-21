@@ -1,37 +1,38 @@
 ---
 title: Computer use
-description: Let a model see a screen through your screenshots and ask for clicks and typing that your code carries out.
+description: Drive browser, mobile, or desktop sessions by returning screenshots for model-requested UI actions.
 order: 8
 section: Core
 ---
 
 # Computer use
 
-Some providers train their models on a fixed set of actions on a screen: click, type, scroll, take a screenshot. Set
-`LlmRequest.computer_use` and the model asks for them as tool calls, without any `ToolDefinition` from you. Your code
-carries out each action in a browser or on a machine and sends a screenshot back, as in the loop of
-[Tool use](tool-use.md#run-a-multi-turn-tool-loop). llm-client carries out nothing itself.
+Supported providers expose built-in screen interaction actions (click, type, scroll, screenshot) trained into the model.
+Setting `LlmRequest.computer_use` causes the model to emit UI actions as `tool_use` blocks without user-declared
+`ToolDefinition` entries. Your application executes each action in a browser or host environment and returns a
+screenshot in the [multi-turn tool loop](tool-use.md#run-a-multi-turn-tool-loop); llm-client performs no local
+automation.
 
 | `ComputerUse` field | Meaning |
 |---|---|
-| `environment` | What the model works on: `browser`, `mobile` or `desktop` |
-| `excluded_actions` | Optional. The provider's names of actions the model may not ask for |
+| `environment` | Target environment: `browser`, `mobile`, or `desktop` |
+| `excluded_actions` | Optional. Provider-specific action names disallowed for this request |
 
 | Provider kind | Environments | `excluded_actions` |
 |---|---|---|
 | `anthropic` | `browser`, `desktop` | yes |
 | `gemini` | `browser`, `mobile`, `desktop` | yes |
-| `openai` | all three, with the same actions: it has no field for the environment | refused |
+| `openai` | `browser`, `mobile`, `desktop` (no wire environment field; same action set) | refused |
 
-`openrouter` and `openai_compatible` refuse computer use with `capability_unsupported`. Anthropic and Gemini also
-refuse what the table leaves out, with `configuration` and before the network. On `gemini` so does
-`tool_choice: none`, because Gemini asks for actions anyway. Not every model of a provider can use a computer. Such a
-model refuses with a `400`, which surfaces as `status`.
+`openrouter` and `openai_compatible` reject computer use with `capability_unsupported` during preflight. Unsupported
+environments, disallowed `excluded_actions`, and combining `computer_use` with `tool_choice: none` on `gemini` (where
+Gemini ignores `none`) fail preflight with `configuration`. Models without computer-use support return HTTP `400`
+(`status`).
 
 ## Example
 
-This Python program answers every action with the picture in `screen.png`. Yours carries out the action first, for
-instance with a browser automation library, and then takes the screenshot.
+This Python example responds to every model action with the image in `screen.png`. Production code executes the action
+first (for example via browser automation) and captures a fresh screenshot.
 
 ```python
 import asyncio
@@ -92,58 +93,59 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-With a picture of a page with one green button, a run printed:
+With an image showing a single green button, observed output:
 
 ```text
 computer: {'actions': [{'type': 'screenshot'}]}
 The button is green.
 ```
 
-Keep a limit on the number of rounds, as the `range` does here: the model decides when it is done.
+Always bound the iteration count (as `range(10)` does above), because the model decides when to terminate.
 
-## The actions
+## Model actions
 
-An action is a `tool_use` block with the provider's own name and arguments, unchanged. The names, the arguments and the
-scale of the coordinates differ between providers, so the code that carries them out is written for one provider.
+Each action arrives as a `tool_use` block carrying the provider's verbatim name and arguments. Action schemas and
+coordinate spaces are vendor-specific, so executor code targets a specific provider.
 
 | Provider kind | `name` and `input` | `toolset` | Coordinates |
 |---|---|---|---|
-| `openai` | Always `computer`; `input.actions` is a list to carry out in order | `computer_call` | Pixels of the screenshot |
-| `anthropic` | One action each, such as `left_click` | `browser` or `computer` | Pixels of the screenshot |
-| `gemini` | One action each, such as `click` | absent | `0` to `1000` across the width and the height |
+| `openai` | Always `computer`; `input.actions` is an ordered list to execute sequentially | `computer_call` | Screenshot pixels |
+| `anthropic` | Single action per block, such as `left_click` | `browser` or `computer` | Screenshot pixels |
+| `gemini` | Single action per block, such as `click` | absent | Normalized `0`–`1000` along width and height |
 
-`toolset` tells these calls from calls to your own `tools`, which may be in the same request. On `gemini` the name tells
-them apart. The lists of actions are in the documentation of
+Use `toolset` to distinguish computer-use calls from user-defined `tools` in the same request; on `gemini`, dispatch by
+action name. See the provider action references for
 [OpenAI](https://developers.openai.com/api/docs/guides/tools-computer-use),
-[Anthropic](https://platform.claude.com/docs/en/agents-and-tools/tool-use/browser-use-tool) and
-[Google](https://ai.google.dev/gemini-api/docs/computer-use). Anthropic's actions that are off unless a caller turns
-them on, such as `javascript_exec`, stay off.
+[Anthropic](https://platform.claude.com/docs/en/agents-and-tools/tool-use/browser-use-tool), and
+[Google](https://ai.google.dev/gemini-api/docs/computer-use). Opt-in Anthropic actions that default to disabled (such as
+`javascript_exec`) remain disabled.
 
-OpenAI's `actions` can be empty. Send a screenshot back as for any other call.
+OpenAI's `actions` list may be empty; return a current screenshot as with any other call.
 
-## The answer to an action
+## Action results
 
-Answer with a `tool_result` whose `media` holds the screenshot. A provider's own fields go in `data`, a JSON object:
+Return a `tool_result` block with the updated screenshot in `media`. Provider-specific metadata goes in `data` as a JSON
+object:
 
-| Provider kind | What the result takes | Example of `data` |
+| Provider kind | Accepted payload | Example `data` |
 |---|---|---|
-| `openai` | Exactly one image, an empty `output` and no `is_error` | `{"acknowledged_safety_checks": [...]}` |
-| `anthropic` | Text, images, or one block given in `data` | `{"type": "browser_state", "tabs": [...]}` |
-| `gemini` | Text, images and fields | `{"url": "https://example.com/"}` |
+| `openai` | Exactly one image, empty `output`, and `is_error = false` | `{"acknowledged_safety_checks": [...]}` |
+| `anthropic` | Text, images, or a single structured block in `data` | `{"type": "browser_state", "tabs": [...]}` |
+| `gemini` | Text, images, and structured fields in `data` | `{"url": "https://example.com/"}` |
 
-On `openai` anything else in the answer to a computer call is refused with `configuration`, because OpenAI takes nothing
-but a screenshot there. On `anthropic`, `data` cannot go with `is_error`. `openai_compatible` and `openrouter` refuse
-`data` altogether.
+On `openai`, any computer-call result that omits the single screenshot or includes `output` or `is_error = true` fails
+preflight with `configuration`. On `anthropic`, `data` cannot be combined with `is_error = true`. `openai_compatible`
+and `openrouter` reject `data` with `configuration`.
 
 ## Safety checks
 
-A provider can ask for a person's consent before an action. llm-client never gives it. Read the request in `input`, ask
-the person, and confirm in `data`:
+Providers may request explicit human confirmation before executing a sensitive action. llm-client never
+auto-acknowledges safety checks. Inspect `input`, obtain user confirmation, and echo the acknowledgement in `data`:
 
-| Provider kind | The request, in `input` | The consent, in `data` |
+| Provider kind | Prompt in `input` | Acknowledgement in `data` |
 |---|---|---|
-| `openai` | `pending_safety_checks`, a list | `{"acknowledged_safety_checks": [...]}` with the same list |
-| `gemini` | `safety_decision` with the `decision` `require_confirmation` | `{"safety_acknowledgement": true}` |
+| `openai` | `pending_safety_checks` list | `{"acknowledged_safety_checks": [...]}` echoing the same list |
+| `gemini` | `safety_decision` with `decision: "require_confirmation"` | `{"safety_acknowledgement": true}` |
 
-What is on the screen is untrusted: a page can hold text written to steer the model. Run the actions in a separate
-browser profile or virtual machine, without logins the task does not need.
+Treat on-screen content as untrusted input susceptible to prompt injection. Execute computer-use actions in an isolated
+browser profile or virtual machine without unnecessary credentials or active sessions.

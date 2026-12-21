@@ -1,8 +1,8 @@
 ---
 title: Python
 description: >-
-  Python 3.11 idioms and runnable examples for providers, requests, tools, reasoning, structured output, streaming,
-  errors, retries, cancellation and observers.
+  Python 3.11 idioms and runnable examples for providers, requests, tools, media endpoints, streaming, errors, retries,
+  limiters, cancellation, and observers.
 order: 27
 section: Languages
 ---
@@ -24,8 +24,8 @@ pip install descoped-llm-client
 ```
 
 `httpx` is the sole runtime dependency. Because the transport keeps `httpx`'s default `trust_env=True`, `https://` calls
-honour `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`. A plain `http://`
-call, which only a loopback `base_url` allows, always goes direct and never through a proxy.
+respect `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`. Loopback `http://` calls always
+connect directly and bypass proxies.
 
 ## Building a provider and closing
 
@@ -43,7 +43,7 @@ For profile-driven construction, pass a `ProviderProfile` and a `ProviderCredent
 after `create_provider` clones its own copy. `ClientOptions` is a frozen dataclass whose durations are `float` seconds
 (`connect_timeout`, `unary_deadline`, `awaiting_response`, and `stream_idle`). `retry_policy` defaults to
 `RateLimitRetry()` and `limiter` to `None`; the policies and `AimdParams` also take their durations as `float` seconds,
-while `RetryContext`, `RetryDecisionRetry` and `AttemptOutcome` carry integer milliseconds.
+while `RetryContext`, `RetryDecisionRetry`, and `AttemptOutcome` carry integer milliseconds.
 
 ```python
 import asyncio
@@ -107,7 +107,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-Running both functions against the local loopback test server (`tck/server`) prints this output.
+Observed output against `tck/server`:
 
 ```text
 direct: Pong
@@ -210,7 +210,7 @@ if __name__ == "__main__":
     asyncio.run(run_requests())
 ```
 
-This script runs offline through `ReplayProvider` and prints this output.
+Observed offline output via `ReplayProvider`:
 
 ```text
 text: Hello!
@@ -220,17 +220,17 @@ replay: assistant 1
 
 ## Tool use
 
-See [Tool use](tool-use.md) for tool choice, the multi-turn loop, results with images and files, and a complete example
-in Python.
+See [Tool use](tool-use.md) for tool choice, multi-turn loops, media results, and a complete Python example.
 
-`ToolDefinition(name, description, input_schema, strict=None, defer_loading=None)` takes the schema as a plain `dict`.
-Each `ToolChoice` variant is a class of its own: `ToolChoiceAuto()`, `ToolChoiceNone()`, `ToolChoiceRequired()` and
-`ToolChoiceTool(name=...)`. `response.tool_uses` is a tuple of `ToolUseBlock`, whose `input` is a `dict[str, Any]`.
-`Message.tool_result` and `Message.tool_error` take the `ToolUseBlock` itself or its `id`. `ToolResultBlock` takes
-`media` (a tuple of `ImageBlock` and `DocumentBlock`) and `data` (a `dict`) as keyword arguments.
+`ToolDefinition(name, description, input_schema, strict=None, defer_loading=None)` accepts the schema as a plain
+`dict`. Each `ToolChoice` variant is a distinct dataclass: `ToolChoiceAuto()`, `ToolChoiceNone()`,
+`ToolChoiceRequired()`, and `ToolChoiceTool(name=...)`. `response.tool_uses` is a tuple of `ToolUseBlock` instances
+whose `input` is `dict[str, Any]`. `Message.tool_result` and `Message.tool_error` accept either a `ToolUseBlock` or its
+`id`. `ToolResultBlock` accepts keyword arguments `media` (a tuple of `ImageBlock` and `DocumentBlock`) and `data`
+(`dict`).
 
-A reply can ask for several calls. These functions run them at once with `asyncio.gather` and answer an unknown tool
-with an error result, which the model reads. In the loop, append `await answer(response.tool_uses)` after
+When a response requests multiple tool calls, execute them concurrently with `asyncio.gather` and return an error
+result for unknown tools so the model can recover. In the loop, append `await answer(response.tool_uses)` after
 `response.to_assistant_message()`.
 
 ```python
@@ -262,20 +262,20 @@ async def answer(calls: tuple[ToolUseBlock, ...]) -> Message:
 
 ## Provider tools
 
-See [Provider tools](provider-tools.md) for what each tool does, the provider kinds that have it, its options, sources,
-and examples in Python.
+See [Provider tools](provider-tools.md) for tool semantics, provider support, options, citations, and Python examples.
 
-Each provider tool is a frozen dataclass: `WebSearch`, `WebFetch`, `CodeExecution`, `FileSearch`, `Mcp` with its
-`McpServer` entries, and `ToolSearch`. `ProviderTool` is their union, and `LlmRequest(provider_tools=[...])` takes a
-list of them. Options are keyword arguments, and an option left at `None` is not sent. A list option (`allowed_domains`,
-`blocked_domains`, `stores`, `allowed_tools`) given a bare `str` fails with `configuration`, because Python would read
-it as a list of letters. `FileSearch.filter` is a `dict` on `openai` and a `str` on `gemini`.
+Each provider tool is a frozen dataclass: `WebSearch`, `WebFetch`, `CodeExecution`, `FileSearch`, `Mcp` (with
+`McpServer` entries), and `ToolSearch`. `ProviderTool` is their union, passed via `LlmRequest(provider_tools=[...])`.
+Options are keyword arguments; any option left at `None` is omitted on the wire. Passing a bare `str` to a sequence
+option (`allowed_domains`, `blocked_domains`, `stores`, `allowed_tools`) fails with `configuration` instead of
+iterating characters. `FileSearch.filter` is a `dict` on `openai` and a `str` on `gemini`.
 
-What the provider did comes back as `ProviderToolBlock`, with `provider` and `data` (a `dict`). Each `TextBlock` has
-`citations`, a tuple of `Citation`. `response.container_id` is a property; give it to `CodeExecution(container=...)`.
+Provider-executed tool events arrive as `ProviderToolBlock` items carrying `provider` and `data` (`dict`). Each
+`TextBlock` exposes `citations` (`tuple[Citation, ...]`), and `response.container_id` supplies the container ID for
+follow-up `CodeExecution(container=...)` calls.
 
-`McpServer.authorization` takes an `OauthBearerCredential`, which stays yours to close. Keep it open with `with` until
-the call has returned:
+`McpServer.authorization` accepts an `OauthBearerCredential`; the caller retains ownership and keeps it open with
+`with` until the call completes:
 
 ```python
 import asyncio
@@ -312,8 +312,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Against the local loopback test server (`tck/server`), with a session that checks the token is sent to the provider as
-the server's authorization and answers with one text block, this script prints this output.
+Observed output against `tck/server` (verifying the MCP authorization header and returning a text block):
 
 ```text
 You have two open tickets.
@@ -321,28 +320,27 @@ You have two open tickets.
 
 ## Computer use
 
-See [Computer use](computer-use.md) for the environments each provider kind takes, the actions, the answer to an action,
-safety checks, and a complete example in Python.
+See [Computer use](computer-use.md) for supported environments, provider action schemas, result payloads, safety
+acknowledgements, and a complete Python example.
 
-Set `LlmRequest(computer_use=ComputerUse(environment=ComputerEnvironment.BROWSER))`. `ComputerEnvironment` is a
-`StrEnum` with `BROWSER`, `MOBILE` and `DESKTOP`, and `excluded_actions` takes a sequence of the provider's action
-names. Each action arrives as a `ToolUseBlock` in `response.tool_uses`; `call.toolset` tells it from a call to your own
-tools, and is `None` on `gemini`. Answer with
-`ToolResultBlock(tool_use_id=call.id, output="", is_error=False, media=(screenshot,))`, and put a provider's own fields,
-such as a safety check's consent, in `data` as a `dict`.
+Enable computer use with `LlmRequest(computer_use=ComputerUse(environment=ComputerEnvironment.BROWSER))`.
+`ComputerEnvironment` is a `StrEnum` (`BROWSER`, `MOBILE`, `DESKTOP`), and `excluded_actions` accepts a sequence of
+provider action names. Actions arrive as `ToolUseBlock` entries in `response.tool_uses`; `call.toolset` distinguishes
+them from custom tool calls (it is `None` on `gemini`). Return screenshots with
+`ToolResultBlock(tool_use_id=call.id, output="", is_error=False, media=(screenshot,))`, passing provider-specific
+fields such as safety acknowledgements in `data` (`dict`).
 
 ## Reasoning
 
-See [Reasoning](reasoning.md) for how each provider kind sends the effort, the thinking blocks, multi-turn replay, and a
-complete example in Python.
+See [Reasoning](reasoning.md) for effort mapping, thinking blocks, multi-turn replay, and a complete Python example.
 
 `ReasoningEffort` is a `StrEnum` (`NONE`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`, `MAX`), so
-`ReasoningEffort("high")` reads a level from a string. Pass it as `LlmRequest(reasoning=...)`; `None`, the default,
-sends no reasoning field. Reasoning comes back as `ThinkingBlock` (`text`, `signature`, `encrypted`) and
-`RedactedThinkingBlock` (`data`), and `response.thinking` joins the `text` of the thinking blocks.
+`ReasoningEffort("high")` parses a level from a string. Pass it via `LlmRequest(reasoning=...)`; the default `None`
+omits the field. Reasoning returns as `ThinkingBlock` (`text`, `signature`, `encrypted`) and `RedactedThinkingBlock`
+(`data`), and `response.thinking` concatenates all thinking text.
 
-An `openai_compatible` server takes its thinking text back only when the profile names the field, as a `ReasoningField`.
-The direct factory has no parameter for it, so build the profile:
+An `openai_compatible` endpoint replays thinking text only when the profile specifies a `ReasoningField`. Because the
+direct factory has no `reasoning_field` parameter, construct the provider from a profile:
 
 ```python
 import os
@@ -368,21 +366,21 @@ with ApiKeyCredential(os.environ["LLM_API_KEY"]) as cred:
     provider = create_provider(profile, cred)
 ```
 
-Against the local loopback test server (`tck/server`), scenario `wire/openai-chat/reasoning-field-replayed`, this
-provider sends the earlier thinking text back as `reasoning`.
+Against `tck/server` (`wire/openai-chat/reasoning-field-replayed`), this profile replays prior thinking text under the
+`reasoning` field.
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the schema dialect, strict parsing, tool coercion, and a complete
-example in Python.
+See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, tool coercion, and a
+complete Python example.
 
-`ResponseFormatJsonSchema(name=..., schema=...)` takes the schema as a plain `dict`; `ResponseFormatAuto()` is the
-default. `response.parse_json()` returns what the JSON holds (`Any`). `validate_dialect(schema)` returns `None` or
-raises `DialectViolationError`, whose `violation` is a `DialectViolation` with `path` and `reason`. Before a call,
-`dispatch` raises the same violation as an `LlmProviderError` with `kind == "configuration"`.
+`ResponseFormatJsonSchema(name=..., schema=...)` accepts the schema as a plain `dict`; `ResponseFormatAuto()` is the
+default. `response.parse_json()` returns the parsed JSON value (`Any`). `validate_dialect(schema)` returns `None` or
+raises `DialectViolationError` (exposing `violation.path` and `violation.reason`); preflight validation in `dispatch`
+surfaces the same violation as `LlmProviderError` (`kind == "configuration"`).
 
-`coerce_via_tool_use` returns a `(ToolDefinition, ToolChoiceTool)` pair. `extract_coerced_response` returns the call's
-`input` as a `dict`, or raises `CoercionError`, which is not an `LlmProviderError`. Match on its `detail`:
+`coerce_via_tool_use` returns `(ToolDefinition, ToolChoiceTool)`. `extract_coerced_response` returns the tool call's
+`input` dictionary or raises `CoercionError` (separate from `LlmProviderError`). Match exhaustively on `err.detail`:
 
 ```python
 import asyncio
@@ -436,9 +434,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The schema holds `minimum`, which the dialect refuses and tool coercion lets through. Against the local loopback test
-server (`tck/server`), a session that answers with a `report_weather` call prints the first line, and one that answers
-with text prints the second.
+The schema uses `minimum`, which the portable dialect rejects but tool coercion accepts. Against `tck/server`, a
+`report_weather` tool call prints the first line and a plain text response prints the second:
 
 ```text
 {'city': 'Oslo', 'temp_c': 12}
@@ -447,32 +444,36 @@ the model answered without the tool
 
 ## Embeddings
 
-See [Embeddings](embeddings.md) for the request, long texts, comparing vectors, and a complete example in Python.
+See [Embeddings](embeddings.md) for request parameters, truncation limits, vector comparison, and a complete Python
+example.
 
-`provider.embedder()` returns an `Embedder`, or `None` when the provider has no embeddings. Each vector is a
+`provider.embedder()` returns an `Embedder`, or `None` when the provider does not support embeddings. Each vector is a
 `list[float]`.
 
 ## Transcription
 
-See [Transcription](transcription.md) for the request, the media types, what each provider takes, and a complete example
-in Python.
+See [Transcription](transcription.md) for request parameters, supported media types, provider support, and a complete
+Python example.
 
-`provider.transcriber()` returns a `Transcriber`, or `None` when the provider has no speech to text.
+`provider.transcriber()` returns a `Transcriber`, or `None` when the provider does not support transcription.
 
 ## Images
 
-See [Images](images.md) for the request, what each provider takes, refusals, and a complete example in Python.
+See [Images](images.md) for request options, provider support, image editing, refusal handling, and a complete Python
+example.
 
-`provider.image_generator()` returns an `ImageGenerator`, or `None` when the provider makes no images.
+`provider.image_generator()` returns an `ImageGenerator`, or `None` when the provider does not support image
+generation.
 
-## Text to speech
+## Text-to-speech
 
-See [Text to speech](speech.md) for the request, what each provider takes, and a complete example in Python.
+See [Text-to-speech](speech.md) for request options, provider support, audio output formats, and a complete Python
+example.
 
-`provider.speech_generator()` returns a `SpeechGenerator`, or `None` when the provider has no text to speech.
+`provider.speech_generator()` returns a `SpeechGenerator`, or `None` when the provider does not support text-to-speech.
 
-`generate_speech_stream` returns a `SpeechStream`, an async iterator of `SpeechAudioChunk` and `SpeechEndChunk`. Use it
-with `async with` so it is closed when you leave early.
+`generate_speech_stream` returns a `SpeechStream`, an async iterator yielding `SpeechAudioChunk` and `SpeechEndChunk`.
+Wrap it in `async with` so early exits close the stream cleanly.
 
 ## Streaming
 
@@ -546,7 +547,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-Running both functions against the local loopback test server (`tck/server`) prints this output.
+Observed output against `tck/server`:
 
 ```text
 collected: Hello | final: Hello
@@ -632,7 +633,7 @@ if __name__ == "__main__":
     asyncio.run(run_error(os.environ["OPENAI_API_KEY"], os.environ.get("OPENAI_BASE_URL")))
 ```
 
-Against a loopback `tck/server` session returning HTTP 400 `context_length_exceeded`, this script prints this output.
+Observed output against `tck/server` returning HTTP 400 `context_length_exceeded`:
 
 ```text
 error: context exceeded for gpt-6.2-sol
@@ -640,13 +641,13 @@ error: context exceeded for gpt-6.2-sol
 
 ## Retries and limiters
 
-See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries,
-the retry budget, the AIMD rules, and an example of a limiter in Python.
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for retry rules, retry
+budgets, AIMD admission control, and a Python limiter example.
 
-`RateLimitRetry` and `ResilientRetry` take keyword-only arguments, with durations in `float` seconds, and `NoRetry()`
-takes none. Pass a policy as `ClientOptions(retry_policy=...)`. `ResilientRetry`'s retry budget belongs to the
-instance, and its `budget_tokens` property reads it. `AimdLimiter` takes an optional `AimdParams`; pass it as
-`ClientOptions(limiter=...)`. One instance of each can serve several providers, on any event loop or thread:
+`RateLimitRetry` and `ResilientRetry` take keyword-only arguments with `float` second durations; `NoRetry()` takes
+none. Pass a policy via `ClientOptions(retry_policy=...)`; inspect a `ResilientRetry` instance's budget through its
+`budget_tokens` property. Pass `AimdLimiter(AimdParams(...))` via `ClientOptions(limiter=...)`. A single policy or
+limiter instance can be shared across multiple providers, event loops, and threads:
 
 ```python
 import asyncio
@@ -693,20 +694,19 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Against the local loopback test server (`tck/server`), with an `openai` session that answers `503` and then `200`,
-`ResilientRetry` sends the request a second time, and this script prints this output.
+Observed output against `tck/server` (where `openai` returns `503` then `200`, triggering a `ResilientRetry` attempt):
 
 ```text
 101
 103
 ```
 
-`AimdParams(max_limit=16)` alone fails with `configuration`, because `initial_limit` stays at `64`.
+`AimdParams(max_limit=16)` alone fails with `configuration` because `initial_limit` defaults to `64`.
 
-`RetryPolicy` and `Limiter` are `Protocol` classes, so your own policy or limiter needs no base class. A policy's
-`decide(context)` is synchronous and returns `RetryDecisionStop()` or `RetryDecisionRetry(delay_ms=..., source=...)`,
-with a `RetrySource`. Add `on_success(info)` only when the policy keeps state across calls. A limiter's
-`acquire(info, cancel)` is a coroutine that returns a `Permit`, whose `release(outcome)` is synchronous.
+`RetryPolicy` and `Limiter` are `Protocol` classes, so custom implementations require no base class. Implement
+synchronous `decide(context)` returning `RetryDecisionStop()` or `RetryDecisionRetry(delay_ms=..., source=...)` with a
+`RetrySource`, plus `on_success(info)` when stateful. Implement async `acquire(info, cancel)` returning a `Permit` with
+synchronous `release(outcome)`.
 
 ## Cancellation
 
@@ -769,7 +769,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-Against a slow loopback `tck/server` session, the thread timer and `asyncio.timeout` print this output.
+Observed output against a slow `tck/server` session:
 
 ```text
 token: cancelled
@@ -852,8 +852,7 @@ if __name__ == "__main__":
     )
 ```
 
-Against a loopback `tck/server` session replying `429` with `Retry-After: 0` and then `200`, this script prints this
-output (`duration_ms` varies per run).
+Observed output against `tck/server` returning `429` (`Retry-After: 0`) then `200` (`duration_ms` varies per run):
 
 ```text
 attempts: [{"call_id": 1, "operation": "dispatch", "attempt": 1, "duration_ms": 1, "safe_headers": {"retry-after": "0"}, "http_status": 429, "retry": {"delay_ms": 0, "source": "retry_after"}}, {"call_id": 1, "operation": "dispatch", "attempt": 2, "duration_ms": 1, "safe_headers": {}, "http_status": 200}]

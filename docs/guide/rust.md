@@ -1,8 +1,8 @@
 ---
 title: Rust
 description: >-
-  Rust 2024 idioms and runnable examples for building providers, calling models, tools, provider tools, computer use,
-  reasoning, structured output, streaming, errors, retries, limiters, cancellation and observers.
+  Rust 2024 idioms and runnable examples for providers, requests, tools, media endpoints, streaming, errors, retries,
+  limiters, cancellation, and observers.
 order: 25
 section: Languages
 ---
@@ -70,7 +70,7 @@ fn build_providers(base_url: Option<String>) -> Result<(), Box<dyn std::error::E
 }
 ```
 
-Observed output from `println!("credential: {cred}")` is shown below.
+Observed output from `println!("credential: {cred}")`:
 
 ```text
 credential: <redacted:api_key>
@@ -78,7 +78,7 @@ credential: <redacted:api_key>
 
 ## Requests and responses
 
-See [Requests](requests.md) and [Responses](responses.md) for message roles, preflight rules and the response layout.
+See [Requests](requests.md) and [Responses](responses.md) for message roles, preflight rules, and response layout.
 
 Construct requests with `LlmRequest::new(model, messages, max_tokens)` and chain consuming `.with_*` methods
 (`with_tools`, `with_tool_choice`, `with_provider_tools`, `with_computer_use`, `with_response_format`,
@@ -115,8 +115,8 @@ async fn unary_example(
 }
 ```
 
-The `smoke/openai` scenario on `tck/server` answers this page's calls in order: `unary_example`, then
-`streaming_example`, `tool_loop_example` and `structured_output_example` below. Run that way, this one prints:
+The `smoke/openai` scenario on `tck/server` serves `unary_example`, `streaming_example`, `tool_loop_example`, and
+`structured_output_example` in sequence. Observed output for `unary_example`:
 
 ```text
 unary: PONG (in=12, out=2)
@@ -124,15 +124,16 @@ unary: PONG (in=12, out=2)
 
 ## Tool use
 
-See [Tool use](tool-use.md) for tool choice, preflight rules and replay.
+See [Tool use](tool-use.md) for tool choice, preflight rules, and multi-turn replay.
 
-`ToolDefinition::new(name, description, input_schema)` leaves `strict` to the adapter; `.with_strict(bool)` sets it,
-and `defer_loading` is a public `Option<bool>` field. `ToolChoice` is the enum `Auto`, `None`, `Required` and
-`Tool { name }`. `ToolUseRef` converts into its call id, so `ContentBlock::tool_result(call, output)` and
-`ContentBlock::tool_error(call, error)` take the call itself. `ContentBlock::tool_result_with_media` adds images or
-PDFs. `Message::tool_results` puts the blocks in one message and returns `Err` (`configuration`) for an empty list.
+`ToolDefinition::new(name, description, input_schema)` defers `strict` to the adapter; `.with_strict(bool)` overrides
+it, and `defer_loading` is a public `Option<bool>` field. `ToolChoice` is an enum with variants `Auto`, `None`,
+`Required`, and `Tool { name }`. `ToolUseRef` converts into its call ID, so `ContentBlock::tool_result(call, output)`
+and `ContentBlock::tool_error(call, error)` accept the call directly. `ContentBlock::tool_result_with_media` attaches
+images or PDFs. `Message::tool_results` bundles result blocks into one `user` message and returns `Err`
+(`configuration`) when given an empty list.
 
-`tool_uses()` borrows from the response, so build the results before the response is dropped.
+`tool_uses()` borrows from the response, so construct tool results before dropping the response.
 
 ```rust
 use descoped_llm_client::{
@@ -190,8 +191,7 @@ fn run_tool(name: &str, input: &Map<String, Value>) -> Result<String, String> {
 }
 ```
 
-Run in the `smoke/openai` scenario, after the calls of [Requests and responses](#requests-and-responses) and
-[Streaming](#streaming), it prints:
+Observed output in `smoke/openai` after [Requests and responses](#requests-and-responses) and [Streaming](#streaming):
 
 ```text
 Weather in Oslo is 2C and clear. finish=EndTurn
@@ -199,25 +199,26 @@ Weather in Oslo is 2C and clear. finish=EndTurn
 
 ## Provider tools
 
-See [Provider tools](provider-tools.md) for what each tool does, which provider kinds have it, and its options.
+See [Provider tools](provider-tools.md) for tool semantics, provider support, and options.
 
-`with_provider_tools` takes a `Vec<ProviderTool>`, an enum with one variant per tool: `WebSearch(WebSearch)`,
-`WebFetch(WebFetch)`, `CodeExecution(CodeExecution)`, `FileSearch(FileSearch)`, `Mcp(Mcp)` and
-`ToolSearch(ToolSearch)`. `ProviderTool::web_search()`, `web_fetch()`, `code_execution()`, `file_search(stores)`,
-`mcp(servers)` and `tool_search()` build one without options. The option structs of web search, web fetch and code
-execution derive `Default`, so name the options you set and end with `..Default::default()`.
+`with_provider_tools` takes a `Vec<ProviderTool>`, an enum with variants `WebSearch(WebSearch)`, `WebFetch(WebFetch)`,
+`CodeExecution(CodeExecution)`, `FileSearch(FileSearch)`, `Mcp(Mcp)`, and `ToolSearch(ToolSearch)`. Convenience
+constructors `ProviderTool::web_search()`, `web_fetch()`, `code_execution()`, `file_search(stores)`, `mcp(servers)`,
+and `tool_search()` build default configurations. `WebSearch`, `WebFetch`, and `CodeExecution` derive `Default`, so set
+the desired fields and fill the rest with `..Default::default()`.
 
-| Rust | For |
+| Rust | Purpose |
 |---|---|
-| `FileFilter::Object(Map)`, `FileFilter::Expression(String)` | `FileSearch.filter` on `openai` and on `gemini` |
-| `McpServer::new(name, url)` | An MCP server; `authorization` takes a `ProviderCredential::oauth_bearer` |
-| `reply.container_id()` | `Option<&str>` for `CodeExecution { container }` in the next call |
-| `ContentBlock::ProviderTool { provider, data }` | What the provider did, as its own JSON object |
-| `ContentBlock::Text { citations, .. }` | The sources of a text, a `Vec<Citation>` |
-| `reply.usage.web_search_requests` | `Option<u64>` |
-| `FinishReason::Paused` | A paused answer to send back |
+| `FileFilter::Object(Map)`, `FileFilter::Expression(String)` | `FileSearch.filter` for `openai` and `gemini` |
+| `McpServer::new(name, url)` | MCP server definition; `authorization` accepts `ProviderCredential::oauth_bearer` |
+| `reply.container_id()` | `Option<&str>` passed to `CodeExecution { container }` on follow-up calls |
+| `ContentBlock::ProviderTool { provider, data }` | Provider-executed tool event as a provider-specific JSON object |
+| `ContentBlock::Text { citations, .. }` | Source citations (`Vec<Citation>`) attached to text |
+| `reply.usage.web_search_requests` | `Option<u64>` count of billed web search requests |
+| `FinishReason::Paused` | Paused turn to replay on the next request |
 
-`Citation::start` and `end` count `char`s, so take the cited part with `text.chars()`, never by slicing the `String`.
+`Citation::start` and `end` are Unicode scalar (`char`) offsets, not UTF-8 byte offsets; slice with `text.chars()`
+rather than byte indexing.
 
 ```rust
 use descoped_llm_client::{
@@ -267,7 +268,7 @@ async fn web_search_example(
 }
 ```
 
-Running it against the `wire/openai-responses/web-search-unary` scenario on `tck/server` prints:
+Observed output against `tck/server` (`wire/openai-responses/web-search-unary`):
 
 ```text
 tool: web_search_call
@@ -277,12 +278,12 @@ source: https://blog.rust-lang.org/ for "([blog](https://blog.rust-lang.org/))"
 
 ## Computer use
 
-See [Computer use](computer-use.md) for the environments, the actions of each provider and the answer each takes.
+See [Computer use](computer-use.md) for supported environments, provider action schemas, and safety acknowledgements.
 
-`with_computer_use(ComputerUse::new(ComputerEnvironment::Browser))` turns it on; `excluded_actions` is a public
-`Vec<String>` field. An action is a `ToolUseRef` whose `toolset` is `Some` (on `gemini`, tell it by its name). Answer
-with `ContentBlock::tool_result_with_media`, or with `ContentBlock::tool_result_with_data` when the provider's own
-fields go along, such as the safety checks the person confirmed.
+Enable computer use with `with_computer_use(ComputerUse::new(ComputerEnvironment::Browser))`; set `excluded_actions`
+(`Vec<String>`) to block specific actions. Computer actions arrive as `ToolUseRef` items with `toolset` set to `Some`
+(on `gemini`, distinguish them by `name`). Return screenshots with `ContentBlock::tool_result_with_media`, or
+`ContentBlock::tool_result_with_data` when attaching provider-specific fields such as confirmed safety checks.
 
 ```rust
 use descoped_llm_client::{
@@ -337,13 +338,13 @@ fn person_confirms(checks: &Value) -> bool {
 
 ## Reasoning
 
-See [Reasoning](reasoning.md) for how each provider kind sends the effort and replays thinking.
+See [Reasoning](reasoning.md) for effort mapping and thinking-block replay across provider kinds.
 
-`with_reasoning` takes a `ReasoningEffort`: `None`, `Minimal`, `Low`, `Medium`, `High`, `Xhigh` or `Max`. Thinking
-comes back as `ContentBlock::Thinking { text, signature, encrypted }` and `ContentBlock::RedactedThinking { data }`,
-and `reply.thinking()` joins the `text` of the `Thinking` blocks. For `openai_compatible`, set
-`ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or `Reasoning`) and build the
-provider with `create_provider` to send thinking text back.
+`with_reasoning` accepts a `ReasoningEffort`: `None`, `Minimal`, `Low`, `Medium`, `High`, `Xhigh`, or `Max`. Reasoning
+returns as `ContentBlock::Thinking { text, signature, encrypted }` and `ContentBlock::RedactedThinking { data }`;
+`reply.thinking()` concatenates the `text` of all `Thinking` blocks. For `openai_compatible`, configure
+`ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or `Reasoning`) and construct the
+provider with `create_provider` to replay thinking text on subsequent turns.
 
 ```rust
 use descoped_llm_client::{
@@ -373,7 +374,7 @@ async fn reasoning_example(
 }
 ```
 
-Running it against the `wire/openai-responses/reasoning-max` scenario on `tck/server` prints:
+Observed output against `tck/server` (`wire/openai-responses/reasoning-max`):
 
 ```text
 thinking: "Short greeting." signature=false encrypted=true
@@ -382,16 +383,16 @@ answer: Hello! (out=42)
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the schema dialect, strict parsing and tool coercion.
+See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, and tool coercion.
 
-`ResponseFormat` is the enum `Auto` (the default) and `JsonSchema { name, schema }`. `validate_dialect(&schema)`
-returns `Result<(), DialectViolation>`; `DialectViolation` has `path` and `reason` and does not implement
-`std::error::Error`, so map it before `?`. `parse_json()` returns a `serde_json::Value`, which `serde_json::from_value`
-turns into your own type (with `serde`'s `derive` feature).
+`ResponseFormat` is an enum with variants `Auto` (the default) and `JsonSchema { name, schema }`.
+`validate_dialect(&schema)` returns `Result<(), DialectViolation>`; `DialectViolation` exposes `path` and `reason` and
+does not implement `std::error::Error`, so map it before using `?`. `parse_json()` returns a `serde_json::Value`, which
+`serde_json::from_value` deserializes into a target struct (using `serde`'s `derive` feature).
 
 For tool coercion, `coerce_via_tool_use(name, description, schema)` returns `(ToolDefinition, ToolChoice)`, and
-`extract_coerced_response(&reply, name)` returns `Result<&Map<String, Value>, CoercionError>`, borrowed from the
-response. `CoercionError` is the enum `NoToolUseBlock` and `ToolNameMismatch { expected, found }`.
+`extract_coerced_response(&reply, name)` returns `Result<&Map<String, Value>, CoercionError>` borrowed from the
+response. `CoercionError` has variants `NoToolUseBlock` and `ToolNameMismatch { expected, found }`.
 
 ```rust
 use descoped_llm_client::{
@@ -433,7 +434,7 @@ async fn structured_output_example(
 }
 ```
 
-Run in the `smoke/openai` scenario, after the calls of [Tool use](#tool-use), it prints:
+Observed output in `smoke/openai` after [Tool use](#tool-use):
 
 ```text
 Answer { ok: true, answer: 42 }
@@ -441,10 +442,10 @@ Answer { ok: true, answer: 42 }
 
 ## Embeddings
 
-See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+See [Embeddings](embeddings.md) for request parameters, truncation limits, and vector comparison.
 
-`embedder()` returns `Option<Arc<dyn Embedder>>`. The `Arc` can be moved into a task, and works on after the provider is
-dropped; the secret is wiped when both are gone.
+`embedder()` returns `Option<Arc<dyn Embedder>>`. The returned `Arc` is safe to move across tasks and remains valid
+after the provider is dropped; secret memory is zeroized when both are dropped.
 
 ```rust
 use descoped_llm_client::{CancellationToken, EmbeddingRequest, openai};
@@ -465,9 +466,10 @@ vectors: 3 of 1536 numbers
 
 ## Transcription
 
-See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+See [Transcription](transcription.md) for request parameters, supported media types, and provider support.
 
-`transcriber()` returns `Option<Arc<dyn Transcriber>>`. The recording is standard base64, here from the `base64` crate.
+`transcriber()` returns `Option<Arc<dyn Transcriber>>`. Audio input uses standard base64 encoding, shown here with the
+`base64` crate.
 
 ```rust
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -490,7 +492,7 @@ The quick brown fox jumps.
 
 ## Images
 
-See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+See [Images](images.md) for request options, provider support, image editing, and refusal handling.
 
 `image_generator()` returns `Option<Arc<dyn ImageGenerator>>`.
 
@@ -514,9 +516,9 @@ async fn image_example(api_key: String) -> Result<(), Box<dyn std::error::Error>
 image/jpeg
 ```
 
-## Text to speech
+## Text-to-speech
 
-See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+See [Text-to-speech](speech.md) for request options, provider support, and audio output formats.
 
 `speech_generator()` returns `Option<Arc<dyn SpeechGenerator>>`.
 
@@ -539,8 +541,8 @@ async fn speech_example(api_key: String) -> Result<(), Box<dyn std::error::Error
 audio/wav
 ```
 
-`generate_speech_stream` gives the same audio as it is made, as a `SpeechStream` of `SpeechChunk`. Dropping the
-stream ends the call.
+`generate_speech_stream` streams audio progressively as a `SpeechStream` yielding `SpeechChunk` items. Dropping the
+stream cancels the in-flight request.
 
 ```rust
 use descoped_llm_client::{CancellationToken, SpeechChunk, SpeechFormat, SpeechRequest, gemini};
@@ -603,7 +605,7 @@ async fn streaming_example(
 }
 ```
 
-Observed output from `smoke/openai` on `tck/server` is shown below.
+Observed output against `tck/server` (`smoke/openai`):
 
 ```text
 deltas=["PO", "NG"] text=PONG finish=EndTurn
@@ -639,18 +641,18 @@ fn classify_error(err: &LlmProviderError) -> &'static str {
 
 ## Retries and limiters
 
-See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries
-and how `AimdLimiter` admits attempts.
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for retry rules and
+`AimdLimiter` admission control.
 
-`ClientOptions.retry_policy` is an `Arc<dyn RetryPolicy>`, `RateLimitRetry::default()` unless you set it, and
-`ClientOptions.limiter` an `Option<Arc<dyn Limiter>>`. `RateLimitRetry::new(RetryParams)` and
-`ResilientRetry::new(RetryParams, max_elapsed, RetryBudgetParams)` check their parameters and return a `Result`;
-`NoRetry` is a unit struct. The durations in `RetryParams` are `std::time::Duration`s. Clones of a `ResilientRetry`
-share one retry budget and clones of an `AimdLimiter` share one state, so keep a clone to read `budget_tokens()` or
-`snapshot(&CallInfo)`, and pass the same `Arc` to several providers to share it.
+`ClientOptions.retry_policy` is an `Arc<dyn RetryPolicy>` (defaulting to `RateLimitRetry::default()`), and
+`ClientOptions.limiter` is an `Option<Arc<dyn Limiter>>`. `RateLimitRetry::new(RetryParams)` and
+`ResilientRetry::new(RetryParams, max_elapsed, RetryBudgetParams)` validate their parameters and return a `Result`;
+`NoRetry` is a unit struct. Durations in `RetryParams` use `std::time::Duration`. Clones of `ResilientRetry` share one
+retry budget and clones of `AimdLimiter` share one state; keep a clone to inspect `budget_tokens()` or
+`snapshot(&CallInfo)`, and pass the same `Arc` to multiple providers to share budgets or limits.
 
-Your own policy implements `RetryPolicy` (`decide`, and `on_success` if it keeps state). Your own limiter implements
-the async `Limiter` trait with `#[async_trait::async_trait]` and returns a `Box<dyn Permit>`.
+Custom retry policies implement `RetryPolicy` (`decide`, plus `on_success` when stateful). Custom limiters implement
+the async `Limiter` trait with `#[async_trait::async_trait]` and return a `Box<dyn Permit>`.
 
 ```rust
 use descoped_llm_client::{
@@ -688,9 +690,9 @@ async fn retry_and_limiter_example(base_url: String) -> Result<(), Box<dyn std::
 }
 ```
 
-Running it against the `wire/openai-responses/resilient-retries-503-with-retry-after` scenario on `tck/server`
-(`503` with `Retry-After: 0`, then `200`) prints the output below. The retry took `5` tokens from the budget of `500`
-and the success gave one back. A `503` does not cut the limiter's limit.
+Observed output against `tck/server` (`wire/openai-responses/resilient-retries-503-with-retry-after`: `503` with
+`Retry-After: 0`, then `200`). The retry spent `5` tokens from the `500`-token budget and the subsequent success
+credited `1` back; a `503` does not reduce the AIMD concurrency limit.
 
 ```text
 text=Pong budget=496
@@ -727,7 +729,7 @@ async fn cancellation_example(base_url: String) -> Result<(), Box<dyn std::error
 }
 ```
 
-Running against the `wire/openai-responses/err-cancel-in-flight` scenario on `tck/server` produces the output below.
+Observed output against `tck/server` (`wire/openai-responses/err-cancel-in-flight`):
 
 ```text
 cancel result: kind=cancelled (cancelled by caller)
@@ -796,8 +798,7 @@ async fn observer_and_cassette_example(base_url: String) -> Result<(), Box<dyn s
 }
 ```
 
-Running against the `wire/openai-responses/unary-chat-no-reasoning-double-count` scenario on `tck/server` produces the
-output below.
+Observed output against `tck/server` (`wire/openai-responses/unary-chat-no-reasoning-double-count`):
 
 ```text
 attempt 1 status=Some(200) headers={"x-ratelimit-remaining-requests": "99", "x-request-id": "req_tck_1"}

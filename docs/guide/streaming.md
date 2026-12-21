@@ -1,7 +1,6 @@
 ---
 title: Streaming
-description: >-
-  Stream a response chunk by chunk with dispatch_stream and fold it into the same LlmResponse dispatch returns.
+description: Stream typed SSE chunks with dispatch_stream and fold them into LlmResponse via StreamAggregator.
 order: 11
 section: Core
 ---
@@ -53,8 +52,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Running this script against the local loopback test server (`tck/server`), which streams `Hel`, `lo`, a finish reason,
-and token usage, produces this output.
+Observed output against `tck/server` streaming `Hel`, `lo`, a finish reason, and token usage:
 
 ```text
 Hello
@@ -63,10 +61,10 @@ FinishReasonEndTurn(kind='end_turn')
 TokenUsage(input_tokens=10, output_tokens=2, cached_tokens=0, web_search_requests=None)
 ```
 
-The first line is printed live by `on_chunk` as text deltas arrive. The next three lines come from the returned
-`LlmResponse` (see [Responses](responses.md)).
+The first line streams live via `on_chunk` as text deltas arrive; the remaining lines print the finalized `LlmResponse`
+(see [Responses](responses.md)).
 
-## How chunks become a response
+## Stream aggregation
 
 ```mermaid
 flowchart LR
@@ -83,9 +81,9 @@ Each vendor adapter maps wire SSE frames into a closed set of `StreamingChunk` k
 | Chunk kind | Python class | Fields and meaning |
 | --- | --- | --- |
 | `text_delta` | `TextDeltaChunk` | `text`; answer text fragment |
-| `text_stop` | `TextStopChunk` | Closes the open text block; sent only when another one follows directly |
-| `citation` | `CitationChunk` | `citation`; a [source](provider-tools.md#sources) of the open text block, or of the last one when none is open |
-| `provider_tool` | `ProviderToolChunk` | `provider`, `data`; a whole [`provider_tool` block](provider-tools.md#what-the-provider-did) |
+| `text_stop` | `TextStopChunk` | Closes the open text block; emitted only when another text block follows directly |
+| `citation` | `CitationChunk` | `citation`; [citation source](provider-tools.md#citations-and-sources) attached to the open text block, or to the last text block when none is open |
+| `provider_tool` | `ProviderToolChunk` | `provider`, `data`; complete [`provider_tool` block](provider-tools.md#provider-tool-blocks-and-replay) |
 | `thinking_delta` | `ThinkingDeltaChunk` | `text`; reasoning text fragment |
 | `thinking_signature` | `ThinkingSignatureChunk` | `signature`; opaque signature fragment for the open thinking block |
 | `thinking_encrypted` | `ThinkingEncryptedChunk` | `encrypted`; encrypted reasoning fragment for the open thinking block |
@@ -106,7 +104,7 @@ languages.
 - **Validate before callback.** `collect_stream` calls `agg.push(chunk)` first and invokes `on_chunk` only when the
   push succeeds.
 - **Tool calls complete at stop.** A tool call accumulates `partial_args` until `tool_use_stop`, where empty arguments
-  or a JSON `null` become `{}` and any others must parse as a JSON object.
+  or JSON `null` normalize to `{}` and all other inputs must parse as a JSON object.
 - **Truncated tool calls.** If a tool call is still open at `finalize`, it is dropped when `finish_reason` is
   `max_tokens`, `stop_sequence` or `filtered`, and rejected otherwise.
 - **Finish reason parity.** When at least one tool call completes and `finish_reason` is `end_turn`, `finalize`
@@ -121,21 +119,21 @@ Preflight checks the `streaming` capability before any network call and fails wi
 `ReplayProvider` always refuses `dispatch_stream` with `capability_unsupported` because cassettes record unary responses
 only.
 
-Streaming egress sends `Accept-Encoding: identity` and refuses any `2xx` streaming response carrying a non-`identity`
-`Content-Encoding` header as `parse`. `SseParser` caps each line at `MAX_SSE_LINE_BYTES` (32 MiB, excluding the line
-ending) and raises `parse` on longer lines, also while a line is still being read. It caps one event's data (its `data:`
-lines joined with `\n`) at `MAX_SSE_EVENT_BYTES` (32 MiB, the unary body cap) and raises `parse` at the `data:` line
-that passes it, so a server that never sends a blank line cannot grow one event without limit.
+Streaming egress sends `Accept-Encoding: identity` and rejects any `2xx` streaming response with a non-`identity`
+`Content-Encoding` header as `parse`. `SseParser` caps each line at `MAX_SSE_LINE_BYTES` (32 MiB, excluding line
+endings) and fails with `parse` immediately when exceeded mid-line. It also caps each event's combined `data:` payload
+(joined with `\n`) at `MAX_SSE_EVENT_BYTES` (32 MiB, matching the unary body cap), failing with `parse` on the
+overflowing `data:` line so missing blank lines cannot cause unbounded growth.
 
 `awaiting_response` (default `600 s`) bounds waiting for response headers, and `stream_idle` (default `600 s`) bounds
-inter-byte silence. Any non-empty raw wire byte chunk resets `stream_idle`, including SSE comments such as
-`: keepalive`. Both timers live on `ClientOptions`; see [Retries and timeouts](retries-and-timeouts.md) and
+inter-byte silence. Any non-empty raw wire byte chunk resets `stream_idle`, including SSE keepalive comments such as
+`: keepalive`. Both timers are configured on `ClientOptions`; see [Retries and timeouts](retries-and-timeouts.md) and
 [Errors](errors.md).
 
-When a vendor ends a stream with an error event, the chunks before it are delivered first, then the error. Cancelling a
-stream drops the chunks not yet delivered.
+When a vendor terminates a stream with an error event, preceding chunks are delivered before the error surfaces.
+Cancelling a stream discards undelivered chunks.
 
-`collect_stream` always closes the stream in a `finally` block, including when `on_chunk` or the aggregator raises. In
-Python, `dispatch_stream` returns a `ChunkStream` (annotated as `AsyncIterator[StreamingChunk]` on `LlmProvider`) with
-`aclose()` and `async with`. When iterating manually and stopping early, close the stream explicitly so an attached
-[observer](observer.md) records the call as `abandoned`.
+`collect_stream` closes the stream in a `finally` block even when `on_chunk` or the aggregator raises. In Python,
+`dispatch_stream` returns a `ChunkStream` (typed as `AsyncIterator[StreamingChunk]` on `LlmProvider`) supporting
+`aclose()` and `async with`. When iterating manually and stopping early, close the stream explicitly so any attached
+[observer](observer.md) records the outcome as `abandoned`.

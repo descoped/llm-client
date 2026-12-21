@@ -1,35 +1,34 @@
 ---
 title: Embeddings
-description: Turn texts into vectors with the provider you already have, and compare them by meaning.
+description: Generate dense text embedding vectors through an existing provider instance.
 order: 13
 section: Core
 ---
 
 # Embeddings
 
-An embedding model turns a text into a vector, a list of numbers that stands for its meaning. Texts with similar meaning
-get vectors that lie close together, which is what semantic search and grouping build on.
+Embedding models map text inputs to dense float vectors for semantic search, clustering, and retrieval.
 
-A provider gives out an `Embedder`, with one method: `embed`. It uses the provider's own credential, address, limiter,
-retry policy, timeouts and observer, so there is nothing more to configure. It ends with the provider: after the
-provider is closed, `embed` fails with `configuration`. Rust has no close, and an embedder there works on after the
-provider is dropped.
+Supported providers expose an `Embedder` with a single `embed` method that reuses the provider's credentials, base URL,
+limiter, retry policy, timeouts, and observer. Its lifecycle is bound to the parent provider: calling `embed` after
+closing the provider fails with `configuration`. Rust has no explicit close method, and an `Embedder` there remains
+usable after the provider handle is dropped.
 
 | Provider kind | `Embedder` | `input_type` |
 |---|---|---|
 | `openai` | yes | refused |
-| `openai_compatible`, Azure included | yes | refused |
+| `openai_compatible` (including Azure) | yes | refused |
 | `openrouter` | yes | sent as `input_type` |
-| `gemini` with an API key or an OAuth token | yes | sent as `taskType` |
-| `gemini` with `gcp_adc` | none | |
+| `gemini` (API key or OAuth) | yes | sent as `taskType` |
+| `gemini` (`gcp_adc`) | none | |
 | `anthropic` | none | |
 
-The `Embedder` is the only sign that a provider offers embeddings: `capabilities()` is about chat. llm-client keeps no
-list of models, so it is the provider that refuses a model that cannot embed, as `status`.
+Checking `embedder()` is the sole indicator of embedding support; `capabilities()` applies only to chat completions.
+Because llm-client maintains no static model catalog, passing a non-embedding model fails upstream with `status`.
 
 ## Example
 
-This Python program finds the text that answers a question best.
+This Python example ranks candidate passages by cosine similarity against a query.
 
 ```python
 import asyncio
@@ -79,56 +78,57 @@ asyncio.run(main())
 
 | `EmbeddingRequest` field | Meaning |
 |---|---|
-| `model` | The embedding model |
-| `inputs` | The texts. Each gets one vector |
-| `dimensions` | Optional. A shorter vector, from a model that can shorten it |
-| `input_type` | Optional. What the texts are for, in the provider's own words, such as `RETRIEVAL_QUERY` on Gemini |
-| `provider_options` | Optional. Settings of the provider that have no field here; see [Provider options](requests.md#provider-options) |
+| `model` | Target embedding model identifier |
+| `inputs` | Non-empty sequence of input strings; one vector is returned per entry |
+| `dimensions` | Optional. Truncated vector length for models supporting dimension reduction |
+| `input_type` | Optional. Provider-specific task hint, such as `RETRIEVAL_QUERY` on Gemini |
+| `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) |
 
 | `EmbeddingResponse` field | Meaning |
 |---|---|
-| `embeddings` | The vectors, of 32-bit floats. `embeddings[i]` belongs to `inputs[i]` |
-| `model` | The model the provider names in its answer. Absent when it names none |
-| `usage` | `input_tokens`, one count for the whole call. Absent when the provider reports none |
-| `upstream_route` | `openrouter` only: the host that answered, and the cost |
+| `embeddings` | 32-bit float vectors aligned 1:1 with `inputs` (`embeddings[i]` corresponds to `inputs[i]`) |
+| `model` | Model identifier reported by the provider, if present |
+| `usage` | `input_tokens` across the batch, when reported by the provider |
+| `upstream_route` | `openrouter` only: upstream host and cost metadata |
 
-An unknown key, a blank `model`, no texts, an empty text, `dimensions` below 1 and an `input_type` the provider has no
-field for fail with `configuration`, before the network.
+Preflight rejects unknown keys, a blank `model`, empty `inputs`, any empty input string, `dimensions < 1`, and
+`input_type` on providers without that wire field with `configuration` before any network call.
 
-A wrong vector looks like any other, so an answer that is not complete never reaches you: a missing vector, an index
-that is there twice, or a value that is not a finite number fails with `parse`.
+Response parsing fails closed with `parse` on missing vectors, duplicate indices, or non-finite float values (`NaN`,
+`Infinity`).
 
-## Long texts and many texts
+## Input length and batching
 
-`embed` makes one call and never cuts, splits or joins your texts. How to split a document depends on the document and
-on what you search for, so that is your code's decision: embed each part and keep one vector for each.
+`embed` executes a single HTTP request and never truncates, chunks, or joins inputs. Chunking strategy is
+domain-specific and owned by the caller; embed each chunk separately and store one vector per chunk.
 
-- **A text that is too long** fails with `context_exceeded`. The error does not say which text it was.
-- **Too many texts** for one call fail with the provider's `400`, as `status`. OpenAI's documentation gives 2,048 texts
-  and 300,000 tokens a call, Gemini's 100 texts.
+- **Oversized input** fails with `context_exceeded`. The error does not identify which element exceeded the limit.
+- **Oversized batch** fails with HTTP `400` (`status`). Documented batch caps include 2,048 inputs and 300,000 tokens
+  per request on OpenAI, and 100 inputs on Gemini.
 
-Some models cut a long text themselves and say nothing, and llm-client cannot see it. For these, keep the texts within
-the model's limit:
+Some backends silently truncate over-length inputs without signaling an error; enforce model token limits client-side
+for these backends:
 
-- `gemini-embedding-001` cuts at 2,048 tokens, although llm-client asks Gemini to refuse instead. `gemini-embedding-2`
-  does refuse.
-- Gemini models reached through `openrouter` cut, because OpenRouter has no such setting.
-- Ollama and LM Studio cut. llama.cpp's `llama-server` refuses. Hugging Face's Text Embeddings Inference cuts by
-  default, says its documentation.
+- `gemini-embedding-001` truncates at 2,048 tokens even though llm-client requests strict rejection
+  (`gemini-embedding-2` rejects as requested).
+- Gemini models accessed via `openrouter` silently truncate because OpenRouter exposes no truncation flag.
+- Ollama, LM Studio, and Hugging Face Text Embeddings Inference (by default) silently truncate; llama.cpp `llama-server`
+  rejects oversized inputs.
 
-## Use the vectors
+## Vector format and comparison
 
-- **Compare only vectors of the same model** and the same `dimensions`. After a change of model, embed every text again.
-- **Divide by the length**, as `similarity` does above. A shortened vector may not have length 1:
-  `gemini-embedding-001` returns 0.38 at 256 dimensions.
-- **Give `input_type` where the model knows it.** `gemini-embedding-001` and Cohere's models make different vectors for
-  a question and for the text that answers it. `gemini-embedding-2` ignores it.
+- **Match model and dimensions.** Compare vectors produced by the same model and `dimensions` value only; re-embed the
+  corpus when changing models.
+- **Normalize before comparing.** Divide by L2 norm (as `similarity` does above). Reduced-dimension vectors are not
+  guaranteed to be unit-length (`gemini-embedding-001` returns norm 0.38 at 256 dimensions).
+- **Set `input_type` for asymmetric models.** Models such as `gemini-embedding-001` and Cohere separate query and
+  document vector spaces; `gemini-embedding-2` ignores `input_type`.
 
-## One provider, one address
+## Single base URL per provider
 
-A provider calls one address. On Azure that is one deployment, so an embedding deployment needs a provider of its own
-beside the one for chat, as does a local server for embeddings on another port. They can share a
-[limiter](limiters.md) and an [observer](observer.md).
+Each provider targets one base URL. On Azure OpenAI, a base URL maps to a single deployment, so an embedding deployment
+requires a separate provider instance from chat—as does a local embedding server on a distinct port. Separate providers
+can share a [limiter](limiters.md) and an [observer](observer.md).
 
 ## Next
 

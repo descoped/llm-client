@@ -2,7 +2,7 @@
 title: Java and Kotlin
 description: >-
   Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, tools, reasoning, structured
-  output, streaming, errors, retries, limiters, cancellation and observers.
+  output, streaming, errors, retries, limiters, cancellation, and observers.
 order: 28
 section: Languages
 ---
@@ -17,7 +17,7 @@ and observer hooks.
 
 `io.descoped.llm:llm-client` is published to
 [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) and requires Java 25 or newer. Replace
-`<version>` with the latest release shown on Maven Central.
+`LATEST_VERSION` with the latest release on Maven Central.
 
 ```xml
 <dependency>
@@ -63,8 +63,8 @@ module com.example.app {
 ```
 
 The library requires `tools.jackson.core:jackson-databind` 3.x at runtime, pulled transitively by Maven, and does not
-expose Jackson types in its public API. Secret bytes rest in private heap `byte[]` buffers by default with no optional
-dependencies or JVM flags. For opt-in off-heap guarded memory via optional `io.descoped.safe:safe-buffers`
+expose Jackson types in its public API. Secret bytes are stored in private heap `byte[]` buffers by default, requiring
+no optional dependencies or JVM flags. For opt-in off-heap guarded memory via optional `io.descoped.safe:safe-buffers`
 (`requires static io.descoped.safe;`), see [Java optional off-heap storage](secrets.md#java-optional-off-heap-storage).
 
 Every exported package carries optional JSpecify `@NullMarked` / `@Nullable` annotations (`requires static
@@ -98,7 +98,7 @@ try (var provider = LlmProviders.openai(key)) {
 ```
 
 For explicit profiles and transport settings, build `ProviderProfile` and `ClientOptions.builder()` separately and pass
-them to `LlmProviders.create(...)`. Close the credential right after construction because the provider owns an
+them to `LlmProviders.create(...)`. Close the credential immediately after construction; the provider retains an
 independent copy of the secret bytes.
 
 ```java
@@ -169,7 +169,7 @@ System.out.println("assistantRole=" + replayTurn.role()
         + " blocks=" + replayTurn.content().size());
 ```
 
-Running against a recorded `ReplayProvider` prints the following output.
+Output recorded against a `ReplayProvider`:
 
 ```text
 text={"ok":true,"answer":42}
@@ -179,13 +179,13 @@ assistantRole=ASSISTANT blocks=1
 
 ## Tool use
 
-See [Tool use](tool-use.md) for tool choice, the tool loop and what preflight refuses.
+See [Tool use](tool-use.md) for tool choice, tool-loop mechanics, and pre-flight validation.
 
-`ToolDefinition` is a record of `name`, `description` and `inputSchema` (a `JsonValue`); the three-argument
-constructor leaves `strict` and `deferLoading` unset. `ToolChoice` is sealed: `ToolChoice.AUTO`, `NONE`, `REQUIRED` and
-`ToolChoice.tool(name)`. `reply.toolUses()` returns the `ContentBlock.ToolUse` records. Answer each with
-`ContentBlock.toolResult(call, output)` or `ContentBlock.toolError(call, error)` and send them in one
-`Message.toolResults(...)`. `ContentBlock.toolResult(id, output, media)` carries images and documents.
+`ToolDefinition` is a record of `name`, `description`, and `inputSchema` (a `JsonValue`); the three-argument constructor
+leaves `strict` and `deferLoading` unset. `ToolChoice` is sealed: `ToolChoice.AUTO`, `NONE`, `REQUIRED`, and
+`ToolChoice.tool(name)`. `reply.toolUses()` returns `ContentBlock.ToolUse` records. Respond to each call with
+`ContentBlock.toolResult(call, output)` or `ContentBlock.toolError(call, error)` and pass them to
+`Message.toolResults(...)`. Use `ContentBlock.toolResult(id, output, media)` for results containing images or documents.
 
 ```java
 import io.descoped.llm.client.*;
@@ -240,15 +240,15 @@ Oslo is currently 14 C and clear.
 
 ## Provider tools
 
-See [Provider tools](provider-tools.md) for what each tool does, which provider kinds have it, and its options.
+See [Provider tools](provider-tools.md) for tool behaviour, provider support, and options.
 
-`ProviderTool` is sealed, with a static factory per kind: `webSearch()`, `webFetch()`, `codeExecution()`,
-`fileSearch(stores)`, `mcp(servers)` and `toolSearch()`. Options are `with*` methods that return a copy, such as
-`withMaxUses`, `withAllowedDomains`, `withUserLocation(new UserLocation(city, region, country, timezone))` and
-`codeExecution().withContainer(reply.containerId())`. `FileSearch.withFilter` takes a `String` for `gemini` and a
-`JsonValue.JsonObject` for `openai`. An MCP server is `new McpServer(name, url)` with `withAllowedTools`,
-`withAuthorization(ProviderCredential.oauthBearer(token))` and `withDeferLoading`; a deferred function tool is
-`tool.withDeferLoading(true)`. Pass the list to `providerTools(...)` on the builder.
+`ProviderTool` is sealed, with a static factory per tool kind: `webSearch()`, `webFetch()`, `codeExecution()`,
+`fileSearch(stores)`, `mcp(servers)`, and `toolSearch()`. Configure options with immutable `with*` methods such as
+`withMaxUses`, `withAllowedDomains`, `withUserLocation(new UserLocation(city, region, country, timezone))`, and
+`codeExecution().withContainer(reply.containerId())`. `FileSearch.withFilter` accepts a `String` for `gemini` and a
+`JsonValue.JsonObject` for `openai`. Configure MCP servers via `new McpServer(name, url)` with `withAllowedTools`,
+`withAuthorization(ProviderCredential.oauthBearer(token))`, and `withDeferLoading`; mark deferred function tools with
+`tool.withDeferLoading(true)`. Pass the list to `providerTools(...)` on the request builder.
 
 ```java
 import io.descoped.llm.client.*;
@@ -283,7 +283,7 @@ try (var provider = LlmProviders.anthropic(
 }
 ```
 
-Output recorded against the local loopback test server (`tck/server`), with a scripted Anthropic answer.
+Output recorded against the local loopback test server (`tck/server`) using a scripted Anthropic response.
 
 ```text
 The newest stable release is Rust 1.100.1.
@@ -293,17 +293,17 @@ source: https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/
 searches=1
 ```
 
-A `FinishReason.Paused` answer is continued by appending `reply.toAssistantMessage()` and sending the request again.
+Resume a paused turn (`FinishReason.Paused`) by appending `reply.toAssistantMessage()` and re-dispatching the request.
 
 ## Computer use
 
-See [Computer use](computer-use.md) for the environments, each provider's actions and the answer it takes.
+See [Computer use](computer-use.md) for environments, provider action schemas, and result payloads.
 
-Set `computerUse(new ComputerUse(ComputerEnvironment.BROWSER))` on the builder, or
-`new ComputerUse(environment, excludedActions)` to leave actions out. The actions arrive in `reply.toolUses()`, and
-`call.toolset()` tells them from calls to your own tools. Answer with
-`ContentBlock.toolResult(call.id(), "", List.of(screenshot))`; the overload with a fourth `JsonValue.JsonObject`
-argument carries the provider's own fields, such as a safety acknowledgement.
+Enable computer use via `computerUse(new ComputerUse(ComputerEnvironment.BROWSER))` on the request builder, or
+`new ComputerUse(environment, excludedActions)` to exclude specific actions. Computer actions arrive in
+`reply.toolUses()`, distinguished from custom function calls by `call.toolset()`. Return results with
+`ContentBlock.toolResult(call.id(), "", List.of(screenshot))`; the four-argument overload accepts a
+`JsonValue.JsonObject` for provider-specific fields such as safety acknowledgements.
 
 ```java
 import io.descoped.llm.client.*;
@@ -343,7 +343,7 @@ void main() throws IOException {
 }
 ```
 
-Output recorded against the local loopback test server (`tck/server`), with scripted Anthropic answers.
+Output recorded against the local loopback test server (`tck/server`) using scripted Anthropic responses.
 
 ```text
 computer screenshot: {}
@@ -352,13 +352,14 @@ The button is green.
 
 ## Reasoning
 
-See [Reasoning](reasoning.md) for how each provider kind takes the effort and replays thinking.
+See [Reasoning](reasoning.md) for provider effort mappings and thinking-block replay rules.
 
-`reasoning(ReasoningEffort.MEDIUM)` on the builder sets the effort; the enum runs from `NONE` to `MAX`. The answer holds
-`ContentBlock.Thinking(text, signature, encrypted)` and `ContentBlock.RedactedThinking(data)` blocks, and
-`reply.thinking()` joins the thinking text. Send `reply.toAssistantMessage()` back to keep the signatures. For an
-`openai_compatible` server that takes thinking text back, set `reasoningField(ReasoningField.REASONING_CONTENT)` or
-`REASONING` on `ProviderProfileParams.builder(...)` and build the provider with `LlmProviders.create`.
+Set reasoning effort on the request builder with `reasoning(ReasoningEffort.MEDIUM)` (`ReasoningEffort` ranges from
+`NONE` to `MAX`). Responses contain `ContentBlock.Thinking(text, signature, encrypted)` and
+`ContentBlock.RedactedThinking(data)` blocks; `reply.thinking()` concatenates the thinking text. Replay
+`reply.toAssistantMessage()` in subsequent turns to preserve opaque signatures. For `openai_compatible` servers that
+accept replayed reasoning fields, set `reasoningField(ReasoningField.REASONING_CONTENT)` or `REASONING` on
+`ProviderProfileParams.builder(...)` and construct the provider with `LlmProviders.create`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -391,7 +392,7 @@ try (var provider = LlmProviders.anthropic(
 }
 ```
 
-Output recorded against the local loopback test server (`tck/server`), with scripted Anthropic answers.
+Output recorded against the local loopback test server (`tck/server`) using scripted Anthropic responses.
 
 ```text
 thinking: Check 18 (even), then 19 (prime). (signed: true)
@@ -401,15 +402,14 @@ follow-up: 23
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the schema dialect, strict parsing and tool coercion.
+See [Structured output](structured-output.md) for the cross-provider schema dialect, strict parsing, and tool coercion.
 
-[Requests and responses](#requests-and-responses) shows `ResponseFormat.jsonSchema(name, schema)` and
-`reply.parseJson()`. The helpers live in `io.descoped.llm.client.schema`. `SchemaValidator.validateDialect(schema)`
-returns an `Optional<DialectViolation>` with `path()` and `reason()`, empty when the schema is in the dialect; it
-throws nothing. `ToolCoercion.coerceViaToolUse(name, description, schema)` returns a `CoercedTool` with `tool()` and
-`toolChoice()`. `ToolCoercion.extractCoercedResponse(reply, name)` returns the tool's input as a
-`JsonValue.JsonObject` or throws `CoercionException`, whose sealed `error()` is `NoToolUseBlock` or
-`ToolNameMismatch(expected, found)`.
+[Requests and responses](#requests-and-responses) demonstrates `ResponseFormat.jsonSchema(name, schema)` and
+`reply.parseJson()`. Schema helpers live in `io.descoped.llm.client.schema`. `SchemaValidator.validateDialect(schema)`
+returns an `Optional<DialectViolation>` (`path()`, `reason()`), empty when valid, without throwing.
+`ToolCoercion.coerceViaToolUse(name, description, schema)` returns a `CoercedTool` (`tool()`, `toolChoice()`), and
+`ToolCoercion.extractCoercedResponse(reply, name)` extracts the tool arguments as a `JsonValue.JsonObject` or throws
+`CoercionException`, whose sealed `error()` is `NoToolUseBlock` or `ToolNameMismatch(expected, found)`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -449,7 +449,7 @@ try (var provider = LlmProviders.openai(
 }
 ```
 
-Output recorded against the local loopback test server (`tck/server`), with a scripted OpenAI answer.
+Output recorded against the local loopback test server (`tck/server`) using a scripted OpenAI response.
 
 ```text
 outside the dialect: /properties/temp_c keyword 'minimum' is not allowed in cross-provider dialect
@@ -458,9 +458,10 @@ outside the dialect: /properties/temp_c keyword 'minimum' is not allowed in cros
 
 ## Embeddings
 
-See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+See [Embeddings](embeddings.md) for request fields, long inputs, and vector comparison.
 
-`embedder()` returns an `Optional<Embedder>`, empty when the provider has no embeddings. Each vector is a `float[]`.
+`embedder()` returns `Optional<Embedder>`, empty if the provider does not support embeddings. Each embedding vector is a
+`float[]`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -481,9 +482,9 @@ vectors: 3 of 1536 numbers
 
 ## Transcription
 
-See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+See [Transcription](transcription.md) for request fields, supported media types, and provider options.
 
-`transcriber()` returns an `Optional<Transcriber>`, empty when the provider has no speech to text.
+`transcriber()` returns `Optional<Transcriber>`, empty if the provider does not support speech-to-text.
 
 ```java
 import io.descoped.llm.client.*;
@@ -506,9 +507,9 @@ The quick brown fox jumps.
 
 ## Images
 
-See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+See [Images](images.md) for request parameters, provider options, image editing, and refusals.
 
-`imageGenerator()` returns an `Optional<ImageGenerator>`, empty when the provider makes no images.
+`imageGenerator()` returns `Optional<ImageGenerator>`, empty if the provider does not support image generation.
 
 ```java
 import io.descoped.llm.client.*;
@@ -531,11 +532,11 @@ try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))
 image/jpeg
 ```
 
-## Text to speech
+## Text-to-speech
 
-See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+See [Text-to-speech](speech.md) for request fields, provider options, and audio output formats.
 
-`speechGenerator()` returns an `Optional<SpeechGenerator>`, empty when the provider has no text to speech.
+`speechGenerator()` returns `Optional<SpeechGenerator>`, empty if the provider does not support text-to-speech.
 
 ```java
 import io.descoped.llm.client.*;
@@ -557,8 +558,8 @@ try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))
 audio/wav
 ```
 
-`generateSpeechStream` gives the same audio as it is made, as a `SpeechStream` of `SpeechChunk.Audio` and
-`SpeechChunk.End`. Closing it ends the call early.
+`generateSpeechStream` streams synthesized audio incrementally as a `SpeechStream` of `SpeechChunk.Audio` and
+`SpeechChunk.End` frames. Closing the stream cancels the in-flight request.
 
 ```java
 import io.descoped.llm.client.*;
@@ -667,17 +668,17 @@ try {
 
 ## Retries and limiters
 
-See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries
-and how the limiter admits attempts.
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for policy behaviour and
+admission control.
 
-Policies live in `io.descoped.llm.client.egress` and limiters in `io.descoped.llm.client.limiter`. Set them with
-`retryPolicy(...)` and `limiter(...)` on `ClientOptions.builder()`. The default is `new RateLimitRetry()`;
-`new RateLimitRetry(params)` and `new ResilientRetry(params, maxElapsed, budget)` take a `RetryParams` from
-`RetryParams.builder()` or `RetryParams.DEFAULTS`, and `NoRetry.INSTANCE` never retries. Durations are
-`java.time.Duration`. `new AimdLimiter()`, or `new AimdLimiter(params)` with an `AimdParams` from
-`AimdParams.builder()`, is safe to share between providers; its `acquire` blocks the calling thread while an attempt
-waits. A policy of your own implements
-`RetryPolicy.decide` (and `onSuccess`, a default no-op); a limiter of your own implements `Limiter` and `Permit`.
+Retry policies live in `io.descoped.llm.client.egress` and limiters in `io.descoped.llm.client.limiter`. Attach them via
+`retryPolicy(...)` and `limiter(...)` on `ClientOptions.builder()`. The default policy is `new RateLimitRetry()`;
+`new RateLimitRetry(params)` and `new ResilientRetry(params, maxElapsed, budget)` accept `RetryParams` from
+`RetryParams.builder()` or `RetryParams.DEFAULTS`, while `NoRetry.INSTANCE` disables retries. Durations use
+`java.time.Duration`. `AimdLimiter` (`new AimdLimiter()` or `new AimdLimiter(params)` with `AimdParams.builder()`) is
+thread-safe and shareable across providers; `acquire` blocks the calling thread until a permit is available. Implement a
+custom policy via `RetryPolicy.decide` (and optional `onSuccess`, which defaults to a no-op), or a custom limiter via
+`Limiter` and `Permit`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -705,9 +706,9 @@ var key = new CallInfo(Operation.DISPATCH, "openai", ProviderKind.OPENAI, "gpt-6
 System.out.println(aimd.snapshot(key));
 ```
 
-Running it against the local loopback test server (`tck/server`) with scenario
-`wire/openai-responses/retry-429-then-ok` (`429` with `Retry-After: 0`, then `200`) prints this output.
-`ResilientRetry` retried the `429`, and the limiter cut the key's limit from `64` to `32`.
+Output recorded against the local loopback test server (`tck/server`) with scenario
+`wire/openai-responses/retry-429-then-ok` (`429` with `Retry-After: 0`, then `200`). `ResilientRetry` retries the `429`,
+and `AimdLimiter` reduces the key's concurrency limit from `64` to `32`:
 
 ```text
 text=Pong
@@ -744,7 +745,7 @@ try {
 }
 ```
 
-Running both paths prints the following output.
+Output from both cancellation paths:
 
 ```text
 token cancel -> cancelled
@@ -805,10 +806,9 @@ replayed=PONG
 
 ## OpenTelemetry
 
-`io.descoped.llm:llm-client-otel` is an optional artifact with one observer, `OpenTelemetryObserver`. It reports every
-call as an OpenTelemetry span and as metrics; see [Observer](observer.md#opentelemetry) for what that means. It depends
-on the OpenTelemetry API only, so your application chooses the SDK and where the data goes. Without an SDK the
-observer does nothing.
+`io.descoped.llm:llm-client-otel` is an optional artifact providing `OpenTelemetryObserver`, which emits OpenTelemetry
+spans and metrics for every call; see [Observer](observer.md#opentelemetry). It depends only on the OpenTelemetry API,
+leaving SDK and exporter configuration to the application. Without a configured SDK, the observer is a no-op.
 
 ```xml
 <dependency>
@@ -818,17 +818,17 @@ observer does nothing.
 </dependency>
 ```
 
-Require its module, `io.descoped.llm.client.otel`, in `module-info.java`. It brings `io.descoped.llm.client` and
-`io.opentelemetry.api` with it. Make one observer from your application's `OpenTelemetry` instance and pass it to every
-provider you build:
+Require `io.descoped.llm.client.otel` in `module-info.java` (it transitively requires `io.descoped.llm.client` and
+`io.opentelemetry.api`). Construct one observer from your application's `OpenTelemetry` instance and share it across
+providers:
 
 ```java
 var observer = new OpenTelemetryObserver(openTelemetry);
 var options = ClientOptions.builder().observer(observer).build();
 ```
 
-The [artifact's README](../../otel/java/README.md) has a complete program with the SDK set up from the environment, and
-the [contract for all languages](../../otel/README.md) names every span, metric and attribute.
+See the [artifact README](../../otel/java/README.md) for a complete example configured via environment variables, and
+the [cross-language OpenTelemetry contract](../../otel/README.md) for all span, metric, and attribute names.
 
 ## Kotlin compatibility
 
@@ -843,9 +843,9 @@ Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-ta
   `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) work in exhaustive Kotlin `when` expressions with no
   `else` branch.
 - **Idiomatic cleanup and keyless loopback:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement
-  `AutoCloseable` and work with `.use { ... }`. The collections of `LlmRequest` and `ModelSpec` are non-null, so pass
-  `emptyList()` or use the builder instead of `null`. A collection marked `@Nullable`, such as
-  `ModelInfo.inputModalities()`, is `null` when it is not set or not published. Use the 1-arg
+  `AutoCloseable` and work with `.use { ... }`. Collection fields on `LlmRequest` and `ModelSpec` are non-null; pass
+  `emptyList()` or use the builder instead of `null`. Collections annotated `@Nullable`, such as
+  `ModelInfo.inputModalities()`, are `null` when omitted or unpublished. Use the single-argument
   `LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback endpoints.
 
 ```kotlin
@@ -912,6 +912,6 @@ assembled=Alive route=direct
 
 ## Next
 
-- [Names across languages](names.md) maps the main Java types, packages, and methods across the languages.
+- [Names across languages](names.md) maps Java types, packages, and methods to Rust, TypeScript, Python, and Go.
 - [Getting started](getting-started.md) lists installation commands for every language.
 - [Secrets](secrets.md#java-optional-off-heap-storage) covers opt-in `SecretStorage.SAFE_BUFFERS` setup on JDK 25+.

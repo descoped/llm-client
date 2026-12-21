@@ -1,7 +1,8 @@
 ---
 title: Names across languages
 description: >-
-  The main llm-client type, factory, method, option and error names across Rust, TypeScript, Python, Java, Kotlin and Go.
+  Canonical llm-client type, factory, method, option, and error names across Rust, TypeScript, Python, Java, Kotlin,
+  and Go.
 order: 24
 section: Languages
 ---
@@ -72,10 +73,10 @@ closing methods and scoped resource syntax.
 | Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
 | Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
 | Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
-| Embeddings of the provider | `embedder()` (`Option`) | `embedder` (optional property) | `embedder()` (or `None`) | `embedder()` (`Optional`) | `Embedder()` (and a `bool`) |
-| Speech to text of the provider | `transcriber()` (`Option`) | `transcriber` (optional property) | `transcriber()` (or `None`) | `transcriber()` (`Optional`) | `Transcriber()` (and a `bool`) |
-| Images of the provider | `image_generator()` (`Option`) | `imageGenerator` (optional property) | `image_generator()` (or `None`) | `imageGenerator()` (`Optional`) | `ImageGenerator()` (and a `bool`) |
-| Text to speech of the provider | `speech_generator()` (`Option`) | `speechGenerator` (optional property) | `speech_generator()` (or `None`) | `speechGenerator()` (`Optional`) | `SpeechGenerator()` (and a `bool`) |
+| Embedder accessor | `embedder()` (`Option`) | `embedder` (optional property) | `embedder()` (or `None`) | `embedder()` (`Optional`) | `Embedder()` (and a `bool`) |
+| Transcriber accessor | `transcriber()` (`Option`) | `transcriber` (optional property) | `transcriber()` (or `None`) | `transcriber()` (`Optional`) | `Transcriber()` (and a `bool`) |
+| Image generator accessor | `image_generator()` (`Option`) | `imageGenerator` (optional property) | `image_generator()` (or `None`) | `imageGenerator()` (`Optional`) | `ImageGenerator()` (and a `bool`) |
+| Speech generator accessor | `speech_generator()` (`Option`) | `speechGenerator` (optional property) | `speech_generator()` (or `None`) | `speechGenerator()` (`Optional`) | `SpeechGenerator()` (and a `bool`) |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
 | Preflight validation | `preflight_check` | `preflightCheck` | `preflight_check` | `Preflight.check` | `PreflightCheck` |
 | Close or dispose | `Drop` | `close()`, `[Symbol.dispose]()` | `aclose()`, `async with` | `close()` (`AutoCloseable`) | `Close()` (`io.Closer`) |
@@ -100,10 +101,10 @@ closing methods and scoped resource syntax.
 | Image block | `ContentBlock::image` | `imageBlock` | `ImageBlock` | `ContentBlock.image` | `ImageBlock` |
 | Document block | `ContentBlock::document`, `ContentBlock::document_with_filename` | `documentBlock` | `DocumentBlock` | `ContentBlock.document` | `DocumentBlock` |
 | Tool result with media | `ContentBlock::tool_result_with_media` | `toolResultBlock(..., media)` | `ToolResultBlock(..., media=...)` | `ContentBlock.toolResult(..., media)` | `ToolResultBlock{..., Media: ...}` |
-| Tool result with a provider's data | `ContentBlock::tool_result_with_data` | `toolResultBlock(..., media, data)` | `ToolResultBlock(..., data=...)` | `ContentBlock.toolResult(..., media, data)` | `ToolResultBlock{..., Data: ...}` |
+| Tool result with provider data | `ContentBlock::tool_result_with_data` | `toolResultBlock(..., media, data)` | `ToolResultBlock(..., data=...)` | `ContentBlock.toolResult(..., media, data)` | `ToolResultBlock{..., Data: ...}` |
 | Media source union | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` |
-| Media as data | `MediaSource::base64` | `{ kind: "base64", ... }` | `Base64Source` | `MediaSource.base64` | `Base64Source` |
-| Media by address | `MediaSource::url` | `{ kind: "url", ... }` | `UrlSource` | `MediaSource.url` | `URLSource` |
+| Base64 media source | `MediaSource::base64` | `{ kind: "base64", ... }` | `Base64Source` | `MediaSource.base64` | `Base64Source` |
+| URL media source | `MediaSource::url` | `{ kind: "url", ... }` | `UrlSource` | `MediaSource.url` | `URLSource` |
 | Tool definition | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` |
 | Provider tool union | `ProviderTool` | `ProviderTool` | `ProviderTool` | `ProviderTool` | `ProviderTool` |
 | Provider web search | `ProviderTool::web_search`, `WebSearch` | `{ kind: "web_search", ... }` | `WebSearch` | `ProviderTool.webSearch`, `ProviderTool.WebSearch` | `WebSearchTool` |
@@ -113,11 +114,11 @@ closing methods and scoped resource syntax.
 | Provider MCP servers | `ProviderTool::mcp`, `Mcp`, `McpServer` | `{ kind: "mcp", servers }`, `McpServer` | `Mcp`, `McpServer` | `ProviderTool.mcp`, `ProviderTool.Mcp`, `McpServer` | `MCPTool`, `MCPServer` |
 | Provider tool search | `ProviderTool::tool_search`, `ToolSearch` | `{ kind: "tool_search" }` | `ToolSearch` | `ProviderTool.toolSearch`, `ProviderTool.ToolSearch` | `ToolSearchTool` |
 | Deferred tool or server | `defer_loading` | `defer_loading` | `defer_loading` | `withDeferLoading`, `deferLoading()` | `DeferLoading` |
-| Place to search from | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
+| Search user location | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
 | Computer use | `ComputerUse`, `with_computer_use` | `computer_use: { ... }` | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
 | Computer environment | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` |
 | Provider tool block | `ContentBlock::ProviderTool` | `{ kind: "provider_tool", ... }` | `ProviderToolBlock` | `ContentBlock.ProviderTool` | `ProviderToolBlock` |
-| Source of a text | `Citation` | `Citation` | `Citation` | `Citation` | `Citation` |
+| Text citation | `Citation` | `Citation` | `Citation` | `Citation` | `Citation` |
 | Tool choice union | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` |
 | Response format union | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` |
 | Sampling parameters | `Sampling` | `Sampling` | `Sampling` | `Sampling` | `Sampling` |
@@ -135,7 +136,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 | Completion response | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` |
 | Concatenated text | `resp.text()` | `responseText(resp)` | `resp.text` | `resp.text()` | `resp.Text()` |
 | Concatenated thinking | `resp.thinking()` | `responseThinking(resp)` | `resp.thinking` | `resp.thinking()` | `resp.Thinking()` |
-| Container the provider ran code in | `resp.container_id()` | `responseContainerId(resp)` | `resp.container_id` | `resp.containerId()` | `resp.ContainerID()` |
+| Code execution container ID | `resp.container_id()` | `responseContainerId(resp)` | `resp.container_id` | `resp.containerId()` | `resp.ContainerID()` |
 | Tool-use blocks | `resp.tool_uses()` (`Vec<ToolUseRef>`) | `responseToolUses(resp)` | `resp.tool_uses` | `resp.toolUses()` | `resp.ToolUses()` |
 | Assistant replay message | `resp.to_assistant_message()` | `toAssistantMessage(resp)` | `resp.to_assistant_message()` | `resp.toAssistantMessage()` | `resp.ToAssistantMessage()` |
 | Strict JSON parse | `resp.parse_json()` | `responseParseJson(resp)` | `resp.parse_json()` | `resp.parseJson()` | `resp.DecodeJSON(&dst)` |
@@ -152,7 +153,7 @@ Java streaming types live in `io.descoped.llm.client.streaming`. Java renames `S
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Chunk stream | `ChunkStream` | `ChunkStream` | `ChunkStream` | `ChunkStream` | `*ChunkStream` |
-| A chunk stream of your own | `Box::pin` of any `Stream` | Any `AsyncIterable`, such as an `async function*` | Any `AsyncIterator`, such as an async generator | A class that implements `ChunkStream` | `NewChunkStream(ctx, chunks)` |
+| Custom chunk stream | `Box::pin` of any `Stream` | Any `AsyncIterable`, such as an `async function*` | Any `AsyncIterator`, such as an async generator | A class that implements `ChunkStream` | `NewChunkStream(ctx, chunks)` |
 | Streaming chunk union | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` |
 | Stream aggregator | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` |
 | Feed one chunk | `agg.push(chunk)` | `agg.push(chunk)` | `agg.push(chunk)` | `agg.push(chunk)` | `agg.Push(chunk)` |
@@ -182,8 +183,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 
 ## Embeddings
 
-Go's `LlmProvider` interface has the methods `Embedder`, `Transcriber`, `ImageGenerator` and `SpeechGenerator`. Embed
-the struct `ChatOnly` in a provider of your own for those it does not have; in the other languages the default is none.
+Go's `LlmProvider` interface includes `Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator`. Embed
+`ChatOnly` in custom Go providers to return none for unsupported modalities; other languages default to none.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -191,7 +192,7 @@ the struct `ChatOnly` in a provider of your own for those it does not have; in t
 | Call | `embed` | `embed` | `embed` | `embed` | `Embed` |
 | Request | `EmbeddingRequest::new` + `with_*` | `EmbeddingRequest` | `EmbeddingRequest(...)` | `new EmbeddingRequest(...)` + `with*` | `EmbeddingRequest{...}` |
 | Response | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` |
-| One vector | `Vec<f32>` | `Float32Array` | `list[float]` | `float[]` | `[]float32` |
+| Embedding vector | `Vec<f32>` | `Float32Array` | `list[float]` | `float[]` | `[]float32` |
 | Token count | `EmbeddingUsage` | `{ input_tokens }` | `EmbeddingUsage` | `EmbeddingUsage` | `*EmbeddingUsage` |
 
 ## Transcription
@@ -202,9 +203,9 @@ the struct `ChatOnly` in a provider of your own for those it does not have; in t
 | Call | `transcribe` | `transcribe` | `transcribe` | `transcribe` | `Transcribe` |
 | Request | `TranscriptionRequest::new` + `with_*` | `TranscriptionRequest` | `TranscriptionRequest(...)` | `new TranscriptionRequest(...)` + `with*` | `TranscriptionRequest{...}` |
 | Response | `TranscriptionResponse` | `TranscriptionResponse` | `TranscriptionResponse` | `TranscriptionResponse` | `TranscriptionResponse` |
-| One segment | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` |
-| One word | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` |
-| Counts | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `*TranscriptionUsage` |
+| Transcript segment | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` |
+| Transcript word | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` |
+| Usage counts | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `*TranscriptionUsage` |
 
 ## Images
 
@@ -217,9 +218,9 @@ the struct `ChatOnly` in a provider of your own for those it does not have; in t
 | Background | `ImageBackground` | `ImageBackground` | `ImageBackground` | `ImageBackground` | `*ImageBackground` |
 | Format | `ImageFormat` | `ImageFormat` | `ImageFormat` | `ImageFormat` | `*ImageFormat` |
 | Response | `ImageResponse` | `ImageResponse` | `ImageResponse` | `ImageResponse` | `ImageResponse` |
-| One image | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` |
-| Its bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
-| Counts | `ImageUsage` | `ImageUsage` | `ImageUsage` | `ImageUsage` | `*ImageUsage` |
+| Generated image | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` |
+| Image bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
+| Usage counts | `ImageUsage` | `ImageUsage` | `ImageUsage` | `ImageUsage` | `*ImageUsage` |
 
 ## Text to speech
 
@@ -230,11 +231,11 @@ the struct `ChatOnly` in a provider of your own for those it does not have; in t
 | Request | `SpeechRequest::new` + `with_*` | `SpeechRequest` | `SpeechRequest(...)` | `SpeechRequest.builder(...)` | `SpeechRequest{...}` |
 | Format | `SpeechFormat` | `SpeechFormat` | `SpeechFormat` | `SpeechFormat` | `SpeechFormat` |
 | Response | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` |
-| Its bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
-| Counts | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `*SpeechUsage` |
+| Audio bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
+| Usage counts | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `*SpeechUsage` |
 | Streaming call | `generate_speech_stream` | `generateSpeechStream` | `generate_speech_stream` | `generateSpeechStream` | `GenerateSpeechStream` |
 | Stream | `SpeechStream` | `SpeechStream` | `SpeechStream` | `SpeechStream` | `*SpeechStream` |
-| A stream of your own | `Box::pin` of any `Stream` | Any `AsyncIterable`, such as an `async function*` | A subclass of `SpeechStream` | A class that implements `SpeechStream` | `NewSpeechStream(ctx, chunks)` |
+| Custom speech stream | `Box::pin` of any `Stream` | Any `AsyncIterable`, such as an `async function*` | A subclass of `SpeechStream` | A class that implements `SpeechStream` | `NewSpeechStream(ctx, chunks)` |
 | Chunk | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` |
 | Audio chunk | `SpeechChunk::Audio` | `{ type: "audio" }` | `SpeechAudioChunk` | `SpeechChunk.Audio` | `SpeechAudioChunk` |
 | End chunk | `SpeechChunk::End` | `{ type: "end" }` | `SpeechEndChunk` | `SpeechChunk.End` | `SpeechEndChunk` |
@@ -276,17 +277,16 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 | Call event | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` |
 | Retry wait | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` |
 | Retry wait source | `RetrySource` | `RetrySource` (`"retry_after" \| "backoff"`) | `RetrySource` | `RetrySource` | `RetrySource` |
-| Limiter wait on an attempt | `queued_ms` | `queued_ms` | `queued_ms` | `queuedMs` | `QueuedMs` |
+| Per-attempt limiter queue wait | `queued_ms` | `queued_ms` | `queued_ms` | `queuedMs` | `QueuedMs` |
 | Operation enum | `Operation` | `Operation` | `Operation` | `Operation` | `Operation` |
 | Call outcome enum | `CallOutcome` | `CallOutcome` | `CallOutcome` | `CallOutcome` | `CallOutcome` |
 
 ## Retry policy and limiter
 
-See [Retries and timeouts](retries-and-timeouts.md) and [Limiters](limiters.md) for what these do. Java retry policies
-live in `io.descoped.llm.client.egress` and limiter types in `io.descoped.llm.client.limiter`.
-Rust, Java and Go give durations as `Duration` values; TypeScript and Python give `RetryContext`, `RetryDecision` and
-`AttemptOutcome` times as integer milliseconds (`_ms` fields), and Python gives policy and limiter parameters as `float`
-seconds.
+See [Retries and timeouts](retries-and-timeouts.md) and [Limiters](limiters.md) for behavioral contracts. Java retry
+policies live in `io.descoped.llm.client.egress` and limiter types in `io.descoped.llm.client.limiter`. Rust, Java, and
+Go represent durations with native `Duration` types; TypeScript and Python use integer millisecond (`_ms`) fields on
+`RetryContext`, `RetryDecision`, and `AttemptOutcome`, while Python policy and limiter parameters take `float` seconds.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -306,22 +306,22 @@ seconds.
 | Default random source | `default_random` | `Math.random` | `random.random` | `ThreadLocalRandom` | `DefaultRandom` |
 | Limiter interface | `Limiter` (async trait) | `Limiter` | `Limiter` (Protocol) | `Limiter` | `Limiter` |
 | Admit an attempt | `acquire(&info, &cancel)` | `acquire(info, signal?)` | `acquire(info, cancel)` | `acquire(info, cancel)` (blocking) | `Acquire(ctx, info)` |
-| Admitted place | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`Release`) |
-| Call description | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` |
+| Concurrency permit | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`Release`) |
+| Call metadata | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` |
 | Attempt outcome | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` |
-| Shipped limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
+| Built-in AIMD limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
 | Limiter parameters | `AimdParams` (`AimdParams::default()`) | `AimdParams` | `AimdParams` | `AimdParams` (`AimdParams.DEFAULTS`, `AimdParams.builder()`) | `AimdParams` (`DefaultAimdParams()`) |
 | Limiter parameter names | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPauseMs`, `maxQueueWaitMs`, ... | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPause`, `maxQueueWait`, ... | `InitialLimit`, `MaxPause`, `MaxQueueWait`, ... |
 | Limiter key | `AimdKey::ProviderModel`, `AimdKey::Provider` | `"provider_model"`, `"provider"` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKeyProviderModel`, `AimdKeyProvider` |
 | State machine | `AimdCore::default()`, `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `NewAimdCore(params)` |
 | State machine methods | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `TryAcquire`, `Release`, `Advance`, `Withdraw`, `Snapshot` |
-| Admission answer | `Admission::{Admitted, Queued, Refused}` | `{ kind: "admitted" \| "queued" \| "refused" }` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` | `Admission.Admitted`, `Admission.Queued`, `Admission.Refused` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` |
-| Step, refusal and key state | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` |
+| Admission result | `Admission::{Admitted, Queued, Refused}` | `{ kind: "admitted" \| "queued" \| "refused" }` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` | `Admission.Admitted`, `Admission.Queued`, `Admission.Refused` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` |
+| Step, refusal, and snapshot | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` |
 | Rate limit reason | `RateLimitReason::{Rate, Quota, Limiter}` | `"rate" \| "quota" \| "limiter"` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReasonRate`, `RateLimitReasonQuota`, `RateLimitReasonLimiter` |
-| Reason on the error | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
-| Read the delay hint | `parse_delay_hint` | `parseDelayHint` | `parse_delay_hint` | `RetryPolicy.parseDelayHint` | `ParseDelayHint` |
-| Read the `429` reason | `rate_limit_reason` | `rateLimitReason` | `rate_limit_reason` | `RetryPolicy.rateLimitReason` | `RateLimitReasonFor` |
-| Read a `429` body's delay hint | `body_delay_hint` | `bodyDelayHint` (milliseconds) | `body_delay_hint` (milliseconds) | `RetryPolicy.bodyDelayHint` | `BodyDelayHint` (milliseconds) |
+| Error rate-limit reason | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
+| Parse delay hint | `parse_delay_hint` | `parseDelayHint` | `parse_delay_hint` | `RetryPolicy.parseDelayHint` | `ParseDelayHint` |
+| Classify `429` reason | `rate_limit_reason` | `rateLimitReason` | `rate_limit_reason` | `RetryPolicy.rateLimitReason` | `RateLimitReasonFor` |
+| Parse `429` body delay hint | `body_delay_hint` | `bodyDelayHint` (milliseconds) | `body_delay_hint` (milliseconds) | `RetryPolicy.bodyDelayHint` | `BodyDelayHint` (milliseconds) |
 
 ## Cassettes
 

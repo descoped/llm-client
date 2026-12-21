@@ -1,6 +1,6 @@
 ---
 title: Requests
-description: Build LlmRequest values, messages, content blocks, sampling parameters and understand preflight checks.
+description: LlmRequest fields, message content blocks, multimodal inputs, provider options, and preflight validation.
 order: 4
 section: Core
 ---
@@ -23,10 +23,10 @@ constructors in each language.
 | `response_format` | No | `auto` | `ResponseFormat` (`auto` or `json_schema`); see [Structured output](structured-output.md) |
 | `sampling` | No | Empty `Sampling` | Optional `temperature`, `top_p`, and `top_k` controls |
 | `reasoning` | No | Absent | Optional `ReasoningEffort` level; see [Reasoning](reasoning.md) |
-| `prompt_caching` | No | `false` | Ask the provider to cache the prompt: `anthropic` sends its top-level `cache_control` marker, `openai` and `gemini` cache a long enough prefix on their own, and `openai_compatible` and `openrouter` refuse it |
-| `provider_tools` | No | Empty | `ProviderTool` items the provider runs itself (`web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`); see [Provider tools](provider-tools.md) |
-| `computer_use` | No | Absent | `ComputerUse`: gives the model the provider's own actions on a screen; see [Computer use](computer-use.md) |
-| `provider_options` | No | Empty | Settings of the provider that the request has no field for; see [Provider options](#provider-options) |
+| `prompt_caching` | No | `false` | Enables prompt caching: `anthropic` emits top-level `cache_control`; `openai` and `gemini` cache qualifying prefixes automatically; `openai_compatible` and `openrouter` reject it |
+| `provider_tools` | No | Empty | Provider-executed `ProviderTool` items (`web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`); see [Provider tools](provider-tools.md) |
+| `computer_use` | No | Absent | Provider-native screen-interaction `ComputerUse` tool; see [Computer use](computer-use.md) |
+| `provider_options` | No | Empty | Vendor-specific request parameters not modeled as first-class fields; see [Provider options](#provider-options) |
 
 Each provider declares a `min_output_tokens()` floor. It is `16` for `openai` (Responses API) and `1` for
 `openai_compatible`, `gemini`, `anthropic`, and `openrouter`.
@@ -39,13 +39,13 @@ values.
 | Block kind | Fields | Typical use |
 |---|---|---|
 | `text` | `text`, optional `citations` | Plain text in `system`, `user`, or `assistant` turns |
-| `image` | `source` | An image for the model to read, in `user` turns or a tool result; see [Images and PDFs](#images-and-pdfs) |
-| `document` | `source`, optional `filename` | A PDF for the model to read, in `user` turns or a tool result; see [Images and PDFs](#images-and-pdfs) |
+| `image` | `source` | Image input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
+| `document` | `source`, optional `filename` | PDF document input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `tool_use` | `id`, `name`, `input`, optional `toolset`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
 | `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media`, optional `data` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
 | `thinking` | `text`, optional `signature`, optional `encrypted` | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
-| `provider_tool` | `provider`, `data` | What a provider did with its own tool, in `assistant` turns; see [Provider tools](provider-tools.md) |
+| `provider_tool` | `provider`, `data` | Provider-executed tool output in `assistant` turns; see [Provider tools](provider-tools.md) |
 
 `Message` provides constructor helpers for common turns: `system`, `user`, `assistant`, `tool_result`, `tool_error`,
 and `tool_results`. `tool_results` groups parallel `tool_result` blocks into one `user` turn and fails with
@@ -59,15 +59,15 @@ message for portability.
 
 ## Images and PDFs
 
-An `image` or `document` block sits in a `user` message beside the text that asks about it. Its `source` is one of two
-kinds:
+Place `image` or `document` blocks in a `user` message alongside prompt text. Each block accepts one of two
+`MediaSource` variants:
 
 | `MediaSource` kind | Fields | Use |
 |---|---|---|
-| `base64` | `media_type`, `data` | The bytes themselves, in standard base64 with padding. `media_type` is an image type such as `image/png`, or `application/pdf` for a document |
-| `url` | `url` | A public address. The provider fetches it; llm-client never does |
+| `base64` | `media_type`, `data` | Standard padded base64 payload with explicit `media_type` (e.g., `image/png` or `application/pdf`) |
+| `url` | `url` | Public URL fetched directly by the vendor; `llm-client` never dereferences the URL |
 
-This Python example asks about a PDF on disk:
+This Python example sends a local PDF file:
 
 ```python
 import asyncio
@@ -112,38 +112,38 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Every provider kind takes both blocks from both sources, with two exceptions that preflight refuses with
-`configuration`:
+All provider kinds accept both block types from both sources, with two preflight exceptions (rejected with
+`configuration`):
 
-- `openai_compatible` takes a PDF only as `base64`, because Chat Completions has no field for its address.
-- `gemini` with `gcp_adc` credentials takes an image only as `base64`, because Google requires the type of a file sent
-  by URL there.
+- `openai_compatible` accepts PDFs only as `base64`, because Chat Completions has no URL document field.
+- `gemini` with `gcp_adc` credentials accepts images only as `base64`, because Vertex AI requires an explicit media
+  type for URL references.
 
-A tool can also give an image or a PDF; see [Images and PDFs from a tool](tool-use.md#images-and-pdfs-from-a-tool).
+Tools can also return images or PDFs; see [Multimodal tool results](tool-use.md#multimodal-tool-results).
 
-Preflight also refuses a media block outside a `user` message and a `media_type` that does not fit the block. Which
-image types, file sizes and page counts are accepted is the provider's decision, and its refusal arrives as an ordinary
-[error](errors.md). Where the platform publishes it, `input_modalities` in the
-[model list](models-and-routing.md#live-model-discovery) tells which models read images. On `openrouter`, a PDF also
-works with a text-only model: OpenRouter extracts the text first, and bills for that.
+Preflight also rejects media blocks outside `user` messages and `media_type` values incompatible with the block kind.
+Accepted image formats, byte sizes, and page limits are vendor-enforced and surface as standard [errors](errors.md).
+Where published, `input_modalities` in [live model discovery](models-and-routing.md#live-model-discovery) indicates
+vision support. On `openrouter`, PDFs also work with text-only models because OpenRouter extracts text before inference
+and bills for extraction.
 
-`anthropic` shows the `filename` to the model as the document's title. OpenAI requires a name for a PDF sent as
-`base64`, so `openai` and `openai_compatible` send `document.pdf` when you give none. `gemini` is sent no name.
+`anthropic` passes `filename` to the model as the document title. OpenAI requires a filename for `base64` PDFs, so
+`openai` and `openai_compatible` default to `document.pdf` when omitted. `gemini` ignores `filename`.
 
-The tokens of an image or a PDF are part of `input_tokens`.
+Tokens consumed by images and PDFs are included in `input_tokens`.
 
 ## Sampling parameters
 
-`Sampling` carries three optional fields: `temperature`, `top_p`, and `top_k`. `temperature` and `top_p` map natively on
-every provider kind; preflight refuses a NaN or infinite value with `configuration` (Java's `Sampling` refuses it when
-it is built). `top_k` is supported on `gemini` and `anthropic`, and preflight refuses `top_k` with `configuration` on
+`Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. `temperature` and `top_p` map natively across
+all provider kinds; preflight rejects `NaN` or infinite values with `configuration` (Java's `Sampling` validates at
+construction). `top_k` is supported on `gemini` and `anthropic` and rejected by preflight with `configuration` on
 `openai`, `openai_compatible`, and `openrouter`.
 
 ## Provider options
 
-Providers and local servers have settings that llm-client has no field for, such as `min_p`, `grammar` or
-`service_tier`. Pass them in `provider_options`, a JSON object with the provider's own names. `EmbeddingRequest`,
-`TranscriptionRequest` and `ImageRequest` have the same field with the same rules.
+Pass vendor-specific or local-server parameters not modeled on `LlmRequest` (such as `min_p`, `grammar`, or
+`service_tier`) via `provider_options`, a JSON object keyed by vendor wire names. `EmbeddingRequest`,
+`TranscriptionRequest`, and `ImageRequest` support `provider_options` with identical rules.
 
 ```python
 import asyncio
@@ -170,35 +170,37 @@ asyncio.run(ask({"grammar": 'root ::= "yes" | "no"', **thinking_off}))
 asyncio.run(ask({"max_tokens": 9}))
 ```
 
-With `llama-server`:
+Observed output against `llama-server`:
 
 ```text
 yes
 configuration: request.provider_options holds max_tokens, which the request already sets
 ```
 
-An option adds to the request and never changes it, so a field you set elsewhere always means what it says:
+`provider_options` is strictly additive and cannot overwrite typed request fields:
 
-- A key that the request body does not have is added. Where both hold an object, the same rule applies inside it:
-  `{"text": {"verbosity": "low"}}` goes beside the JSON schema that `openai` takes in `text`.
-- Any other key that the body already has is refused, and so is `stream`. Both are `configuration`, before the network.
-- A call that uploads a file sends each key as a part of the form, and a list as one part per element. Use the part's
-  full name, such as `include[]`.
-- For Gemini embeddings the options go to every text of the call.
-- llm-client does not know what an option means, so a [capability](#preflight-checks-and-capabilities) is checked
-  only for the request's own fields. Use the field where there is one.
+- Keys absent from the serialized request body are added. When both the request body and `provider_options` contain a
+  JSON object at the same key, keys are merged recursively under the same non-overwrite rule (e.g.,
+  `{"text": {"verbosity": "low"}}` merges alongside `openai`'s JSON schema inside `text`).
+- Colliding keys and the reserved `stream` key fail preflight with `configuration` before any network call.
+- Multipart file uploads send each key as a form field, expanding list values into one form part per element (use exact
+  vendor field names such as `include[]`).
+- For Gemini embeddings, `provider_options` is applied to each input text in the batch.
+- Because `provider_options` is opaque to `llm-client`,
+  [preflight capability checks](#preflight-checks-and-capabilities) inspect only first-class request fields. Prefer
+  first-class fields whenever available.
 
-llm-client does not check the settings. A provider refuses one it does not know, mostly as `status`, or ignores it
-without a sign. A setting that belongs to one provider makes the request fit only that one, so set it where you choose
-the provider.
+`llm-client` does not validate `provider_options` schemas. Vendors reject unknown keys (typically as `status`) or
+silently ignore them. Because vendor-specific keys reduce request portability, attach `provider_options` at provider
+selection time.
 
 ## Preflight checks and capabilities
 
-Before any HTTP request leaves the client, every provider runs local guards in a fixed order. Cancellation is checked
-first, followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces ownership via `Drop`).
-`preflight_check` then validates the request fields, capabilities, schema dialect, `sampling`, `reasoning`,
-`image` and `document` blocks, the options of `provider_tools`, and `computer_use`. Last, the adapter adds
-`provider_options` to the body and refuses a key that is already there.
+Before any HTTP request is sent, every provider executes local guards in a fixed order. Cancellation runs first,
+followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces lifetime via `Drop`).
+`preflight_check` then validates request fields, capabilities, schema dialect, `sampling`, `reasoning`, `image` and
+`document` blocks, `provider_tools` options, and `computer_use`. Finally, the adapter merges `provider_options` into the
+request body and rejects key collisions.
 
 ```mermaid
 flowchart LR
@@ -217,18 +219,20 @@ flowchart LR
     PO --> HTTP["Attempt loop: admit, encode body, send HTTP"]
 ```
 
-A cancelled token returns `cancelled`, a missing advertised capability returns `capability_unsupported`, and every
-other preflight failure returns `configuration`. See [Preflight](../glossary.md#preflight) and [Errors](errors.md).
+A cancelled token returns `cancelled`, an unadvertised capability returns `capability_unsupported`, and all other
+preflight failures return `configuration`. See [Preflight](../glossary.md#preflight) and [Errors](errors.md).
 
-`ClientOptions.capabilities_override` replaces a provider's advertised `ProviderCapability` set so callers can gate
-features such as `tool_use`, `structured_outputs`, `streaming`, or `prompt_caching` before any network call.
-`capabilities()` is what the adapter can send, the same for every model; what a provider publishes about one model is in
-its [model list](models-and-routing.md#live-model-discovery). Every adapter advertises `basic_completion`, `streaming`,
-`tool_use`, `structured_outputs`, and `multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`,
-and `openai` (Responses), and the kinds of provider tools where [Provider tools](provider-tools.md) lists them.
-`computer_use` is advertised on `anthropic`, `openai` and `gemini`. Prompt caching changes the wire only on `anthropic`:
-advertising `prompt_caching` on another kind lets the request through and sends nothing extra. A provider tool or
-computer use the kind's wire has no form for stays refused, whatever is advertised.
+`ClientOptions.capabilities_override` replaces a provider's advertised `ProviderCapability` set to gate features
+(`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`) before network calls. `capabilities()` reflects
+wire-adapter support across all models; per-model metadata is available via
+[live model discovery](models-and-routing.md#live-model-discovery). Every adapter advertises `basic_completion`,
+`streaming`, `tool_use`, `structured_outputs`, and `multi_turn_reasoning`; `prompt_caching` is advertised by
+`anthropic`, `gemini`, and `openai` (Responses); `computer_use` is advertised by `anthropic`, `openai`, and `gemini`;
+provider tools are advertised per adapter as listed in [Provider tools](provider-tools.md).
+
+Prompt caching modifies the wire payload only on `anthropic`; overriding `prompt_caching` on other adapters admits the
+request without adding wire fields. Provider tools and computer use lacking wire support on an adapter remain rejected
+regardless of capability overrides.
 
 ## Example
 

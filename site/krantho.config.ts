@@ -1,8 +1,9 @@
 import { defineKranthoConfig } from '@krantho/config'
 
 const description =
-  'Call any LLM the same way from Rust, TypeScript, Python, Java, Kotlin and Go. One typed API reaches the hosted ' +
-  'vendors and the models you run yourself, and its calls work the same way in every language.'
+  'One typed LLM client with the wire complexity hidden. Reach OpenAI, Anthropic, Gemini, OpenRouter, Azure OpenAI ' +
+  'and local servers from Rust, TypeScript, Python, Java, Kotlin and Go with wiped secrets, pluggable resilience ' +
+  'and one shared conformance suite.'
 
 /**
  * The site of llm-client: a landing page and the documentation. The documentation pages are the markdown files

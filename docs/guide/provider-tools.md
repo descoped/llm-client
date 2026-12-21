@@ -1,33 +1,35 @@
 ---
 title: Provider tools
-description: Let the provider search the web, read pages, run code, search your files, call MCP servers and find your tools itself, and read its sources.
+description: >-
+  Configure server-side provider tools (web search, web fetch, code execution, file search, MCP, tool search) and
+  inspect citations.
 order: 7
 section: Core
 ---
 
 # Provider tools
 
-Providers offer tools that run on their own servers. Name one in `LlmRequest.provider_tools` and the model uses it while
-it writes the answer, inside the same call. Your code runs nothing and sends no result back, unlike the tools in
-[Tool use](tool-use.md). Both sorts can be in one request. Actions on a screen, which your code carries out, are
-[computer use](computer-use.md).
+Providers offer server-side tools that execute on vendor infrastructure during generation. Declare them in
+`LlmRequest.provider_tools`; the model invokes them within the same request without local execution or tool-result round
+trips, unlike client-side functions in [Tool use](tool-use.md). Both tool types can appear in one request. For
+client-executed screen actions, see [Computer use](computer-use.md).
 
-| `ProviderTool` kind | What the provider does | Provider kinds |
+| `ProviderTool` kind | Behaviour | Provider kinds |
 |---|---|---|
 | `web_search` | Searches the web | `anthropic`, `openai`, `gemini`, `openrouter` |
-| `web_fetch` | Reads a page whose address is in the conversation | `anthropic`, `gemini`, `openrouter` |
-| `code_execution` | Runs code the model writes, in a container | `anthropic`, `openai`, `gemini` |
-| `file_search` | Searches files you have given the provider | `openai`, `gemini` |
-| `mcp` | Lists the tools of remote MCP servers and calls them | `anthropic`, `openai`, `gemini` |
-| `tool_search` | Finds your deferred tools and loads them into the model's context | `anthropic`, `openai` |
+| `web_fetch` | Fetches a URL referenced in the conversation | `anthropic`, `gemini`, `openrouter` |
+| `code_execution` | Executes model-generated code in a hosted container | `anthropic`, `openai`, `gemini` |
+| `file_search` | Queries vendor-hosted file or vector stores | `openai`, `gemini` |
+| `mcp` | Lists and invokes tools on remote HTTPS MCP servers | `anthropic`, `openai`, `gemini` |
+| `tool_search` | Searches deferred client tools and loads matches into model context | `anthropic`, `openai` |
 
-A kind a provider does not have is refused with `capability_unsupported` before the network, and each kind may be given
-once. Not every model of a provider can use its tools. Such a model refuses with a `400`, which surfaces as `status`.
-A provider can bill searches and containers on top of tokens.
+Preflight rejects unsupported provider tool kinds with `capability_unsupported` before any network call, and permits
+each kind at most once per request. Individual models may not support every provider tool; unsupported models return
+HTTP `400` (`status`). Vendors may bill tool invocations and container runtime separately from tokens.
 
 ## Web search
 
-This Python example searches one site and prints the sources:
+This Python example searches a single domain and prints the returned citations:
 
 ```python
 import asyncio
@@ -88,9 +90,9 @@ finish=end_turn searches=1
 
 ## Code execution
 
-The model writes code, the provider runs it in a container on its own servers, and the model reads the output. The
-container keeps its files for a while. To work with them in a later call, send its id along: `container_id` on the
-answer (`responseContainerId(resp)` in TypeScript) goes into the `container` option.
+The model writes code that executes in a vendor-managed container and reads the resulting output. Containers retain
+files across turns for a vendor-defined window. To reuse a container in a follow-up request, pass
+`response.container_id` (`responseContainerId(resp)` in TypeScript) into `CodeExecution(container=...)`.
 
 ```python
 import asyncio
@@ -135,17 +137,17 @@ The sum of the first 20 prime numbers is **639**. I saved it in [sum.txt](sandbo
 639 − 39 = **600**.
 ```
 
-Gemini names no container, so `container_id` is absent there and `container` is refused. Without `container` a call gets
-a new one, without the earlier files.
+Gemini does not expose container IDs, so `container_id` is absent and setting `container` fails preflight with
+`configuration`. Omitting `container` allocates a fresh container without prior files.
 
-The code and its output are in the `provider_tool` blocks. A file the model made is there by the provider's id, and on
-`gemini` as base64 data. llm-client has no call for a provider's file storage, so download such a file from the
-provider's own API.
+Executed code and output appear in `provider_tool` blocks. Model-generated files appear as vendor file IDs (`openai`,
+`anthropic`) or inline base64 data (`gemini`). llm-client does not expose vendor file-storage endpoints; download
+referenced files through the provider's own API.
 
 ## File search
 
-Upload the files to the provider's own storage first, a vector store on `openai` or a file search store on `gemini`, and
-name the stores. The provider looks up the parts that fit the question and the model answers from them.
+Upload documents to vendor storage first—a vector store on `openai` or a file search store on `gemini`—then reference
+the store IDs. The provider retrieves relevant chunks and passes them to the model.
 
 ```python
 from descoped_llm_client import FileSearch
@@ -162,14 +164,14 @@ on_gemini = FileSearch(
 )
 ```
 
-`filter` limits the files by the attributes you stored with them, in the provider's own form: a JSON object on `openai`
-and a string on `gemini`. The other form is refused before the network.
+`filter` restricts retrieval by stored metadata attributes using the provider's native format: a JSON object on `openai`
+and a filter expression string on `gemini`. Mismatched filter types fail preflight with `configuration`.
 
 ## MCP servers
 
-The provider connects to each named [MCP](https://modelcontextprotocol.io) server over HTTPS, lists its tools and calls
-the ones the model picks. The server must be reachable from the provider's network, so a server on your own machine
-needs a public address.
+The provider connects directly to each declared [MCP](https://modelcontextprotocol.io) server over HTTPS, discovers its
+tools, and invokes tools selected by the model. Because connections originate from vendor infrastructure, local servers
+require a publicly reachable HTTPS endpoint.
 
 ```python
 import asyncio
@@ -213,21 +215,21 @@ tool: mcp_tool_result
 The Responses API is OpenAI's most advanced interface for generating model responses, supporting text and image inputs with text outputs, stateful multi-turn interactions, and built-in tools and function calling.
 ```
 
-A server that needs a token gets it as `authorization`, a `ProviderCredential` of kind `oauth_bearer` that you obtained
-from the server's OAuth flow. llm-client sends it to the provider and nowhere else: it is never part of the request's
-JSON form, so a [cassette](cassettes.md) and the request digest do not hold it. The credential stays yours to close.
-The provider reads the token each time it sends the request, a retry included: a credential closed during a call ends it
-with `configuration`, and the next attempt is not sent. A request body already sent holds a copy of the token, which
-closing the credential does not wipe.
+Authenticated servers accept an `authorization` credential of kind `oauth_bearer` obtained from the server's OAuth flow.
+llm-client forwards this token only to the provider and omits it from JSON serialization, [cassettes](cassettes.md), and
+request digests. The caller remains responsible for closing the credential. The provider reads the credential on each
+attempt, including retries; closing it mid-call fails the next attempt with `configuration`. Closing the credential does
+not wipe copies already serialized into an in-flight HTTP body.
 
-On `openai` the calls run without asking for approval, because naming the server is the consent; `allowed_tools`
-narrows it. `gemini` takes no `allowed_tools`, and through Vertex AI it has no MCP servers.
+On `openai`, remote MCP calls execute without interactive approval; declaring the server constitutes consent, which
+`allowed_tools` restricts. `gemini` rejects `allowed_tools` and does not support MCP over Vertex AI (`gcp_adc`).
 
 ## Tool search
 
-A request can offer many tools while the model sees only the ones it needs. Mark a tool with `defer_loading=True` and
-add `ToolSearch()`: the provider leaves deferred tools out of the model's context, searches them when the model asks,
-and loads the ones it finds. `anthropic` and `openai` have it; the other kinds refuse it before the network.
+Large tool catalogs can be loaded on demand instead of consuming initial context. Mark tools with `defer_loading=True`
+and include `ToolSearch()` in `provider_tools`; the provider omits deferred tools from the initial prompt, searches them
+when requested by the model, and loads matching definitions. Supported on `anthropic` and `openai`; other adapters
+reject it with `capability_unsupported` during preflight.
 
 ```python
 import asyncio
@@ -276,80 +278,83 @@ call: get_weather {'city': 'Oslo'} namespace=get_weather
 It’s sunny in Oslo, with a temperature of 3°C.
 ```
 
-The search and what it found come back as `provider_tool` blocks; you run the loaded tool as any other. On `openai` the
-call has a `namespace`, and OpenAI refuses the call back without it, so send the answer back with
-`to_assistant_message()`. A deferred tool or MCP server (`McpServer.defer_loading`) in a request without `ToolSearch()`
-is refused with `configuration`, because nothing could load it. On `anthropic` the search is BM25 over the tools' names
-and descriptions.
+Search queries and loaded definitions appear in `provider_tool` blocks, and invoked tools execute like normal client
+tools. On `openai`, deferred tool calls include a `namespace` field required on replay, so replay assistant turns with
+`to_assistant_message()`. Declaring a deferred tool or MCP server (`McpServer.defer_loading`) without `ToolSearch()`
+fails preflight with `configuration`. On `anthropic`, tool search runs BM25 matching over tool names and descriptions.
 
 ## Options
 
-Every option but `stores`, `servers`, `name` and `url` is optional, and one you leave out is not sent.
+All fields except `stores`, `servers`, `name`, and `url` are optional; omitted options are excluded from the wire
+payload.
 
 | Option | Tool | Meaning |
 |---|---|---|
-| `max_uses` | `web_search`, `web_fetch` | The most times the model may use the tool in this request |
-| `allowed_domains` | `web_search`, `web_fetch` | The only domains the tool may read |
-| `blocked_domains` | `web_search`, `web_fetch` | Domains the tool may not read |
-| `user_location` | `web_search` | Where the search is made from: any of `city`, `region`, `country` (two letters), `timezone` (an IANA name) |
-| `max_content_tokens` | `web_fetch` | The most tokens one page may put into the prompt |
-| `container` | `code_execution` | The id of an earlier container |
-| `stores` | `file_search` | The provider's ids or names of the places that hold the files |
-| `max_results` | `file_search` | The most results of one search |
-| `filter` | `file_search` | Which files to search |
-| `servers` | `mcp` | The servers, each with a `name` (once per request), an `https://` `url` and the two options below |
-| `authorization` | `mcp` | The server's OAuth access token, as an `oauth_bearer` credential |
-| `allowed_tools` | `mcp` | The only tools of the server the model may call |
+| `max_uses` | `web_search`, `web_fetch` | Maximum tool invocations per request |
+| `allowed_domains` | `web_search`, `web_fetch` | Allowlist of domains the tool may access |
+| `blocked_domains` | `web_search`, `web_fetch` | Denylist of domains the tool must not access |
+| `user_location` | `web_search` | Geographic context: any of `city`, `region`, `country` (ISO 3166-1 alpha-2), or `timezone` (IANA identifier) |
+| `max_content_tokens` | `web_fetch` | Maximum tokens injected into context per fetched page |
+| `container` | `code_execution` | Existing container ID to reuse across turns |
+| `stores` | `file_search` | Provider store IDs or resource names to query |
+| `max_results` | `file_search` | Maximum results returned per search |
+| `filter` | `file_search` | Provider-native metadata filter (`object` on `openai`, `string` on `gemini`) |
+| `servers` | `mcp` | Remote MCP server entries, each with a unique `name`, an `https://` `url`, and optional fields below |
+| `authorization` | `mcp` | Server OAuth access token as an `oauth_bearer` credential |
+| `allowed_tools` | `mcp` | Allowlist of remote tool names the model may invoke |
 
-Preflight refuses these with `configuration`:
+Preflight rejects these configurations with `configuration`:
 
-- both domain lists on one tool, an empty domain list, or a `user_location` without any field
-- an empty `container`, no `stores`, or an empty store name
-- no `servers`, a blank or repeated server `name`, a `url` that is not `https://` with a host, an empty or repeated
-  name in `allowed_tools`, or an `authorization` that is not `oauth_bearer` or is closed
-- on `gemini`, `allowed_tools`, or `mcp` with a `gcp_adc` credential (Vertex AI)
-- on `openai`, `max_uses` beside another provider tool, because OpenAI counts the calls of all its tools together
-- on `gemini`, any option of `web_search` and `web_fetch`, because its tools take none
-- on `gemini`, a provider tool with `tool_choice: none`, because Gemini uses the tool anyway; leave the tool out instead
+- setting both `allowed_domains` and `blocked_domains` on one tool, an empty domain list, or an empty `user_location`
+- an empty `container`, empty `stores`, or a blank store name
+- empty `servers`, a blank or duplicate server `name`, a `url` without `https://` and host, blank or duplicate entries
+  in `allowed_tools`, or a non-`oauth_bearer` or closed `authorization` credential
+- on `gemini`, setting `allowed_tools` or combining `mcp` with `gcp_adc` (Vertex AI)
+- on `openai`, setting `max_uses` alongside another provider tool (OpenAI enforces one shared invocation cap across all
+  provider tools)
+- on `gemini`, setting any option on `web_search` or `web_fetch` (Gemini accepts no parameters for them)
+- on `gemini`, combining any provider tool with `tool_choice: none` (Gemini ignores `none` for server-side tools; omit
+  the tool instead)
 
-## Sources
+## Citations and sources
 
-A `text` block has a list of `citations`, empty when the provider gives no source for it.
+Each `text` block carries a `citations` list, empty when the provider emits no citations.
 
 | `Citation` field | Meaning |
 |---|---|
-| `url` | The address of the source; absent for most stored files |
-| `file_id` | The provider's id of a stored file, or of a file the model made (`openai`) |
-| `container_id` | The container that holds the file, when it is there (`openai`) |
-| `title` | The title of the page or the name of the file, when given |
-| `cited_text` | Text of the source, when given |
-| `page` | The page of the source, when given (`gemini`) |
-| `start`, `end` | The part of the block's text the source belongs to, `end` exclusive; both absent when the provider names no part |
-| `encrypted` | Anthropic's opaque reference to the source |
+| `url` | Source URL; absent for most stored files |
+| `file_id` | Provider ID of a stored or model-generated file (`openai`) |
+| `container_id` | Container ID holding the referenced file (`openai`) |
+| `title` | Page title or filename, when reported |
+| `cited_text` | Quoted source excerpt, when reported |
+| `page` | Source page number, when reported (`gemini`) |
+| `start`, `end` | Half-open span `[start, end)` within the block's text; both absent when unanchored |
+| `encrypted` | Anthropic opaque citation token |
 
-`start` and `end` count Unicode code points. Rust, TypeScript, Java and Go index strings by bytes or UTF-16 units, so
-convert before slicing there; Python slices by code points.
+`start` and `end` are Unicode code-point offsets. Python indexes strings by code points; Rust, TypeScript, Java, and Go
+index by UTF-8 bytes or UTF-16 code units and require conversion before slicing.
 
-## What the provider did
+## Provider tool blocks and replay
 
-A `provider_tool` block holds what the provider reports about its tool: `provider`, the kind it came from, and `data`,
-the provider's own JSON object, unchanged. Its shape is the provider's: a call and its result on `anthropic`, one item
-such as `web_search_call`, `code_interpreter_call` or `mcp_call` on `openai`, and tool parts and grounding metadata on
-`gemini`. `openrouter` reports none. Anthropic's container comes as a last block of its own, `{"container": {…}}`.
+A `provider_tool` block records vendor-reported tool activity with `provider` (source `ProviderKind`) and `data`
+(verbatim vendor JSON object). Payload shapes are vendor-specific: paired call and result objects on `anthropic`, items
+such as `web_search_call`, `code_interpreter_call`, or `mcp_call` on `openai`, and tool parts plus grounding metadata on
+`gemini`. `openrouter` emits no `provider_tool` blocks. Anthropic appends container metadata as a trailing
+`{"container": {…}}` block.
 
-To continue the conversation, append `response.to_assistant_message()`. The blocks and Anthropic's citations go back to
-the provider they came from, except Gemini's grounding metadata and Anthropic's container, which have no place among
-the messages, and Gemini's MCP calls, which Gemini refuses back. Another provider gets the text alone, so a
-conversation can change provider.
+Continue multi-turn conversations by appending `response.to_assistant_message()`. Provider tool blocks and Anthropic
+citations replay to the same provider, excluding Gemini grounding metadata, Anthropic container blocks (non-message
+metadata), and Gemini MCP calls (rejected by Gemini on replay). When replaying to a different provider, only text blocks
+are forwarded so conversations can switch providers.
 
-`usage.web_search_requests` is the number of searches when the provider reports one (`anthropic` and `openrouter`),
-otherwise absent. The text the provider reads from the web counts as `input_tokens`.
+`usage.web_search_requests` reports the search count when provided (`anthropic` and `openrouter`), and is otherwise
+absent. Fetched web content counts toward `input_tokens`.
 
-## A paused answer
+## Paused turns
 
-Anthropic can stop a long turn in the middle of its own tool calls. The `finish_reason` is then `paused`. Append the
-answer as it is and send the request again, with the same tools and no new user message; the model goes on from there.
-If it ran code, set `container` to `container_id` as well, so the rest runs where the files are.
+Anthropic may pause a long server-side tool loop mid-turn, returning `finish_reason` `paused`. Append
+`response.to_assistant_message()` and resend the same request with identical tools and no new user message to resume
+execution. For code execution turns, pass `container=response.container_id` so execution resumes in the same container.
 
 ```python
 while response.finish_reason.kind == "paused":
