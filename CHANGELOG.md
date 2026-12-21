@@ -365,10 +365,10 @@ Breaking changes, by language. The entries below give the details.
   retries, latency percentiles, limiter queue times and the limit it ended on. `--repeats` alternates the two limiter
   settings and swaps their order on each repeat, so both meet the vendor in the same state; `--stream` streams each call
   and reports the time to the first output chunk.
-- **TCK:** `wire/anthropic/err-429-zero-retries-caller-paces` pins `max_rate_limit_retries = 0`: the first `429` returns
-  `rate_limited` at once, and the observer gets the status, `Retry-After` and `anthropic-ratelimit-*` headers. Wire
-  scenarios accept `client_options.max_rate_limit_retries`. The spec and the retries guide describe pacing calls with
-  the caller's own limiter.
+- **TCK:** `wire/anthropic/err-429-zero-retries-caller-paces` pins a `RateLimitRetry` with `max_retries` 0: the first
+  `429` returns `rate_limited` at once, and the observer gets the status, `Retry-After` and `anthropic-ratelimit-*`
+  headers. Wire scenarios accept `client_options.retry_policy`. The spec and the retries guide describe pacing calls
+  with the caller's own limiter.
 - **TCK:** cassette replay vectors in `cassette-digest.json`, run by all five languages against `ReplayProvider` loaded
   from the cassette's JSON form: per-digest FIFO order with each response, opaque values included, replayed exactly as
   recorded; the `internal` miss; `dispatch_stream` refused as `capability_unsupported` and `list_models` as

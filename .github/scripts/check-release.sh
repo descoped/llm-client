@@ -98,7 +98,7 @@ check otel/python/pyproject.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' otel/
 check otel/python/uv.lock "$(locked otel/python/uv.lock descoped-llm-client-otel)"
 check otel/java/pom.xml "$(pom_version otel/java/pom.xml)"
 # The Go module has no manifest version, but it reports one as its instrumentation scope.
-check otel/go/observer.go "$(sed -n 's/^\tVersion = "\([^"]*\)"/\1/p' otel/go/observer.go)"
+check otel/go/observer.go "$(sed -n 's/^[[:space:]]*Version = "\([^"]*\)"/\1/p' otel/go/observer.go)"
 
 # The lowest client each OpenTelemetry package accepts, as the registries read it.
 floor() {
