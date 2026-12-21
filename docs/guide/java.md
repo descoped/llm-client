@@ -912,6 +912,6 @@ assembled=Alive route=direct
 
 ## Next
 
-- [Names across languages](names.md) maps the main Java types, packages, and methods across all five implementations.
+- [Names across languages](names.md) maps the main Java types, packages, and methods across the languages.
 - [Getting started](getting-started.md) lists installation commands for every language.
 - [Secrets](secrets.md#java-optional-off-heap-storage) covers opt-in `SecretStorage.SAFE_BUFFERS` setup on JDK 25+.
