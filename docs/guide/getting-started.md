@@ -6,7 +6,7 @@ order: 1
 
 # Getting started
 
-`llm-client` supports six languages across five packages (Kotlin uses the Java 25 artifact directly) on
+`llm-client` supports six languages (Kotlin uses the Java 25 artifact directly) on
 [crates.io](https://crates.io/crates/descoped-llm-client), [npm](https://www.npmjs.com/package/@descoped/llm-client),
 [PyPI](https://pypi.org/project/descoped-llm-client/), and
 [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), plus the Go module proxy

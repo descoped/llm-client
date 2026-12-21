@@ -179,7 +179,7 @@ const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
 
 using provider = openai(apiKey, { base_url: baseUrl });
 const messages: Message[] = [userMessage("What is the weather in Oslo?")];
-for (;;) {
+for (let round = 0; round < 5; round++) {
   const response = await provider.dispatch(
     createRequest({
       model: "gpt-6-luna",
@@ -254,7 +254,7 @@ for (const block of response.content) {
 }
 ```
 
-Observed output against `tck/server` (scenario `wire/openai-responses/web-search-unary`). The cited text starts with
+Observed output against `tck/server` (scenario `wire/openai-responses/web-search-unary`). The block's text starts with
 an emoji, which is one code point and two UTF-16 code units, so `block.text.slice(start, end)` would be off by one.
 
 ```text

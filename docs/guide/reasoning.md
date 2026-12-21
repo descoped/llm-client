@@ -34,7 +34,7 @@ reasoning off. A level the model does not accept returns HTTP `400`, which surfa
 
 ## Thinking blocks in responses
 
-Responses represent reasoning output with `ContentBlock` variants of its own, alongside `text` and `tool_use`
+Responses represent reasoning output with `ContentBlock` variants of their own, alongside `text` and `tool_use`
 blocks. See [Responses](responses.md) for the full `LlmResponse` layout.
 
 - `thinking` carries `text` plus optional opaque `signature` and `encrypted` strings. Anthropic populates `signature`,

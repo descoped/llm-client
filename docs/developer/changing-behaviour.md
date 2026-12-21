@@ -40,14 +40,14 @@ languages. Rust enforces exhaustive `match` checks and explicit secret zeroing a
 branches early.
 
 Conformance fixtures are never weakened or skipped to make one language pass. When an implementation disagrees with a
-vector or wire scenario, fix the implementation. A fixture changes only after the specification changes first, and all
-five implementations move to the new rule in the same pull request.
+vector or wire scenario, fix the implementation. A fixture changes only after the specification changes first, and every
+implementation moves to the new rule in the same pull request.
 
 ## Verification gate before opening a pull request
 
 Run `just check` before opening any pull request that changes the specification, TCK, or an implementation. It
-validates schemas, pure vectors, wire scenarios, and `tck/server`. It then runs every language suite and checks all
-five parity reports against `tck/manifest.json`.
+validates schemas, pure vectors, wire scenarios, and `tck/server`. It then runs every language suite and checks every
+language's parity report against `tck/manifest.json`.
 
 | Target | Checks run |
 | --- | --- |

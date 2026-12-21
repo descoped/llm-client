@@ -208,7 +208,7 @@ var weather = new ToolDefinition(
 var messages = new ArrayList<>(List.of(Message.user("What is the weather in Oslo?")));
 try (var provider = LlmProviders.openai(
         System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"), ClientOptions.DEFAULTS)) {
-    while (true) {
+    for (int round = 0; round < 5; round++) {
         var request = LlmRequest.builder("gpt-6-luna", messages, 128)
                 .tools(List.of(weather))
                 .toolChoice(ToolChoice.AUTO)

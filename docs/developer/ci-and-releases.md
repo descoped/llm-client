@@ -309,7 +309,7 @@ links.
 
 Public releases are triggered manually by the owner from `main` using the release workflows described in
 [`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across the client packages
-(supporting six languages) and the five OpenTelemetry packages in `otel/`, and bumps all ten to that version, but
+(supporting six languages) and the OpenTelemetry packages in `otel/`, and bumps every one to that version, but
 publishes only the packages it changes: the `Published:` line of the
 version's `CHANGELOG.md` section names them, and each release workflow refuses any other
 (`.github/scripts/check-release.sh`, `just release-check <version>`). A package that is not published skips that
