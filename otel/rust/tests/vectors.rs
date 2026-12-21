@@ -123,6 +123,7 @@ fn operation(e: &Value) -> Operation {
         "generate_speech_stream" => Operation::GenerateSpeechStream,
         "list_models" => Operation::ListModels,
         "embed" => Operation::Embed,
+        "decide" => Operation::Decide,
         other => panic!("operation {other}"),
     }
 }

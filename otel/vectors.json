@@ -1393,6 +1393,102 @@
       }
     },
     {
+      "id": "decide-on-system-one",
+      "description": "A decision is an inference, with a name of our own, and counts its input tokens. A decision model writes no output tokens, so none are counted.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "decide",
+            "provider": "system-one",
+            "provider_kind": "system_one",
+            "model": "jev-latest",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {
+              "x-typesafe-request-id": "ts_1"
+            },
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "decide",
+            "provider": "system-one",
+            "provider_kind": "system_one",
+            "model": "jev-latest",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 130,
+              "output_tokens": 0
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "decision jev-latest",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "system_one",
+              "gen_ai.request.model": "jev-latest",
+              "io.descoped.llm_client.profile": "system-one",
+              "gen_ai.usage.input_tokens": 130,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "system_one",
+              "gen_ai.request.model": "jev-latest",
+              "io.descoped.llm_client.profile": "system-one",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "system_one",
+              "gen_ai.request.model": "jev-latest",
+              "io.descoped.llm_client.profile": "system-one"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 130,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "system_one",
+              "gen_ai.request.model": "jev-latest",
+              "io.descoped.llm_client.profile": "system-one",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "generate-speech-stream-on-gemini",
       "description": "A stream of speech is measured as generate_speech is, with the time to its first audio; it is not a chat stream, so it has no gen_ai.request.stream.",
       "events": [
