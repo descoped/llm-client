@@ -39,7 +39,10 @@ pub(crate) fn preflight(
     }
     let has_input_type = match kind {
         ProviderKind::Openrouter | ProviderKind::Gemini => true,
-        ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Anthropic => false,
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => false,
     };
     match &request.input_type {
         Some(_) if !has_input_type => refuse("this provider has no field for request.input_type"),

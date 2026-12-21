@@ -79,7 +79,8 @@ final class DelayHints {
                                     .filter("enforced_spend_limit_reached"::equals)
                                     .isPresent();
                     case GEMINI -> errorObject(body).filter(DelayHints::geminiQuota).isPresent();
-                    case OPENROUTER -> false;
+                    // No server of the System One protocol states a quota in its body.
+                    case OPENROUTER, SYSTEM_ONE -> false;
                 };
         return quota ? RateLimitReason.QUOTA : RateLimitReason.RATE;
     }
@@ -104,7 +105,7 @@ final class DelayHints {
                             .map(DelayHints::parseUnsigned)
                             .filter(reset -> reset > now.toEpochMilli())
                             .map(reset -> Duration.ofMillis(reset - now.toEpochMilli()));
-            case OPENAI, OPENAI_COMPATIBLE, ANTHROPIC -> Optional.empty();
+            case OPENAI, OPENAI_COMPATIBLE, ANTHROPIC, SYSTEM_ONE -> Optional.empty();
         };
     }
 

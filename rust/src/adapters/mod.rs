@@ -7,6 +7,7 @@ pub mod openai_chat;
 pub mod openai_responses;
 mod provider_options;
 mod speech;
+pub mod system_one;
 mod transcription;
 
 use crate::credential::ProviderCredential;
@@ -75,6 +76,9 @@ fn build_provider(
             profile, credential, options,
         )?)),
         ProviderKind::Anthropic => Ok(Arc::new(anthropic::AnthropicProvider::new(
+            profile, credential, options,
+        )?)),
+        ProviderKind::SystemOne => Ok(Arc::new(system_one::SystemOneProvider::new(
             profile, credential, options,
         )?)),
     }
@@ -219,6 +223,33 @@ pub fn openai_compatible_with(
 ) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let params = ProviderProfileParams::new("openai-compatible", ProviderKind::OpenaiCompatible)
         .with_base_url(base_url);
+    let cred = match api_key {
+        Some(key) => Some(ProviderCredential::api_key(key)?),
+        None => None,
+    };
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    create_provider(profile, cred, options)
+}
+
+/// Direct factory for TypeSafe's System One decisions (spec §7.6) at `https://api.typesafe.ai`, with default
+/// options. A `system_one` provider gives out a [`Decider`](crate::Decider) and no chat.
+pub fn system_one(api_key: impl Into<String>) -> Result<Arc<dyn Provider>, LlmProviderError> {
+    system_one_with(Some(api_key.into()), None, ClientOptions::default())
+}
+
+/// Direct factory for a System One server: TypeSafe's without a `base_url`, or one that speaks its protocol,
+/// such as a local server. Without an `api_key` the `base_url` must be an exact loopback address. An
+/// `oauth_bearer` token goes through [`create_provider`], as for the other kinds that take one.
+pub fn system_one_with(
+    api_key: Option<String>,
+    base_url: Option<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
+    let mut params = ProviderProfileParams::new("system-one", ProviderKind::SystemOne);
+    if let Some(url) = base_url {
+        params = params.with_base_url(url);
+    }
     let cred = match api_key {
         Some(key) => Some(ProviderCredential::api_key(key)?),
         None => None,
@@ -580,7 +611,7 @@ pub fn rate_limit_reason(kind: ProviderKind, body: &[u8]) -> RateLimitReason {
                 == Some("enforced_spend_limit_reached")
         }),
         ProviderKind::Gemini => parsed().is_some_and(|v| gemini_quota(&v)),
-        ProviderKind::Openrouter => false,
+        ProviderKind::Openrouter | ProviderKind::SystemOne => false,
     };
     if quota {
         RateLimitReason::Quota
@@ -647,7 +678,10 @@ pub fn body_delay_hint(kind: ProviderKind, body: &[u8], now: SystemTime) -> Opti
             let wait = u128::from(parse_unsigned(reset)?).checked_sub(now)?;
             (wait > 0).then(|| Duration::from_millis(u64::try_from(wait).unwrap_or(u64::MAX)))
         }
-        ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Anthropic => None,
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => None,
     }
 }
 

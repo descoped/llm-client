@@ -105,6 +105,7 @@ public final class HttpTranscriber implements Transcriber {
             case OPENROUTER -> new Fields(true, true, true, true, true);
             case GEMINI -> new Fields(true, false, true, false, true);
             case ANTHROPIC -> throw refused("anthropic has no speech to text");
+            case SYSTEM_ONE -> throw refused("system_one has no speech to text");
         };
     }
 

@@ -48,7 +48,7 @@ capabilities. `resolve_model_route` matches requests against the catalog, and `r
 ## Chat
 
 The call interface a provider gives out for conversations: `chat()` returns a `Chat` with `capabilities()`,
-`min_output_tokens()`, `dispatch`, and `dispatch_stream`. Every adapter has one. See
+`min_output_tokens()`, `dispatch`, and `dispatch_stream`. Every adapter but `system_one` has one. See
 [Providers](guide/providers.md#provider-and-call-interfaces).
 
 ## Citation
@@ -66,6 +66,12 @@ by the host application. See [Computer use](guide/computer-use.md).
 A closed `ProviderCredential` holding authentication material (`api_key`, `oauth_bearer`, or `gcp_adc`) separately from
 `ProviderProfile`. It always formats as `<redacted:kind>`, never serializes raw secrets, and copies bytes into each
 provider so the provider wipes them on close. See [Credentials](guide/credentials.md).
+
+## Decision
+
+Typed questions about one state, text or JSON, answered with calibrated probabilities instead of generated text. A
+`system_one` provider gives out a `Decider`, whose `decide` call returns one `Answer` per question. See
+[Decisions](guide/decisions.md).
 
 ## Dialect
 
@@ -105,8 +111,8 @@ limits. See [Limiters](guide/limiters.md).
 ## Loopback exemption
 
 The rule allowing plain `http://` base URLs only when the host as written is `localhost` (case-insensitive),
-`127.0.0.1`, or `[::1]`. An `openai_compatible` profile on a loopback host with no Azure fields may also omit a
-credential. See [Providers](guide/providers.md).
+`127.0.0.1`, or `[::1]`. A `system_one` profile, or an `openai_compatible` profile with no Azure fields, on a loopback
+host may also omit a credential. See [Providers](guide/providers.md).
 
 ## North Star
 
@@ -143,14 +149,14 @@ non-loopback `http://` URLs with `ProfileError`. See [Providers](guide/providers
 
 The connection to one provider instance (`Provider`): its profile, credential, and egress. Apart from `list_models` it
 makes no call of its own; it gives out call interfaces (`chat()`, `embedder()`, `transcriber()`, `image_generator()`,
-`speech_generator()`), each absent when the provider does not offer that kind of call. See
+`speech_generator()`, `decider()`), each absent when the provider does not offer that kind of call. See
 [Providers](guide/providers.md#provider-and-call-interfaces).
 
 ## Provider kind
 
-The closed `ProviderKind` enum (`openai`, `openai_compatible`, `gemini`, `anthropic`, or `openrouter`) selecting a
-profile's wire protocol adapter. Multiple profiles may share the same provider kind with distinct endpoints or
-credentials. See [Providers](guide/providers.md).
+The closed `ProviderKind` enum (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`, or `system_one`)
+selecting a profile's wire protocol adapter. Multiple profiles may share the same provider kind with distinct endpoints
+or credentials. See [Providers](guide/providers.md).
 
 ## Provider tool
 
@@ -180,8 +186,9 @@ overload, and transport errors within a retry budget refilled by successes; `NoR
 ## Safe header
 
 A response header on the diagnostic allowlist (`retry-after`, `retry-after-ms`, `request-id`, `anthropic-request-id`,
-`x-request-id`, and prefixes `x-ratelimit` and `anthropic-ratelimit`). `capture_safe_headers` omits all other headers
-and renders non-printable or non-ASCII values as `"<non-ascii>"`. See [Secrets](guide/secrets.md).
+`x-request-id`, `x-typesafe-request-id`, and prefixes `x-ratelimit` and `anthropic-ratelimit`). `capture_safe_headers`
+omits all other headers and renders non-printable or non-ASCII values as `"<non-ascii>"`. See
+[Secrets](guide/secrets.md).
 
 ## TCK
 

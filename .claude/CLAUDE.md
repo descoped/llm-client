@@ -51,7 +51,8 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 - **Spec & 100% TCK parity:** every language builds independently and passes **100% of `tck/manifest.json`** unchanged
   (both Layer 1 pure vectors and Layer 2 HTTP+SSE scenarios via `tck/server`).
 - **Three-way separation:** `ProviderKind` (`openai` → Responses API, `openai_compatible` → Chat Completions / Azure /
-  local loopback, `gemini`, `anthropic`, `openrouter`), `ProviderProfile` (validated and **secret-free**), and
+  local loopback, `gemini`, `anthropic`, `openrouter`, `system_one` → TypeSafe's System One decision protocol),
+  `ProviderProfile` (validated and **secret-free**), and
   `ProviderCredential` (holds secrets, passed explicitly when a provider is built). `ProviderAuthMode` is the
   secret-free projection for health/status output.
 - **Closed vocabularies:** every sum type is matched exhaustively, with no default or wildcard branch (Rust `match`,
@@ -73,7 +74,7 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   Per-provider `TokenUsage`: OpenAI `output_tokens` already includes `reasoning_tokens` (never double-count); Gemini
   adds `candidatesTokenCount + thoughtsTokenCount` for output and `promptTokenCount + toolUsePromptTokenCount` for input;
   Anthropic sums `input_tokens + cache_creation + cache_read`.
-- **Facade & `list_models`:** the facade stays thin and stateless: the 7 direct vendor factories (each closes its
+- **Facade & `list_models`:** the facade stays thin and stateless: the 8 direct vendor factories (each closes its
   temporary credential), `LlmResponse` projections (`text`, `thinking`, `tool_uses`, `to_assistant_message` verbatim,
   strict `parse_json` with no fence stripping), `Message` tool-result constructors (`tool_results` refuses an empty
   list), and one `collect_stream` helper (`push` before `on_chunk`; the stream is always closed). No tool executors,

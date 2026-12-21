@@ -18,8 +18,8 @@ Callers never repeat credentials or profiles per model. See [Providers and endpo
 [Credentials](credentials.md).
 
 Each `ProviderKind` maps to a catalog key via `catalog_provider()`. Both `openai` and `openai_compatible` map to
-`"openai"`, while `gemini`, `anthropic`, and `openrouter` map to their own names. A `ProviderProfile` with empty
-`serves` acts as a wildcard for every catalog entry matching its key, so one OpenRouter credential and profile can
+`"openai"`, while `gemini`, `anthropic`, `openrouter`, and `system_one` map to their own names. A `ProviderProfile` with
+empty `serves` acts as a wildcard for every catalog entry matching its key, so one OpenRouter credential and profile can
 route `anthropic/...`, `openai/...`, and `google/...` models.
 
 ## Live model discovery
@@ -57,8 +57,9 @@ Anthropic (`GET /v1/models?limit=1000`) paginates via `has_more` and `last_id` (
 `MAX_MODEL_LIST_PAGES` (20 pages) and fail with `LlmProviderError.parse` on a repeated cursor, exceeded page cap, or
 (for Anthropic) `has_more` without `last_id`.
 
-OpenAI, `openai_compatible` (including Azure), and OpenRouter return a single `data` array. Gemini Vertex (`gcp_adc`)
-and `ReplayProvider` reject `list_models` with `LlmProviderError.configuration` after checking cancellation.
+OpenAI, `openai_compatible` (including Azure), and OpenRouter return a single `data` array. `system_one` reads the
+`models` array of a single page for `id` only; see [Decisions](decisions.md#servers-and-credentials). Gemini Vertex
+(`gcp_adc`) and `ReplayProvider` reject `list_models` with `LlmProviderError.configuration` after checking cancellation.
 
 ## Caller-supplied catalog
 

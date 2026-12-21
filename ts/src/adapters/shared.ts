@@ -74,7 +74,7 @@ function hasLoneSurrogate(text: string): boolean {
 }
 
 /** Refuses JSON text that holds a string with a lone surrogate (spec §7, "Well-formed text"). */
-function requireWellFormedJson(text: string): string {
+export function requireWellFormedJson(text: string): string {
   if (hasLoneSurrogate(text)) {
     throw LlmClientError.configuration(NOT_WELL_FORMED);
   }
@@ -558,7 +558,9 @@ export function rateLimitReason(kind: ProviderKind, body: Uint8Array): RateLimit
       quota = geminiQuota(root);
       break;
     }
+    // No server of the protocol states a quota in its body.
     case "openrouter":
+    case "system_one":
       quota = false;
       break;
     default:
@@ -647,6 +649,7 @@ export function bodyDelayHint(
     case "openai":
     case "openai_compatible":
     case "anthropic":
+    case "system_one":
       return undefined;
     default:
       return assertNever(kind, "unhandled ProviderKind");

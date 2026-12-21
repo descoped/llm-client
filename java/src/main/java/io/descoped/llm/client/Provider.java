@@ -10,10 +10,10 @@ import java.util.Optional;
  *
  * <p>Apart from {@link #listModels(CancellationToken)} it makes no call of its own. Each kind of
  * call goes through a call interface it gives out ({@link #chat()}, {@link #embedder()}, {@link
- * #transcriber()}, {@link #imageGenerator()}, {@link #speechGenerator()}), which shares its
- * credential, limiter, retry policy, timeouts and observer; an empty {@link Optional} means the
- * provider does not offer that kind of call. A call interface has no close of its own: closing the
- * provider ends it.
+ * #transcriber()}, {@link #imageGenerator()}, {@link #speechGenerator()}, {@link #decider()}),
+ * which shares its credential, limiter, retry policy, timeouts and observer; an empty {@link
+ * Optional} means the provider does not offer that kind of call. A call interface has no close of
+ * its own: closing the provider ends it.
  */
 public interface Provider extends AutoCloseable {
 
@@ -108,6 +108,16 @@ public interface Provider extends AutoCloseable {
      * @return the speech generator, or empty when the provider has none
      */
     default Optional<SpeechGenerator> speechGenerator() {
+        return Optional.empty();
+    }
+
+    /**
+     * Returns the provider's decisions: typed questions answered with probabilities ({@code
+     * spec/v0.1.md} §7.6). Only a {@link ProviderKind#SYSTEM_ONE} provider has one.
+     *
+     * @return the decider, or empty when the provider has none
+     */
+    default Optional<Decider> decider() {
         return Optional.empty();
     }
 

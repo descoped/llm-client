@@ -62,6 +62,7 @@ _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
         "request-id",
         "anthropic-request-id",
         "x-request-id",
+        "x-typesafe-request-id",
     }
 )
 _SAFE_PREFIX_HEADERS: tuple[str, ...] = ("x-ratelimit", "anthropic-ratelimit")
@@ -278,7 +279,12 @@ def body_delay_hint(kind: ProviderKind, body: bytes, now_epoch_s: float) -> int 
             return _gemini_delay_hint(body)
         case ProviderKind.OPENROUTER:
             return _openrouter_delay_hint(body, now_epoch_s)
-        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.ANTHROPIC:
+        case (
+            ProviderKind.OPENAI
+            | ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.ANTHROPIC
+            | ProviderKind.SYSTEM_ONE
+        ):
             return None
         case _:
             assert_never(kind)
@@ -382,6 +388,10 @@ class CallSpec:
     def generate_speech_stream(cls, model: str) -> CallSpec:
         return cls(Operation.GENERATE_SPEECH_STREAM, model, time.monotonic())
 
+    @classmethod
+    def decide(cls, model: str) -> CallSpec:
+        return cls(Operation.DECIDE, model, time.monotonic())
+
     @property
     def body_limit(self) -> int:
         """The most bytes a `2xx` body of this call may have (spec §6.1)."""
@@ -392,6 +402,7 @@ class CallSpec:
                 | Operation.DISPATCH_STREAM
                 | Operation.LIST_MODELS
                 | Operation.TRANSCRIBE
+                | Operation.DECIDE
             ):
                 return MAX_RESPONSE_BODY_BYTES
             case (

@@ -7,7 +7,7 @@ Owns one clean boundary: **profile & credentials → wire request → typed `Llm
 ## Highlights
 
 - **Strict separation of concerns:** `ProviderKind`, secret-free `ProviderProfile`, and opaque `ProviderCredential` (`Zeroizing<String>` wiped on drop; `Debug`/`Display` always emit `<redacted:kind>`).
-- **Direct vendor factories & config-driven path:** Start in a few lines with `openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, or `azure_openai`, or wire validated `ProviderProfile` + `ProviderCredential` via `create_provider`.
+- **Direct vendor factories & config-driven path:** Start in a few lines with `openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`, or `system_one` (decisions), or wire validated `ProviderProfile` + `ProviderCredential` via `create_provider`.
 - **Fail-closed defaults:** Refuses unknown fields (`deny_unknown_fields`), non-ASCII or control bytes in secrets, non-loopback `http://` base URLs, unadvertised capabilities, and HTTP `3xx` redirects.
 - **Explicit budgets & cancellation:** `model` and `max_tokens` are always caller-supplied. Every call accepts a `CancellationToken` (re-exported at the crate root) with cancel-biased streaming. Failed attempts go through a pluggable `RetryPolicy` (default `RateLimitRetry`: `429` with reason `rate` only, honouring `retry-after-ms` / `Retry-After`, else equal-jitter backoff) and an optional `Limiter` (`AimdLimiter` ships, cut only by a `429` rate limit). `ResilientRetry` also retries `5xx`, overload and transport errors before a `2xx` head, paid from a retry budget that successes refill.
 - **Normative `StreamAggregator` & `collect_stream`:** Folds any provider's `ChunkStream` into a typed `LlmResponse` matching unary parity.
@@ -158,6 +158,59 @@ use std::sync::Arc;
 fn local_openai_compatible_example() -> Result<Arc<dyn Provider>, Box<dyn std::error::Error>> {
     let provider = openai_compatible("http://127.0.0.1:11434", None)?;
     Ok(provider)
+}
+```
+
+### Decisions (`system_one`)
+
+A `system_one` provider speaks TypeSafe's System One decision protocol and gives out a `Decider` and no chat. `decide` asks typed questions about one state and returns the probabilities the model sent ([Decisions](../docs/guide/decisions.md)).
+
+```rust
+async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
+    // Keyless on a loopback address; `system_one(key)` targets https://api.typesafe.ai.
+    let provider = system_one_with(
+        None,
+        Some("http://localhost:11434".into()),
+        ClientOptions::default(),
+    )?;
+    let decider = provider.decider().ok_or("the provider has no decider")?;
+    let request = DecisionRequest::new(
+        "hf.co/ggml-org/Laya-GGUF:latest",
+        DecisionState::text(
+            "My parcel arrived with the screen cracked. I need a replacement before Friday.",
+        ),
+        vec![
+            Question::yes_no("complaint", "The customer is complaining."),
+            Question::choice(
+                "team",
+                "Which team should handle this ticket?",
+                ["billing", "shipping", "returns"],
+            ),
+            Question::score(
+                "urgency",
+                "How urgent is this ticket?",
+                ["low", "medium", "high"],
+            ),
+        ],
+    );
+    let response = decider.decide(request, &CancellationToken::new()).await?;
+    for answer in &response.answers {
+        // Each field is what the provider sent, `None` when it sent none.
+        match answer {
+            Answer::YesNo {
+                id, probability, ..
+            } => println!("{id}: yes {probability:?}"),
+            Answer::Choice {
+                id,
+                choice,
+                confidence,
+                ..
+            } => println!("{id}: {choice:?} ({confidence:?})"),
+            Answer::Score { id, score, .. } => println!("{id}: {score:?}"),
+            Answer::Refused { id, .. } => println!("{id}: refused"),
+        }
+    }
+    Ok(())
 }
 ```
 

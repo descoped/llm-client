@@ -351,6 +351,9 @@ func (p *GeminiProvider) ImageGenerator() (ImageGenerator, bool) {
 	}, true
 }
 
+// Decider reports none: only system_one has decisions (spec §7.6).
+func (p *GeminiProvider) Decider() (Decider, bool) { return nil, false }
+
 // SpeechGenerator returns false when the credential is gcp_adc (spec §7.5).
 func (p *GeminiProvider) SpeechGenerator() (SpeechGenerator, bool) {
 	if p.isVertex {

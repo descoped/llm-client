@@ -414,6 +414,8 @@ type Provider interface {
 	ImageGenerator() (ImageGenerator, bool)
 	// SpeechGenerator returns the provider's text to speech (spec §7.5), or false when it has none.
 	SpeechGenerator() (SpeechGenerator, bool)
+	// Decider returns the provider's decisions (spec §7.6), or false when it has none.
+	Decider() (Decider, bool)
 }
 
 // Chat sends a conversation and returns the model's answer, with the provider's credential, limiter, retry
@@ -449,12 +451,18 @@ func (NoCalls) ImageGenerator() (ImageGenerator, bool) { return nil, false }
 // SpeechGenerator reports that the provider has none.
 func (NoCalls) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
 
+// Decider reports that the provider has none.
+func (NoCalls) Decider() (Decider, bool) { return nil, false }
+
 // PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call, for a
 // request to chat, which a provider of kind with a credential of authMode gave out. Step 2, the closed
 // provider, is each adapter's own; the Go-only refusal of values outside the closed types runs last.
 func PreflightCheck(ctx context.Context, chat Chat, kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, streaming bool) error {
 	if ctx != nil && ctx.Err() != nil {
 		return NewCancelledError()
+	}
+	if kind == ProviderKindSystemOne {
+		return NewConfigurationError("a system_one provider has no chat")
 	}
 	if err := preflightModelAndBudget(chat, req); err != nil {
 		return err
@@ -594,7 +602,7 @@ func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 		if req.Reasoning != nil && *req.Reasoning == ReasoningNone {
 			return NewConfigurationError("reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
 		}
-	case ProviderKindAnthropic:
+	case ProviderKindAnthropic, ProviderKindSystemOne:
 	}
 	return nil
 }
@@ -663,42 +671,42 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 		switch kind {
 		case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
 			return true
-		case ProviderKindOpenAICompatible:
+		case ProviderKindOpenAICompatible, ProviderKindSystemOne:
 			return false
 		}
 	case WebFetchTool:
 		switch kind {
 		case ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
 			return true
-		case ProviderKindOpenAI, ProviderKindOpenAICompatible:
+		case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindSystemOne:
 			return false
 		}
 	case CodeExecutionTool:
 		switch kind {
 		case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic:
 			return true
-		case ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+		case ProviderKindOpenRouter, ProviderKindOpenAICompatible, ProviderKindSystemOne:
 			return false
 		}
 	case FileSearchTool:
 		switch kind {
 		case ProviderKindOpenAI, ProviderKindGemini:
 			return true
-		case ProviderKindAnthropic, ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+		case ProviderKindAnthropic, ProviderKindOpenRouter, ProviderKindOpenAICompatible, ProviderKindSystemOne:
 			return false
 		}
 	case MCPTool:
 		switch kind {
 		case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic:
 			return true
-		case ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+		case ProviderKindOpenRouter, ProviderKindOpenAICompatible, ProviderKindSystemOne:
 			return false
 		}
 	case ToolSearchTool:
 		switch kind {
 		case ProviderKindOpenAI, ProviderKindAnthropic:
 			return true
-		case ProviderKindGemini, ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+		case ProviderKindGemini, ProviderKindOpenRouter, ProviderKindOpenAICompatible, ProviderKindSystemOne:
 			return false
 		}
 	}
@@ -884,7 +892,8 @@ func checkWebTool(kind ProviderKind, allowed, blocked []string, location *UserLo
 		if hasLimit || location != nil || allowed != nil || blocked != nil {
 			return NewConfigurationError("Gemini's web search and fetch take no options")
 		}
-	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic:
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic,
+		ProviderKindSystemOne:
 	}
 	return nil
 }
@@ -966,7 +975,7 @@ func checkResultMedia(kind ProviderKind, media MediaBlock, isError bool) error {
 		if isError {
 			return NewConfigurationError("Anthropic takes only text in an error result")
 		}
-	case ProviderKindOpenAI, ProviderKindGemini:
+	case ProviderKindOpenAI, ProviderKindGemini, ProviderKindSystemOne:
 	}
 	return nil
 }

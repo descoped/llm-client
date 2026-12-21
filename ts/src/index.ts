@@ -17,6 +17,10 @@ export {
   OpenAiResponsesProvider,
   openrouter,
   OPENROUTER_DEFAULT_BASE_URL,
+  parseDecision,
+  SYSTEM_ONE_DEFAULT_BASE_URL,
+  systemOne,
+  SystemOneProvider,
   type DirectFactoryOptions,
 } from "./adapters/index.js";
 export { StreamAggregator } from "./aggregator.js";
@@ -36,6 +40,26 @@ export {
   type ProviderCredentialKind,
 } from "./credential.js";
 export { bodyDelayHint, rateLimitReason } from "./adapters/shared.js";
+export {
+  ALL_QUESTION_TYPES,
+  checkDecisionRequest,
+  decisionAnswer,
+  MAX_CHOICE_OPTIONS,
+  MAX_QUESTION_ID_LENGTH,
+  MAX_SCORE_LEVELS,
+  MAX_STATE_DEPTH,
+  parseDecisionRequest,
+  type Answer,
+  type ChoiceOption,
+  type ChoiceProbability,
+  type DecisionCapabilities,
+  type DecisionRequest,
+  type DecisionResponse,
+  type DecisionState,
+  type DecisionUsage,
+  type Question,
+  type QuestionType,
+} from "./decision.js";
 export {
   captureSafeHeaders,
   MAX_DATA_RESPONSE_BODY_BYTES,
@@ -110,6 +134,7 @@ export {
   type Chat,
   type ChunkStream,
   type ClientOptions,
+  type Decider,
   type Embedder,
   type ImageGenerator,
   type SpeechGenerator,

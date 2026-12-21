@@ -218,7 +218,7 @@ func smokeEdgeVendorFor(kind ProviderKind) *smokeEdgeVendor {
 		return &smokeOpenAIEdges
 	case ProviderKindGemini:
 		return &smokeGeminiEdges
-	case ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindSystemOne:
 		return nil
 	default:
 		panic(fmt.Sprintf("unknown provider kind %q", kind))

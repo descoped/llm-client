@@ -115,7 +115,7 @@ public final class HttpEmbedder implements Embedder {
     private static boolean hasInputType(ProviderKind kind) {
         return switch (kind) {
             case OPENROUTER, GEMINI -> true;
-            case OPENAI, OPENAI_COMPATIBLE, ANTHROPIC -> false;
+            case OPENAI, OPENAI_COMPATIBLE, ANTHROPIC, SYSTEM_ONE -> false;
         };
     }
 

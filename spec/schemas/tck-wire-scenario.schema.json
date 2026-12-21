@@ -36,7 +36,7 @@
           "pattern": "^[a-z0-9][a-z0-9._/-]*$"
         },
         "description": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["unary", "stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
+        "mode": { "enum": ["unary", "stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream", "decide"] },
         "profile": {
           "type": "object",
           "additionalProperties": false,
@@ -174,6 +174,7 @@
             "transcription_response": { "$ref": "#/$defs/TranscriptionResponse" },
             "image_response": { "$ref": "#/$defs/ImageResponse" },
             "speech_response": { "$ref": "#/$defs/SpeechResponse" },
+            "decision_response": { "$ref": "#/$defs/DecisionResponse" },
             "speech_chunks": {
               "type": "array",
               "description": "Spec §7.5 and §8.2: the chunks of generate_speech_stream in order, before an error too, compared exactly after adjacent audio chunks of one media_type are joined. Left out when there are none.",
@@ -281,7 +282,7 @@
                 "additionalProperties": false,
                 "required": ["operation", "provider", "provider_kind"],
                 "properties": {
-                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
+                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream", "decide"] },
                   "provider": { "type": "string" },
                   "provider_kind": { "type": "string" },
                   "model": { "type": "string" }
@@ -309,7 +310,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
+                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream", "decide"] },
                       "provider": { "type": "string" },
                       "provider_kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
                       "model": { "type": "string" },
@@ -333,7 +334,7 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream"] },
+                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image", "generate_speech", "generate_speech_stream", "decide"] },
                     "provider": { "type": "string" },
                     "provider_kind": { "type": "string" },
                     "model": { "type": "string" },
@@ -372,6 +373,85 @@
         },
         "upstream_route": { "$ref": "streaming-chunk.schema.json#/$defs/UpstreamRoute" }
       }
+    },
+    "DecisionResponse": {
+      "type": "object",
+      "description": "Spec §7.6 and §8.2: the whole DecisionResponse, compared exactly; vendor objects are left out when empty.",
+      "additionalProperties": false,
+      "required": ["answers"],
+      "properties": {
+        "model": { "type": "string" },
+        "answers": { "type": "array", "items": { "$ref": "#/$defs/Answer" } },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["input_tokens"],
+          "properties": {
+            "input_tokens": { "type": "integer", "minimum": 0 },
+            "output_tokens": { "type": "integer", "minimum": 0 },
+            "cached_input_tokens": { "type": "integer", "minimum": 0 },
+            "vendor": { "type": "object", "minProperties": 1 }
+          }
+        },
+        "vendor": { "type": "object", "minProperties": 1 }
+      }
+    },
+    "Answer": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "yes_no" },
+            "id": { "type": "string" },
+            "probability": { "type": "number", "minimum": 0, "maximum": 1 },
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "vendor": { "type": "object", "minProperties": 1 }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "choice" },
+            "id": { "type": "string" },
+            "choice": { "type": "string" },
+            "probabilities": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "probability"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "probability": { "type": "number", "minimum": 0, "maximum": 1 }
+                }
+              }
+            },
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "vendor": { "type": "object", "minProperties": 1 }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "score" },
+            "id": { "type": "string" },
+            "score": { "type": "number", "minimum": 0 },
+            "probabilities": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 } },
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "vendor": { "type": "object", "minProperties": 1 }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "refused" },
+            "id": { "type": "string" },
+            "vendor": { "type": "object", "minProperties": 1 }
+          }
+        }
+      ]
     },
     "TranscriptionResponse": {
       "type": "object",
@@ -541,6 +621,12 @@
             "body": {
               "type": "object",
               "description": "Spec §8.2: the exact request body. Key order does not matter; numbers compare as written."
+            },
+            "key_order": {
+              "type": "object",
+              "description": "Spec §8.2: objects of the request body by dotted path (a numeric segment indexes an array, the empty path is the body), each with its exact keys in the order the request writes them.",
+              "minProperties": 1,
+              "additionalProperties": { "type": "array", "items": { "type": "string" } }
             },
             "multipart": {
               "type": "array",
@@ -819,7 +905,8 @@
             "transcribe",
             "generate_image",
             "generate_speech",
-            "generate_speech_stream"
+            "generate_speech_stream",
+            "decide"
           ]
         },
         "provider": {
@@ -894,7 +981,8 @@
                 "transcribe",
                 "generate_image",
                 "generate_speech",
-                "generate_speech_stream"
+                "generate_speech_stream",
+                "decide"
               ]
             },
             "provider": {

@@ -2,6 +2,7 @@ package io.descoped.llm.client.cassette;
 
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Chat;
+import io.descoped.llm.client.Decider;
 import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.ImageGenerator;
@@ -101,6 +102,12 @@ public final class RecordingProvider implements Provider {
     @Override
     public Optional<SpeechGenerator> speechGenerator() {
         return inner.speechGenerator();
+    }
+
+    /** {@inheritDoc} It is the inner provider's: its calls are not recorded. */
+    @Override
+    public Optional<Decider> decider() {
+        return inner.decider();
     }
 
     @Override

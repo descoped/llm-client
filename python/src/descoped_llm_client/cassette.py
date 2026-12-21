@@ -13,6 +13,7 @@ from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.provider import (
     CancellationToken,
     Chat,
+    Decider,
     Embedder,
     ImageGenerator,
     Provider,
@@ -244,6 +245,10 @@ class RecordingProvider(Provider):
         """The inner provider's; its calls are not recorded."""
         return self._inner.image_generator()
 
+    def decider(self) -> Decider | None:
+        """The inner provider's; its calls are not recorded."""
+        return self._inner.decider()
+
     async def aclose(self) -> None:
         await self._inner.aclose()
 
@@ -284,7 +289,8 @@ class _RecordingChat(Chat):
 
 class ReplayProvider(Provider):
     """Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays
-    them in FIFO order per request digest; it gives out no other call interface."""
+    them in FIFO order per request digest; it gives out no other call interface, no decider either,
+    whatever its kind."""
 
     def __init__(self, kind: ProviderKind, cassette: LlmCassette) -> None:
         self._kind = kind

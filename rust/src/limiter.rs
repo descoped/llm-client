@@ -265,7 +265,8 @@ impl AimdCore {
                 | Operation::Transcribe
                 | Operation::GenerateImage
                 | Operation::GenerateSpeech
-                | Operation::GenerateSpeechStream => info.model.clone(),
+                | Operation::GenerateSpeechStream
+                | Operation::Decide => info.model.clone(),
                 Operation::ListModels => None,
             },
             AimdKey::Provider => None,

@@ -26,11 +26,13 @@ A `Provider` is the connection to one provider instance: its profile, its creden
 | `transcriber()` | `Transcriber` | `transcribe` | [Transcription](transcription.md) |
 | `image_generator()` | `ImageGenerator` | `generate_image` | [Images](images.md) |
 | `speech_generator()` | `SpeechGenerator` | `generate_speech`, `generate_speech_stream` | [Text to speech](speech.md) |
+| `decider()` | `Decider` | `decide`, `capabilities()` | [Decisions](decisions.md) |
 
 An absent accessor means the provider does not offer that kind of call; the provider kind and its credential decide it,
-never a model name. Every adapter gives out a chat. A call interface shares the provider's credential, limiter, retry
-policy, timeouts, and observer, and has no close of its own: after the provider is closed, its calls fail with
-`configuration`. [Names across languages](names.md#core-call-interface) gives each language's spelling.
+never a model name. Every adapter but `system_one` gives out a chat; `system_one` gives out only a decider. A call
+interface shares the provider's credential, limiter, retry policy, timeouts, and observer, and has no close of its own:
+after the provider is closed, its calls fail with `configuration`. [Names across
+languages](names.md#core-call-interface) gives each language's spelling.
 
 ## Provider kinds
 
@@ -44,6 +46,7 @@ credential to `create_provider` fails closed with a configuration error.
 | `gemini` | Gemini Generative Language (`:generateContent`, `:streamGenerateContent?alt=sse`) | `https://generativelanguage.googleapis.com`; Vertex uses `https://{location}-aiplatform.googleapis.com` or `https://aiplatform.googleapis.com` for `global` | `api_key` (`x-goog-api-key`), `oauth_bearer`, or `gcp_adc` (Vertex AI) |
 | `anthropic` | Anthropic Messages (`POST /v1/messages`) | `https://api.anthropic.com` | `api_key` (`x-api-key`) or `oauth_bearer` |
 | `openrouter` | OpenRouter Chat Completions (`POST /chat/completions`) | `https://openrouter.ai/api/v1` (resolves to `/api/v1/chat/completions`) | `api_key` (`Authorization: Bearer`) |
+| `system_one` | System One decisions (`POST /v1/systemone`), no chat | `https://api.typesafe.ai` | `api_key` or `oauth_bearer` (`Authorization: Bearer`); omitted on loopback |
 
 The chat of the `openai` adapter has a `min_output_tokens()` of 16; all other kinds have 1. Every adapter strips
 trailing slashes from `base_url` before appending its wire path.
@@ -79,7 +82,7 @@ Validation enforces these rules at construction and rejects violations with `Pro
 ## Direct factories and create_provider
 
 Direct factories construct a single provider with a fixed profile ID and inline credential parameters: `openai`,
-`anthropic`, `gemini`, `gemini_vertex`, `openrouter`, `openai_compatible`, and `azure_openai`.
+`anthropic`, `gemini`, `gemini_vertex`, `openrouter`, `openai_compatible`, `azure_openai`, and `system_one`.
 
 Use `create_provider(profile, credential, options)` to load profiles from configuration, specify `serves`, run multiple
 profiles of one kind, or reuse a credential. Each provider copies secret bytes on construction and wipes its copy on
@@ -134,6 +137,7 @@ Additional endpoint support on local servers:
 | `word_timestamps` | Omitted (`parse` error) | `400` -> `status` | Unsupported |
 | [Images](images.md) | Unsupported (`404` -> `status`) | Unsupported (`404` -> `status`) | Unsupported (`parse`) |
 | [Text-to-speech](speech.md) | No tested model produced audio | Supported with speech model (`wav`, `pcm`) | Untested |
+| [Decisions](decisions.md) | Supported through `system_one` with a decision model | Untested | Untested |
 
 ## Proxies and certificates
 

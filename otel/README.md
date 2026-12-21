@@ -29,15 +29,16 @@ answer, a header, a URL or a credential.
 `gen_ai.operation.name` is `generate_content` for `gemini` and `chat` for every other kind, on `dispatch` and
 `dispatch_stream` alike. On `embed` it is `embeddings`. On `transcribe`, `generate_image`, `generate_speech` and
 `generate_speech_stream` it is `generate_content` for `gemini`, which does them all through that operation, and
-`transcription`, `image_generation` and `speech_generation` (both speech calls) for every other kind. Those three and
-`list_models`, the name on `list_models`, are our own, since the conventions have none.
+`transcription`, `image_generation` and `speech_generation` (both speech calls) for every other kind. On `decide` it is
+`decision`. Those four and `list_models`, the name on `list_models`, are our own, since the conventions have none.
 
 `gen_ai.provider.name` is the first of these that applies:
 
 1. the name the caller gives for the profile `id`, in the observer's provider names;
 2. `azure.ai.openai` for the profile `azure-openai` of kind `openai_compatible`, and `gcp.vertex_ai` for the profile
    `gemini-vertex` of kind `gemini`: the ids the direct factories `azure_openai` and `gemini_vertex` set;
-3. by kind: `openai`, `anthropic`, `gcp.gemini`, and our own names `openrouter` and `openai_compatible`.
+3. by kind: `openai`, `anthropic`, `gcp.gemini`, and our own names `openrouter`, `openai_compatible` and
+   `system_one`.
 
 The attributes and metrics the conventions do not have are named `io.descoped.llm_client.*`.
 
@@ -70,8 +71,8 @@ closed early is not an error. An attempt that was retried leaves no error on the
 
 ## Metrics
 
-From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_image`, `generate_speech` and
-`generate_speech_stream`:
+From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_image`, `generate_speech`,
+`generate_speech_stream` and `decide`:
 
 | Metric | Instrument, unit | Value |
 |---|---|---|

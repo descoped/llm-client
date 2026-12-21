@@ -905,6 +905,107 @@
         "ok": false,
         "error_kind": "invalid_id"
       }
+    },
+    {
+      "id": "vectors/profile/valid-system-one-minimal",
+      "description": "A system_one profile without base_url uses TypeSafe's",
+      "input": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "system-one",
+          "kind": "system_one",
+          "base_url": null,
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/valid-system-one-loopback",
+      "description": "A system_one profile may name a local server over http on a loopback address",
+      "input": {
+        "id": "local-decisions",
+        "kind": "system_one",
+        "base_url": "http://127.0.0.1:11434/"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "local-decisions",
+          "kind": "system_one",
+          "base_url": "http://127.0.0.1:11434",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-system-one-api-version-not-honoured",
+      "description": "Azure fields on a system_one profile are refused",
+      "input": {
+        "id": "system-one",
+        "kind": "system_one",
+        "api_version": "2024-10-21",
+        "deployment": "dep"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "field_not_honoured",
+        "field": "api_version"
+      }
+    },
+    {
+      "id": "vectors/profile/err-system-one-deployment-not-honoured",
+      "description": "A deployment on a system_one profile is refused",
+      "input": {
+        "id": "system-one",
+        "kind": "system_one",
+        "deployment": "dep"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "field_not_honoured",
+        "field": "deployment"
+      }
+    },
+    {
+      "id": "vectors/profile/err-system-one-reasoning-field-not-honoured",
+      "description": "reasoning_field on a system_one profile is refused",
+      "input": {
+        "id": "system-one",
+        "kind": "system_one",
+        "reasoning_field": "reasoning"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "field_not_honoured",
+        "field": "reasoning_field"
+      }
+    },
+    {
+      "id": "vectors/profile/err-system-one-remote-http",
+      "description": "A system_one base_url over http that is not loopback is refused",
+      "input": {
+        "id": "system-one",
+        "kind": "system_one",
+        "base_url": "http://decisions.example.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
     }
   ]
 }

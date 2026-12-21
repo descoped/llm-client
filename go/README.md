@@ -1,6 +1,6 @@
 # `llm-client` (Go)
 
-Zero-dependency Go 1.26+ client implementing the `llm-client` v0.1 specification across five wire protocols (`openai`, `openai_compatible` / Azure / local loopback, `gemini` / Vertex AI, `anthropic`, and `openrouter`).
+Zero-dependency Go 1.26+ client implementing the `llm-client` v0.1 specification across six wire protocols (`openai`, `openai_compatible` / Azure / local loopback, `gemini` / Vertex AI, `anthropic`, `openrouter`, and `system_one` for calibrated decisions).
 
 - **Module:** `github.com/descoped/llm-client/go`
 - **Dependencies:** Standard library only (zero external runtime dependencies)
@@ -45,9 +45,9 @@ if err != nil {
 fmt.Println(resp.Text())
 ```
 
-A `Provider` is the connection to one provider instance: its profile, its credential and the egress. Apart from `ListModels` it makes no call of its own; each kind of call goes through a call interface it gives out: `Chat()` (every adapter has one), `Embedder()`, `Transcriber()`, `ImageGenerator()` and `SpeechGenerator()`, each with a `false` second value when the provider does not offer it. They share the provider's credential, limiter, retry policy and observer, and closing the provider ends them.
+A `Provider` is the connection to one provider instance: its profile, its credential and the egress. Apart from `ListModels` it makes no call of its own; each kind of call goes through a call interface it gives out: `Chat()` (every adapter but `system_one` has one), `Embedder()`, `Transcriber()`, `ImageGenerator()`, `SpeechGenerator()` and `Decider()`, each with a `false` second value when the provider does not offer it. They share the provider's credential, limiter, retry policy and observer, and closing the provider ends them.
 
-All seven direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept the optional `WithClientOptions(...)` option. `WithBaseURL(...)` applies to the five factories that have a vendor default (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`); `OpenAICompatible` and `AzureOpenAI` take their URL positionally and refuse `WithBaseURL` with a `configuration` error. The API key is passed as a Go `string`, which is your copy: the library wipes only its own copy of the secret on `Close()`.
+All eight direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `SystemOne`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept the optional `WithClientOptions(...)` option. `WithBaseURL(...)` applies to the six factories that have a vendor default (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `SystemOne`); `OpenAICompatible` and `AzureOpenAI` take their URL positionally and refuse `WithBaseURL` with a `configuration` error. The API key is passed as a Go `string`, which is your copy: the library wipes only its own copy of the secret on `Close()`.
 
 The snippets below are illustrative and shortened (they omit imports and `main`); the compile-checked versions live in `readme_quickstart_test.go`.
 
@@ -199,6 +199,51 @@ for _, m := range models {
 	fmt.Println(m.ID, m.InputModalities, m.ReasoningEfforts) // nil: not published
 }
 ```
+
+### Calibrated decisions (`Decider`)
+
+A `system_one` provider answers typed questions about one state with probabilities (TypeSafe's System One protocol, or a local server that speaks it). Pass `""` as the key for a keyless server on a loopback address.
+
+```go
+prov, err := llmclient.SystemOne(os.Getenv("TYPESAFE_API_KEY"))
+if err != nil {
+	return err
+}
+defer prov.Close()
+
+decider, ok := prov.Decider()
+if !ok {
+	return errors.New("the provider has no decider")
+}
+resp, err := decider.Decide(ctx, llmclient.DecisionRequest{
+	Model: "laya",
+	State: llmclient.TextState{Text: "My parcel arrived broken and I want my money back."},
+	Questions: []llmclient.Question{
+		llmclient.YesNoQuestion{ID: "refund", Instructions: "Does the customer ask for a refund?"},
+		llmclient.ChoiceQuestion{ID: "topic", Instructions: "What is the message about?",
+			Options: []llmclient.ChoiceOption{{Name: "delivery"}, {Name: "billing"}, {Name: "other"}}},
+		llmclient.ScoreQuestion{ID: "urgency", Instructions: "How urgent is it?",
+			Levels: []string{"low", "medium", "high"}},
+	},
+})
+if err != nil {
+	return err
+}
+for _, answer := range resp.Answers {
+	switch a := answer.(type) {
+	case llmclient.YesNoAnswer:
+		fmt.Println(a.ID, *a.Probability)
+	case llmclient.ChoiceAnswer:
+		fmt.Println(a.ID, *a.Choice, a.Probabilities)
+	case llmclient.ScoreAnswer:
+		fmt.Println(a.ID, *a.Score, a.Probabilities)
+	case llmclient.RefusedAnswer:
+		fmt.Println(a.ID, "refused")
+	}
+}
+```
+
+Every field of an answer is what the provider sent (`nil` when it sent none); llm-client computes no probability of its own. A request is checked before any call: question ids, options, levels and the state's shape break the request as `configuration`.
 
 ### Cross-language cassette recording and replay
 

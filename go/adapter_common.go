@@ -58,6 +58,8 @@ func buildProvider(
 		return NewGeminiProvider(profile, cred, options)
 	case ProviderKindAnthropic:
 		return NewAnthropicProvider(profile, cred, options)
+	case ProviderKindSystemOne:
+		return NewSystemOneProvider(profile, cred, options)
 	}
 	return nil, NewConfigurationError(fmt.Sprintf("unsupported provider kind %q", profile.Kind()))
 }
@@ -72,7 +74,7 @@ type directConfig struct {
 }
 
 // WithBaseURL overrides the provider's base URL on a direct vendor factory that uses a vendor default
-// (OpenAI, Gemini, GeminiVertex, Anthropic, OpenRouter). Passing WithBaseURL to OpenAICompatible
+// (OpenAI, Gemini, GeminiVertex, Anthropic, OpenRouter, SystemOne). Passing WithBaseURL to OpenAICompatible
 // or AzureOpenAI fails closed with configuration error because those factories take the URL positionally.
 func WithBaseURL(baseURL string) DirectOption {
 	return func(c *directConfig) {
@@ -220,6 +222,32 @@ func OpenAICompatible(baseURL, apiKey string, opts ...DirectOption) (Provider, e
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())
 	}
+	if apiKey != "" {
+		c, err := NewAPIKeyCredential(apiKey)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = c.Close() }()
+		cred = c
+	}
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+// SystemOne constructs a provider of TypeSafe's System One decisions (spec §7.6), at https://api.typesafe.ai or,
+// with WithBaseURL, at a server that speaks its protocol, such as a local one. It gives out a Decider and no chat.
+// Pass apiKey == "" for a keyless server, which must be on an exact loopback address. An oauth_bearer token goes
+// through CreateProvider, as for the other kinds that take one.
+func SystemOne(apiKey string, opts ...DirectOption) (Provider, error) {
+	cfg := applyDirectOptions(nil, opts)
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:      "system-one",
+		Kind:    ProviderKindSystemOne,
+		BaseURL: cfg.baseURL,
+	})
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	var cred *ProviderCredential
 	if apiKey != "" {
 		c, err := NewAPIKeyCredential(apiKey)
 		if err != nil {

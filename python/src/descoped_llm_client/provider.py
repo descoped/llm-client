@@ -15,10 +15,15 @@ from typing import Any, Self, assert_never
 
 from descoped_llm_client.aggregator import StreamAggregator
 from descoped_llm_client.credential import OauthBearerCredential
+from descoped_llm_client.decision import (
+    DecisionCapabilities,
+    DecisionRequest,
+    DecisionResponse,
+)
 from descoped_llm_client.error import AggregatorError, LlmProviderError
 from descoped_llm_client.limiter import Limiter
 from descoped_llm_client.observer import LlmObserver
-from descoped_llm_client.profile import WHITE_SPACE
+from descoped_llm_client.profile import WHITE_SPACE, _is_blank
 from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
@@ -243,6 +248,10 @@ class Provider(ABC):
         """The provider's text to speech (`spec/v0.1.md` §7.5); None when it has none."""
         return None
 
+    def decider(self) -> Decider | None:
+        """The provider's decisions (`spec/v0.1.md` §7.6); None when it has none."""
+        return None
+
     async def aclose(self) -> None:  # noqa: B027
         """Release underlying HTTP resources."""
 
@@ -295,6 +304,25 @@ class Embedder(ABC):
         cancel: CancellationToken | None = None,
     ) -> EmbeddingResponse:
         """One vector per text, in the order of ``request.inputs``."""
+
+
+class Decider(ABC):
+    """Answers typed questions about one state with probabilities, with the provider's credential,
+    limiter, retry policy and observer (`spec/v0.1.md` §7.6). `Provider.decider` gives it out;
+    closing the provider ends it."""
+
+    @abstractmethod
+    def capabilities(self) -> DecisionCapabilities:
+        """What the provider's wire can send, the same for every model."""
+
+    @abstractmethod
+    async def decide(
+        self,
+        request: DecisionRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> DecisionResponse:
+        """Asks every question of ``request`` about its state in one call; one answer per
+        question, in the order asked."""
 
 
 class Transcriber(ABC):
@@ -366,11 +394,6 @@ class SpeechStream(AsyncIterator[SpeechChunk]):
         await self.aclose()
 
 
-def _is_blank(text: str) -> bool:
-    """Empty or whitespace-only, whitespace being the Unicode White_Space property (spec §2.5)."""
-    return all(ch in WHITE_SPACE for ch in text)
-
-
 def preflight_check(
     chat: Chat,
     kind: ProviderKind,
@@ -384,6 +407,8 @@ def preflight_check(
     out."""
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
+    if kind is ProviderKind.SYSTEM_ONE:
+        raise LlmProviderError.configuration("a system_one provider has no chat")
 
     if _is_blank(request.model):
         raise LlmProviderError.configuration("request.model must not be empty")
@@ -492,8 +517,9 @@ def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> No
                     "reasoning none is not supported by Gemini: "
                     "thinkingLevel cannot turn thinking off"
                 )
-        case ProviderKind.ANTHROPIC:
-            # Anthropic takes top_k and every reasoning effort, none included.
+        case ProviderKind.ANTHROPIC | ProviderKind.SYSTEM_ONE:
+            # Anthropic takes top_k and every reasoning effort, none included; system_one has no
+            # chat, which the first step refuses.
             pass
         case _:
             assert_never(kind)
@@ -505,7 +531,7 @@ def _has_computer_use(kind: ProviderKind) -> bool:
     match kind:
         case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
             return True
-        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.SYSTEM_ONE:
             return False
         case _:
             assert_never(kind)
@@ -532,7 +558,7 @@ def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
                 raise LlmProviderError.configuration(
                     "Gemini uses the computer even when tool_choice is none; leave computer_use out"
                 )
-        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.SYSTEM_ONE:
             # Step 5 has refused computer use on these kinds: their wire has no form for it.
             pass
         case _:
@@ -550,7 +576,7 @@ def _check_result_data(kind: ProviderKind, request: LlmRequest) -> None:
     )
     for block in results:
         match kind:
-            case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+            case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.SYSTEM_ONE:
                 if block.data is not None:
                     raise LlmProviderError.configuration(
                         "this provider has no place for the data of a tool result"
@@ -607,7 +633,7 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
                     | ProviderKind.OPENROUTER
                 ):
                     return True
-                case ProviderKind.OPENAI_COMPATIBLE:
+                case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.SYSTEM_ONE:
                     return False
                 case _:
                     assert_never(kind)
@@ -615,7 +641,7 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
             match kind:
                 case ProviderKind.GEMINI | ProviderKind.ANTHROPIC | ProviderKind.OPENROUTER:
                     return True
-                case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
+                case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.SYSTEM_ONE:
                     return False
                 case _:
                     assert_never(kind)
@@ -623,7 +649,11 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
             match kind:
                 case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
                     return True
-                case ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+                case (
+                    ProviderKind.OPENROUTER
+                    | ProviderKind.OPENAI_COMPATIBLE
+                    | ProviderKind.SYSTEM_ONE
+                ):
                     return False
                 case _:
                     assert_never(kind)
@@ -635,6 +665,7 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
                     ProviderKind.ANTHROPIC
                     | ProviderKind.OPENROUTER
                     | ProviderKind.OPENAI_COMPATIBLE
+                    | ProviderKind.SYSTEM_ONE
                 ):
                     return False
                 case _:
@@ -643,7 +674,11 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
             match kind:
                 case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
                     return True
-                case ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+                case (
+                    ProviderKind.OPENROUTER
+                    | ProviderKind.OPENAI_COMPATIBLE
+                    | ProviderKind.SYSTEM_ONE
+                ):
                     return False
                 case _:
                     assert_never(kind)
@@ -651,7 +686,12 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
             match kind:
                 case ProviderKind.OPENAI | ProviderKind.ANTHROPIC:
                     return True
-                case ProviderKind.GEMINI | ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+                case (
+                    ProviderKind.GEMINI
+                    | ProviderKind.OPENROUTER
+                    | ProviderKind.OPENAI_COMPATIBLE
+                    | ProviderKind.SYSTEM_ONE
+                ):
                     return False
                 case _:
                     assert_never(kind)
@@ -804,7 +844,12 @@ def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | W
                     "OpenAI counts the calls of all its tools together; leave max_uses out beside "
                     "another provider tool"
                 )
-        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.ANTHROPIC:
+        case (
+            ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.OPENROUTER
+            | ProviderKind.ANTHROPIC
+            | ProviderKind.SYSTEM_ONE
+        ):
             # Anthropic and OpenRouter send every option; step 5 has refused web tools on
             # openai_compatible, whose wire has no form for them.
             pass
@@ -835,8 +880,9 @@ def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bo
         case ProviderKind.ANTHROPIC:
             if is_error:
                 raise LlmProviderError.configuration("Anthropic takes only text in an error result")
-        case ProviderKind.OPENAI | ProviderKind.GEMINI:
-            # OpenAI and Gemini take images and documents in any tool result.
+        case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.SYSTEM_ONE:
+            # OpenAI and Gemini take images and documents in any tool result; system_one has no
+            # chat, which the first step refuses.
             pass
         case _:
             assert_never(kind)

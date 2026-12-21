@@ -128,6 +128,7 @@ public final class HttpImageGenerator implements ImageGenerator {
                 }
             }
             case ANTHROPIC -> throw refused("anthropic makes no images");
+            case SYSTEM_ONE -> throw refused("system_one makes no images");
         }
     }
 

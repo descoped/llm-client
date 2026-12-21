@@ -40,8 +40,9 @@ negative durations are rejected.
 ## Attempt lifecycle
 
 Every `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, `generate_speech`,
-`generate_speech_stream`, and `list_models` page runs through a single attempt loop. The retry policy and limiter each
-own a distinct responsibility and operate strictly on typed errors and delay hints, never raw vendor wire formats.
+`generate_speech_stream`, `decide`, and `list_models` page runs through a single attempt loop. The retry policy and
+limiter each own a distinct responsibility and operate strictly on typed errors and delay hints, never raw vendor wire
+formats.
 
 ```mermaid
 flowchart TD
@@ -73,8 +74,8 @@ flowchart TD
 - **Exactly-once permit release.** Unary attempts release their permit when parsing completes or fails; streams release
   when the stream terminates or fails (early closure releases as `cancelled` with the `2xx` status). Every code path,
   including cancellation, releases the permit exactly once.
-- **Deadlines.** `unary_deadline` bounds an entire `dispatch`, `embed`, `transcribe`, `generate_image`, or
-  `generate_speech` call and each `list_models` page, including admission and retry sleeps; expiry returns
+- **Deadlines.** `unary_deadline` bounds an entire `dispatch`, `embed`, `transcribe`, `generate_image`,
+  `generate_speech`, or `decide` call and each `list_models` page, including admission and retry sleeps; expiry returns
   `upstream_timeout` (`request_deadline`). Stream admission is bounded by limiter queue wait and cancellation;
   `awaiting_response` starts when the HTTP request is sent.
 - **Per-page loops for `list_models`.** Each pagination page runs its own attempt loop, resetting attempt counts per
@@ -149,7 +150,7 @@ Adapters extract both values from vendor error responses:
   `api_key_spend_limit_exceeded`, `organization_usage_limit_exceeded`); `anthropic` (`error.details.error_code` equal
   to `enforced_spend_limit_reached`); `gemini` (`google.rpc.QuotaFailure` violation with `quotaId` containing `PerDay`
   or `quotaValue` equal to `"0"`, ignoring body `retryDelay` since Google emits `1s` on exhausted daily quotas).
-  `openrouter` always classifies `429` as `rate`. Free-form error messages are never parsed.
+  `openrouter` and `system_one` always classify `429` as `rate`. Free-form error messages are never parsed.
 - **Mid-stream rate limits.** Rate limits delivered after a `2xx` stream head map to `rate_limited` with no delay hint
   and are never retried; `reason` uses the same vendor error codes.
 
@@ -171,9 +172,9 @@ retry policy. To delegate retry timing exclusively to a custom limiter, pair it 
 - **Direct loopback egress.** Plain `http://` requests (permitted only on exact loopback `base_url` hosts) bypass
   proxies (`HTTP_PROXY`, `ALL_PROXY`, or Java's default `ProxySelector`). `https://` requests follow standard platform
   proxy settings; see [Proxies and certificates](providers.md#proxies-and-certificates).
-- **Unary response body cap.** Successful `dispatch`, `transcribe`, and `list_models` responses buffer at most `32 MiB`
-  (`33_554_432` bytes). `embed`, `generate_image`, and `generate_speech` buffer at most `256 MiB` to accommodate
-  vectors, images, and audio. Oversized bodies fail closed as `parse` without reading the remainder.
+- **Unary response body cap.** Successful `dispatch`, `transcribe`, `decide`, and `list_models` responses buffer at
+  most `32 MiB` (`33_554_432` bytes). `embed`, `generate_image`, and `generate_speech` buffer at most `256 MiB` to
+  accommodate vectors, images, and audio. Oversized bodies fail closed as `parse` without reading the remainder.
 - **Error body cap.** Non-`2xx` unary and streaming error bodies read at most `1 MiB` (`1_048_576` bytes) and truncate
   silently without raising a size error. Non-`2xx` streaming error reads are also bounded by `awaiting_response`.
 - **Identity-encoded streaming.** Streaming calls send `Accept-Encoding: identity` so `stream_idle` tracks raw wire

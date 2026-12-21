@@ -56,6 +56,10 @@ public final class Preflight {
         if (cancel.isCancelled()) {
             throw new LlmProviderError.Cancelled().toException();
         }
+        if (kind == ProviderKind.SYSTEM_ONE) {
+            throw new LlmProviderError.Configuration("a system_one provider has no chat")
+                    .toException();
+        }
         if (AdapterSupport.isBlank(request.model())) {
             throw new LlmProviderError.Configuration("request.model must not be empty")
                     .toException();
@@ -150,7 +154,7 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case ANTHROPIC -> {}
+            case ANTHROPIC, SYSTEM_ONE -> {}
         }
         for (Message message : request.messages()) {
             for (ContentBlock block : message.content()) {
@@ -178,7 +182,7 @@ public final class Preflight {
     private static boolean hasComputerUse(ProviderKind kind) {
         return switch (kind) {
             case OPENAI, GEMINI, ANTHROPIC -> true;
-            case OPENAI_COMPATIBLE, OPENROUTER -> false;
+            case OPENAI_COMPATIBLE, OPENROUTER, SYSTEM_ONE -> false;
         };
     }
 
@@ -210,7 +214,7 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case OPENAI_COMPATIBLE, OPENROUTER -> {}
+            case OPENAI_COMPATIBLE, OPENROUTER, SYSTEM_ONE -> {}
         }
     }
 
@@ -255,7 +259,7 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case GEMINI -> {}
+            case GEMINI, SYSTEM_ONE -> {}
         }
     }
 
@@ -268,32 +272,32 @@ public final class Preflight {
             case ProviderTool.WebSearch _ ->
                     switch (kind) {
                         case OPENAI, GEMINI, ANTHROPIC, OPENROUTER -> true;
-                        case OPENAI_COMPATIBLE -> false;
+                        case OPENAI_COMPATIBLE, SYSTEM_ONE -> false;
                     };
             case ProviderTool.WebFetch _ ->
                     switch (kind) {
                         case GEMINI, ANTHROPIC, OPENROUTER -> true;
-                        case OPENAI, OPENAI_COMPATIBLE -> false;
+                        case OPENAI, OPENAI_COMPATIBLE, SYSTEM_ONE -> false;
                     };
             case ProviderTool.CodeExecution _ ->
                     switch (kind) {
                         case OPENAI, GEMINI, ANTHROPIC -> true;
-                        case OPENROUTER, OPENAI_COMPATIBLE -> false;
+                        case OPENROUTER, OPENAI_COMPATIBLE, SYSTEM_ONE -> false;
                     };
             case ProviderTool.FileSearch _ ->
                     switch (kind) {
                         case OPENAI, GEMINI -> true;
-                        case ANTHROPIC, OPENROUTER, OPENAI_COMPATIBLE -> false;
+                        case ANTHROPIC, OPENROUTER, OPENAI_COMPATIBLE, SYSTEM_ONE -> false;
                     };
             case ProviderTool.Mcp _ ->
                     switch (kind) {
                         case OPENAI, GEMINI, ANTHROPIC -> true;
-                        case OPENROUTER, OPENAI_COMPATIBLE -> false;
+                        case OPENROUTER, OPENAI_COMPATIBLE, SYSTEM_ONE -> false;
                     };
             case ProviderTool.ToolSearch _ ->
                     switch (kind) {
                         case OPENAI, ANTHROPIC -> true;
-                        case GEMINI, OPENROUTER, OPENAI_COMPATIBLE -> false;
+                        case GEMINI, OPENROUTER, OPENAI_COMPATIBLE, SYSTEM_ONE -> false;
                     };
         };
     }
@@ -494,7 +498,7 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC -> {}
+            case OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC, SYSTEM_ONE -> {}
         }
     }
 
@@ -568,7 +572,7 @@ public final class Preflight {
                                         "not every provider behind OpenRouter reads a document in a tool result; send it in a user message";
                             };
                     case ANTHROPIC -> isError ? "Anthropic takes only text in an error result" : null;
-                    case OPENAI, GEMINI -> null;
+                    case OPENAI, GEMINI, SYSTEM_ONE -> null;
                 };
         if (refused != null) {
             throw new LlmProviderError.Configuration(refused).toException();

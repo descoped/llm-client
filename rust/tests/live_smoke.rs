@@ -181,7 +181,7 @@ fn edge_vendor(kind: ProviderKind) -> Option<&'static EdgeVendor> {
         ProviderKind::Anthropic => Some(&ANTHROPIC_EDGES),
         ProviderKind::Openai => Some(&OPENAI_EDGES),
         ProviderKind::Gemini => Some(&GEMINI_EDGES),
-        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => None,
+        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter | ProviderKind::SystemOne => None,
     }
 }
 
@@ -783,6 +783,7 @@ impl LlmObserver for RetryReporter {
             Operation::GenerateImage => "generate_image",
             Operation::GenerateSpeech => "generate_speech",
             Operation::GenerateSpeechStream => "generate_speech_stream",
+            Operation::Decide => "decide",
         };
         let outcome = match event.outcome {
             CallOutcome::Ok => "ok",

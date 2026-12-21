@@ -8,6 +8,7 @@ import {
   refuseCancelledOrClosed,
   type Chat,
   type ChunkStream,
+  type Decider,
   type Embedder,
   type ImageGenerator,
   type Provider,
@@ -331,6 +332,8 @@ export class RecordingProvider implements Provider {
   readonly imageGenerator?: ImageGenerator;
   /** The inner provider's; its calls are not recorded. */
   readonly speechGenerator?: SpeechGenerator;
+  /** The inner provider's; its calls are not recorded. */
+  readonly decider?: Decider;
 
   constructor(inner: Provider) {
     this.#inner = inner;
@@ -348,6 +351,9 @@ export class RecordingProvider implements Provider {
     }
     if (inner.speechGenerator !== undefined) {
       this.speechGenerator = inner.speechGenerator;
+    }
+    if (inner.decider !== undefined) {
+      this.decider = inner.decider;
     }
   }
 

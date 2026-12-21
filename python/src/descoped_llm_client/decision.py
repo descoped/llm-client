@@ -1,0 +1,576 @@
+"""Decisions (`spec/v0.1.md` §7.6): typed questions about one state, answered with probabilities.
+The request and response types and the rules a request must keep; `parse_decision` (in
+`descoped_llm_client.adapters`) is the answer a provider kind reads."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, assert_never
+
+from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.profile import _is_blank
+from descoped_llm_client.types import (
+    TokenUsage,
+    _check_unknown_keys,
+    _config_error,
+    _optional_list,
+    _optional_str,
+    _present,
+    _provider_options,
+    _require_mapping,
+    _require_str,
+)
+
+#: The most options of a choice question: TypeSafe's bound.
+MAX_CHOICE_OPTIONS = 255
+#: The most levels of a score question: TypeSafe's bound.
+MAX_SCORE_LEVELS = 10
+#: The deepest a JSON state may be nested: TypeSafe's bound.
+MAX_STATE_DEPTH = 64
+#: The longest question id, in ASCII characters.
+MAX_QUESTION_ID_LEN = 64
+
+_ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+# --- DecisionState (closed 2-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class TextState:
+    """The state as text."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class JsonState:
+    """The state as a JSON object or array: dicts with string keys, lists, strings, numbers,
+    booleans and None."""
+
+    value: Any
+
+
+DecisionState = TextState | JsonState
+
+
+def _state_from_dict(value: Any) -> DecisionState:
+    data = _require_mapping(value, "DecisionState")
+    match data.get("kind"):
+        case "text":
+            _check_unknown_keys(data, frozenset({"kind", "text"}), "DecisionState")
+            return TextState(_require_str(data, "text", "DecisionState"))
+        case "json":
+            _check_unknown_keys(data, frozenset({"kind", "value"}), "DecisionState")
+            if "value" not in data:
+                raise _config_error("DecisionState.value is required")
+            return JsonState(data["value"])
+        case other:
+            raise _config_error(f"unknown DecisionState kind {other!r}")
+
+
+# --- Question (closed 3-variant union) ---
+
+
+class QuestionType(StrEnum):
+    """The kinds of `Question`."""
+
+    YES_NO = "yes_no"
+    CHOICE = "choice"
+    SCORE = "score"
+
+
+@dataclass(frozen=True, slots=True)
+class ChoiceOption:
+    """An option of a choice question."""
+
+    name: str
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class YesNoQuestion:
+    """Asks for the probability that the answer is yes, or that the statement is true.
+    ``true_means`` and ``false_means`` say what a yes and a no mean."""
+
+    #: The name the answer comes back under.
+    id: str
+    #: The question, or the statement it asks about the state.
+    instructions: str
+    true_means: str | None = None
+    false_means: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ChoiceQuestion:
+    """Asks which of the options fits. Their order is kept: it can change the answer."""
+
+    id: str
+    instructions: str
+    options: Sequence[ChoiceOption]
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreQuestion:
+    """Asks for a level on a scale, lowest first; a level is known by its index."""
+
+    id: str
+    instructions: str
+    levels: Sequence[str]
+
+
+Question = YesNoQuestion | ChoiceQuestion | ScoreQuestion
+
+
+def question_type(question: Question) -> QuestionType:
+    """The kind of ``question``."""
+    match question:
+        case YesNoQuestion():
+            return QuestionType.YES_NO
+        case ChoiceQuestion():
+            return QuestionType.CHOICE
+        case ScoreQuestion():
+            return QuestionType.SCORE
+        case _:
+            assert_never(question)
+
+
+def _strings(data: Mapping[str, Any], key: str, context: str) -> tuple[str, ...]:
+    found = _optional_list(data, key, context)
+    if found is None or not all(isinstance(item, str) for item in found):
+        raise _config_error(f"{context}.{key} must be a list of strings")
+    return tuple(found)
+
+
+def _option_from_dict(value: Any) -> ChoiceOption:
+    data = _require_mapping(value, "ChoiceOption")
+    _check_unknown_keys(data, frozenset({"name", "description"}), "ChoiceOption")
+    return ChoiceOption(
+        name=_require_str(data, "name", "ChoiceOption"),
+        description=_optional_str(data, "description", "ChoiceOption"),
+    )
+
+
+def _question_from_dict(value: Any) -> Question:
+    context = "Question"
+    data = _require_mapping(value, context)
+
+    def fields_(*names: str) -> tuple[str, str]:
+        """Refuses a key outside ``kind``, ``id``, ``instructions`` and ``names``; gives the id
+        and the instructions."""
+        _check_unknown_keys(data, frozenset({"kind", "id", "instructions", *names}), context)
+        return _require_str(data, "id", context), _require_str(data, "instructions", context)
+
+    match data.get("kind"):
+        case "yes_no":
+            id_, instructions = fields_("true_means", "false_means")
+            return YesNoQuestion(
+                id=id_,
+                instructions=instructions,
+                true_means=_optional_str(data, "true_means", context),
+                false_means=_optional_str(data, "false_means", context),
+            )
+        case "choice":
+            id_, instructions = fields_("options")
+            options = _optional_list(data, "options", context)
+            if options is None:
+                raise _config_error(f"{context}.options must be a list of options")
+            return ChoiceQuestion(
+                id=id_,
+                instructions=instructions,
+                options=tuple(_option_from_dict(option) for option in options),
+            )
+        case "score":
+            id_, instructions = fields_("levels")
+            return ScoreQuestion(
+                id=id_, instructions=instructions, levels=_strings(data, "levels", context)
+            )
+        case other:
+            raise _config_error(f"unknown Question kind {other!r}")
+
+
+# --- Request ---
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionRequest:
+    """Questions about one state, asked in one call with `Decider.decide`
+    (`spec/v0.1.md` §7.6)."""
+
+    #: Always the caller's.
+    model: str
+    state: DecisionState
+    #: In the order asked; each is answered on its own, about the same state.
+    questions: Sequence[Question]
+    #: Settings of the provider that the request has no field for, by its own names
+    #: (`spec/v0.1.md` §7).
+    provider_options: Mapping[str, Any] | None = None
+
+    @classmethod
+    def from_dict(cls, value: Any) -> DecisionRequest:
+        """The request from its JSON form; an unknown key is refused, in the state, a question
+        and an option too."""
+        context = "DecisionRequest"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(
+            data, frozenset({"model", "state", "questions", "provider_options"}), context
+        )
+        if "state" not in data:
+            raise _config_error(f"{context}.state is required")
+        questions = _optional_list(data, "questions", context)
+        if questions is None:
+            raise _config_error(f"{context}.questions must be a list of questions")
+        return cls(
+            model=_require_str(data, "model", context),
+            state=_state_from_dict(data["state"]),
+            questions=tuple(_question_from_dict(question) for question in questions),
+            provider_options=_provider_options(data, context),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionCapabilities:
+    """What a provider's wire can send. The provider kind decides it, never a model name."""
+
+    #: The kinds of question the wire has a form for.
+    question_types: frozenset[QuestionType]
+    #: Whether a yes/no question can carry ``true_means`` and ``false_means``.
+    yes_no_definitions: bool
+    #: Whether a JSON state is sent as JSON; False means as its JSON text.
+    state_json: bool
+    #: Whether the wire can answer a question with a refusal.
+    refusal: bool
+
+
+# --- Answer (closed 4-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class ChoiceProbability:
+    """The probability of one option of a choice question."""
+
+    name: str
+    probability: float
+
+
+@dataclass(frozen=True, slots=True)
+class YesNoAnswer:
+    """The probability of yes, from 0 to 1, and the provider's confidence."""
+
+    id: str
+    probability: float | None = None
+    confidence: float | None = None
+    #: The fields of the provider's answer that no field here names, as received.
+    vendor: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ChoiceAnswer:
+    """The option the provider picks, the probability of each option in the order of the
+    question's options, and the provider's confidence."""
+
+    id: str
+    choice: str | None = None
+    probabilities: tuple[ChoiceProbability, ...] | None = None
+    confidence: float | None = None
+    vendor: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreAnswer:
+    """The provider's score, from 0 to the last level's index and possibly between two levels,
+    the probability of each level in the order of the question's levels, and the provider's
+    confidence."""
+
+    id: str
+    score: float | None = None
+    probabilities: tuple[float, ...] | None = None
+    confidence: float | None = None
+    vendor: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class RefusedAnswer:
+    """The provider declined this question; the others may still be answered."""
+
+    id: str
+    vendor: dict[str, Any] = field(default_factory=dict)
+
+
+Answer = YesNoAnswer | ChoiceAnswer | ScoreAnswer | RefusedAnswer
+
+
+def answer_to_dict(answer: Answer) -> dict[str, Any]:
+    """The JSON form of an answer; an empty ``vendor`` is left out."""
+    vendor = {"vendor": answer.vendor} if answer.vendor else {}
+    match answer:
+        case YesNoAnswer():
+            fields_ = _present(probability=answer.probability, confidence=answer.confidence)
+            return {"kind": "yes_no", "id": answer.id, **fields_, **vendor}
+        case ChoiceAnswer():
+            probabilities = (
+                None
+                if answer.probabilities is None
+                else [{"name": p.name, "probability": p.probability} for p in answer.probabilities]
+            )
+            fields_ = _present(
+                choice=answer.choice, probabilities=probabilities, confidence=answer.confidence
+            )
+            return {"kind": "choice", "id": answer.id, **fields_, **vendor}
+        case ScoreAnswer():
+            fields_ = _present(
+                score=answer.score,
+                probabilities=None if answer.probabilities is None else list(answer.probabilities),
+                confidence=answer.confidence,
+            )
+            return {"kind": "score", "id": answer.id, **fields_, **vendor}
+        case RefusedAnswer():
+            return {"kind": "refused", "id": answer.id, **vendor}
+        case _:
+            assert_never(answer)
+
+
+# --- Response ---
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionUsage:
+    """What the provider counted. A count it does not report is None, never zero in its place."""
+
+    input_tokens: int
+    output_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    #: The fields of the provider's ``usage`` that no count here names, as received (a cost).
+    vendor: dict[str, Any] = field(default_factory=dict)
+
+    def to_token_usage(self) -> TokenUsage:
+        """The observer's and the limiter's usage (spec §6.5): a count not reported is 0 there."""
+        return TokenUsage(
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens or 0,
+            cached_tokens=self.cached_input_tokens or 0,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionResponse:
+    """The answers to a `DecisionRequest`, one per question in the order asked. Every field is
+    what the provider sent: llm-client computes no probability, pick, score or confidence."""
+
+    answers: tuple[Answer, ...]
+    #: The model the provider names in its answer; None when it names none.
+    model: str | None = None
+    #: None when the provider reports no ``input_tokens``.
+    usage: DecisionUsage | None = None
+    #: The fields of the answer's body that no field here names, as received.
+    vendor: dict[str, Any] = field(default_factory=dict)
+
+    def answer(self, id: str) -> Answer | None:
+        """The answer to the question ``id``."""
+        return next((answer for answer in self.answers if answer.id == id), None)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form (`spec/v0.1.md` §7.6); an empty ``vendor``, here or in ``usage``, is left
+        out."""
+        usage = (
+            None
+            if self.usage is None
+            else _present(
+                input_tokens=self.usage.input_tokens,
+                output_tokens=self.usage.output_tokens,
+                cached_input_tokens=self.usage.cached_input_tokens,
+                vendor=self.usage.vendor or None,
+            )
+        )
+        return _present(
+            model=self.model,
+            answers=[answer_to_dict(answer) for answer in self.answers],
+            usage=usage,
+            vendor=self.vendor or None,
+        )
+
+
+# --- The rules of a request ---
+
+
+def check_decision_request(request: DecisionRequest, capabilities: DecisionCapabilities) -> None:
+    """The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.1.md` §7.6): a
+    break, or a question the ``capabilities`` cannot send, is `configuration`."""
+    if not isinstance(request.model, str) or _is_blank(request.model):
+        raise LlmProviderError.configuration("request.model must not be empty")
+    _check_state(request.state)
+    questions = request.questions
+    if isinstance(questions, (str, bytes)) or not isinstance(questions, Sequence):
+        raise LlmProviderError.configuration("request.questions must be a list of questions")
+    if not questions:
+        raise LlmProviderError.configuration("request.questions must not be empty")
+    ids: set[str] = set()
+    for question in questions:
+        _check_question(question)
+        if question.id in ids:
+            raise LlmProviderError.configuration(f"two questions have the id {question.id!r}")
+        ids.add(question.id)
+    for question in questions:
+        kind = question_type(question)
+        if kind not in capabilities.question_types:
+            raise LlmProviderError.configuration(f"this decider has no {kind.value} questions")
+        if (
+            isinstance(question, YesNoQuestion)
+            and (question.true_means is not None or question.false_means is not None)
+            and not capabilities.yes_no_definitions
+        ):
+            raise LlmProviderError.configuration(
+                "this decider has no definitions for a yes/no question"
+            )
+
+
+def _check_state(state: DecisionState) -> None:
+    match state:
+        case TextState(text=text):
+            if not isinstance(text, str) or _is_blank(text):
+                raise LlmProviderError.configuration("a text state must not be empty")
+        case JsonState(value=value):
+            if not isinstance(value, (dict, list, tuple)):
+                raise LlmProviderError.configuration("a JSON state must be an object or an array")
+            _check_json_value(value)
+        case _:
+            if not isinstance(state, (TextState, JsonState)):
+                raise LlmProviderError.configuration("request.state must be a DecisionState")
+            assert_never(state)
+
+
+def _check_json_value(value: Any) -> None:
+    """A JSON value nested at most `MAX_STATE_DEPTH` levels deep, where an object or an array is
+    one level deeper than the deepest object or array in it and one that holds neither is one
+    level, with finite numbers and string keys only. Walks without recursion."""
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict):
+            if not all(isinstance(key, str) for key in item):
+                raise LlmProviderError.configuration(
+                    "a JSON state has an object key that is no text"
+                )
+            children = item.values()
+        elif isinstance(item, (list, tuple)):
+            children = item
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                raise LlmProviderError.configuration(
+                    "a JSON state must not hold NaN or an infinity, which JSON cannot carry"
+                )
+            continue
+        elif item is None or isinstance(item, (str, int)):
+            continue
+        else:
+            raise LlmProviderError.configuration(
+                f"a JSON state must not hold a {type(item).__name__}, which JSON cannot carry"
+            )
+        if depth > MAX_STATE_DEPTH:
+            raise LlmProviderError.configuration(
+                f"a JSON state must not be nested more than {MAX_STATE_DEPTH} levels deep"
+            )
+        stack.extend((child, depth + 1) for child in children)
+
+
+def _check_question(question: Question) -> None:
+    """The rules of one question, on its own."""
+    if not isinstance(question, (YesNoQuestion, ChoiceQuestion, ScoreQuestion)):
+        raise LlmProviderError.configuration("request.questions must hold only questions")
+    id_ = question.id
+    if not _is_valid_id(id_):
+        raise LlmProviderError.configuration(
+            f"question id {id_!r} must be 1 to {MAX_QUESTION_ID_LEN} of A-Z, a-z, 0-9, _ and -"
+        )
+    if not isinstance(question.instructions, str) or _is_blank(question.instructions):
+        raise LlmProviderError.configuration(f"question {id_!r} must have instructions")
+    match question:
+        case YesNoQuestion(true_means=true_means, false_means=false_means):
+            if any(
+                definition is not None
+                and (not isinstance(definition, str) or _is_blank(definition))
+                for definition in (true_means, false_means)
+            ):
+                raise LlmProviderError.configuration(
+                    f"question {id_!r}: true_means and false_means must not be empty when given"
+                )
+        case ChoiceQuestion(options=options):
+            _check_options(id_, options)
+        case ScoreQuestion(levels=levels):
+            if isinstance(levels, (str, bytes)) or not 2 <= len(levels) <= MAX_SCORE_LEVELS:
+                raise LlmProviderError.configuration(
+                    f"question {id_!r} must have 2 to {MAX_SCORE_LEVELS} levels"
+                )
+            if any(not isinstance(level, str) or _is_blank(level) for level in levels):
+                raise LlmProviderError.configuration(f"question {id_!r}: a level must not be empty")
+        case _:
+            assert_never(question)
+
+
+def _check_options(id_: str, options: Sequence[ChoiceOption]) -> None:
+    if isinstance(options, (str, bytes)) or not 2 <= len(options) <= MAX_CHOICE_OPTIONS:
+        raise LlmProviderError.configuration(
+            f"question {id_!r} must have 2 to {MAX_CHOICE_OPTIONS} options"
+        )
+    names: set[str] = set()
+    for option in options:
+        if not isinstance(option, ChoiceOption):
+            raise LlmProviderError.configuration(f"question {id_!r}: an option is a ChoiceOption")
+        if (
+            not isinstance(option.name, str)
+            or _is_blank(option.name)
+            or (
+                option.description is not None
+                and (not isinstance(option.description, str) or _is_blank(option.description))
+            )
+        ):
+            raise LlmProviderError.configuration(
+                f"question {id_!r}: an option's name, and its description when given, must not "
+                "be empty"
+            )
+        if option.name in names:
+            raise LlmProviderError.configuration(
+                f"question {id_!r} has the option {option.name!r} twice"
+            )
+        names.add(option.name)
+
+
+def _is_valid_id(id_: object) -> bool:
+    return (
+        isinstance(id_, str)
+        and 1 <= len(id_) <= MAX_QUESTION_ID_LEN
+        and all(ch in _ID_CHARS for ch in id_)
+    )
+
+
+__all__ = [
+    "MAX_CHOICE_OPTIONS",
+    "MAX_QUESTION_ID_LEN",
+    "MAX_SCORE_LEVELS",
+    "MAX_STATE_DEPTH",
+    "Answer",
+    "ChoiceAnswer",
+    "ChoiceOption",
+    "ChoiceProbability",
+    "ChoiceQuestion",
+    "DecisionCapabilities",
+    "DecisionRequest",
+    "DecisionResponse",
+    "DecisionState",
+    "DecisionUsage",
+    "JsonState",
+    "Question",
+    "QuestionType",
+    "RefusedAnswer",
+    "ScoreAnswer",
+    "ScoreQuestion",
+    "TextState",
+    "YesNoAnswer",
+    "YesNoQuestion",
+    "answer_to_dict",
+    "check_decision_request",
+    "question_type",
+]

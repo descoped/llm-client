@@ -29,13 +29,14 @@ dependencies.
 See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire
 adapters, profile validation, and secret wiping rules.
 
-Direct factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) and
+Direct factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`,
+`systemOne`) and
 `createProvider` return a `Provider` implementing `close()` and `[Symbol.dispose]()`. Use `using` in TypeScript
 5.2+ on Node 24+, or close the provider inside `try / finally`.
 
 A provider makes no call of its own apart from `listModels()`. Conversations go through `provider.chat`, a `Chat` with
 `capabilities()`, `minOutputTokens()`, `dispatch` and `dispatchStream`; see [Providers](providers.md). `chat` is an
-optional property, so read it once and check it, as the examples below do; every adapter has one.
+optional property, so read it once and check it, as the examples below do; every adapter but `system_one` has one.
 
 `ProviderCredential` implements the same disposal contract. `createProvider` clones the credential into a
 provider-owned `Uint8Array`, so closing the input credential leaves the provider working.
@@ -575,6 +576,56 @@ await writeFile("shipped.pcm", Buffer.concat(pieces));
 
 ```text
 66720 bytes { input_tokens: 6, output_tokens: 35 }
+```
+
+## Decisions
+
+See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
+
+`provider.decider` is an optional property, set only on a `system_one` provider. `systemOne(undefined, { base_url })`
+builds one for a keyless local server. States, questions, and answers are plain objects discriminated on `kind`, and
+`decisionAnswer(response, id)` finds an answer by id.
+
+```ts
+import { systemOne } from "@descoped/llm-client";
+
+using provider = systemOne(undefined, { base_url: "http://localhost:11434" });
+const response = await provider.decider?.decide({
+  model: "hf.co/ggml-org/Laya-GGUF:latest",
+  state: { kind: "text", text: "My parcel arrived with the screen cracked. I need a replacement before Friday." },
+  questions: [
+    { kind: "yes_no", id: "complaint", instructions: "The customer is complaining." },
+    {
+      kind: "choice",
+      id: "team",
+      instructions: "Which team should handle this ticket?",
+      options: [{ name: "billing" }, { name: "shipping" }, { name: "returns" }],
+    },
+  ],
+});
+for (const answer of response?.answers ?? []) {
+  switch (answer.kind) {
+    case "yes_no":
+      console.log(`${answer.id}: yes ${answer.probability}`);
+      break;
+    case "choice":
+      console.log(`${answer.id}: ${answer.choice}`);
+      break;
+    case "score":
+      console.log(`${answer.id}: ${answer.score}`);
+      break;
+    case "refused":
+      console.log(`${answer.id}: refused`);
+      break;
+  }
+}
+```
+
+Output from a local Ollama server:
+
+```text
+complaint: yes 0.583586157210414
+team: shipping
 ```
 
 ## Streaming

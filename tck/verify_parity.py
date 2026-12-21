@@ -22,6 +22,7 @@ VALID_PROVIDER_KINDS = {
     "gemini",
     "anthropic",
     "openrouter",
+    "system_one",
 }
 VALID_LANGUAGES = {"rust", "ts", "python", "java", "go"}
 VALID_MODES = {
@@ -33,6 +34,7 @@ VALID_MODES = {
     "generate_image",
     "generate_speech",
     "generate_speech_stream",
+    "decide",
 }
 VALID_OUTCOMES = {"ok", "error", "abandoned", "absent"}
 

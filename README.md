@@ -134,7 +134,7 @@ are in the environment or in `~/.config/llm-client/secrets`, in every language
 - A **provider kind** (`ProviderKind`) selects the wire protocol, a **profile** (`ProviderProfile`) holds validated
   endpoint settings without secrets, and a **credential** (`ProviderCredential`) holds the secret and is passed when a
   provider is built. The direct factories (`openai`, `anthropic`, `gemini`, `gemini_vertex`, `openrouter`,
-  `openai_compatible`, `azure_openai`) wrap all three.
+  `openai_compatible`, `azure_openai`, `system_one`) wrap all three.
 - `LlmResponse` projections (`text`, `thinking`, `tool_uses`, `to_assistant_message`, `parse_json`) cover the common
   reads; `collect_stream` runs a stream to its end and returns the final response.
 - `list_models()` lists what a credential can use, and `reconcile_catalog` compares that list with your own catalog.
@@ -152,7 +152,7 @@ that write code against the library. The index lists every page.
 | [`docs/README.md`](docs/README.md) | The index of all pages |
 | [`docs/how-it-works.md`](docs/how-it-works.md) | The topology: the parts a call passes through, and how the repository is built and tested |
 | [`docs/design.md`](docs/design.md) | Design principles and the wire boundary llm-client owns |
-| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, provider tools, computer use, reasoning, structured output, streaming, models and routing, embeddings, transcription, images, text to speech, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
+| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, provider tools, computer use, reasoning, structured output, streaming, models and routing, embeddings, transcription, images, text to speech, decisions, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
 | [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, specification, conformance suite, wire adapters, changing behaviour, CI and releases |
 | [`docs/glossary.md`](docs/glossary.md) | Canonical definitions for library terms |
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |

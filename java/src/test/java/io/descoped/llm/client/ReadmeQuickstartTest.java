@@ -88,6 +88,33 @@ final class ReadmeQuickstartTest {
         }
     }
 
+    /**
+     * Compile-checks the decisions snippet from {@code java/README.md} §8 without hitting the
+     * network.
+     */
+    @SuppressWarnings("unused")
+    static void readmeSection8DecisionsCompileCheck() {
+        try (Provider provider = LlmProviders.systemOne("http://127.0.0.1:11434", null)) {
+            DecisionRequest request =
+                    new DecisionRequest(
+                            "laya",
+                            DecisionState.text("My parcel never arrived and I want my money back."),
+                            List.of(
+                                    Question.yesNo("refund", "Does the customer ask for a refund?"),
+                                    Question.choice("topic", "What is it about?", "delivery", "billing", "other"),
+                                    Question.score("urgency", "How urgent is it?", "low", "medium", "high")));
+            DecisionResponse response = provider.decider().orElseThrow().decide(request);
+            for (Answer answer : response.answers()) {
+                switch (answer) {
+                    case Answer.YesNo yes -> System.out.println("refund: " + yes.probability());
+                    case Answer.Choice choice -> System.out.println("topic: " + choice.choice());
+                    case Answer.Score score -> System.out.println("urgency: " + score.score());
+                    case Answer.Refused refused -> System.out.println(refused.id() + ": refused");
+                }
+            }
+        }
+    }
+
     @Test
     void streamingCollectSnippetMatchesReadme() {
         LlmRequest request =

@@ -32,8 +32,8 @@ import llmclient "github.com/descoped/llm-client/go"
 See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire protocols, profile
 validation, and credential rules.
 
-Direct factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, and
-`AzureOpenAI`) accept variadic `DirectOption` functions (`WithBaseURL` and `WithClientOptions`). `OpenAICompatible`
+Direct factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`,
+and `SystemOne`) accept variadic `DirectOption` functions (`WithBaseURL` and `WithClientOptions`). `OpenAICompatible`
 and `AzureOpenAI` take their endpoint positionally and reject `WithBaseURL` with `ErrKindConfiguration`.
 
 Always call `defer provider.Close()` and `defer cred.Close()` on standalone credentials. `Close` zeroes the library's
@@ -102,7 +102,8 @@ constants fails pre-flight validation with `ErrKindConfiguration`. Schemas (`Too
 `json.RawMessage` are all accepted.
 
 A provider sends no conversation itself: `prov.Chat()` gives out its `Chat` (`Dispatch`, `DispatchStream`,
-`Capabilities`, and `MinOutputTokens`), with `false` as the second value when it has none; every adapter has one. See
+`Capabilities`, and `MinOutputTokens`), with `false` as the second value when it has none; every adapter but
+`system_one` has one. See
 [Providers](providers.md). The examples below call `chat` from here on.
 
 Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `reply.DecodeJSON(&dst)`, and
@@ -466,8 +467,8 @@ fmt.Printf("vectors: %d of %d numbers\n", len(reply.Embeddings), len(reply.Embed
 vectors: 3 of 1536 numbers
 ```
 
-`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator` are methods on `Provider`. A custom
-provider embeds `llmclient.NoCalls`, which returns `(nil, false)` from each, and defines the ones it has (see
+`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, `SpeechGenerator`, and `Decider` are methods on `Provider`. A
+custom provider embeds `llmclient.NoCalls`, which returns `(nil, false)` from each, and defines the ones it has (see
 [Custom providers](#custom-providers)).
 
 ## Transcription
@@ -611,6 +612,68 @@ return os.WriteFile("shipped.pcm", audio, 0o644)
 
 ```text
 86880 bytes
+```
+
+## Decisions
+
+See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
+
+`Decider()` returns `(Decider, bool)`, and only a `system_one` provider has one. `SystemOne("",
+WithBaseURL(baseURL))` builds one for a keyless local server. `DecisionState`, `Question`, and `Answer` are sealed
+interfaces to switch on by type; an answer field the provider did not send is a `nil` pointer.
+
+```go
+provider, err := llmclient.SystemOne("", llmclient.WithBaseURL("http://localhost:11434"))
+if err != nil {
+    return err
+}
+defer provider.Close()
+
+decider, ok := provider.Decider()
+if !ok {
+    return errors.New("this provider has no decisions")
+}
+response, err := decider.Decide(ctx, llmclient.DecisionRequest{
+    Model: "hf.co/ggml-org/Laya-GGUF:latest",
+    State: llmclient.TextState{Text: "My parcel arrived with the screen cracked. I need a replacement before Friday."},
+    Questions: []llmclient.Question{
+        llmclient.YesNoQuestion{ID: "complaint", Instructions: "The customer is complaining."},
+        llmclient.ChoiceQuestion{
+            ID:           "team",
+            Instructions: "Which team should handle this ticket?",
+            Options:      []llmclient.ChoiceOption{{Name: "billing"}, {Name: "shipping"}, {Name: "returns"}},
+        },
+    },
+})
+if err != nil {
+    return err
+}
+for _, answer := range response.Answers {
+    switch a := answer.(type) {
+    case llmclient.YesNoAnswer:
+        if a.Probability != nil {
+            fmt.Printf("%s: yes %v\n", a.ID, *a.Probability)
+        }
+    case llmclient.ChoiceAnswer:
+        if a.Choice != nil {
+            fmt.Printf("%s: %s\n", a.ID, *a.Choice)
+        }
+    case llmclient.ScoreAnswer:
+        if a.Score != nil {
+            fmt.Printf("%s: %v\n", a.ID, *a.Score)
+        }
+    case llmclient.RefusedAnswer:
+        fmt.Printf("%s: refused\n", a.ID)
+    }
+}
+return nil
+```
+
+Output from a local Ollama server:
+
+```text
+complaint: yes 0.583586157210414
+team: shipping
 ```
 
 ## Streaming

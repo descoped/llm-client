@@ -103,6 +103,24 @@
         "x-request-id": "<non-ascii>",
         "request-id": "<non-ascii>"
       }
+    },
+    {
+      "id": "vectors/safe-headers/typesafe-request-id",
+      "description": "TypeSafe's request id is captured as an exact name",
+      "operation": "capture_safe_headers",
+      "headers": [
+        [
+          "X-TypeSafe-Request-Id",
+          "req_ts_1"
+        ],
+        [
+          "X-TypeSafe-Request-Ids",
+          "not-exact"
+        ]
+      ],
+      "expected": {
+        "x-typesafe-request-id": "req_ts_1"
+      }
     }
   ]
 }

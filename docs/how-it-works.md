@@ -17,17 +17,17 @@ Callers construct an `LlmRequest` and invoke the provider's chat, `provider.chat
   Before any network I/O, the chat's preflight validation rejects unknown parameters, duplicate tool names, and
   unadvertised capabilities.
 - **Adapter.** One per `ProviderKind`. Translates `LlmRequest` into the vendor wire format and decodes responses and
-  errors. `openai` targets the Responses API, `openai_compatible` targets Chat Completions, and `anthropic`, `gemini`,
-  and `openrouter` target their native vendor APIs.
+  errors. `openai` targets the Responses API, `openai_compatible` targets Chat Completions, `anthropic`, `gemini`,
+  and `openrouter` target their native vendor APIs, and `system_one` targets the System One decision protocol.
 - **Egress.** Executes HTTP requests with explicit timeouts, optional limiter admission, pluggable retry policies (`429`
   rate limits by default), redirect refusal, cooperative cancellation, and bounded SSE parsing.
 - **Typed response.** Normalized text, reasoning blocks, tool calls, `TokenUsage`, and `FinishReason`. Streaming chunks
   fold through `StreamAggregator` into the same `LlmResponse` that `dispatch` returns.
 
-[Embeddings](guide/embeddings.md), [transcription](guide/transcription.md), [images](guide/images.md), and
-[text to speech](guide/speech.md) follow the same pipeline. A provider gives out an `Embedder`, `Transcriber`,
-`ImageGenerator`, and `SpeechGenerator` where it offers that kind of call; each shares the adapter and egress layer to
-return vectors, transcripts, images, or audio.
+[Embeddings](guide/embeddings.md), [transcription](guide/transcription.md), [images](guide/images.md),
+[text to speech](guide/speech.md), and [decisions](guide/decisions.md) follow the same pipeline. A provider gives out an
+`Embedder`, `Transcriber`, `ImageGenerator`, `SpeechGenerator`, and `Decider` where it offers that kind of call; each
+shares the adapter and egress layer to return vectors, transcripts, images, audio, or probabilities.
 
 Cassettes and observers wrap the provider boundary. `RecordingProvider` captures unary chat exchanges into a portable
 cassette, and `ReplayProvider` replays them offline. An `LlmObserver` configured via `ClientOptions` receives structured

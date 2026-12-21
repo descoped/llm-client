@@ -19,6 +19,7 @@ Files under `tck/vectors/` hold deterministic test cases executed in-process by 
 | --- | --- |
 | `cassette-digest.json` | RFC 8785 (JCS) canonical JSON serialization, UTF-16 key sorting, SHA-256 request digests, `ReplayProvider` replay, and strict cassette loading. |
 | `catalog-reconciliation.json` | `reconcile_catalog` diffing against live model lists, code-point sorting, deduplication, and alias exclusion. |
+| `decisions.json` | `check_decision_request` (every request rule, against varied capabilities) and `parse_decision` (answer projection, absent fields, `vendor`, and every `parse` rule). |
 | `credential-redaction.json` | `<redacted:kind>` formatting, `auth_mode`, header-injection refusal, incompatible or absent credentials, and OpenRouter header checks. |
 | `message-helpers.json` | `tool_result`, `tool_error`, and `tool_results` user-message builders, including refusal of empty tool-result lists. |
 | `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, fail-closed ambiguity errors, and the `refuse_ambiguous_routes` startup check (`operation` field). |
@@ -43,6 +44,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against the standalon
 | `transcription.json` | `transcribe` across supporting kinds: multipart and JSON requests, text, language, word timestamps, speaker diarization, usage, incomplete responses, preflight errors, audio payload replay on retry, observer events, and unsupported kinds. |
 | `images.json` | `generate_image` across supporting kinds: text-to-image generation and image editing, all request fields, explicit and magic-byte media types, omitted drafts, refused prompts, empty image responses, preflight errors, observer events, and unsupported kinds. |
 | `speech.json` | `generate_speech` across supporting kinds: full request fields, raw audio bodies and media-type resolution (explicit, absent, or mismatched), Gemini audio parts, empty or truncated responses, preflight errors, and unsupported kinds; `generate_speech_stream`: streamed audio chunks, Gemini SSE framing, pre-head retries, truncated or idle streams, and early abandonment. |
+| `decisions.json` | `decide` on `system_one`: every question type, JSON state, definitions, refusals, API-key, OAuth-bearer and keyless auth, provider options, the error shapes of TypeSafe, Ollama, llama.cpp and vLLM, `context_exceeded`, `429` retry, absent call interfaces, and `list_models`. |
 | `gemini.json` | `generateContent` unary and `?alt=sse` streaming, `thoughtSignature` echo, tool-name recovery, safety filtering, encoded path segments, and `ResilientRetry` backoff on a `503`. |
 | `list-models.json` | `list_models` across every adapter, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |

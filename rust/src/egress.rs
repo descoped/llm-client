@@ -102,6 +102,7 @@ pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
                 | "request-id"
                 | "anthropic-request-id"
                 | "x-request-id"
+                | "x-typesafe-request-id"
         ) || lower.starts_with("x-ratelimit")
             || lower.starts_with("anthropic-ratelimit");
         if !allowed {
@@ -161,13 +162,18 @@ impl CallSpec {
         Self::new(Operation::GenerateSpeechStream, Some(model))
     }
 
+    pub(crate) fn decide(model: &str) -> Self {
+        Self::new(Operation::Decide, Some(model))
+    }
+
     /// The most bytes a `2xx` body of this call may have (spec §6.1).
     fn body_limit(&self) -> usize {
         match self.operation {
             Operation::Dispatch
             | Operation::DispatchStream
             | Operation::ListModels
-            | Operation::Transcribe => MAX_RESPONSE_BODY_BYTES,
+            | Operation::Transcribe
+            | Operation::Decide => MAX_RESPONSE_BODY_BYTES,
             Operation::Embed
             | Operation::GenerateImage
             | Operation::GenerateSpeech

@@ -788,6 +788,53 @@ final class SecurityAndRegressionTest {
                         case GEMINI -> 3;
                         case ANTHROPIC -> 4;
                         case OPENROUTER -> 5;
+                        case SYSTEM_ONE -> 6;
+                    };
+            assertTrue(tag > 0);
+        }
+        for (QuestionType t : QuestionType.values()) {
+            int tag =
+                    switch (t) {
+                        case YES_NO -> 1;
+                        case CHOICE -> 2;
+                        case SCORE -> 3;
+                    };
+            assertTrue(tag > 0);
+        }
+        for (Question q :
+                List.of(
+                        Question.yesNo("a", "x"),
+                        Question.choice("b", "x", "p", "q"),
+                        Question.score("c", "x", "low", "high"))) {
+            int tag =
+                    switch (q) {
+                        case Question.YesNo _ -> 1;
+                        case Question.Choice _ -> 2;
+                        case Question.Score _ -> 3;
+                    };
+            assertTrue(tag > 0);
+        }
+        for (DecisionState state :
+                List.of(DecisionState.text("x"), DecisionState.json(JsonValue.emptyObject()))) {
+            int tag =
+                    switch (state) {
+                        case DecisionState.Text _ -> 1;
+                        case DecisionState.Json _ -> 2;
+                    };
+            assertTrue(tag > 0);
+        }
+        for (Answer a :
+                List.<Answer>of(
+                        new Answer.YesNo("a", null, null, JsonValue.emptyObject()),
+                        new Answer.Choice("b", null, null, null, JsonValue.emptyObject()),
+                        new Answer.Score("c", null, null, null, JsonValue.emptyObject()),
+                        new Answer.Refused("d", JsonValue.emptyObject()))) {
+            int tag =
+                    switch (a) {
+                        case Answer.YesNo _ -> 1;
+                        case Answer.Choice _ -> 2;
+                        case Answer.Score _ -> 3;
+                        case Answer.Refused _ -> 4;
                     };
             assertTrue(tag > 0);
         }

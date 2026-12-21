@@ -10,7 +10,7 @@ import (
 	"unicode"
 )
 
-// ProviderKind identifies the wire protocol adapter (closed 5-variant enum).
+// ProviderKind identifies the wire protocol adapter (closed 6-variant enum).
 type ProviderKind string
 
 const (
@@ -19,9 +19,11 @@ const (
 	ProviderKindGemini           ProviderKind = "gemini"
 	ProviderKindAnthropic        ProviderKind = "anthropic"
 	ProviderKindOpenRouter       ProviderKind = "openrouter"
+	// ProviderKindSystemOne is TypeSafe's System One decision protocol (spec §7.6): decisions and no chat.
+	ProviderKindSystemOne ProviderKind = "system_one"
 )
 
-// AllProviderKinds returns all 5 closed ProviderKind variants.
+// AllProviderKinds returns all 6 closed ProviderKind variants.
 func AllProviderKinds() []ProviderKind {
 	return []ProviderKind{
 		ProviderKindOpenAI,
@@ -29,6 +31,7 @@ func AllProviderKinds() []ProviderKind {
 		ProviderKindGemini,
 		ProviderKindAnthropic,
 		ProviderKindOpenRouter,
+		ProviderKindSystemOne,
 	}
 }
 
@@ -38,7 +41,8 @@ func (k ProviderKind) IsValid() bool {
 		ProviderKindOpenAICompatible,
 		ProviderKindGemini,
 		ProviderKindAnthropic,
-		ProviderKindOpenRouter:
+		ProviderKindOpenRouter,
+		ProviderKindSystemOne:
 		return true
 	}
 	return false
@@ -55,6 +59,8 @@ func (k ProviderKind) CatalogProvider() string {
 		return "anthropic"
 	case ProviderKindOpenRouter:
 		return "openrouter"
+	case ProviderKindSystemOne:
+		return "system_one"
 	}
 	return ""
 }
@@ -175,7 +181,7 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		return nil, err
 	}
 
-	allowsAuthless := params.Kind == ProviderKindOpenAICompatible && isLoopback && apiVersion == nil
+	allowsAuthless := profileAllowsAuthless(params.Kind, isLoopback, apiVersion != nil)
 
 	serves := make([]string, 0, len(params.Serves))
 	seenServes := make(map[string]struct{}, len(params.Serves))
@@ -215,6 +221,21 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		defaultReasoning: defReasoning,
 		allowsAuthless:   allowsAuthless,
 	}, nil
+}
+
+// profileAllowsAuthless reports whether a provider of kind may be built without a credential: a local server
+// often runs without a key (spec §2.2), so a loopback system_one profile, or a loopback openai_compatible one that
+// is not Azure.
+func profileAllowsAuthless(kind ProviderKind, isLoopback, isAzure bool) bool {
+	switch kind {
+	case ProviderKindOpenAICompatible:
+		return isLoopback && !isAzure
+	case ProviderKindSystemOne:
+		return isLoopback
+	case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
+		return false
+	}
+	return false
 }
 
 // refuseCompatibleOnlyProfileFields refuses api_version, deployment and reasoning_field on any kind but
@@ -433,8 +454,8 @@ func (p *ProviderProfile) IsAzure() bool       { return p.apiVersion != nil && p
 // back, or nil when it is sent none.
 func (p *ProviderProfile) ReasoningField() *ReasoningField { return p.reasoningField }
 
-// AllowsAuthless reports whether a provider may be built without a credential: loopback
-// openai_compatible without Azure fields only.
+// AllowsAuthless reports whether a provider may be built without a credential: a loopback system_one
+// profile, or a loopback openai_compatible one without Azure fields.
 func (p *ProviderProfile) AllowsAuthless() bool { return p.allowsAuthless }
 
 func (p *ProviderProfile) DefaultModel() *string              { return p.defaultModel }

@@ -1,5 +1,6 @@
 import { StreamAggregator } from "./aggregator.js";
 import { ProviderCredential, type ProviderAuthMode } from "./credential.js";
+import type { DecisionCapabilities, DecisionRequest, DecisionResponse } from "./decision.js";
 import { LlmClientError, StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { Limiter } from "./limiter.js";
@@ -259,6 +260,8 @@ export interface Provider {
   readonly imageGenerator?: ImageGenerator;
   /** The provider's text to speech (`spec/v0.1.md` §7.5); absent when it has none. */
   readonly speechGenerator?: SpeechGenerator;
+  /** The provider's decisions (`spec/v0.1.md` §7.6); absent when it has none. */
+  readonly decider?: Decider;
   close(): void;
   [Symbol.dispose](): void;
 }
@@ -312,6 +315,21 @@ export interface SpeechGenerator {
   generateSpeechStream(request: SpeechRequest, signal?: AbortSignal): Promise<SpeechStream>;
 }
 
+/**
+ * Answers typed questions about one state with probabilities, with the provider's credential, limiter, retry
+ * policy and observer (`spec/v0.1.md` §7.6). `Provider.decider` gives it out; closing the provider ends it.
+ */
+export interface Decider {
+  /** What the provider's wire can send, the same for every model. */
+  capabilities(): DecisionCapabilities;
+  /**
+   * Asks every question of `request` about its state in one call, and gives one answer per question in the
+   * order asked. A request that breaks a rule, or asks for what `capabilities()` lacks, is refused with
+   * `configuration` before any call.
+   */
+  decide(request: DecisionRequest, signal?: AbortSignal): Promise<DecisionResponse>;
+}
+
 /** An image media type (RFC 6838). */
 export const IMAGE_TYPE = /^image\/[A-Za-z0-9!#$&^_.+-]+$/;
 
@@ -350,6 +368,9 @@ export function preflightCheck(
 ): void {
   if (signal?.aborted) {
     throw LlmClientError.cancelled();
+  }
+  if (kind === "system_one") {
+    throw LlmClientError.configuration("a system_one provider has no chat");
   }
   if (isBlank(request.model)) {
     throw LlmClientError.configuration("request.model must not be empty");
@@ -471,6 +492,7 @@ function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): vo
       return;
     case "gemini":
     case "anthropic":
+    case "system_one":
       return;
     default:
       assertNever(kind, "unhandled ProviderKind");
@@ -486,6 +508,7 @@ function hasComputerUse(kind: ProviderKind): boolean {
       return true;
     case "openai_compatible":
     case "openrouter":
+    case "system_one":
       return false;
     default:
       return assertNever(kind, "unhandled ProviderKind");
@@ -520,6 +543,7 @@ function checkComputerUse(kind: ProviderKind, request: LlmRequest): void {
       return;
     case "openai_compatible":
     case "openrouter":
+    case "system_one":
       return;
     default:
       assertNever(kind, "unhandled ProviderKind");
@@ -555,6 +579,7 @@ function checkResultData(kind: ProviderKind, request: LlmRequest): void {
         }
         break;
       case "gemini":
+      case "system_one":
         break;
       default:
         assertNever(kind, "unhandled ProviderKind");
@@ -593,6 +618,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         case "openrouter":
           return true;
         case "openai_compatible":
+        case "system_one":
           return false;
         default:
           return assertNever(kind, "unhandled ProviderKind");
@@ -605,6 +631,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
           return true;
         case "openai":
         case "openai_compatible":
+        case "system_one":
           return false;
         default:
           return assertNever(kind, "unhandled ProviderKind");
@@ -617,6 +644,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         case "anthropic":
         case "openrouter":
         case "openai_compatible":
+        case "system_one":
           return false;
         default:
           return assertNever(kind, "unhandled ProviderKind");
@@ -630,6 +658,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
           return true;
         case "openrouter":
         case "openai_compatible":
+        case "system_one":
           return false;
         default:
           return assertNever(kind, "unhandled ProviderKind");
@@ -642,6 +671,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         case "gemini":
         case "openrouter":
         case "openai_compatible":
+        case "system_one":
           return false;
         default:
           return assertNever(kind, "unhandled ProviderKind");
@@ -867,6 +897,7 @@ function checkWebTool(
     case "openai_compatible":
     case "openrouter":
     case "anthropic":
+    case "system_one":
       break;
     default:
       assertNever(kind, "unhandled ProviderKind");
@@ -899,6 +930,7 @@ function checkResultMedia(kind: ProviderKind, block: ContentBlock, isError: bool
       return;
     case "openai":
     case "gemini":
+    case "system_one":
       return;
     default:
       assertNever(kind, "unhandled ProviderKind");

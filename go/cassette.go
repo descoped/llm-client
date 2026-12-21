@@ -459,6 +459,9 @@ func (p *RecordingProvider) SpeechGenerator() (SpeechGenerator, bool) {
 	return p.inner.SpeechGenerator()
 }
 
+// Decider returns the inner provider's; a cassette holds no decisions, so its calls are not recorded.
+func (p *RecordingProvider) Decider() (Decider, bool) { return p.inner.Decider() }
+
 func (p *RecordingProvider) Close() error {
 	return p.inner.Close()
 }
@@ -489,7 +492,8 @@ func (c *recordingChat) DispatchStream(ctx context.Context, req LlmRequest) (*Ch
 }
 
 // ReplayProvider replays recorded LlmCassette entries in per-digest FIFO order with no network access (spec §6.4).
-// Its chat replays them and advertises the cassette's capabilities; it gives out no other call interface.
+// Its chat replays them and advertises the cassette's capabilities; it gives out no other call interface: no
+// Decider, whatever its kind, as a cassette holds no decisions.
 type ReplayProvider struct {
 	NoCalls
 	kind         ProviderKind

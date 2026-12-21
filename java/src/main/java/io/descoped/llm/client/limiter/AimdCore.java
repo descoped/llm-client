@@ -233,7 +233,8 @@ public final class AimdCore {
                                                 TRANSCRIBE,
                                                 GENERATE_IMAGE,
                                                 GENERATE_SPEECH,
-                                                GENERATE_SPEECH_STREAM ->
+                                                GENERATE_SPEECH_STREAM,
+                                                DECIDE ->
                                         info.model();
                                 case LIST_MODELS -> null;
                             };

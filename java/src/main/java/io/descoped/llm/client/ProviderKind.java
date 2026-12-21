@@ -15,7 +15,12 @@ public enum ProviderKind {
     /** Anthropic Messages API ({@code /v1/messages}). */
     ANTHROPIC("anthropic"),
     /** OpenRouter Chat Completions dialect ({@code /api/v1/chat/completions}). */
-    OPENROUTER("openrouter");
+    OPENROUTER("openrouter"),
+    /**
+     * TypeSafe's System One decision protocol ({@code /v1/systemone}): decisions and no chat
+     * ({@code spec/v0.1.md} §7.6).
+     */
+    SYSTEM_ONE("system_one");
 
     private final String wireValue;
 
@@ -43,6 +48,7 @@ public enum ProviderKind {
             case GEMINI -> "gemini";
             case ANTHROPIC -> "anthropic";
             case OPENROUTER -> "openrouter";
+            case SYSTEM_ONE -> "system_one";
         };
     }
 

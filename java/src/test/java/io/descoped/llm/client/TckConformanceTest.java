@@ -81,6 +81,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -205,6 +206,7 @@ final class TckConformanceTest {
             runSafeHeaderVectors(root, passed, failed);
             runCassetteVectors(root, passed, failed);
             runRequestDecodingVectors(root, passed, failed);
+            runDecisionVectors(root, passed, failed);
             runCassetteReplayVectors(root, passed, failed);
             runResponseHelperVectors(root, passed, failed);
             runMessageHelperVectors(root, passed, failed);
@@ -1325,6 +1327,7 @@ final class TckConformanceTest {
                     case "transcription_request" -> TranscriptionRequest.fromJson(c.get("request"));
                     case "image_request" -> ImageRequest.fromJson(c.get("request"));
                     case "speech_request" -> SpeechRequest.fromJson(c.get("request"));
+                    case "decision_request" -> DecisionRequest.fromJson(c.get("request"));
                     case String other ->
                             throw new IllegalStateException(id + ": unknown type " + other);
                 }
@@ -1343,6 +1346,77 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    /**
+     * {@code decisions.json} (spec §7.6, §8.1): the rules of a decision request and the reading of
+     * an answer.
+     */
+    private static void runDecisionVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/decisions.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            try {
+                runDecisionCase(c);
+                passed.add(id);
+            } catch (AssertionError | LlmProviderException ex) {
+                System.err.println("FAIL " + id + ": " + ex);
+                failed.add(id);
+            }
+        }
+    }
+
+    private static void runDecisionCase(JsonValue.JsonObject c) {
+        DecisionRequest request = DecisionRequest.fromJson(c.get("request"));
+        JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+        boolean expectOk = exp.getBoolean("ok").orElseThrow();
+        DecisionResponse response = null;
+        LlmProviderError error = null;
+        try {
+            switch (c.getString("operation").orElseThrow()) {
+                case "check_decision_request" ->
+                        Decisions.checkRequest(
+                                request, decisionCapabilities(c.getObject("capabilities").orElseThrow()));
+                case "parse_decision" -> {
+                    ProviderKind kind =
+                            ProviderKind.fromWireValue(c.getString("provider_kind").orElseThrow());
+                    byte[] body =
+                            c.getString("body_text")
+                                    .orElseGet(() -> JsonCodec.stringify(c.get("body_json")))
+                                    .getBytes(StandardCharsets.UTF_8);
+                    response = Decisions.parse(kind, request, body);
+                }
+                case String other -> throw new IllegalStateException("unknown operation " + other);
+            }
+        } catch (LlmProviderException ex) {
+            error = ex.error();
+        }
+        if (!expectOk) {
+            if (error == null) {
+                throw new AssertionError("expected an error, got " + response);
+            }
+            verifyExpectedError(error, exp.getObject("error").orElseThrow());
+            return;
+        }
+        if (error != null) {
+            throw new AssertionError("expected ok, got " + error);
+        }
+        if (response != null && !response.toJson().equals(exp.get("response"))) {
+            throw new AssertionError(
+                    "decision response\ngot: " + response.toJson() + "\nexp: " + exp.get("response"));
+        }
+    }
+
+    private static DecisionCapabilities decisionCapabilities(JsonValue.JsonObject json) {
+        return new DecisionCapabilities(
+                json.getArray("question_types").orElseThrow().elements().stream()
+                        .map(t -> QuestionType.fromWireValue(t.asString().orElseThrow()))
+                        .collect(Collectors.toSet()),
+                json.getBoolean("yes_no_definitions").orElseThrow(),
+                json.getBoolean("state_json").orElseThrow(),
+                json.getBoolean("refusal").orElseThrow());
     }
 
     /**
@@ -1395,6 +1469,13 @@ final class TckConformanceTest {
             if (op.equals("embedder")) {
                 boolean absent = step.getBoolean("expected_absent").orElseThrow();
                 if (replayer.embedder().isEmpty() != absent) {
+                    throw new AssertionError("step " + i + ": expected " + step);
+                }
+                continue;
+            }
+            if (op.equals("decider")) {
+                boolean absent = step.getBoolean("expected_absent").orElseThrow();
+                if (replayer.decider().isEmpty() != absent) {
                     throw new AssertionError("step " + i + ": expected " + step);
                 }
                 continue;
@@ -2185,6 +2266,58 @@ final class TckConformanceTest {
             return;
         }
 
+        if ("decide".equals(mode)) {
+            DecisionResponse decided = null;
+            LlmProviderError decideErr = null;
+            try (ProviderCredential _ = credential;
+                    Provider provider =
+                            LlmProviders.create(profile, credential, optsBuilder.build())) {
+                // Taken before the provider is closed: closing must end it too.
+                Optional<Decider> decider = provider.decider();
+                if (decider.isEmpty() != "absent".equals(outcome)) {
+                    throw new AssertionError("decider: " + decider);
+                }
+                if (decider.isEmpty()) {
+                    return;
+                }
+                closeAfter(provider, closeAfterMs);
+                decided = decider.get().decide(DecisionRequest.fromJson(sc.get("request")), cancel);
+            } catch (LlmProviderException ex) {
+                decideErr = ex.error();
+            } finally {
+                if (cancelThread != null) {
+                    cancelThread.interrupt();
+                }
+            }
+
+            switch (outcome) {
+                case "ok" -> {
+                    if (decideErr != null) {
+                        throw new AssertionError("expected ok, got error: " + decideErr);
+                    }
+                    JsonValue got = decided.toJson();
+                    if (!got.equals(exp.get("decision_response"))) {
+                        throw new AssertionError(
+                                "decision response\ngot: "
+                                        + got
+                                        + "\nexp: "
+                                        + exp.get("decision_response"));
+                    }
+                }
+                case "error" -> {
+                    if (decideErr == null) {
+                        throw new AssertionError("expected error, got " + decided);
+                    }
+                    verifyExpectedError(decideErr, exp.getObject("error").orElseThrow());
+                }
+                default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
+            }
+            verifyObserver(recorder, expObserver, secret);
+            verifyRetryParts(exp, scripted, recording);
+            verifyServerSession(controlHttp, serverUrl, sid);
+            return;
+        }
+
         List<ProviderCredential> mcpCredentials = new ArrayList<>();
         List<Thread> mcpClosers = new ArrayList<>();
         LlmRequest request =
@@ -2217,8 +2350,16 @@ final class TckConformanceTest {
         try (ProviderCredential _ = credential;
                 Provider provider =
                         LlmProviders.create(profile, credential, optsBuilder.build())) {
+            // Taken before the provider is closed: closing must end it too.
+            Optional<Chat> maybeChat = provider.chat();
+            if (maybeChat.isEmpty() != "absent".equals(outcome)) {
+                throw new AssertionError("chat: " + maybeChat);
+            }
+            if (maybeChat.isEmpty()) {
+                return;
+            }
             closeAfter(provider, closeAfterMs);
-            Chat chat = provider.chat().orElseThrow();
+            Chat chat = maybeChat.get();
             if ("unary".equals(mode)) {
                 actualResp = chat.dispatch(request, cancel);
             } else if ("stream".equals(mode) && abandonAfterChunks != null) {

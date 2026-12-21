@@ -318,7 +318,7 @@ def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
                 quota = gemini_quota(_loads_strict_json(body))
             except (ValueError, RecursionError):
                 quota = False
-        case ProviderKind.OPENROUTER:
+        case ProviderKind.OPENROUTER | ProviderKind.SYSTEM_ONE:
             quota = False
         case _:
             assert_never(kind)

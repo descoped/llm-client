@@ -56,6 +56,7 @@ pub(crate) fn preflight<'a>(
         ProviderKind::Openrouter => (true, true, true, true, true),
         ProviderKind::Gemini => (true, false, true, false, true),
         ProviderKind::Anthropic => return refuse("anthropic has no speech to text"),
+        ProviderKind::SystemOne => return refuse("system_one has no speech to text"),
     };
     if one_language && request.languages.len() > 1 {
         return refuse("this provider takes one language");

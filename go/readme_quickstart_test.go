@@ -193,6 +193,40 @@ func readmeQuickstartListModels(ctx context.Context, prov llmclient.Provider) er
 	return nil
 }
 
+func readmeQuickstartDecide(ctx context.Context, prov llmclient.Provider) error {
+	decider, ok := prov.Decider()
+	if !ok {
+		return errors.New("the provider has no decider")
+	}
+	resp, err := decider.Decide(ctx, llmclient.DecisionRequest{
+		Model: "laya",
+		State: llmclient.TextState{Text: "My parcel arrived broken and I want my money back."},
+		Questions: []llmclient.Question{
+			llmclient.YesNoQuestion{ID: "refund", Instructions: "Does the customer ask for a refund?"},
+			llmclient.ChoiceQuestion{ID: "topic", Instructions: "What is the message about?",
+				Options: []llmclient.ChoiceOption{{Name: "delivery"}, {Name: "billing"}, {Name: "other"}}},
+			llmclient.ScoreQuestion{ID: "urgency", Instructions: "How urgent is it?",
+				Levels: []string{"low", "medium", "high"}},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	for _, answer := range resp.Answers {
+		switch a := answer.(type) {
+		case llmclient.YesNoAnswer:
+			fmt.Println(a.ID, *a.Probability)
+		case llmclient.ChoiceAnswer:
+			fmt.Println(a.ID, *a.Choice, a.Probabilities)
+		case llmclient.ScoreAnswer:
+			fmt.Println(a.ID, *a.Score, a.Probabilities)
+		case llmclient.RefusedAnswer:
+			fmt.Println(a.ID, "refused")
+		}
+	}
+	return nil
+}
+
 func readmeQuickstartCassette(ctx context.Context, prov llmclient.Provider, req llmclient.LlmRequest) error {
 	recorder := llmclient.NewRecordingProvider(prov)
 	defer recorder.Close()
@@ -302,6 +336,11 @@ func TestReadmeQuickstartSnippetsCompileAndRun(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/v1/systemone":
+			_, _ = w.Write([]byte(`{"model":"laya","answers":{
+				"refund":{"type":"noul","noul":0.97},
+				"topic":{"type":"choice","choice":"delivery","probabilities":{"delivery":0.8,"billing":0.15,"other":0.05}},
+				"urgency":{"type":"score","score":1.4,"probabilities":{"0":0.2,"1":0.2,"2":0.6}}}}`))
 		case "/v1/models":
 			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-6-luna"}]}`))
 		case "/v1/responses":
@@ -347,6 +386,15 @@ func TestReadmeQuickstartSnippetsCompileAndRun(t *testing.T) {
 		MaxTokens: 64,
 	}); err != nil {
 		t.Fatalf("cassette snippet failed: %v", err)
+	}
+
+	decisions, err := llmclient.SystemOne("", llmclient.WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatalf("SystemOne: %v", err)
+	}
+	defer decisions.Close()
+	if err := readmeQuickstartDecide(ctx, decisions); err != nil {
+		t.Fatalf("decide snippet failed: %v", err)
 	}
 
 	profileID, canonicalModel, err := readmeQuickstartMultiProviderRouting("sk-ant-readme-test")

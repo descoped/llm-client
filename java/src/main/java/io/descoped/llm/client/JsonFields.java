@@ -105,6 +105,15 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         return value == null ? JsonValue.JsonObject.EMPTY : value;
     }
 
+    /** The list {@code key}, which must be present. */
+    <T> List<T> list(String key, Function<JsonValue, T> read) {
+        List<T> values = optionalList(key, read);
+        if (values == null) {
+            throw mustBe(key, "an array");
+        }
+        return values;
+    }
+
     List<String> strings(String key) {
         List<String> values = optionalStrings(key);
         if (values == null) {

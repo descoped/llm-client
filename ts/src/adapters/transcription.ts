@@ -100,6 +100,8 @@ function fieldsOf(kind: ProviderKind): Fields {
       return { url: true, oneLanguage: false, vocabulary: true, prompt: false, speakers: true };
     case "anthropic":
       throw LlmClientError.configuration("anthropic has no speech to text");
+    case "system_one":
+      throw LlmClientError.configuration("system_one has no speech to text");
     default:
       return assertNever(kind, "unhandled ProviderKind");
   }

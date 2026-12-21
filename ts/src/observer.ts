@@ -6,9 +6,11 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
+import type { DecisionRequest, DecisionResponse } from "./decision.js";
 import type {
   Chat,
   ChunkStream,
+  Decider,
   Embedder,
   ImageGenerator,
   Provider,
@@ -42,7 +44,8 @@ export type Operation =
   | "transcribe"
   | "generate_image"
   | "generate_speech"
-  | "generate_speech_stream";
+  | "generate_speech_stream"
+  | "decide";
 
 /** The wait the retry policy decided on after an attempt (§6.2). */
 export interface RetryWait {
@@ -294,6 +297,7 @@ class ObservedProvider implements Provider {
   readonly transcriber?: Transcriber;
   readonly imageGenerator?: ImageGenerator;
   readonly speechGenerator?: SpeechGenerator;
+  readonly decider?: Decider;
   #nextCallId = 1;
 
   constructor(inner: Provider, observer: LlmObserver) {
@@ -330,6 +334,13 @@ class ObservedProvider implements Provider {
         generateSpeech: (request, signal) => this.#generateSpeech(speech, request, signal),
         generateSpeechStream: (request, signal) =>
           this.#generateSpeechStream(speech, request, signal),
+      };
+    }
+    const decider = inner.decider;
+    if (decider !== undefined) {
+      this.decider = {
+        capabilities: () => decider.capabilities(),
+        decide: (request, signal) => this.#decide(decider, request, signal),
       };
     }
   }
@@ -475,6 +486,22 @@ class ObservedProvider implements Provider {
     return observedStream(inner, call, SPEECH_CHUNKS);
   }
 
+  async #decide(
+    decider: Decider,
+    request: DecisionRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<DecisionResponse> {
+    const call = this.#begin("decide", request.model);
+    try {
+      const response = await CALL.run(call.state, () => decider.decide(request, signal));
+      call.finish("ok", undefined, undefined, decisionTokens(response.usage));
+      return response;
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+  }
+
   close(): void {
     this.#inner.close();
   }
@@ -489,6 +516,17 @@ export function callUsage(usage: EmbeddingResponse["usage"]): TokenUsage | undef
   return usage === undefined
     ? undefined
     : { input_tokens: usage.input_tokens, output_tokens: 0, cached_tokens: 0 };
+}
+
+/** The tokens of a `decide` call as an event and a limiter get them: a count it does not have is `0` there. */
+export function decisionTokens(usage: DecisionResponse["usage"]): TokenUsage | undefined {
+  return usage === undefined
+    ? undefined
+    : {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens ?? 0,
+        cached_tokens: usage.cached_input_tokens ?? 0,
+      };
 }
 
 /** The counted tokens as an event and a limiter get them; absent when the provider reports none. */

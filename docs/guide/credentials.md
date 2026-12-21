@@ -42,6 +42,7 @@ an incompatible variant, omitting a required credential, passing a closed creden
 | `openai_compatible` (standard) | `api_key`, or `None` on exact loopback (`localhost`, `127.0.0.1`, `[::1]`) | `Authorization: Bearer <key>` (omitted when `None`) | `None` on non-loopback hosts, `oauth_bearer`, `gcp_adc` |
 | `openai_compatible` (Azure: `deployment` and `api_version` set) | `api_key` | `api-key: <key>` | `None` (even on loopback), `oauth_bearer`, `gcp_adc` |
 | `openrouter` | `api_key` | `Authorization: Bearer <key>` | `None`, `oauth_bearer`, `gcp_adc` |
+| `system_one` | `api_key`, `oauth_bearer`, or `None` on exact loopback | `Authorization: Bearer <secret>` (omitted when `None`) | `None` on non-loopback hosts, `gcp_adc` |
 | `anthropic` | `api_key`, `oauth_bearer` | Always `anthropic-version: 2023-06-01`; `x-api-key: <key>` for `api_key`, or `Authorization: Bearer <token>` and `anthropic-beta: oauth-2025-04-20` for `oauth_bearer` | `None`, `gcp_adc` |
 | `gemini` | `api_key`, `oauth_bearer`, `gcp_adc` (with `access_token`) | `x-goog-api-key: <key>` for `api_key`; `Authorization: Bearer <token>` for `oauth_bearer`; `Authorization: Bearer <access_token>` to Vertex AI for `gcp_adc` | `None`, `gcp_adc` without `access_token` |
 
@@ -53,9 +54,9 @@ credential's `project` and `location`, and requires a non-empty `access_token` a
 `ProviderAuthMode` is a closed, secret-free enum: `unspecified`, `api_key`, `oauth_bearer`, and
 `gcp_adc`. Calling `auth_mode()` on a `ProviderCredential` returns its variant.
 
-Calling `auth_mode()` on a `Provider` returns `unspecified` for a keyless loopback `openai_compatible` provider,
-and the credential's mode for all other providers. Because `ProviderAuthMode` carries no secret bytes, it is safe for
-health checks, logs, and status endpoints.
+Calling `auth_mode()` on a `Provider` returns `unspecified` for a keyless loopback `openai_compatible` or `system_one`
+provider, and the credential's mode for all other providers. Because `ProviderAuthMode` carries no secret bytes, it is
+safe for health checks, logs, and status endpoints.
 
 ## Credential reuse across profiles and models
 

@@ -43,6 +43,7 @@ and coding assistants.
 - [Transcription](guide/transcription.md): audio transcription with word timestamps and speaker diarization.
 - [Images](guide/images.md): text-to-image generation and image editing.
 - [Text to speech](guide/speech.md): text-to-speech synthesis in WAV, raw PCM, or MP3.
+- [Decisions](guide/decisions.md): calibrated probabilities for yes/no, choice, and score questions about a state.
 
 ### Reliability and security
 

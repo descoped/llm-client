@@ -192,7 +192,7 @@ pub enum ContentBlock {
 }
 
 /// An optional field that is `null` counts as absent (spec §1.5).
-fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+pub(crate) fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de> + Default,
@@ -1639,7 +1639,8 @@ impl LlmResponse {
                 ProviderKind::Openai => data.get("container_id")?.as_str(),
                 ProviderKind::Gemini
                 | ProviderKind::Openrouter
-                | ProviderKind::OpenaiCompatible => None,
+                | ProviderKind::OpenaiCompatible
+                | ProviderKind::SystemOne => None,
             },
             ContentBlock::Text { .. }
             | ContentBlock::Image { .. }

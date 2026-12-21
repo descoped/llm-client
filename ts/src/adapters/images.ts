@@ -87,6 +87,8 @@ function missingFields(kind: ProviderKind): readonly Field[] {
       return ["size", "quality", "count", "seed"];
     case "anthropic":
       throw LlmClientError.configuration("anthropic makes no images");
+    case "system_one":
+      throw LlmClientError.configuration("system_one makes no images");
     default:
       return assertNever(kind, "unhandled ProviderKind");
   }
