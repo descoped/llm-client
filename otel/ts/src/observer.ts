@@ -163,6 +163,7 @@ export class OpenTelemetryObserver implements LlmObserver {
       case "generate_image":
       case "generate_speech":
       case "generate_speech_stream":
+      case "decide":
         this.#measure(event, attributes);
         break;
       case "embed":
@@ -280,6 +281,8 @@ function operationName(operation: Operation, kind: ProviderKind): string {
     case "generate_speech":
     case "generate_speech_stream":
       return kind === "gemini" ? "generate_content" : "speech_generation";
+    case "decide":
+      return "decision";
     case "list_models":
       return "list_models";
     default:
@@ -299,6 +302,8 @@ function providerName(profile: string, kind: ProviderKind): string {
       return "anthropic";
     case "openrouter":
       return "openrouter";
+    case "system_one":
+      return "system_one";
     default:
       return assertNever(kind);
   }
