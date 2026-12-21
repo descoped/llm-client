@@ -88,7 +88,9 @@ for Java, and `go test -coverprofile` for Go. The Rust job also writes clippy's 
 crate's pinned toolchain, since the analysis imports clippy's findings rather than running it. Its scan job
 (`.github/workflows/sonar-scan.yml`) waits for that coverage job only. It first runs `.github/scripts/sonar-project.sh`,
 which creates the project if it does not exist and names its main branch `main` (SonarCloud names it `master`, and
-cannot rename it once a branch named `main` has been analysed), then runs the scanner from the repository root with
+cannot rename it once a branch named `main` has been analysed), and sets its new code to the last 30 days, without
+which SonarCloud computes no quality gate (its default, the previous version, needs a project version that this
+analysis does not set). It then runs the scanner from the repository root with
 `-Dproject.settings=.sonar/<language>.properties`. A run on `main` is the baseline; a run on another branch with an
 open pull request is analysed as that pull request, and one without as a branch. The run never fails on the quality
 gate: `.github/scripts/sonar-issues.py` waits for SonarCloud to process the analysis, applies the language's triage
