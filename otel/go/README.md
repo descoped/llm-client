@@ -21,6 +21,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -67,7 +68,11 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer provider.Close()
-	reply, err := provider.Dispatch(ctx, llmclient.LlmRequest{
+	chat, ok := provider.Chat()
+	if !ok {
+		return errors.New("the provider has no chat")
+	}
+	reply, err := chat.Dispatch(ctx, llmclient.LlmRequest{
 		Model: "llama3.2:1b", Messages: []llmclient.Message{llmclient.UserMessage("Ping")}, MaxTokens: 32,
 	})
 	if err != nil {
