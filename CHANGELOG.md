@@ -46,6 +46,7 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Rust:** `ToolSearch` is re-exported at the crate root, like every other provider tool's options type.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 
