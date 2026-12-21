@@ -610,6 +610,30 @@ call=1 op=dispatch provider=openai outcome=ok attempts=1
 live="Hello!" replayed="Hello!" entries=1
 ```
 
+## OpenTelemetry
+
+`github.com/descoped/llm-client/otel/go` is an optional module with one observer. It reports every call as an
+OpenTelemetry span and as metrics; see [Observer](observer.md#opentelemetry) for what that means. It is a module of its
+own, so the client module keeps its zero dependencies. Your application chooses the SDK and where the data goes.
+
+```sh
+go get github.com/descoped/llm-client/otel/go
+```
+
+`NewObserver` takes `Options`. Its zero value uses the global tracer and meter providers of your application:
+
+```go
+observer, err := llmclientotel.NewObserver(llmclientotel.Options{})
+if err != nil {
+	return err
+}
+provider, err := llmclient.OpenAI(apiKey,
+	llmclient.WithClientOptions(llmclient.ClientOptions{Observer: observer}))
+```
+
+The [module's README](../../otel/go/README.md) has a complete program that sends to an OTLP collector, and the
+[contract for all languages](../../otel/README.md) names every span, metric and attribute.
+
 ## Next
 
 - [Names across languages](names.md) maps the main Go type, factory, method, and error names to Rust, TypeScript,
