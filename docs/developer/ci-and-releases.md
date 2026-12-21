@@ -111,6 +111,12 @@ comment. It refuses any other resolution, and an entry whose rule or file differ
 entry never marks another issue. Marking an issue needs the token's user to hold "Administer Issues" on the project;
 without it the run says so and still writes the table.
 
+Not finished: SonarCloud's Java analyser (SonarJava 9.0) drops, without a log line, every file with a case label that
+matches several patterns (`case A _, B _ ->`, Java 22), so those files have no measures and no findings. The Java code
+is right as it is and stays so; SonarJava's fix (sonar-java commit `4f92809a62`, "add support for multiple case
+patterns") is merged upstream and ships with its next release. Once SonarCloud runs it, the Java scan's log reports a
+full analysis of every main and test file.
+
 ## Dependency updates
 
 `.github/renovate.json` schedules weekly updates before 06:00 Monday (`Europe/Oslo`) and holds each version update
