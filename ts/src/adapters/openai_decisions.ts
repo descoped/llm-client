@@ -9,13 +9,14 @@ import {
   type DecisionResponse,
   type DecisionState,
   type Question,
+  type StatePart,
 } from "../decision.js";
 import type { ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { isPlainObject } from "../types.js";
+import { isPlainObject, type JsonValue } from "../types.js";
 import { withOptions } from "./provider_options.js";
-import { jsonInString, openAiErrorFields } from "./shared.js";
+import { jsonInString, mediaUrl, openAiErrorFields } from "./shared.js";
 import {
   Fields,
   isProbability,
@@ -36,35 +37,53 @@ const OPENAI_ANSWER: AnswerWire = {
 };
 
 /**
- * Every question type, a JSON state and refusals, and no definitions of yes and no, for which OpenAI's `predicate`
- * has no field.
+ * Every question type, a JSON state, a state made of parts and refusals, and no definitions of yes and no, for which
+ * OpenAI's `predicate` has no field.
  */
 export function openAiDecisionCapabilities(): DecisionCapabilities {
   return {
     question_types: new Set(ALL_QUESTION_TYPES),
     yes_no_definitions: false,
     state_json: true,
+    state_parts: true,
     refusal: true,
   };
 }
 
 /**
  * Step 5 of the pre-flight: OpenAI takes JSON as an object or an array of objects, so a JSON array that holds
- * anything else is `configuration`.
+ * anything else is `configuration`, as the whole state or as a part of it.
  */
 export function checkOpenAiState(state: DecisionState): void {
   switch (state.kind) {
     case "text":
       return;
     case "json":
-      if (Array.isArray(state.value) && !state.value.every(isPlainObject)) {
-        throw LlmClientError.configuration(
-          "openai takes a JSON state as an object or an array of objects",
-        );
-      }
-      return;
+      return checkJson(state.value);
+    case "parts":
+      return state.parts.forEach(checkPart);
     default:
       assertNever(state, "unhandled DecisionState");
+  }
+}
+
+function checkPart(part: StatePart): void {
+  switch (part.kind) {
+    case "json":
+      return checkJson(part.value);
+    case "text":
+    case "image":
+      return;
+    default:
+      assertNever(part, "unhandled StatePart");
+  }
+}
+
+function checkJson(value: JsonValue): void {
+  if (Array.isArray(value) && !value.every(isPlainObject)) {
+    throw LlmClientError.configuration(
+      "openai takes JSON in a state as an object or an array of objects",
+    );
   }
 }
 
@@ -85,9 +104,29 @@ function wireInput(state: DecisionState): unknown {
     case "text":
       return state.text;
     case "json":
-      return [{ role: "user", content: [{ type: "input_json", data: state.value }] }];
+      return userMessage([state]);
+    case "parts":
+      return userMessage(state.parts);
     default:
       return assertNever(state, "unhandled DecisionState");
+  }
+}
+
+/** The `input` of one user message made of `parts`. */
+function userMessage(parts: readonly StatePart[]): unknown {
+  return [{ role: "user", content: parts.map(wirePart) }];
+}
+
+function wirePart(part: StatePart): Record<string, unknown> {
+  switch (part.kind) {
+    case "text":
+      return { type: "input_text", text: part.text };
+    case "json":
+      return { type: "input_json", data: part.value };
+    case "image":
+      return { type: "input_image", image_url: mediaUrl(part.source) };
+    default:
+      return assertNever(part, "unhandled StatePart");
   }
 }
 

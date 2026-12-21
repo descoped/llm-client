@@ -59,6 +59,7 @@ export {
   type DecisionUsage,
   type Question,
   type QuestionType,
+  type StatePart,
 } from "./decision.js";
 export {
   captureSafeHeaders,
