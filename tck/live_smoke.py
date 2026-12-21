@@ -148,10 +148,11 @@ CALL = re.compile(
 # The order every runner checks a target in: a failure is at the first check not reported ok.
 # anthropic, openai and gemini add prompt_cache (anthropic's wire changes with the flag, openai and
 # gemini cache a long prompt on their own); they and openrouter add the edge checks: every request
-# feature their adapters map. A check a model refuses with a 400 is reported as refused_by_model, not failed.
-# openai and gemini cache as best effort: a prompt_cache reply that reads nothing back is reported
-# ok with not_cached, and a web_search answer that names no source with not_cited. An openai model decides whether to reason: a thinking_replay turn without
-# reasoning is ok with not_reasoned.
+# feature their adapters map. A check a model refuses with a 400 is reported as refused_by_model,
+# not failed. openai and gemini cache as best effort: a prompt_cache reply that reads nothing back
+# is reported ok with not_cached, and a web_search answer that names no source with not_cited. An
+# openai model decides whether to reason: a thinking_replay turn without reasoning is ok with
+# not_reasoned.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
 EDGE_CHECKS = (
     *CHECKS[:-1],
@@ -219,7 +220,10 @@ COMPAT_CHECKS = {
 
 def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
     if vendor not in EDGE_VENDORS:
-        return (*CHECKS, *(check for var, checks in COMPAT_CHECKS.items() if var in values for check in checks))
+        return (
+            *CHECKS,
+            *(check for var, checks in COMPAT_CHECKS.items() if var in values for check in checks),
+        )
     left_out = {
         "prompt_cache": vendor in NO_PROMPT_CACHE,
         "web_fetch": vendor in NO_WEB_FETCH,
@@ -337,6 +341,54 @@ class Outcome:
     def complete(self) -> bool:
         return self.checks == len(self.expected)
 
+    @property
+    def state(self) -> str:
+        if self.failed_at is not None:
+            return f"FAIL at {self.failed_at}"
+        if not self.complete:
+            return f"incomplete ({self.checks} checks)"
+        return "ok"
+
+    def record_ok(self, m: re.Match[str], line: str) -> None:
+        """A check passed: its tokens, and what the model refused or left out."""
+        self.checks += 1
+        self.input_tokens += int(m.group(3) or 0)
+        self.output_tokens += int(m.group(4) or 0)
+        self.cached_tokens += int(m.group(5) or 0)
+        if m.group(6):
+            self.refused.append(m.group(2))
+        self.refused.extend(f"{m.group(2)}:{p}" for p in REFUSED_PARAM.findall(line))
+        self.notes.extend(f"{m.group(2)}:{n}" for n in VENDOR_NOTE.findall(line))
+
+    def record_attempt(self, m: re.Match[str], line: str) -> None:
+        """One HTTP attempt: its status, and the wait when it was retried."""
+        self.attempts.append(m.group(2))
+        if m.group(4) is not None:
+            self.retries.append(m.group(2))
+            self.retry_wait_ms += int(m.group(4))
+
+    def record_call(self, m: re.Match[str], line: str) -> None:
+        """One whole call: its time, and the slowest call so far."""
+        ms = int(m.group(4))
+        if not self.calls_ms or ms > max(self.calls_ms):
+            self.slowest = f"{m.group(2)} {m.group(3)}"
+        self.calls_ms.append(ms)
+
+    def record_failure(self, m: re.Match[str], line: str) -> None:
+        """The first failure is at the first check not reported ok."""
+        if self.failed_at is None:
+            self.failed_at = self.expected[min(self.checks, len(self.expected) - 1)]
+
+
+# Each line a runner prints that names a target, and what it records; a line counts once, for the
+# first pattern it matches.
+RECORDERS = (
+    (OK, Outcome.record_ok),
+    (ATTEMPT, Outcome.record_attempt),
+    (CALL, Outcome.record_call),
+    (FAIL, Outcome.record_failure),
+)
+
 
 def run_language(
     lang: str, chosen: dict[str, dict[str, str]], cassettes: Path
@@ -355,35 +407,11 @@ def run_language(
     assert proc.stdout is not None
     for line in proc.stdout:
         print(line, end="", flush=True)
-        if m := OK.search(line):
-            outcome = outcomes.get(m.group(1))
-            if outcome is not None:
-                outcome.checks += 1
-                outcome.input_tokens += int(m.group(3) or 0)
-                outcome.output_tokens += int(m.group(4) or 0)
-                outcome.cached_tokens += int(m.group(5) or 0)
-                if m.group(6):
-                    outcome.refused.append(m.group(2))
-                outcome.refused.extend(f"{m.group(2)}:{p}" for p in REFUSED_PARAM.findall(line))
-                outcome.notes.extend(f"{m.group(2)}:{n}" for n in VENDOR_NOTE.findall(line))
-        elif m := ATTEMPT.search(line):
-            outcome = outcomes.get(m.group(1))
-            if outcome is not None:
-                outcome.attempts.append(m.group(2))
-                if m.group(4) is not None:
-                    outcome.retries.append(m.group(2))
-                    outcome.retry_wait_ms += int(m.group(4))
-        elif m := CALL.search(line):
-            outcome = outcomes.get(m.group(1))
-            if outcome is not None:
-                ms = int(m.group(4))
-                if not outcome.calls_ms or ms > max(outcome.calls_ms):
-                    outcome.slowest = f"{m.group(2)} {m.group(3)}"
-                outcome.calls_ms.append(ms)
-        elif m := FAIL.search(line):
-            outcome = outcomes.get(m.group(1))
-            if outcome is not None and outcome.failed_at is None:
-                outcome.failed_at = outcome.expected[min(outcome.checks, len(outcome.expected) - 1)]
+        for pattern, record in RECORDERS:
+            if m := pattern.search(line):
+                if (outcome := outcomes.get(m.group(1))) is not None:
+                    record(outcome, m, line)
+                break
     return outcomes, proc.wait()
 
 
@@ -455,8 +483,36 @@ def main() -> int:
 
     directory = Path(os.environ.get("LLM_CLIENT_SECRETS_DIR", "~/.config/llm-client/secrets"))
     directory = directory.expanduser()
+    chosen = choose_vendors(args.vendors or list(VENDORS), directory)
+    if not chosen:
+        print(f"nothing to run: no vendor has its credentials (secrets directory: {directory})")
+        return 1
+
+    calls = (
+        sum(paid_calls(name, values) for name, values in chosen.items())
+        * len(langs)
+        * max(len(models), 1)
+    )
+    on = f"; models: {', '.join(models)}" if models else ""
+    print(
+        f"vendors: {', '.join(chosen)}; languages: {', '.join(langs)}{on}; "
+        f"at most {calls} paid calls"
+    )
+    if args.dry_run:
+        return 0
+
+    if models:
+        passed = run_models(chosen, models, langs, args.keep_going)
+    else:
+        passed = run_round(chosen, langs, args.keep_going, CASSETTES)
+    return 0 if passed else 1
+
+
+def choose_vendors(names: list[str], directory: Path) -> dict[str, dict[str, str]]:
+    """The named vendors whose credentials are found, with their values; says why each other one
+    is skipped."""
     chosen: dict[str, dict[str, str]] = {}
-    for name in args.vendors or list(VENDORS):
+    for name in names:
         try:
             values, missing = resolve(VENDORS[name], directory)
         except SecretFileError as err:
@@ -466,33 +522,25 @@ def main() -> int:
             print(f"skip {name}: no {', no '.join(missing)}")
         else:
             chosen[name] = values
-    if not chosen:
-        print(f"nothing to run: no vendor has its credentials (secrets directory: {directory})")
-        return 1
+    return chosen
 
-    calls = sum(paid_calls(name, values) for name, values in chosen.items()) * len(langs) * max(len(models), 1)
-    on = f"; models: {', '.join(models)}" if models else ""
-    print(
-        f"vendors: {', '.join(chosen)}; languages: {', '.join(langs)}{on}; "
-        f"at most {calls} paid calls"
-    )
-    if args.dry_run:
-        return 0
 
-    if not models:
-        return 0 if run_round(chosen, langs, args.keep_going, CASSETTES) else 1
-    # One round per model, each with its own cassettes; every model runs whatever the others did.
+def run_models(
+    chosen: dict[str, dict[str, str]], models: list[str], langs: list[str], keep_going: bool
+) -> bool:
+    """One round per model of the one chosen vendor, each with its own cassettes; every model runs
+    whatever the others did. Prints a line per model and says whether all passed."""
     (name,) = chosen
     var = f"SMOKE_{name.upper()}_MODEL"
     passed: dict[str, bool] = {}
     for model in models:
         print(f"\n##### {name} model {model}", flush=True)
         round_chosen = {name: {**chosen[name], var: model}}
-        passed[model] = run_round(round_chosen, langs, args.keep_going, CASSETTES / model)
+        passed[model] = run_round(round_chosen, langs, keep_going, CASSETTES / model)
     print(f"\n##### {name} models")
     for model, ok in passed.items():
         print(f"{model:<32} {'ok' if ok else 'FAIL'}")
-    return 0 if all(passed.values()) else 1
+    return all(passed.values())
 
 
 def run_round(
@@ -503,6 +551,36 @@ def run_round(
     for stale in cassettes.glob("*.json"):
         stale.unlink()
 
+    results, exits = run_languages(chosen, langs, keep_going, cassettes)
+
+    print("\n=== summary")
+    ok = True
+    for lang, outcomes in results.items():
+        for name, o in outcomes.items():
+            ok = ok and o.state == "ok"
+            print_outcome(lang, name, o)
+        if exits[lang] != 0 and all(o.failed_at is None for o in outcomes.values()):
+            print(f"{lang:<7} exited {exits[lang]} without a smoke failure: see its output above")
+            ok = False
+    total_in = sum(o.input_tokens for outcomes in results.values() for o in outcomes.values())
+    total_out = sum(o.output_tokens for outcomes in results.values() for o in outcomes.values())
+    print(f"tokens: input {total_in}, output {total_out}")
+    for name in chosen:
+        passed = [
+            lang for lang in results if (o := results[lang].get(name)) and o.failed_at is None
+        ]
+        if note := compare_cassettes(name, passed, cassettes):
+            print(note)
+            ok = ok and "differ" not in note
+    print(f"cassettes: {cassettes.relative_to(REPO)}/")
+    return ok
+
+
+def run_languages(
+    chosen: dict[str, dict[str, str]], langs: list[str], keep_going: bool, cassettes: Path
+) -> tuple[dict[str, dict[str, Outcome]], dict[str, int]]:
+    """Runs the chosen vendors in each language in turn; a vendor that failed in one language is
+    skipped in the languages after it, unless `keep_going`. Returns the outcomes and exit codes."""
     results: dict[str, dict[str, Outcome]] = {}
     exits: dict[str, int] = {}
     failed: dict[str, str] = {}
@@ -520,58 +598,36 @@ def run_round(
             # toolchain missing): the exit code tells, and the vendor still runs in other languages.
             if outcome.failed_at is not None or (outcome.checks and not outcome.complete):
                 failed.setdefault(name, lang)
+    return results, exits
 
-    print("\n=== summary")
-    total_in = total_out = 0
-    ok = True
-    for lang, outcomes in results.items():
-        for name, o in outcomes.items():
-            total_in += o.input_tokens
-            total_out += o.output_tokens
-            if o.failed_at is not None:
-                state = f"FAIL at {o.failed_at}"
-            elif not o.complete:
-                state = f"incomplete ({o.checks} checks)"
-            else:
-                state = "ok"
-            ok = ok and state == "ok"
-            tokens = f"input {o.input_tokens:>6}  output {o.output_tokens:>6}"
-            if o.cached_tokens:
-                tokens += f"  cached {o.cached_tokens:>6}"
 
-            print(f"{lang:<7} {name:<11} {state:<24} {tokens}")
-            if o.refused:
-                print(f"{'':<7} {'':<11} refused by the model: {', '.join(o.refused)}")
-            if o.notes:
-                print(f"{'':<7} {'':<11} left out by the model: {', '.join(o.notes)}")
-            if o.calls_ms:
-                ms = sorted(o.calls_ms)
-                median = ms[len(ms) // 2] / 1000
-                slowest = ms[-1] / 1000
-                statuses = {s: o.attempts.count(s) for s in dict.fromkeys(o.attempts)}
-                seen = ", ".join(f"{s} x{n}" for s, n in statuses.items())
-                print(
-                    f"{'':<7} {'':<11} calls {len(ms)}: median {median:.1f} s,"
-                    f" slowest {slowest:.1f} s ({o.slowest}); attempts: {seen}"
-                )
-            if o.retries:
-                counts = {s: o.retries.count(s) for s in dict.fromkeys(o.retries)}
-                seen = ", ".join(f"{s} x{n}" for s, n in counts.items())
-                waited = o.retry_wait_ms / 1000
-                print(f"{'':<7} {'':<11} retried {len(o.retries)}: {seen}, waited {waited:.1f} s")
-        if exits[lang] != 0 and all(o.failed_at is None for o in outcomes.values()):
-            print(f"{lang:<7} exited {exits[lang]} without a smoke failure: see its output above")
-            ok = False
-    print(f"tokens: input {total_in}, output {total_out}")
-    for name in chosen:
-        passed = [
-            lang for lang in results if (o := results[lang].get(name)) and o.failed_at is None
-        ]
-        if note := compare_cassettes(name, passed, cassettes):
-            print(note)
-            ok = ok and "differ" not in note
-    print(f"cassettes: {cassettes.relative_to(REPO)}/")
-    return ok
+def print_outcome(lang: str, name: str, o: Outcome) -> None:
+    """The summary lines of one target: its state and tokens, what the model refused or left
+    out, the times of its calls and its retries."""
+    tokens = f"input {o.input_tokens:>6}  output {o.output_tokens:>6}"
+    if o.cached_tokens:
+        tokens += f"  cached {o.cached_tokens:>6}"
+
+    print(f"{lang:<7} {name:<11} {o.state:<24} {tokens}")
+    if o.refused:
+        print(f"{'':<7} {'':<11} refused by the model: {', '.join(o.refused)}")
+    if o.notes:
+        print(f"{'':<7} {'':<11} left out by the model: {', '.join(o.notes)}")
+    if o.calls_ms:
+        ms = sorted(o.calls_ms)
+        median = ms[len(ms) // 2] / 1000
+        slowest = ms[-1] / 1000
+        statuses = {s: o.attempts.count(s) for s in dict.fromkeys(o.attempts)}
+        seen = ", ".join(f"{s} x{n}" for s, n in statuses.items())
+        print(
+            f"{'':<7} {'':<11} calls {len(ms)}: median {median:.1f} s,"
+            f" slowest {slowest:.1f} s ({o.slowest}); attempts: {seen}"
+        )
+    if o.retries:
+        counts = {s: o.retries.count(s) for s in dict.fromkeys(o.retries)}
+        seen = ", ".join(f"{s} x{n}" for s, n in counts.items())
+        waited = o.retry_wait_ms / 1000
+        print(f"{'':<7} {'':<11} retried {len(o.retries)}: {seen}, waited {waited:.1f} s")
 
 
 if __name__ == "__main__":
