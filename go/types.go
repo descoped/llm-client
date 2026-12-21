@@ -56,7 +56,7 @@ func decodeStrictObjectRaw(data []byte) (map[string]json.RawMessage, error) {
 		return nil, fmt.Errorf("expected '}' closing JSON object, got %v", endTok)
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return raw, nil
@@ -132,7 +132,7 @@ func decodeJSONObjectMap(raw json.RawMessage) (map[string]any, error) {
 		return nil, fmt.Errorf("expected JSON object")
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return m, nil
@@ -146,7 +146,7 @@ func decodeAnyPreserveNumbers(raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return v, nil
@@ -381,7 +381,7 @@ type TextBlock struct {
 	Citations []Citation
 }
 
-func (TextBlock) isContentBlock()          {}
+func (TextBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (TextBlock) ContentBlockKind() string { return "text" }
 
 func (b TextBlock) MarshalJSON() ([]byte, error) {
@@ -407,7 +407,7 @@ type Base64Source struct {
 	Data string
 }
 
-func (Base64Source) isMediaSource()          {}
+func (Base64Source) isMediaSource()          { /* seals the MediaSource union */ }
 func (Base64Source) MediaSourceKind() string { return "base64" }
 
 func (s Base64Source) MarshalJSON() ([]byte, error) {
@@ -423,7 +423,7 @@ type URLSource struct {
 	URL string
 }
 
-func (URLSource) isMediaSource()          {}
+func (URLSource) isMediaSource()          { /* seals the MediaSource union */ }
 func (URLSource) MediaSourceKind() string { return "url" }
 
 func (s URLSource) MarshalJSON() ([]byte, error) {
@@ -485,8 +485,8 @@ type ImageBlock struct {
 	Source MediaSource
 }
 
-func (ImageBlock) isContentBlock()          {}
-func (ImageBlock) isMediaBlock()            {}
+func (ImageBlock) isContentBlock()          { /* seals the ContentBlock union */ }
+func (ImageBlock) isMediaBlock()            { /* seals the MediaBlock union */ }
 func (ImageBlock) ContentBlockKind() string { return "image" }
 
 func (b ImageBlock) MarshalJSON() ([]byte, error) {
@@ -502,8 +502,8 @@ type DocumentBlock struct {
 	Filename *string
 }
 
-func (DocumentBlock) isContentBlock()          {}
-func (DocumentBlock) isMediaBlock()            {}
+func (DocumentBlock) isContentBlock()          { /* seals the ContentBlock union */ }
+func (DocumentBlock) isMediaBlock()            { /* seals the MediaBlock union */ }
 func (DocumentBlock) ContentBlockKind() string { return "document" }
 
 func (b DocumentBlock) MarshalJSON() ([]byte, error) {
@@ -527,7 +527,7 @@ type ToolUseBlock struct {
 	Namespace *string
 }
 
-func (ToolUseBlock) isContentBlock()          {}
+func (ToolUseBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ToolUseBlock) ContentBlockKind() string { return "tool_use" }
 
 func (b ToolUseBlock) MarshalJSON() ([]byte, error) {
@@ -565,7 +565,7 @@ type ToolResultBlock struct {
 	Data map[string]any
 }
 
-func (ToolResultBlock) isContentBlock()          {}
+func (ToolResultBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ToolResultBlock) ContentBlockKind() string { return "tool_result" }
 
 func (b ToolResultBlock) MarshalJSON() ([]byte, error) {
@@ -592,7 +592,7 @@ type ThinkingBlock struct {
 	Encrypted *string
 }
 
-func (ThinkingBlock) isContentBlock()          {}
+func (ThinkingBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ThinkingBlock) ContentBlockKind() string { return "thinking" }
 
 func (b ThinkingBlock) MarshalJSON() ([]byte, error) {
@@ -613,7 +613,7 @@ type RedactedThinkingBlock struct {
 	Data string
 }
 
-func (RedactedThinkingBlock) isContentBlock()          {}
+func (RedactedThinkingBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (RedactedThinkingBlock) ContentBlockKind() string { return "redacted_thinking" }
 
 func (b RedactedThinkingBlock) MarshalJSON() ([]byte, error) {
@@ -630,7 +630,7 @@ type ProviderToolBlock struct {
 	Data     map[string]any
 }
 
-func (ProviderToolBlock) isContentBlock()          {}
+func (ProviderToolBlock) isContentBlock()          { /* seals the ContentBlock union */ }
 func (ProviderToolBlock) ContentBlockKind() string { return "provider_tool" }
 
 func (b ProviderToolBlock) MarshalJSON() ([]byte, error) {
@@ -1060,10 +1060,10 @@ type ToolChoiceTool struct {
 	Name string
 }
 
-func (ToolChoiceAuto) isToolChoice()     {}
-func (ToolChoiceNone) isToolChoice()     {}
-func (ToolChoiceRequired) isToolChoice() {}
-func (ToolChoiceTool) isToolChoice()     {}
+func (ToolChoiceAuto) isToolChoice()     { /* seals the ToolChoice union */ }
+func (ToolChoiceNone) isToolChoice()     { /* seals the ToolChoice union */ }
+func (ToolChoiceRequired) isToolChoice() { /* seals the ToolChoice union */ }
+func (ToolChoiceTool) isToolChoice()     { /* seals the ToolChoice union */ }
 
 func (ToolChoiceAuto) ToolChoiceKind() string     { return "auto" }
 func (ToolChoiceNone) ToolChoiceKind() string     { return "none" }
@@ -1131,8 +1131,8 @@ type ResponseFormatJSONSchema struct {
 	Schema any
 }
 
-func (ResponseFormatAuto) isResponseFormat()       {}
-func (ResponseFormatJSONSchema) isResponseFormat() {}
+func (ResponseFormatAuto) isResponseFormat()       { /* seals the ResponseFormat union */ }
+func (ResponseFormatJSONSchema) isResponseFormat() { /* seals the ResponseFormat union */ }
 
 func (ResponseFormatAuto) ResponseFormatKind() string       { return "auto" }
 func (ResponseFormatJSONSchema) ResponseFormatKind() string { return "json_schema" }
@@ -1443,17 +1443,17 @@ type SafetyCategoryOther struct {
 	Reason string
 }
 
-func (SafetyCategorySafety) isSafetyCategory()            {}
-func (SafetyCategoryRecitation) isSafetyCategory()        {}
-func (SafetyCategoryBlocklist) isSafetyCategory()         {}
-func (SafetyCategoryProhibitedContent) isSafetyCategory() {}
-func (SafetyCategorySensitivePII) isSafetyCategory()      {}
-func (SafetyCategoryMalformedToolCall) isSafetyCategory() {}
-func (SafetyCategoryCyber) isSafetyCategory()             {}
-func (SafetyCategoryBio) isSafetyCategory()               {}
-func (SafetyCategoryFrontierLLM) isSafetyCategory()       {}
-func (SafetyCategoryGeneralHarms) isSafetyCategory()      {}
-func (SafetyCategoryOther) isSafetyCategory()             {}
+func (SafetyCategorySafety) isSafetyCategory()            { /* seals the SafetyCategory union */ }
+func (SafetyCategoryRecitation) isSafetyCategory()        { /* seals the SafetyCategory union */ }
+func (SafetyCategoryBlocklist) isSafetyCategory()         { /* seals the SafetyCategory union */ }
+func (SafetyCategoryProhibitedContent) isSafetyCategory() { /* seals the SafetyCategory union */ }
+func (SafetyCategorySensitivePII) isSafetyCategory()      { /* seals the SafetyCategory union */ }
+func (SafetyCategoryMalformedToolCall) isSafetyCategory() { /* seals the SafetyCategory union */ }
+func (SafetyCategoryCyber) isSafetyCategory()             { /* seals the SafetyCategory union */ }
+func (SafetyCategoryBio) isSafetyCategory()               { /* seals the SafetyCategory union */ }
+func (SafetyCategoryFrontierLLM) isSafetyCategory()       { /* seals the SafetyCategory union */ }
+func (SafetyCategoryGeneralHarms) isSafetyCategory()      { /* seals the SafetyCategory union */ }
+func (SafetyCategoryOther) isSafetyCategory()             { /* seals the SafetyCategory union */ }
 
 func (SafetyCategorySafety) SafetyCategoryKind() string            { return "safety" }
 func (SafetyCategoryRecitation) SafetyCategoryKind() string        { return "recitation" }
@@ -1590,12 +1590,12 @@ type FinishReasonFiltered struct {
 	Reason SafetyCategory
 }
 
-func (FinishReasonEndTurn) isFinishReason()      {}
-func (FinishReasonMaxTokens) isFinishReason()    {}
-func (FinishReasonStopSequence) isFinishReason() {}
-func (FinishReasonToolUse) isFinishReason()      {}
-func (FinishReasonPaused) isFinishReason()       {}
-func (FinishReasonFiltered) isFinishReason()     {}
+func (FinishReasonEndTurn) isFinishReason()      { /* seals the FinishReason union */ }
+func (FinishReasonMaxTokens) isFinishReason()    { /* seals the FinishReason union */ }
+func (FinishReasonStopSequence) isFinishReason() { /* seals the FinishReason union */ }
+func (FinishReasonToolUse) isFinishReason()      { /* seals the FinishReason union */ }
+func (FinishReasonPaused) isFinishReason()       { /* seals the FinishReason union */ }
+func (FinishReasonFiltered) isFinishReason()     { /* seals the FinishReason union */ }
 
 func (FinishReasonEndTurn) FinishReasonKind() string      { return "end_turn" }
 func (FinishReasonMaxTokens) FinishReasonKind() string    { return "max_tokens" }
@@ -2140,21 +2140,21 @@ type UpstreamRouteChunk struct {
 	Route UpstreamRoute
 }
 
-func (TextDeltaChunk) isStreamingChunk()         {}
-func (TextStopChunk) isStreamingChunk()          {}
-func (CitationChunk) isStreamingChunk()          {}
-func (ProviderToolChunk) isStreamingChunk()      {}
-func (ThinkingDeltaChunk) isStreamingChunk()     {}
-func (ThinkingSignatureChunk) isStreamingChunk() {}
-func (ThinkingEncryptedChunk) isStreamingChunk() {}
-func (RedactedThinkingChunk) isStreamingChunk()  {}
-func (ToolUseStartChunk) isStreamingChunk()      {}
-func (ToolUseDeltaChunk) isStreamingChunk()      {}
-func (ToolUseSignatureChunk) isStreamingChunk()  {}
-func (ToolUseStopChunk) isStreamingChunk()       {}
-func (MessageDeltaChunk) isStreamingChunk()      {}
-func (ModelIDChunk) isStreamingChunk()           {}
-func (UpstreamRouteChunk) isStreamingChunk()     {}
+func (TextDeltaChunk) isStreamingChunk()         { /* seals the StreamingChunk union */ }
+func (TextStopChunk) isStreamingChunk()          { /* seals the StreamingChunk union */ }
+func (CitationChunk) isStreamingChunk()          { /* seals the StreamingChunk union */ }
+func (ProviderToolChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ThinkingDeltaChunk) isStreamingChunk()     { /* seals the StreamingChunk union */ }
+func (ThinkingSignatureChunk) isStreamingChunk() { /* seals the StreamingChunk union */ }
+func (ThinkingEncryptedChunk) isStreamingChunk() { /* seals the StreamingChunk union */ }
+func (RedactedThinkingChunk) isStreamingChunk()  { /* seals the StreamingChunk union */ }
+func (ToolUseStartChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ToolUseDeltaChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ToolUseSignatureChunk) isStreamingChunk()  { /* seals the StreamingChunk union */ }
+func (ToolUseStopChunk) isStreamingChunk()       { /* seals the StreamingChunk union */ }
+func (MessageDeltaChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
+func (ModelIDChunk) isStreamingChunk()           { /* seals the StreamingChunk union */ }
+func (UpstreamRouteChunk) isStreamingChunk()     { /* seals the StreamingChunk union */ }
 
 func (TextDeltaChunk) StreamingChunkKind() string         { return "text_delta" }
 func (TextStopChunk) StreamingChunkKind() string          { return "text_stop" }

@@ -852,6 +852,9 @@ type visit struct {
 // credentialPointer is the type wellFormedText does not enter.
 var credentialPointer = reflect.TypeFor[*ProviderCredential]()
 
+// errProviderClosed is the configuration error for any operation on a closed provider (spec §2.5, step 2).
+const errProviderClosed = "provider has been closed"
+
 // errNotWellFormed is the configuration error for text that is not well-formed Unicode.
 const errNotWellFormed = "request is not encodable: a string is not well-formed Unicode"
 

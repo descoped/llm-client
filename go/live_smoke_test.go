@@ -501,7 +501,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 			t.Fatalf("%s/structured_output: response %q decoded to nil JSON object", targetName, rawText)
 		}
 		var trailing any
-		if err := dec.Decode(&trailing); err != io.EOF {
+		if dec.Decode(&trailing) != io.EOF {
 			t.Fatalf("%s/structured_output: unexpected trailing tokens in %q", targetName, rawText)
 		}
 		okVal, okIsBool := obj["ok"].(bool)
@@ -876,7 +876,7 @@ func smokeDecodeAnswer(text string) error {
 		return fmt.Errorf("reply is not JSON: %w", err)
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return fmt.Errorf("unexpected trailing tokens in %q", text)
 	}
 	okVal, _ := obj["ok"].(bool)
@@ -1699,7 +1699,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			if !strings.Contains(strings.ToLower(resp.Text), recording.Says) {
 				t.Fatalf("%s/transcription: unexpected transcript %q", targetName, resp.Text)
 			}
-			if detailed && !(resp.Words[0].Start < resp.Words[len(resp.Words)-1].End) {
+			if detailed && resp.Words[0].Start >= resp.Words[len(resp.Words)-1].End {
 				t.Fatalf("%s/transcription: the words are not in order: %v", targetName, resp.Words)
 			}
 			if resp.Usage == nil {

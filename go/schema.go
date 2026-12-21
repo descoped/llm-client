@@ -205,8 +205,7 @@ func walkDialect(
 	node any,
 	path string,
 	defs map[string]any,
-	optionalCount *int,
-	anyOfCount *int,
+	optionalCount, anyOfCount *int,
 ) *DialectViolation {
 	obj, ok := node.(map[string]any)
 	if !ok || obj == nil {

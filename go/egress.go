@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// headerContentType is the Content-Type header of a request body or an answer (RFC 9110, section 8.3).
+const headerContentType = "Content-Type"
+
 // MaxErrorBodyBytes caps error response body reads (1 MiB) so oversized error bodies never exhaust memory.
 const MaxErrorBodyBytes = 1_048_576
 
@@ -597,7 +600,7 @@ func unaryTypedCall[T any](
 		permit.release(readErr, nil, nil)
 		return zero, readErr
 	}
-	value, parseErr := parse(resp.Header.Get("Content-Type"), body)
+	value, parseErr := parse(resp.Header.Get(headerContentType), body)
 	if parseErr != nil {
 		pe := asProviderError(parseErr)
 		permit.release(pe, nil, nil)

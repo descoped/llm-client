@@ -531,6 +531,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 		// Next stops at the error (the stream is done), so read the producer's channel itself until it is
 		// closed: that proves the producer goroutine finished instead of blocking on a full rawCh.
 		for range stream.r.ch {
+			// discard: only the channel closing matters
 		}
 		done <- nil
 	}()
@@ -831,7 +832,7 @@ func TestSchemaGoNativeSlicesAndIntTypes(t *testing.T) {
 			"root": map[string]any{"$ref": "#/$defs/Node"},
 		},
 	}
-	if v := ValidateDialect(cyclicSchema); v == nil {
+	if ValidateDialect(cyclicSchema) == nil {
 		t.Fatal("expected cycle violation for $ref inside []map[string]any anyOf")
 	}
 

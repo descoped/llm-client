@@ -202,7 +202,7 @@ func OpenRouter(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 
 // OpenAICompatible constructs an OpenAI-compatible Chat Completions provider.
 // Pass apiKey == "" for keyless loopback servers; remote endpoints without an API key fail closed.
-func OpenAICompatible(baseURL string, apiKey string, opts ...DirectOption) (LlmProvider, error) {
+func OpenAICompatible(baseURL, apiKey string, opts ...DirectOption) (LlmProvider, error) {
 	u := baseURL
 	cfg := applyDirectOptions(&u, opts)
 	if cfg.baseURLSet {
@@ -471,6 +471,16 @@ func citationsIn(obj map[string]any, key string, read func(map[string]any) (Cita
 		}
 	}
 	return found
+}
+
+// bearerScheme is the Authorization scheme of an OAuth 2.0 bearer token with its separator (RFC 6750, section 2.1).
+const bearerScheme = "Bearer "
+
+// bearerAuthorization is the Authorization value for token, in a new slice the caller owns and wipes.
+func bearerAuthorization(token []byte) []byte {
+	value := make([]byte, 0, len(bearerScheme)+len(token))
+	value = append(value, bearerScheme...)
+	return append(value, token...)
 }
 
 // mcpToken is the place of an MCP server's token in a request body, prefix before it: it holds the
@@ -800,7 +810,7 @@ func decodeJSONMap(data []byte) (map[string]any, error) {
 		return nil, fmt.Errorf("expected JSON object")
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if dec.Decode(&trailing) != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	if err := checkFiniteNumbers(m); err != nil {

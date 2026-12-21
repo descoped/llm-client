@@ -245,7 +245,7 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 			if err := g.applyHeaders(httpReq, false); err != nil {
 				return nil, err
 			}
-			httpReq.Header.Set("Content-Type", payload.contentType)
+			httpReq.Header.Set(headerContentType, payload.contentType)
 			return httpReq, nil
 		},
 		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },

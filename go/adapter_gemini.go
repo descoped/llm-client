@@ -58,9 +58,7 @@ func NewGeminiProvider(
 	} else if tokBytes, ok := cred.exposeOAuthBearer(); ok {
 		defer clear(tokBytes)
 		authHeaderName = "Authorization"
-		authHeaderVal = make([]byte, 0, len("Bearer ")+len(tokBytes))
-		authHeaderVal = append(authHeaderVal, "Bearer "...)
-		authHeaderVal = append(authHeaderVal, tokBytes...)
+		authHeaderVal = bearerAuthorization(tokBytes)
 	} else if proj, loc, tokBytes, hasTok, ok := cred.exposeGCPADC(); ok {
 		if !hasTok {
 			return nil, NewConfigurationError("gcp_adc credential requires an access_token")
@@ -70,9 +68,7 @@ func NewGeminiProvider(
 		vertexProject = proj
 		vertexLocation = loc
 		authHeaderName = "Authorization"
-		authHeaderVal = make([]byte, 0, len("Bearer ")+len(tokBytes))
-		authHeaderVal = append(authHeaderVal, "Bearer "...)
-		authHeaderVal = append(authHeaderVal, tokBytes...)
+		authHeaderVal = bearerAuthorization(tokBytes)
 	} else {
 		return nil, NewConfigurationError("gemini provider requires a valid credential")
 	}
@@ -207,7 +203,7 @@ func (p *GeminiProvider) checkOpen(ctx context.Context) error {
 	closed := p.closed
 	p.mu.RUnlock()
 	if closed {
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	return nil
 }
@@ -216,7 +212,7 @@ func (p *GeminiProvider) applyAuthHeader(req *http.Request) error {
 	p.mu.RLock()
 	if p.closed || p.authHeaderVal == nil {
 		p.mu.RUnlock()
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	val := string(p.authHeaderVal.b)
 	p.mu.RUnlock()
@@ -228,7 +224,7 @@ func (p *GeminiProvider) applyHeaders(req *http.Request, stream bool) error {
 	if err := p.applyAuthHeader(req); err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(headerContentType, "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -810,7 +806,7 @@ func geminiMCPServers(tool MCPTool) map[string]any {
 	for _, server := range tool.Servers {
 		transport := map[string]any{"url": server.URL}
 		if server.Authorization != nil {
-			transport["headers"] = map[string]any{"Authorization": mcpToken{credential: server.Authorization, prefix: "Bearer "}}
+			transport["headers"] = map[string]any{"Authorization": mcpToken{credential: server.Authorization, prefix: bearerScheme}}
 		}
 		servers = append(servers, map[string]any{"name": server.Name, "streamableHttpTransport": transport})
 	}

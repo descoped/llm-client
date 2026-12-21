@@ -64,9 +64,7 @@ func NewAnthropicProvider(
 	} else if tokBytes, ok := cred.exposeOAuthBearer(); ok {
 		defer clear(tokBytes)
 		authHeaderName = "Authorization"
-		authHeaderVal = make([]byte, 0, len("Bearer ")+len(tokBytes))
-		authHeaderVal = append(authHeaderVal, "Bearer "...)
-		authHeaderVal = append(authHeaderVal, tokBytes...)
+		authHeaderVal = bearerAuthorization(tokBytes)
 		sendOAuthBeta = true
 	} else {
 		return nil, NewConfigurationError(fmt.Sprintf(
@@ -177,7 +175,7 @@ func (p *AnthropicProvider) checkOpen(ctx context.Context) error {
 	closed := p.closed
 	p.mu.RUnlock()
 	if closed {
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	return nil
 }
@@ -186,7 +184,7 @@ func (p *AnthropicProvider) applyAuthAndVersionHeaders(req *http.Request, mcp bo
 	p.mu.RLock()
 	if p.closed || p.authHeaderVal == nil {
 		p.mu.RUnlock()
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	val := string(p.authHeaderVal.b)
 	p.mu.RUnlock()
@@ -210,7 +208,7 @@ func (p *AnthropicProvider) applyHeaders(req *http.Request, stream, mcp bool) er
 	if err := p.applyAuthAndVersionHeaders(req, mcp); err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(headerContentType, "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}

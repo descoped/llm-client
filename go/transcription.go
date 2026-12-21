@@ -189,7 +189,7 @@ func (t *httpTranscriber) Transcribe(ctx context.Context, req TranscriptionReque
 			if err := t.applyHeaders(httpReq, false); err != nil {
 				return nil, err
 			}
-			httpReq.Header.Set("Content-Type", payload.contentType)
+			httpReq.Header.Set(headerContentType, payload.contentType)
 			return httpReq, nil
 		},
 		func(r errorResponse) *LlmProviderError { return t.classifyError(r, req.Model) },

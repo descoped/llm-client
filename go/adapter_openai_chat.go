@@ -27,6 +27,9 @@ const (
 	chatDialectOpenRouter
 )
 
+// errUnknownChatDialect is the error for a chatDialect outside the closed set above.
+const errUnknownChatDialect = "unknown chat dialect"
+
 // OpenAIChatProvider implements openai_compatible (Chat Completions / Azure / loopback) and openrouter.
 type OpenAIChatProvider struct {
 	profile      *ProviderProfile
@@ -77,9 +80,7 @@ func NewOpenAICompatibleProvider(
 			authHeader = make([]byte, len(keyBytes))
 			copy(authHeader, keyBytes)
 		} else {
-			authHeader = make([]byte, 0, len("Bearer ")+len(keyBytes))
-			authHeader = append(authHeader, "Bearer "...)
-			authHeader = append(authHeader, keyBytes...)
+			authHeader = bearerAuthorization(keyBytes)
 		}
 	}
 
@@ -128,9 +129,7 @@ func NewOpenRouterProvider(
 	}
 	defer clear(keyBytes)
 
-	authHeader := make([]byte, 0, len("Bearer ")+len(keyBytes))
-	authHeader = append(authHeader, "Bearer "...)
-	authHeader = append(authHeader, keyBytes...)
+	authHeader := bearerAuthorization(keyBytes)
 
 	caps := options.CapabilitiesOverride.Clone()
 	if caps == nil {
@@ -233,7 +232,7 @@ func (p *OpenAIChatProvider) endpointURL(operation string) (string, error) {
 		}
 		return base + "/" + operation, nil
 	default:
-		return "", NewConfigurationError("unknown chat dialect")
+		return "", NewConfigurationError(errUnknownChatDialect)
 	}
 }
 
@@ -264,7 +263,7 @@ func (p *OpenAIChatProvider) modelsURL() (string, error) {
 		}
 		return base + "/models", nil
 	default:
-		return "", NewConfigurationError("unknown chat dialect")
+		return "", NewConfigurationError(errUnknownChatDialect)
 	}
 }
 
@@ -276,7 +275,7 @@ func (p *OpenAIChatProvider) checkOpen(ctx context.Context) error {
 	closed := p.closed
 	p.mu.RUnlock()
 	if closed {
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	return nil
 }
@@ -285,13 +284,13 @@ func (p *OpenAIChatProvider) applyAuthAndVendorHeaders(req *http.Request) error 
 	p.mu.RLock()
 	if p.closed {
 		p.mu.RUnlock()
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	var authVal string
 	if p.hasAuth {
 		if p.authHeader == nil {
 			p.mu.RUnlock()
-			return NewConfigurationError("provider has been closed")
+			return NewConfigurationError(errProviderClosed)
 		}
 		authVal = string(p.authHeader.b)
 	}
@@ -321,7 +320,7 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 	if err := p.applyAuthAndVendorHeaders(req); err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(headerContentType, "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -444,7 +443,7 @@ func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any
 	case chatDialectAzure, chatDialectGenericCompat:
 		return openAIEmbeddingBody(req, "float", nil)
 	}
-	return nil, NewInternalError("unknown chat dialect")
+	return nil, NewInternalError(errUnknownChatDialect)
 }
 
 func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
@@ -470,7 +469,7 @@ func (p *OpenAIChatProvider) transcriptionBody(req TranscriptionRequest, audio r
 	case chatDialectAzure, chatDialectGenericCompat:
 		return openAITranscriptionBody(req, audio, "language")
 	}
-	return callBody{}, NewInternalError("unknown chat dialect")
+	return callBody{}, NewInternalError(errUnknownChatDialect)
 }
 
 func (p *OpenAIChatProvider) Transcriber() (Transcriber, bool) {
@@ -507,7 +506,7 @@ func (p *OpenAIChatProvider) imageBody(req ImageRequest) (callBody, error) {
 	case chatDialectGenericCompat:
 		return compatImageBody(req, true)
 	}
-	return callBody{}, NewInternalError("unknown chat dialect")
+	return callBody{}, NewInternalError(errUnknownChatDialect)
 }
 
 func (p *OpenAIChatProvider) ImageGenerator() (ImageGenerator, bool) {

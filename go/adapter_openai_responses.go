@@ -47,9 +47,7 @@ func NewOpenAIResponsesProvider(
 	}
 	defer clear(keyBytes)
 
-	authHeader := make([]byte, 0, len("Bearer ")+len(keyBytes))
-	authHeader = append(authHeader, "Bearer "...)
-	authHeader = append(authHeader, keyBytes...)
+	authHeader := bearerAuthorization(keyBytes)
 
 	caps := options.CapabilitiesOverride.Clone()
 	if caps == nil {
@@ -175,7 +173,7 @@ func (p *OpenAIResponsesProvider) checkOpen(ctx context.Context) error {
 	closed := p.closed
 	p.mu.RUnlock()
 	if closed {
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	return nil
 }
@@ -184,7 +182,7 @@ func (p *OpenAIResponsesProvider) authHeaderString() (string, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.closed || p.authHeader == nil {
-		return "", NewConfigurationError("provider has been closed")
+		return "", NewConfigurationError(errProviderClosed)
 	}
 	return string(p.authHeader.b), nil
 }
@@ -195,7 +193,7 @@ func (p *OpenAIResponsesProvider) applyHeaders(req *http.Request, stream bool) e
 		return err
 	}
 	req.Header.Set("Authorization", authVal)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(headerContentType, "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -926,12 +924,16 @@ func mapIncompleteReason(reason string) FinishReason {
 	}
 }
 
+// eventResponseFailed is the stream event of a failed response, and the message of its error when the response
+// names none.
+const eventResponseFailed = "response.failed"
+
 // failedResponseError is the error a failed response names: it is never an answer (spec §7).
 func failedResponseError(response map[string]any, model string) *LlmProviderError {
 	if errObj, ok := jsonMap(response, "error"); ok {
 		return classifyErrorObject(errObj, model)
 	}
-	return NewTransientError(500, "response.failed")
+	return NewTransientError(500, eventResponseFailed)
 }
 
 // classifyErrorObject is the error an OpenAI error object gives outside an error response: a
@@ -1132,13 +1134,13 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
 			chunks = append(chunks, ThinkingDeltaChunk{Text: delta})
 		}
-	case "response.completed", "response.incomplete", "response.failed":
+	case "response.completed", "response.incomplete", eventResponseFailed:
 		resp, ok := jsonMap(val, "response")
 		if !ok {
 			resp = val
 		}
 		status, _ := jsonString(resp, "status")
-		if status == "failed" || eventName == "response.failed" {
+		if status == "failed" || eventName == eventResponseFailed {
 			return nil, failedResponseError(resp, t.model)
 		}
 		if m, ok := jsonString(resp, "model"); ok && m != "" {

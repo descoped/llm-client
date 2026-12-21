@@ -220,7 +220,7 @@ func TestCallerChunkStreamPanicReachesTheConsumer(t *testing.T) {
 	if _, ok, err := stream.Next(); !ok || err != nil {
 		t.Fatalf("Next: %v, %v", ok, err)
 	}
-	if p := recovered(func() { _ = stream.Close() }); p == nil {
+	if recovered(func() { _ = stream.Close() }) == nil {
 		t.Fatal("Close did not raise the sequence's panic")
 	}
 }

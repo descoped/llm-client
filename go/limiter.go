@@ -166,9 +166,9 @@ type AdmissionRefused struct {
 	RetryAfterSeconds *uint64
 }
 
-func (AdmissionAdmitted) isAdmission() {}
-func (AdmissionQueued) isAdmission()   {}
-func (AdmissionRefused) isAdmission()  {}
+func (AdmissionAdmitted) isAdmission() { /* seals the Admission union */ }
+func (AdmissionQueued) isAdmission()   { /* seals the Admission union */ }
+func (AdmissionRefused) isAdmission()  { /* seals the Admission union */ }
 
 // Refusal is a waiting attempt that was refused.
 type Refusal struct {
@@ -301,7 +301,7 @@ func (c *AimdCore) state(key aimdKeyID) *aimdKeyState {
 
 // TryAcquire admits id at once, queues it, or refuses it when the key's pause ends more than
 // MaxQueueWait after nowMs.
-func (c *AimdCore) TryAcquire(info CallInfo, id uint64, nowMs uint64) Admission {
+func (c *AimdCore) TryAcquire(info CallInfo, id, nowMs uint64) Admission {
 	key := c.keyOf(info)
 	s := c.state(key)
 	if until, paused := s.pausedAt(nowMs); paused {
@@ -451,7 +451,7 @@ func (c *AimdCore) Advance(nowMs uint64) Step {
 
 // Withdraw removes a waiting id whose caller gave up (cancelled), then Advance(nowMs). An id that is not
 // waiting is ignored.
-func (c *AimdCore) Withdraw(id uint64, nowMs uint64) Step {
+func (c *AimdCore) Withdraw(id, nowMs uint64) Step {
 	for _, s := range c.keys {
 		s.waiting = slices.DeleteFunc(s.waiting, func(w aimdWaiter) bool { return w.id == id })
 	}

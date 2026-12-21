@@ -486,7 +486,7 @@ func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	p.mu.Unlock()
 
@@ -497,7 +497,7 @@ func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	q := p.queues[digest]
 	if len(q) > 0 {
@@ -516,7 +516,7 @@ func (p *ReplayProvider) DispatchStream(ctx context.Context, _ LlmRequest) (*Chu
 	closed := p.closed
 	p.mu.Unlock()
 	if closed {
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	return nil, NewCapabilityUnsupportedError(CapabilityStreaming)
 }
@@ -529,7 +529,7 @@ func (p *ReplayProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	closed := p.closed
 	p.mu.Unlock()
 	if closed {
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	return nil, NewConfigurationError("ReplayProvider does not support ListModels")
 }
