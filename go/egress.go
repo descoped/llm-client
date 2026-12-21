@@ -805,87 +805,156 @@ func (e *httpEgress) attempts(
 			return nil, nil, nil, err
 		}
 
-		var timedOut atomic.Bool
-		timer := time.AfterFunc(stepTimeout, func() {
-			timedOut.Store(true)
-			cancelReq()
-		})
-		sentAt := time.Now()
-		resp, doErr := e.client.Do(req)
-		stoppedBeforeFire := timer.Stop()
-		duration := time.Since(sentAt)
-
-		var f failure
-		switch {
-		case ctx.Err() != nil:
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			cancelReq()
-			f = failure{err: NewCancelledError(), duration: duration}
-		case doErr != nil:
-			cancelReq()
-			f = failure{err: NewHTTPError(transportErrorText(doErr)), duration: duration}
-			if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(doErr) {
-				f.err = b.timeout()
-			}
-		case !stoppedBeforeFire:
-			_ = resp.Body.Close()
-			cancelReq()
-			f = failure{err: b.timeout(), duration: duration}
-		default:
-			status := resp.StatusCode
-			permit.head(status, resp.Header)
-			if status >= 200 && status < 300 {
-				reportAttempt(ctx, status, resp.Header, duration, nil, queued)
-				e.onSuccess(call)
-				return resp, cancelReq, permit, nil
-			}
-			headers := resp.Header.Clone()
-			f = failure{status: status, headers: headers, duration: duration}
-			if hint, ok := ParseDelayHint(headers, time.Now()); ok {
-				f.retryAfter = &hint
-			}
-			body, readErr := e.readErrorBody(ctx, resp, cancelReq, b)
-			if readErr != nil {
-				f.err = readErr
-			} else {
-				// A header hint wins; a 429's body may give one (spec §6.2.4).
-				if f.retryAfter == nil && status == http.StatusTooManyRequests {
-					if ms, ok := BodyDelayHint(e.kind, body, time.Now()); ok {
-						hint := saturatingDuration(uint64(ms), time.Millisecond)
-						f.retryAfter = &hint
-					}
-				}
-				f.err = classify(errorResponse{status: status, body: body, retryAfter: f.retryAfter, kind: e.kind})
-			}
-			if f.err == nil {
-				f.err = NewInternalError(fmt.Sprintf("HTTP status %d was not classified", status))
-			}
+		sent := e.sendAttempt(req, stepTimeout, cancelReq)
+		f, failed := e.classifyAttempt(ctx, b, classify, permit, sent, cancelReq)
+		if !failed {
+			reportAttempt(ctx, sent.resp.StatusCode, sent.resp.Header, sent.duration, nil, queued)
+			e.onSuccess(call)
+			return sent.resp, cancelReq, permit, nil
 		}
 		permit.release(f.err, f.retryAfter, nil)
 
-		// Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all before any
-		// 2xx head. Never a cancellation or a refused redirect.
-		var decision RetryDecision = RetryDecisionStop{}
-		redirect := f.status >= 300 && f.status < 400
-		if !redirect && f.err.Kind != ErrKindCancelled {
-			decision = e.decide(call, attempt, f)
+		delay, stopErr := e.decideRetry(ctx, call, attempt, f, queued)
+		if stopErr != nil {
+			return nil, nil, nil, stopErr
 		}
-		retry, invalid := checkDecision(decision)
-		if invalid != nil {
-			reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
-			return nil, nil, nil, invalid
-		}
-		if retry == nil {
-			reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
-			return nil, nil, nil, f.err
-		}
-		reportAttempt(ctx, f.status, f.headers, f.duration, &RetryWait{DelayMs: millis(retry.Delay), Source: retry.Source}, queued)
-		if err := e.wait(ctx, b, retry.Delay); err != nil {
+		if err := e.wait(ctx, b, delay); err != nil {
 			return nil, nil, nil, err
 		}
 	}
+}
+
+// sentAttempt is what sending one attempt gave, before it is classified.
+type sentAttempt struct {
+	resp *http.Response
+	err  error
+	// stoppedBeforeFire is whether the attempt's timer was stopped before it fired.
+	stoppedBeforeFire bool
+	// timedOut is set when the timer fired and cancelled the request.
+	timedOut *atomic.Bool
+	duration time.Duration
+}
+
+// sendAttempt sends the built request (spec §6.2.1, step 2) under stepTimeout, awaiting_response or what
+// is left of a unary call's deadline: when it fires, the timer cancels the request.
+func (e *httpEgress) sendAttempt(req *http.Request, stepTimeout time.Duration, cancelReq context.CancelFunc) sentAttempt {
+	timedOut := &atomic.Bool{}
+	timer := time.AfterFunc(stepTimeout, func() {
+		timedOut.Store(true)
+		cancelReq()
+	})
+	sentAt := time.Now()
+	resp, err := e.client.Do(req)
+	stoppedBeforeFire := timer.Stop()
+	return sentAttempt{
+		resp:              resp,
+		err:               err,
+		stoppedBeforeFire: stoppedBeforeFire,
+		timedOut:          timedOut,
+		duration:          time.Since(sentAt),
+	}
+}
+
+// classifyAttempt classifies a sent attempt (spec §6.2.1, step 3): the caller's cancellation, a transport
+// error, a timeout, or a response head, which the permit sees. It returns failed false for a 2xx head,
+// whose response stays open; every other outcome is the failure the call would return, and its response
+// and request are done with.
+func (e *httpEgress) classifyAttempt(
+	ctx context.Context,
+	b bounds,
+	classify classifier,
+	permit *permitGuard,
+	sent sentAttempt,
+	cancelReq context.CancelFunc,
+) (f failure, failed bool) {
+	switch {
+	case ctx.Err() != nil:
+		if sent.resp != nil {
+			_ = sent.resp.Body.Close()
+		}
+		cancelReq()
+		return failure{err: NewCancelledError(), duration: sent.duration}, true
+	case sent.err != nil:
+		cancelReq()
+		f = failure{err: NewHTTPError(transportErrorText(sent.err)), duration: sent.duration}
+		if !sent.stoppedBeforeFire || sent.timedOut.Load() || isTimeoutError(sent.err) {
+			f.err = b.timeout()
+		}
+		return f, true
+	case !sent.stoppedBeforeFire:
+		_ = sent.resp.Body.Close()
+		cancelReq()
+		return failure{err: b.timeout(), duration: sent.duration}, true
+	}
+	status := sent.resp.StatusCode
+	permit.head(status, sent.resp.Header)
+	if status >= 200 && status < 300 {
+		return failure{}, false
+	}
+	return e.classifyErrorResponse(ctx, sent.resp, cancelReq, b, classify, sent.duration), true
+}
+
+// classifyErrorResponse reads a non-2xx response's body and turns it into the call's error with the
+// response's delay hint: a header hint wins, and a 429's body may give one (spec §6.2.4).
+func (e *httpEgress) classifyErrorResponse(
+	ctx context.Context,
+	resp *http.Response,
+	cancelReq context.CancelFunc,
+	b bounds,
+	classify classifier,
+	duration time.Duration,
+) failure {
+	status := resp.StatusCode
+	headers := resp.Header.Clone()
+	f := failure{status: status, headers: headers, duration: duration}
+	if hint, ok := ParseDelayHint(headers, time.Now()); ok {
+		f.retryAfter = &hint
+	}
+	body, readErr := e.readErrorBody(ctx, resp, cancelReq, b)
+	if readErr != nil {
+		f.err = readErr
+		return f
+	}
+	if f.retryAfter == nil && status == http.StatusTooManyRequests {
+		if ms, ok := BodyDelayHint(e.kind, body, time.Now()); ok {
+			hint := saturatingDuration(uint64(ms), time.Millisecond)
+			f.retryAfter = &hint
+		}
+	}
+	f.err = classify(errorResponse{status: status, body: body, retryAfter: f.retryAfter, kind: e.kind})
+	if f.err == nil {
+		f.err = NewInternalError(fmt.Sprintf("HTTP status %d was not classified", status))
+	}
+	return f
+}
+
+// decideRetry is the decide step (spec §6.2.1, step 5): a failure retryable in kind (a non-2xx, non-3xx
+// status, a transport error or a timeout, all before any 2xx head; never a cancellation or a refused
+// redirect) asks the policy, and the attempt is reported with the wait it chose. It returns the delay
+// before the next attempt, or the error that ends the call.
+func (e *httpEgress) decideRetry(
+	ctx context.Context,
+	call *callSpec,
+	attempt int,
+	f failure,
+	queued *time.Duration,
+) (time.Duration, *LlmProviderError) {
+	var decision RetryDecision = RetryDecisionStop{}
+	redirect := f.status >= 300 && f.status < 400
+	if !redirect && f.err.Kind != ErrKindCancelled {
+		decision = e.decide(call, attempt, f)
+	}
+	retry, invalid := checkDecision(decision)
+	if invalid != nil {
+		reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
+		return 0, invalid
+	}
+	if retry == nil {
+		reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
+		return 0, f.err
+	}
+	reportAttempt(ctx, f.status, f.headers, f.duration, &RetryWait{DelayMs: millis(retry.Delay), Source: retry.Source}, queued)
+	return retry.Delay, nil
 }
 
 // checkDecision reads a policy's decision (spec §6.2.2): nil for RetryDecisionStop, the retry for a
@@ -1150,228 +1219,276 @@ func spawnStream[C any](
 	decoder chunkDecoder[C],
 	kind chunkKind[C],
 ) *chunkReader[C] {
-	idle := e.options.StreamIdle
-	resp, cancelReq, permit := head.resp, head.cancelReq, head.permit
-	outCh := make(chan chunkItem[C], 32)
-	consumerDone := make(chan struct{})
+	p := &streamProducer[C]{
+		ctx:          ctx,
+		resp:         head.resp,
+		cancelReq:    head.cancelReq,
+		permit:       head.permit,
+		decoder:      decoder,
+		kind:         kind,
+		idle:         e.options.StreamIdle,
+		outCh:        make(chan chunkItem[C], 32),
+		consumerDone: make(chan struct{}),
+		usage:        kind.noUsage(),
+	}
 	producerDone := make(chan struct{})
 
 	// Close waits for the producer to stop, so the stream's permit is released when Close returns.
 	closeFn := func() {
-		close(consumerDone)
-		cancelReq()
+		close(p.consumerDone)
+		p.cancelReq()
 		<-producerDone
 	}
 
 	go func() {
 		defer close(producerDone)
-		defer func() {
-			cancelReq()
-			_ = resp.Body.Close()
-			close(outCh)
-		}()
-		// Every path that has not released the permit (a close, a cancellation) releases it as
-		// cancelled, before the consumer can see the end of the stream.
-		defer permit.releaseCancelled()
-		// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps.
-		usage := kind.noUsage()
-
-		sendItem := func(item chunkItem[C]) bool {
-			// Biased check for consumer close or caller cancellation.
-			select {
-			case <-consumerDone:
-				return false
-			default:
-			}
-			if item.err == nil && ctx.Err() != nil {
-				select {
-				case outCh <- chunkItem[C]{err: NewCancelledError()}:
-				case <-consumerDone:
-				}
-				return false
-			}
-			if item.err == nil {
-				if stated := kind.usage(item.chunk); stated != nil {
-					usage = stated
-				}
-			}
-			select {
-			case <-consumerDone:
-				return false
-			case <-ctx.Done():
-				if item.err != nil {
-					if pe, ok := item.err.(*LlmProviderError); ok && pe.Kind == ErrKindCancelled {
-						select {
-						case outCh <- item:
-						case <-consumerDone:
-						}
-						return false
-					}
-				}
-				select {
-				case outCh <- chunkItem[C]{err: NewCancelledError()}:
-				case <-consumerDone:
-				}
-				return false
-			case outCh <- item:
-				return true
-			}
-		}
-		// fail releases the permit with the stream's error, then delivers the error, so a consumer that
-		// sees the error also sees the permit released.
-		fail := func(err error) {
-			permit.release(asProviderError(err), nil, nil)
-			_ = sendItem(chunkItem[C]{err: err})
-		}
-
-		// sendAll hands chunks over in order, then fails with err when there is one; false once the stream ended.
-		sendAll := func(chunks []C, err error) bool {
-			for _, chunk := range chunks {
-				if !sendItem(chunkItem[C]{chunk: chunk}) {
-					return false
-				}
-			}
-			if err != nil {
-				fail(err)
-				return false
-			}
-			return true
-		}
-
-		if !sendAll(initialChunks, nil) {
-			return
-		}
-
-		rawCh := make(chan rawReadResult, 1)
-		readerDone := make(chan struct{})
-		stopReader := make(chan struct{})
-		go func() {
-			defer close(readerDone)
-			for {
-				buf := make([]byte, 8192)
-				n, err := resp.Body.Read(buf)
-				var data []byte
-				if n > 0 {
-					data = buf[:n]
-				}
-				select {
-				case rawCh <- rawReadResult{data: data, err: err}:
-				case <-stopReader:
-					return
-				case <-consumerDone:
-					return
-				case <-ctx.Done():
-					return
-				}
-				if err != nil {
-					return
-				}
-			}
-		}()
-
-		defer func() {
-			close(stopReader)
-			cancelReq()
-			_ = resp.Body.Close()
-			<-readerDone
-		}()
-
-		idleTimer := time.NewTimer(idle)
-		defer idleTimer.Stop()
-
-		for {
-			if ctx.Err() != nil {
-				select {
-				case outCh <- chunkItem[C]{err: NewCancelledError()}:
-				case <-consumerDone:
-				}
-				return
-			}
-			select {
-			case <-consumerDone:
-				return
-			default:
-			}
-
-			select {
-			case <-ctx.Done():
-				select {
-				case outCh <- chunkItem[C]{err: NewCancelledError()}:
-				case <-consumerDone:
-				}
-				return
-			case <-consumerDone:
-				return
-			case <-idleTimer.C:
-				if ctx.Err() != nil {
-					select {
-					case outCh <- chunkItem[C]{err: NewCancelledError()}:
-					case <-consumerDone:
-					}
-					return
-				}
-				idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
-				permit.release(idleErr, nil, nil)
-				select {
-				case outCh <- chunkItem[C]{err: idleErr}:
-				case <-consumerDone:
-				}
-				return
-			case res := <-rawCh:
-				if ctx.Err() != nil {
-					select {
-					case outCh <- chunkItem[C]{err: NewCancelledError()}:
-					case <-consumerDone:
-					}
-					return
-				}
-				if len(res.data) > 0 {
-					if !sendAll(decoder.push(res.data)) {
-						return
-					}
-					// Reset the raw-byte idle timer on any bytes read (including : keepalive comments), after
-					// their chunks were handed over: time the consumer takes is not silence on the wire (§6.1).
-					if !idleTimer.Stop() {
-						select {
-						case <-idleTimer.C:
-						default:
-						}
-					}
-					idleTimer.Reset(idle)
-				}
-
-				if res.err != nil {
-					if errors.Is(res.err, io.EOF) {
-						if sendAll(decoder.finish()) {
-							permit.release(nil, nil, usage)
-						}
-						return
-					}
-					if ctx.Err() != nil {
-						select {
-						case outCh <- chunkItem[C]{err: NewCancelledError()}:
-						case <-consumerDone:
-						}
-						return
-					}
-					var errOut *LlmProviderError
-					if isTimeoutError(res.err) {
-						errOut = NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
-					} else {
-						errOut = NewHTTPError(transportErrorText(res.err))
-					}
-					permit.release(errOut, nil, nil)
-					select {
-					case outCh <- chunkItem[C]{err: errOut}:
-					case <-consumerDone:
-					}
-					return
-				}
-			}
-		}
+		p.run(initialChunks)
 	}()
 
-	return newChunkReader(ctx, outCh, closeFn, kind)
+	return newChunkReader(ctx, p.outCh, closeFn, kind)
+}
+
+// streamProducer is the goroutine of one response stream: it reads the body, decodes it into chunks and
+// hands them to the consumer over outCh, and releases the stream's permit once.
+type streamProducer[C any] struct {
+	ctx          context.Context
+	resp         *http.Response
+	cancelReq    context.CancelFunc
+	permit       *permitGuard
+	decoder      chunkDecoder[C]
+	kind         chunkKind[C]
+	idle         time.Duration
+	outCh        chan chunkItem[C]
+	consumerDone chan struct{}
+	// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps.
+	usage *TokenUsage
+}
+
+// run hands over the initial chunks, then reads the body until the stream ends, fails, is cancelled or
+// is closed.
+func (p *streamProducer[C]) run(initialChunks []C) {
+	defer func() {
+		p.cancelReq()
+		_ = p.resp.Body.Close()
+		close(p.outCh)
+	}()
+	// Every path that has not released the permit (a close, a cancellation) releases it as
+	// cancelled, before the consumer can see the end of the stream.
+	defer p.permit.releaseCancelled()
+
+	if !p.sendAll(initialChunks, nil) {
+		return
+	}
+
+	rawCh := make(chan rawReadResult, 1)
+	readerDone := make(chan struct{})
+	stopReader := make(chan struct{})
+	go p.readRaw(rawCh, readerDone, stopReader)
+
+	defer func() {
+		close(stopReader)
+		p.cancelReq()
+		_ = p.resp.Body.Close()
+		<-readerDone
+	}()
+
+	idleTimer := time.NewTimer(p.idle)
+	defer idleTimer.Stop()
+
+	for {
+		if !p.awaitNext(rawCh, idleTimer) {
+			return
+		}
+	}
+}
+
+// readRaw reads the body in its own goroutine and passes each read on, until a read fails or ends, or
+// the producer, the consumer or the caller stops it.
+func (p *streamProducer[C]) readRaw(rawCh chan<- rawReadResult, readerDone chan<- struct{}, stopReader <-chan struct{}) {
+	defer close(readerDone)
+	for {
+		buf := make([]byte, 8192)
+		n, err := p.resp.Body.Read(buf)
+		var data []byte
+		if n > 0 {
+			data = buf[:n]
+		}
+		select {
+		case rawCh <- rawReadResult{data: data, err: err}:
+		case <-stopReader:
+			return
+		case <-p.consumerDone:
+			return
+		case <-p.ctx.Done():
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// awaitNext waits for what comes first, with a biased check for the caller's cancellation and the
+// consumer's close: the next read, the end of stream_idle, a cancellation or a close. It returns false
+// once the stream ended.
+func (p *streamProducer[C]) awaitNext(rawCh <-chan rawReadResult, idleTimer *time.Timer) bool {
+	if p.ctx.Err() != nil {
+		p.deliverCancelled()
+		return false
+	}
+	select {
+	case <-p.consumerDone:
+		return false
+	default:
+	}
+
+	select {
+	case <-p.ctx.Done():
+		p.deliverCancelled()
+		return false
+	case <-p.consumerDone:
+		return false
+	case <-idleTimer.C:
+		p.expireIdle()
+		return false
+	case res := <-rawCh:
+		return p.handleRead(res, idleTimer)
+	}
+}
+
+// expireIdle ends a stream whose wire was silent for stream_idle with upstream_timeout, unless the
+// caller cancelled it meanwhile.
+func (p *streamProducer[C]) expireIdle() {
+	if p.ctx.Err() != nil {
+		p.deliverCancelled()
+		return
+	}
+	idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
+	p.permit.release(idleErr, nil, nil)
+	p.deliverLast(chunkItem[C]{err: idleErr})
+}
+
+// handleRead hands over the chunks a read's bytes complete and restarts the idle timer, then ends the
+// stream when the read ended the body. It returns false once the stream ended.
+func (p *streamProducer[C]) handleRead(res rawReadResult, idleTimer *time.Timer) bool {
+	if p.ctx.Err() != nil {
+		p.deliverCancelled()
+		return false
+	}
+	if len(res.data) > 0 {
+		if !p.sendAll(p.decoder.push(res.data)) {
+			return false
+		}
+		// Reset the raw-byte idle timer on any bytes read (including : keepalive comments), after
+		// their chunks were handed over: time the consumer takes is not silence on the wire (§6.1).
+		if !idleTimer.Stop() {
+			select {
+			case <-idleTimer.C:
+			default:
+			}
+		}
+		idleTimer.Reset(p.idle)
+	}
+	if res.err == nil {
+		return true
+	}
+	p.endRead(res.err)
+	return false
+}
+
+// endRead ends the stream at the read error that ended the body: at EOF the decoder's last chunks and
+// a release with the stream's usage, else upstream_timeout or http, unless the caller cancelled it.
+func (p *streamProducer[C]) endRead(readErr error) {
+	if errors.Is(readErr, io.EOF) {
+		if p.sendAll(p.decoder.finish()) {
+			p.permit.release(nil, nil, p.usage)
+		}
+		return
+	}
+	if p.ctx.Err() != nil {
+		p.deliverCancelled()
+		return
+	}
+	var errOut *LlmProviderError
+	if isTimeoutError(readErr) {
+		errOut = NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
+	} else {
+		errOut = NewHTTPError(transportErrorText(readErr))
+	}
+	p.permit.release(errOut, nil, nil)
+	p.deliverLast(chunkItem[C]{err: errOut})
+}
+
+// sendItem hands one item to the consumer; false once the stream ended (the consumer closed it, or the
+// caller cancelled it, when the consumer is handed the cancellation).
+func (p *streamProducer[C]) sendItem(item chunkItem[C]) bool {
+	// Biased check for consumer close or caller cancellation.
+	select {
+	case <-p.consumerDone:
+		return false
+	default:
+	}
+	if item.err == nil && p.ctx.Err() != nil {
+		p.deliverCancelled()
+		return false
+	}
+	if item.err == nil {
+		if stated := p.kind.usage(item.chunk); stated != nil {
+			p.usage = stated
+		}
+	}
+	select {
+	case <-p.consumerDone:
+		return false
+	case <-p.ctx.Done():
+		p.deliverLast(streamCancellationItem(item))
+		return false
+	case p.outCh <- item:
+		return true
+	}
+}
+
+// streamCancellationItem is the item that ends a stream the caller cancelled: item itself when it
+// already is a cancellation, else a new one.
+func streamCancellationItem[C any](item chunkItem[C]) chunkItem[C] {
+	if pe, ok := item.err.(*LlmProviderError); ok && pe.Kind == ErrKindCancelled {
+		return item
+	}
+	return chunkItem[C]{err: NewCancelledError()}
+}
+
+// fail releases the permit with the stream's error, then delivers the error, so a consumer that sees
+// the error also sees the permit released.
+func (p *streamProducer[C]) fail(err error) {
+	p.permit.release(asProviderError(err), nil, nil)
+	_ = p.sendItem(chunkItem[C]{err: err})
+}
+
+// sendAll hands chunks over in order, then fails with err when there is one; false once the stream ended.
+func (p *streamProducer[C]) sendAll(chunks []C, err error) bool {
+	for _, chunk := range chunks {
+		if !p.sendItem(chunkItem[C]{chunk: chunk}) {
+			return false
+		}
+	}
+	if err != nil {
+		p.fail(err)
+		return false
+	}
+	return true
+}
+
+// deliverLast hands over the item that ends the stream, unless the consumer has closed it.
+func (p *streamProducer[C]) deliverLast(item chunkItem[C]) {
+	select {
+	case p.outCh <- item:
+	case <-p.consumerDone:
+	}
+}
+
+// deliverCancelled ends the stream with cancelled, unless the consumer has closed it.
+func (p *streamProducer[C]) deliverCancelled() {
+	p.deliverLast(chunkItem[C]{err: NewCancelledError()})
 }
 
 func isTimeoutError(err error) bool {

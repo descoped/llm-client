@@ -119,69 +119,9 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.toolUseBuf.signature.WriteString(c.Signature)
 		return nil
 	case ToolUseStopChunk:
-		if a.toolUseBuf == nil {
-			return &AggregatorError{Kind: AggErrUnstartedToolUseStop}
-		}
-		inFlight := a.toolUseBuf
-		a.toolUseBuf = nil
-		argsStr := inFlight.args.String()
-		var input map[string]any
-		if argsStr == "" {
-			input = map[string]any{}
-		} else {
-			dec := json.NewDecoder(bytes.NewBufferString(argsStr))
-			dec.UseNumber()
-			var parsed any
-			if err := dec.Decode(&parsed); err != nil {
-				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
-			}
-			var trailing any
-			if dec.Decode(&trailing) != io.EOF {
-				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "unexpected trailing tokens in tool args"}
-			}
-			if err := checkFiniteNumbers(parsed); err != nil {
-				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
-			}
-			if parsed == nil { // a tool without arguments (spec §4.2)
-				parsed = map[string]any{}
-			}
-			obj, ok := parsed.(map[string]any)
-			if !ok || obj == nil {
-				return &AggregatorError{
-					Kind:   AggErrInvalidToolArgs,
-					Detail: fmt.Sprintf("tool input must be a JSON object, got %T", parsed),
-				}
-			}
-			input = obj
-		}
-		var sig *string
-		if inFlight.hasSig {
-			s := inFlight.signature.String()
-			sig = &s
-		}
-		a.content = append(a.content, ToolUseBlock{
-			ID:        inFlight.id,
-			Name:      inFlight.name,
-			Input:     input,
-			Signature: sig,
-			Toolset:   inFlight.toolset,
-			Namespace: inFlight.namespace,
-		})
-		a.sawToolUse = true
-		return nil
+		return a.finishToolUse()
 	case MessageDeltaChunk:
-		if c.FinishReason != nil {
-			// A pointer to a variant would pass Finalize's value switch and drop an open tool call.
-			if !isFinishReasonValue(c.FinishReason) {
-				return fmt.Errorf("unsupported finish reason %T", c.FinishReason)
-			}
-			a.finishReason = c.FinishReason
-		}
-		if c.Usage != nil {
-			u := *c.Usage
-			a.usage = &u
-		}
-		return nil
+		return a.applyMessageDelta(c)
 	case ModelIDChunk:
 		m := c.Model
 		a.modelID = &m
@@ -195,6 +135,83 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	// *TextDeltaChunk satisfies StreamingChunk but matches no case above). The caller's stream is
 	// wrong, not the library's invariant, so it is a parse error, never a panic.
 	return fmt.Errorf("unsupported streaming chunk %T", chunk)
+}
+
+// finishToolUse closes the tool call in flight: its streamed arguments become the block's input,
+// and the block joins the content (spec §4.2).
+func (a *StreamAggregator) finishToolUse() error {
+	if a.toolUseBuf == nil {
+		return &AggregatorError{Kind: AggErrUnstartedToolUseStop}
+	}
+	inFlight := a.toolUseBuf
+	a.toolUseBuf = nil
+	input, err := decodeStreamedToolInput(inFlight.args.String())
+	if err != nil {
+		return err
+	}
+	var sig *string
+	if inFlight.hasSig {
+		s := inFlight.signature.String()
+		sig = &s
+	}
+	a.content = append(a.content, ToolUseBlock{
+		ID:        inFlight.id,
+		Name:      inFlight.name,
+		Input:     input,
+		Signature: sig,
+		Toolset:   inFlight.toolset,
+		Namespace: inFlight.namespace,
+	})
+	a.sawToolUse = true
+	return nil
+}
+
+// decodeStreamedToolInput parses the concatenated argument deltas of one tool call: empty or JSON
+// null is an empty object, anything else must be exactly one JSON object with finite numbers.
+func decodeStreamedToolInput(argsStr string) (map[string]any, error) {
+	if argsStr == "" {
+		return map[string]any{}, nil
+	}
+	dec := json.NewDecoder(bytes.NewBufferString(argsStr))
+	dec.UseNumber()
+	var parsed any
+	if err := dec.Decode(&parsed); err != nil {
+		return nil, &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
+	}
+	var trailing any
+	if dec.Decode(&trailing) != io.EOF {
+		return nil, &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "unexpected trailing tokens in tool args"}
+	}
+	if err := checkFiniteNumbers(parsed); err != nil {
+		return nil, &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
+	}
+	if parsed == nil { // a tool without arguments (spec §4.2)
+		parsed = map[string]any{}
+	}
+	obj, ok := parsed.(map[string]any)
+	if !ok || obj == nil {
+		return nil, &AggregatorError{
+			Kind:   AggErrInvalidToolArgs,
+			Detail: fmt.Sprintf("tool input must be a JSON object, got %T", parsed),
+		}
+	}
+	return obj, nil
+}
+
+// applyMessageDelta records a message delta's finish reason and usage; a later one replaces an earlier.
+func (a *StreamAggregator) applyMessageDelta(c MessageDeltaChunk) error {
+	if c.FinishReason != nil {
+		// A pointer to a variant would pass Finalize's value switch and drop an open tool call.
+		if !isFinishReasonValue(c.FinishReason) {
+			return fmt.Errorf("unsupported finish reason %T", c.FinishReason)
+		}
+		a.finishReason = c.FinishReason
+	}
+	if c.Usage != nil {
+		u := *c.Usage
+		a.usage = &u
+	}
+	return nil
 }
 
 // isFinishReasonValue reports whether reason is one of the closed set of values, not a pointer to one.
