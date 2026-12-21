@@ -185,7 +185,8 @@ func Anthropic(apiKey string, opts ...DirectOption) (Provider, error) {
 	return CreateProvider(profile, cred, cfg.options)
 }
 
-// OpenRouter constructs an OpenRouter Chat Completions provider directly from an API key.
+// OpenRouter constructs an OpenRouter provider directly from an API key. Its chat is Chat Completions, and it gives
+// out a Decider over OpenRouter's decision route (spec §7.6) beside its other call interfaces.
 func OpenRouter(apiKey string, opts ...DirectOption) (Provider, error) {
 	cfg := applyDirectOptions(nil, opts)
 	profile, err := NewProviderProfile(ProviderProfileParams{

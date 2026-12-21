@@ -466,6 +466,9 @@ type DecisionResponse struct {
 	Answers []Answer `json:"answers"`
 	// Usage is what the provider counted, nil when it reports no input tokens.
 	Usage *DecisionUsage `json:"usage,omitempty"`
+	// UpstreamRoute is OpenRouter's settled cost and receipt, read as on its chat; only the openrouter decider
+	// fills it.
+	UpstreamRoute *UpstreamRoute `json:"upstream_route,omitempty"`
 	// Vendor holds the fields of the answer's body that no field here names, as received; numbers keep their
 	// digits. Empty when there are none.
 	Vendor map[string]any `json:"vendor,omitempty"`
@@ -816,8 +819,9 @@ func ParseDecision(kind ProviderKind, req DecisionRequest, body []byte) (*Decisi
 	switch kind {
 	case ProviderKindSystemOne:
 		return parseSystemOneAnswer(req, body)
-	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic,
-		ProviderKindOpenRouter:
+	case ProviderKindOpenRouter:
+		return parseOpenRouterDecision(req, body)
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic:
 		return nil, NewConfigurationError(fmt.Sprintf("a %s provider has no decider", kind))
 	}
 	return nil, NewConfigurationError(fmt.Sprintf("unknown provider kind %q", kind))

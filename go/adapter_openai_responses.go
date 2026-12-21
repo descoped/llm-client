@@ -333,7 +333,7 @@ func (p *OpenAIResponsesProvider) Transcriber() (Transcriber, bool) {
 // SpeechGenerator reports none: OpenAI's own speech models are deprecated (spec §7.5).
 func (p *OpenAIResponsesProvider) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
 
-// Decider reports none: only system_one has decisions (spec §7.6).
+// Decider reports none: only system_one and openrouter have decisions (spec §7.6).
 func (p *OpenAIResponsesProvider) Decider() (Decider, bool) { return nil, false }
 
 func (p *OpenAIResponsesProvider) ImageGenerator() (ImageGenerator, bool) {

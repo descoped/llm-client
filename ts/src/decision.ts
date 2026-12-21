@@ -13,6 +13,7 @@ import {
   requireString,
   type JsonObject,
   type JsonValue,
+  type UpstreamRoute,
 } from "./types.js";
 
 /** The most options of a choice question: TypeSafe's bound. */
@@ -98,6 +99,11 @@ export interface DecisionResponse {
   readonly answers: readonly Answer[];
   /** Absent when the provider reports no `input_tokens`. */
   readonly usage?: DecisionUsage;
+  /**
+   * OpenRouter's settled cost and receipt, read as on its chat; only the `openrouter` decider fills it. The raw
+   * `cost` stays in `usage.vendor` and the `id` in `vendor` too.
+   */
+  readonly upstream_route?: UpstreamRoute;
   /** The fields of the answer's body that no field here names, as received; absent when there are none. */
   readonly vendor?: JsonObject;
 }

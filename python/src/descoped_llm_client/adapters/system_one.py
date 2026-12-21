@@ -1,7 +1,8 @@
 """TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve
 its protocol and local decision servers speak it: ``POST {base}/v1/systemone`` for decisions and
 ``GET {base}/v1/models`` for the model list. A `system_one` provider gives out a `Decider` and no
-other call interface."""
+other call interface. OpenRouter's decision route speaks the same protocol, so the `openrouter`
+decider writes its body and reads its answer here."""
 
 from __future__ import annotations
 
@@ -57,15 +58,17 @@ SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai"
 _SUM_TOLERANCE = 1e-6
 
 #: The phrases of an error that says the state does not fit the model: TypeSafe's code,
-#: llama.cpp's ``500`` and Ollama's ``400``. Matched on the lowercased text of the error.
+#: llama.cpp's ``500``, Ollama's ``400`` and DeepInfra's ``400`` for a decision model, which reads
+#: a prompt in one step. Matched on the lowercased text of the error.
 _CONTEXT_EXCEEDED_PHRASES = (
     "max_tokens_exceeded",
     "is too large to process",
     "the prompt is longer than the context length",
+    "prompt tokens exceed max_num_batched_tokens",
 )
 
-#: What a `system_one` decider can send: every question type, definitions, JSON states and
-#: refusals.
+#: What the protocol can send: every question type, definitions of yes and no, a JSON state and a
+#: refusal. The `system_one` and `openrouter` deciders both have it.
 _CAPABILITIES = DecisionCapabilities(
     question_types=frozenset(QuestionType),
     yes_no_definitions=True,
@@ -238,10 +241,13 @@ class _SystemOneDecider(Decider):
         )
 
 
-def _request_body(request: DecisionRequest) -> dict[str, Any]:
+def _request_body(
+    request: DecisionRequest, provider: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """The body of ``POST /v1/systemone``. A dict keeps the order its members are written in, so
     the members of ``questions`` and of a choice's ``criteria`` go out in the order given, and any
-    that ``provider_options`` adds come after them."""
+    that ``provider_options`` adds come after them. ``provider`` is OpenRouter's preferences
+    object."""
     match request.state:
         case TextState(text=text):
             state: Any = text
@@ -250,10 +256,10 @@ def _request_body(request: DecisionRequest) -> dict[str, Any]:
         case _:
             assert_never(request.state)
     questions = {question.id: _wire_question(question) for question in request.questions}
-    return with_options(
-        {"model": request.model, "state": state, "questions": questions},
-        request.provider_options,
-    )
+    body: dict[str, Any] = {"model": request.model, "state": state, "questions": questions}
+    if provider is not None:
+        body["provider"] = provider
+    return with_options(body, request.provider_options)
 
 
 def _wire_question(question: Question) -> dict[str, Any]:
@@ -322,6 +328,12 @@ def parse_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
     """The answer to ``request`` in the body of a ``2xx`` answer (`spec/v0.1.md` §7.6, "Reading
     the answer"). A wrong answer cannot be told from a right one, so a body that breaks a rule is
     `parse`."""
+    return _read_decision(request, _read_body(raw_body))
+
+
+def _read_body(raw_body: bytes) -> dict[str, Any]:
+    """The body of a ``2xx`` answer: a JSON object, each key once, nested at most
+    `MAX_STATE_DEPTH` levels."""
     if _nested_deeper_than(raw_body, MAX_STATE_DEPTH):
         raise LlmProviderError.parse(
             f"invalid decision JSON: the body is nested more than {MAX_STATE_DEPTH} levels deep"
@@ -332,6 +344,12 @@ def parse_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
         raise LlmProviderError.parse(f"invalid decision JSON: {exc}") from exc
     if not isinstance(body, dict):
         raise LlmProviderError.parse("the decision answer is not a JSON object")
+    return body
+
+
+def _read_decision(request: DecisionRequest, body: dict[str, Any]) -> DecisionResponse:
+    """The answer to ``request`` in a body `_read_body` read; what no field names stays in
+    ``vendor``."""
     if body.get("truncated") is True:
         # The answers are about a state the model did not read whole.
         raise LlmProviderError.context_exceeded(model=request.model)
@@ -523,12 +541,20 @@ def _classify_error(resp: ErrorResponse, model: str) -> LlmProviderError:
     """A non-``2xx`` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a
     model name."""
     text = _error_text(resp.body)
-    if resp.status != 429 and resp.status >= 400:
-        lower = text.lower()
-        if any(phrase in lower for phrase in _CONTEXT_EXCEEDED_PHRASES):
-            # The state does not fit the model; sending it again cannot succeed.
-            return LlmProviderError.context_exceeded(model=model)
-    return classify_generic_status(resp, text)
+    over_context = _context_exceeded(resp.status, text, model)
+    return over_context if over_context is not None else classify_generic_status(resp, text)
+
+
+def _context_exceeded(status: int, text: str, model: str) -> LlmProviderError | None:
+    """`context_exceeded` when an error of ``status``, ``400`` or above but not ``429``, says in
+    ``text`` that the state does not fit the model (`spec/v0.1.md` §7.6, System One rule 2),
+    whatever the status says: sending it again cannot succeed. None otherwise."""
+    if status == 429 or status < 400:
+        return None
+    lower = text.lower()
+    if any(phrase in lower for phrase in _CONTEXT_EXCEEDED_PHRASES):
+        return LlmProviderError.context_exceeded(model=model)
+    return None
 
 
 def _error_text(body: bytes) -> str:

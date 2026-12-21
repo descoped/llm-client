@@ -6,6 +6,11 @@ import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.Decider;
+import io.descoped.llm.client.DecisionCapabilities;
+import io.descoped.llm.client.DecisionRequest;
+import io.descoped.llm.client.DecisionResponse;
+import io.descoped.llm.client.Decisions;
 import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
@@ -66,7 +71,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * OpenAI Chat Completions dialect adapter covering {@code openai_compatible} (generic / loopback /
- * Azure) and {@code openrouter} ({@code spec/v0.1.md} §7).
+ * Azure) and {@code openrouter} ({@code spec/v0.1.md} §7). An {@code openrouter} provider also gives
+ * out a {@link Decider} over OpenRouter's decision route ({@code spec/v0.1.md} §7.6, OpenRouter).
  */
 public final class OpenAiChatProvider implements Provider {
     /** Default OpenRouter API base URL. */
@@ -104,6 +110,7 @@ public final class OpenAiChatProvider implements Provider {
     private final Set<ChatCapability> capabilities;
     private final ProviderLifecycle lifecycle;
     private final Chat chat = new CompletionsChat();
+    private final Decider decider = new OpenRouterDecider();
 
     /**
      * Constructs a Chat Completions adapter.
@@ -386,6 +393,76 @@ public final class OpenAiChatProvider implements Provider {
                         AdapterSupport.parseOpenAiModelsList(
                                 body, dialect == ChatDialect.OPENROUTER),
                 _ -> null);
+    }
+
+    /** OpenRouter's decision route; Chat Completions has none. */
+    @Override
+    public Optional<Decider> decider() {
+        return switch (dialect) {
+            case OPENROUTER -> Optional.of(decider);
+            case GENERIC_COMPAT, AZURE -> Optional.empty();
+        };
+    }
+
+    /**
+     * OpenRouter's decision route, which speaks the System One protocol ({@code spec/v0.1.md} §7.6,
+     * OpenRouter); closing the provider ends it. Only an {@code openrouter} provider gives it out.
+     */
+    private final class OpenRouterDecider implements Decider {
+        @Override
+        public DecisionCapabilities capabilities() {
+            return SystemOneProvider.CAPABILITIES;
+        }
+
+        @Override
+        public DecisionResponse decide(DecisionRequest request, CancellationToken cancel) {
+            Objects.requireNonNull(request, "request");
+            lifecycle.enter(cancel);
+            Decisions.checkRequest(request, SystemOneProvider.CAPABILITIES);
+            byte[] body =
+                    AdapterSupport.jsonBody(
+                            SystemOneProvider.requestBody(
+                                    request, egress.options().openrouterProviderPreferences()));
+            String model = request.model();
+            return egress.unary(
+                    cancel,
+                    HttpEgress.CallSpec.decide(model),
+                    // Built at each attempt, once it is admitted (spec §6.2.1).
+                    () -> buildHttpRequest(endpointUri("decisions"), body, false),
+                    resp ->
+                            SystemOneProvider.contextExceeded(
+                                            resp.status(), errorMessage(resp.body()), model)
+                                    .orElseGet(() -> classifyError(resp, model)),
+                    raw -> parseDecisionAnswer(request, raw),
+                    SystemOneProvider::callUsage);
+        }
+    }
+
+    /**
+     * The answer to {@code request} in the body of a {@code 2xx} answer from OpenRouter's decision
+     * route ({@code spec/v0.1.md} §7.6, OpenRouter): {@link Decisions#parse} for {@link
+     * ProviderKind#OPENROUTER}. It is System One's, with the cost and the receipt in {@code
+     * upstream_route} as on its chat.
+     *
+     * @param request the request the body answers
+     * @param raw the body
+     * @return the answers, one per question in the order asked
+     */
+    public static DecisionResponse parseDecisionAnswer(DecisionRequest request, byte[] raw) {
+        JsonValue.JsonObject body = SystemOneProvider.readBody(raw);
+        return SystemOneProvider.readDecision(request, body, parseOpenRouterRoute(body));
+    }
+
+    /**
+     * The message of an OpenRouter error body: {@code error.message} with the provider's text after
+     * it, or the body's own text when it has no {@code error.message} string.
+     */
+    static String errorMessage(byte[] body) {
+        String text = new String(withProviderMessage(body), StandardCharsets.UTF_8);
+        return parseObject(text)
+                .flatMap(o -> o.getObject("error"))
+                .flatMap(e -> e.getString("message"))
+                .orElse(text);
     }
 
     @Override
@@ -1088,7 +1165,11 @@ public final class OpenAiChatProvider implements Provider {
                 isOpenRouter ? parseOpenRouterRoute(rest) : null);
     }
 
-    private static UpstreamRoute parseOpenRouterRoute(JsonValue.JsonObject val) {
+    /**
+     * {@code usage.cost} as the settled cost and the response {@code id} as the receipt (spec §7,
+     * OpenRouter); {@code null} when the body has neither.
+     */
+    private static @Nullable UpstreamRoute parseOpenRouterRoute(JsonValue.JsonObject val) {
         String settledCostUsd = null;
         Optional<JsonValue> costOpt = val.getObject("usage").flatMap(u -> u.optional("cost"));
         if (costOpt.isPresent()) {

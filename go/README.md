@@ -202,7 +202,7 @@ for _, m := range models {
 
 ### Calibrated decisions (`Decider`)
 
-A `system_one` provider answers typed questions about one state with probabilities (TypeSafe's System One protocol, or a local server that speaks it). Pass `""` as the key for a keyless server on a loopback address.
+A `system_one` provider answers typed questions about one state with probabilities (TypeSafe's System One protocol, or a local server that speaks it). Pass `""` as the key for a keyless server on a loopback address. An `openrouter` provider gives out a `Decider` too, over OpenRouter's `/decisions` route, with its cost and receipt in `resp.UpstreamRoute`.
 
 ```go
 prov, err := llmclient.SystemOne(os.Getenv("TYPESAFE_API_KEY"))

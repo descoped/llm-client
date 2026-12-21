@@ -6,15 +6,23 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
+import {
+  checkDecisionRequest,
+  parseDecisionRequest,
+  type DecisionRequest,
+  type DecisionResponse,
+} from "../decision.js";
 import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
+import { decisionTokens } from "../observer.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   refuseCancelledOrClosed,
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
+  type Decider,
   type Embedder,
   type ImageGenerator,
   type SpeechGenerator,
@@ -78,6 +86,13 @@ import {
   jsonAnswer,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
+import {
+  readDecision,
+  readDecisionBody,
+  systemOneBody,
+  systemOneCapabilities,
+  systemOneContextExceeded,
+} from "./system_one.js";
 import { withOptions } from "./provider_options.js";
 import {
   embeddingUsage,
@@ -138,6 +153,8 @@ export class OpenAiChatProvider implements Provider {
   readonly transcriber: Transcriber;
   readonly imageGenerator: ImageGenerator;
   readonly speechGenerator: SpeechGenerator;
+  /** OpenRouter's decision route (`spec/v0.1.md` §7.6, OpenRouter); Chat Completions has none. */
+  readonly decider?: Decider;
   #closed = false;
 
   private constructor(
@@ -217,6 +234,19 @@ export class OpenAiChatProvider implements Provider {
         return mediaType === undefined ? undefined : new AudioDecoder(mediaType);
       },
     });
+    switch (dialect) {
+      case "openrouter":
+        this.decider = {
+          capabilities: systemOneCapabilities,
+          decide: (request, signal) => this.#decide(request, signal),
+        };
+        break;
+      case "azure":
+      case "generic_compat":
+        break;
+      default:
+        assertNever(dialect, "unhandled ChatDialect");
+    }
   }
 
   static newCompatible(
@@ -350,6 +380,35 @@ export class OpenAiChatProvider implements Provider {
     return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
+  /**
+   * One decision over OpenRouter's `POST {base}/decisions`, which speaks the System One protocol: System One's
+   * body with the provider preferences, its reading of the answer with `upstream_route`, and OpenRouter's errors
+   * after System One's over-context phrases.
+   */
+  async #decide(unchecked: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionResponse> {
+    refuseCancelledOrClosed(signal, this.#closed);
+    // A caller without types may pass anything.
+    const request = parseDecisionRequest(unchecked);
+    checkDecisionRequest(request, systemOneCapabilities());
+    const body = systemOneBody(request, this.#egress.options.openrouterProviderPreferences);
+    return this.#egress.unary(
+      signal,
+      CallSpec.decide(request.model),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+      () => ({
+        url: this.#endpointUrl("decisions"),
+        method: "POST",
+        headers: this.#buildHeaders(false),
+        body,
+      }),
+      (resp) =>
+        systemOneContextExceeded(resp.status, openRouterErrorMessage(resp.body), request.model) ??
+        this.#classifyError(resp, request.model),
+      (raw) => parseOpenRouterDecision(request, raw),
+      (response) => decisionTokens(response.usage),
+    );
+  }
+
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
     refuseCancelledOrClosed(signal, this.#closed);
     return this.#egress.unary(
@@ -436,7 +495,8 @@ export class OpenAiChatProvider implements Provider {
       | "images"
       | "images/generations"
       | "images/edits"
-      | "audio/speech",
+      | "audio/speech"
+      | "decisions",
   ): string {
     switch (this.#dialect) {
       case "azure": {
@@ -569,6 +629,36 @@ export class OpenAiChatProvider implements Provider {
     }
     return classifyGenericStatus(resp, parsed.message);
   }
+}
+
+/**
+ * The answer to `request` in the body of a `2xx` answer from OpenRouter's decision route: System One's, with the
+ * cost and the receipt in `upstream_route` as on its chat (`spec/v0.1.md` §7.6, OpenRouter).
+ */
+export function parseOpenRouterDecision(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
+  const body = readDecisionBody(raw);
+  const upstreamRoute = parseOpenRouterRoute(body);
+  const { vendor, ...read } = readDecision(request, body);
+  return {
+    ...read,
+    ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
+    ...(vendor !== undefined ? { vendor } : {}),
+  };
+}
+
+/**
+ * The message of an OpenRouter error body: `error.message` with the provider's text after it, or the body's own
+ * text when it has no `error.message` string.
+ */
+export function openRouterErrorMessage(body: Uint8Array): string {
+  const raw = decodeUtf8Lossy(body);
+  let errObj: Record<string, unknown> | undefined;
+  try {
+    errObj = asRecord(asRecord(parseWireJson(raw))?.["error"]);
+  } catch {
+    errObj = undefined;
+  }
+  return asString(errObj === undefined ? undefined : withProviderMessage(errObj)["message"]) ?? raw;
 }
 
 /** OpenRouter's error with the provider's own message after its own (spec §7, Provider errors). */

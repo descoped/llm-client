@@ -20,6 +20,7 @@ import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.Question;
 import io.descoped.llm.client.QuestionType;
 import io.descoped.llm.client.TokenUsage;
+import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
@@ -45,7 +46,8 @@ import org.jspecify.annotations.Nullable;
  * TypeSafe's System One decision protocol ({@code spec/v0.1.md} §7.6), as TypeSafe, the hosts that
  * serve its protocol and local decision servers speak it: {@code POST {base}/v1/systemone} for
  * decisions and {@code GET {base}/v1/models} for the model list. A {@code system_one} provider
- * gives out a {@link Decider} and no other call interface.
+ * gives out a {@link Decider} and no other call interface. OpenRouter's decision route speaks the
+ * same protocol, so the {@code openrouter} decider writes its body and reads its answer here.
  */
 public final class SystemOneProvider implements Provider {
     /** TypeSafe's base URL, used when the profile has none. */
@@ -56,16 +58,21 @@ public final class SystemOneProvider implements Provider {
 
     /**
      * The phrases of an error that says the state does not fit the model: TypeSafe's code,
-     * llama.cpp's {@code 500} and Ollama's {@code 400}. Matched on the lowercased text of the error.
+     * llama.cpp's {@code 500}, Ollama's {@code 400} and DeepInfra's {@code 400} for a decision
+     * model, which reads a prompt in one step. Matched on the lowercased text of the error.
      */
     private static final List<String> CONTEXT_EXCEEDED_PHRASES =
             List.of(
                     "max_tokens_exceeded",
                     "is too large to process",
-                    "the prompt is longer than the context length");
+                    "the prompt is longer than the context length",
+                    "prompt tokens exceed max_num_batched_tokens");
 
-    /** Every question type, definitions, JSON state and refusals: the wire has a form for each. */
-    private static final DecisionCapabilities CAPABILITIES =
+    /**
+     * Every question type, definitions, JSON state and refusals: the wire has a form for each. The
+     * {@code openrouter} decider has the same.
+     */
+    static final DecisionCapabilities CAPABILITIES =
             new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, true);
 
     private final ProviderProfile profile;
@@ -159,7 +166,7 @@ public final class SystemOneProvider implements Provider {
             Objects.requireNonNull(request, "request");
             lifecycle.enter(cancel);
             Decisions.checkRequest(request, CAPABILITIES);
-            byte[] body = AdapterSupport.jsonBody(requestBody(request));
+            byte[] body = AdapterSupport.jsonBody(requestBody(request, null));
             String model = request.model();
             return egress.unary(
                     cancel,
@@ -194,8 +201,13 @@ public final class SystemOneProvider implements Provider {
      * The body of {@code POST /v1/systemone}. The members of {@code questions} and of a choice's
      * {@code criteria} keep the order given, and any that {@code provider_options} adds come after
      * them: the servers read them in the order written.
+     *
+     * @param request the request
+     * @param provider OpenRouter's provider preferences, sent as {@code provider}; {@code null}
+     *     sends none
+     * @return the body
      */
-    private static JsonValue.JsonObject requestBody(DecisionRequest request) {
+    static JsonValue.JsonObject requestBody(DecisionRequest request, @Nullable JsonValue provider) {
         JsonValue.JsonObject.Builder questions = JsonValue.objectBuilder();
         for (Question question : request.questions()) {
             questions.put(question.id(), wireQuestion(question));
@@ -205,13 +217,15 @@ public final class SystemOneProvider implements Provider {
                     case DecisionState.Text(var text) -> JsonValue.of(text);
                     case DecisionState.Json(var value) -> value;
                 };
-        JsonValue.JsonObject body =
+        JsonValue.JsonObject.Builder body =
                 JsonValue.objectBuilder()
                         .put("model", request.model())
                         .put("state", state)
-                        .put("questions", questions.build())
-                        .build();
-        return ProviderOptions.addTo(body, request.providerOptions());
+                        .put("questions", questions.build());
+        if (provider != null) {
+            body.put("provider", provider);
+        }
+        return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
     private static JsonValue.JsonObject wireQuestion(Question question) {
@@ -261,6 +275,17 @@ public final class SystemOneProvider implements Provider {
      * @return the answers, one per question in the order asked
      */
     public static DecisionResponse parseAnswer(DecisionRequest request, byte[] raw) {
+        return readDecision(request, readBody(raw), null);
+    }
+
+    /**
+     * The body of a {@code 2xx} answer: a JSON object, each key once, nested at most {@link
+     * Decisions#MAX_STATE_DEPTH} levels.
+     *
+     * @param raw the body
+     * @return the object
+     */
+    static JsonValue.JsonObject readBody(byte[] raw) {
         JsonValue parsed;
         try {
             parsed = JacksonBridge.parseDecisionBody(raw);
@@ -270,6 +295,20 @@ public final class SystemOneProvider implements Provider {
         if (!(parsed instanceof JsonValue.JsonObject object)) {
             throw malformed("the decision answer is not a JSON object");
         }
+        return object;
+    }
+
+    /**
+     * The answer to {@code request} in a body {@link #readBody} read.
+     *
+     * @param request the request the body answers
+     * @param object the body
+     * @param upstreamRoute the route the {@code openrouter} decider read from the body, or {@code
+     *     null}
+     * @return the answers, one per question in the order asked
+     */
+    static DecisionResponse readDecision(
+            DecisionRequest request, JsonValue.JsonObject object, @Nullable UpstreamRoute upstreamRoute) {
         if (object.getBoolean("truncated").orElse(false)) {
             throw new LlmProviderError.ContextExceeded(request.model(), null, null).toException();
         }
@@ -304,7 +343,7 @@ public final class SystemOneProvider implements Provider {
             }
             read.add(readAnswer(question, new LinkedHashMap<>(fields.fields()), quoted));
         }
-        return new DecisionResponse(model, read, usage, new JsonValue.JsonObject(body));
+        return new DecisionResponse(model, read, usage, upstreamRoute, new JsonValue.JsonObject(body));
     }
 
     /**
@@ -515,13 +554,27 @@ public final class SystemOneProvider implements Provider {
      */
     private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
         String text = errorText(resp.body());
-        if (resp.status() != 429 && resp.status() >= 400) {
-            String lower = text.toLowerCase(Locale.ROOT);
-            if (CONTEXT_EXCEEDED_PHRASES.stream().anyMatch(lower::contains)) {
-                return new LlmProviderError.ContextExceeded(model, null, null);
-            }
-        }
-        return HttpEgress.classifyGenericStatus(resp, text);
+        return contextExceeded(resp.status(), text, model)
+                .orElseGet(() -> HttpEgress.classifyGenericStatus(resp, text));
+    }
+
+    /**
+     * {@code context_exceeded} when an error of {@code status}, {@code 400} or above but not
+     * {@code 429}, says in {@code text} that the state does not fit the model ({@code
+     * spec/v0.1.md} §7.6, System One rule 2), whatever the status says.
+     *
+     * @param status the HTTP status
+     * @param text the error's text
+     * @param model the model asked for
+     * @return the error, or empty when the text names none of the over-context phrases
+     */
+    static Optional<LlmProviderError> contextExceeded(int status, String text, String model) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        return status != 429
+                        && status >= 400
+                        && CONTEXT_EXCEEDED_PHRASES.stream().anyMatch(lower::contains)
+                ? Optional.of(new LlmProviderError.ContextExceeded(model, null, null))
+                : Optional.empty();
     }
 
     /**
