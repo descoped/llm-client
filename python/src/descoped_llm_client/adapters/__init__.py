@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import assert_never
 
+from descoped_llm_client.adapters._openai_decisions import parse_openai_decision
 from descoped_llm_client.adapters.anthropic import (
     ANTHROPIC_DEFAULT_BASE_URL,
     ANTHROPIC_OAUTH_BETA,
@@ -84,12 +85,9 @@ def parse_decision(kind: ProviderKind, request: DecisionRequest, body: bytes) ->
             return parse_answer(request, body)
         case ProviderKind.OPENROUTER:
             return parse_decision_answer(request, body)
-        case (
-            ProviderKind.OPENAI
-            | ProviderKind.OPENAI_COMPATIBLE
-            | ProviderKind.GEMINI
-            | ProviderKind.ANTHROPIC
-        ):
+        case ProviderKind.OPENAI:
+            return parse_openai_decision(request, body)
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
             raise LlmProviderError.configuration(
                 f"a {kind.catalog_provider()} provider has no decider"
             )

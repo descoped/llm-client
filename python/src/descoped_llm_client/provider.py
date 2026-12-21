@@ -249,8 +249,8 @@ class Provider(ABC):
         return None
 
     def decider(self) -> Decider | None:
-        """The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one` and
-        `openrouter`; None when it has none."""
+        """The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one`,
+        `openrouter` and `openai`; None when it has none."""
         return None
 
     async def aclose(self) -> None:  # noqa: B027
