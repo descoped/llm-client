@@ -99,8 +99,10 @@ that names the language, to the run's summary.
 
 Every finding is fixed in the code, one at a time, with the smallest change that removes it where it stands; one that
 recommends a newer language feature or API is always fixed. Nothing is accepted and no rule is ignored. The only
-finding left in the code is a false positive, one whose claim the code proves wrong, and it goes into
-`.sonar/<language>-triage.json` with that proof, one entry per issue:
+finding left in the code is a false positive: what the rule warns of cannot happen there, and the code shows why (the
+specification requires the construct and handles the case the rule fears, a resource is returned open to its caller,
+or a repeated literal names different things). It goes into `.sonar/<language>-triage.json` with that proof, one entry
+per issue:
 
 ```json
 {"key": "<issue key>", "rule": "<rule>", "file": "<path>", "resolution": "falsepositive", "reason": "<one line>"}

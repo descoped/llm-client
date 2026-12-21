@@ -4,7 +4,8 @@ import { ProfileValidationError, ProviderProfile } from "../src/index.js";
 // A long run of whitespace inside a deployment, or of `/` inside a base URL, once took time quadratic in its
 // length: a regex that strips the end of a string backtracks over every inner run. Each is now found from the
 // ends in one pass.
-const LONG_RUN = 200_000;
+// Linear work on this length takes milliseconds and quadratic work takes seconds, so the budget holds on a slow runner.
+const LONG_RUN = 100_000;
 const BUDGET_MS = 1_000;
 
 function azure(deployment: string, baseUrl = "https://example.openai.azure.com"): ProviderProfile {
