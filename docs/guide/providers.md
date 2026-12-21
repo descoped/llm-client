@@ -29,10 +29,10 @@ A `Provider` is the connection to one provider instance: its profile, its creden
 | `decider()` | `Decider` | `decide`, `capabilities()` | [Decisions](decisions.md) |
 
 An absent accessor means the provider does not offer that kind of call; the provider kind and its credential decide it,
-never a model name. Every adapter but `system_one` gives out a chat; `system_one` gives out only a decider. A call
-interface shares the provider's credential, limiter, retry policy, timeouts, and observer, and has no close of its own:
-after the provider is closed, its calls fail with `configuration`. [Names across
-languages](names.md#core-call-interface) gives each language's spelling.
+never a model name. Every adapter but `system_one` gives out a chat; `system_one` gives out only a decider, and
+`openrouter` is the other kind that has one. A call interface shares the provider's credential, limiter, retry policy,
+timeouts, and observer, and has no close of its own: after the provider is closed, its calls fail with `configuration`.
+[Names across languages](names.md#core-call-interface) gives each language's spelling.
 
 ## Provider kinds
 
@@ -45,7 +45,7 @@ credential to `create_provider` fails closed with a configuration error.
 | `openai_compatible` | Chat Completions (`POST /v1/chat/completions`, or Azure deployment URL) | None (`base_url` required) | `api_key` (`Bearer`, or `api-key` for Azure); omitted on loopback non-Azure |
 | `gemini` | Gemini Generative Language (`:generateContent`, `:streamGenerateContent?alt=sse`) | `https://generativelanguage.googleapis.com`; Vertex uses `https://{location}-aiplatform.googleapis.com` or `https://aiplatform.googleapis.com` for `global` | `api_key` (`x-goog-api-key`), `oauth_bearer`, or `gcp_adc` (Vertex AI) |
 | `anthropic` | Anthropic Messages (`POST /v1/messages`) | `https://api.anthropic.com` | `api_key` (`x-api-key`) or `oauth_bearer` |
-| `openrouter` | OpenRouter Chat Completions (`POST /chat/completions`) | `https://openrouter.ai/api/v1` (resolves to `/api/v1/chat/completions`) | `api_key` (`Authorization: Bearer`) |
+| `openrouter` | OpenRouter Chat Completions (`POST /chat/completions`), and decisions (`POST /decisions`) | `https://openrouter.ai/api/v1` (resolves to `/api/v1/chat/completions` and `/api/v1/decisions`) | `api_key` (`Authorization: Bearer`) |
 | `system_one` | System One decisions (`POST /v1/systemone`), no chat | `https://api.typesafe.ai` | `api_key` or `oauth_bearer` (`Authorization: Bearer`); omitted on loopback |
 
 The chat of the `openai` adapter has a `min_output_tokens()` of 16; all other kinds have 1. Every adapter strips

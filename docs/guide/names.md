@@ -266,6 +266,7 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Refused answer | `Answer::Refused` | `{ kind: "refused" }` | `RefusedAnswer` | `Answer.Refused` | `RefusedAnswer` |
 | Option probability | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` |
 | Usage counts | `DecisionUsage` | `DecisionUsage` | `DecisionUsage` | `DecisionUsage` | `*DecisionUsage` |
+| Settled cost and receipt | `upstream_route` | `upstream_route` | `upstream_route` | `upstreamRoute()` | `UpstreamRoute` |
 | Request checks | `check_decision_request` | `checkDecisionRequest` | `check_decision_request` | `Decisions.checkRequest` | `CheckDecisionRequest` |
 | Parse an answer body | `parse_decision` | `parseDecision` | `parse_decision` | `Decisions.parse` | `ParseDecision` |
 

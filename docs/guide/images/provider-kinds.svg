@@ -94,7 +94,7 @@
   <text class="title" x="230" y="339">openrouter</text>
   <text class="small" x="230" y="355">Chat Completions</text>
   <text class="mono" x="336" y="355">POST /api/v1/chat/completions</text>
-  <text class="small" x="230" y="370">api_key as Bearer token</text>
+  <text class="small" x="230" y="370">and decisions; api_key as Bearer token</text>
   <path class="edge" d="M542 348 H578" marker-end="url(#kinds-arrow)"/>
   <rect class="box" x="580" y="320" width="128" height="56" rx="8"/>
   <text class="title" x="592" y="344">OpenRouter</text>

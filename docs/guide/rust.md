@@ -576,9 +576,9 @@ async fn speech_stream_example(api_key: String) -> Result<(), Box<dyn std::error
 
 See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
 
-`decider()` returns `Option<Arc<dyn Decider>>`, which only a `system_one` provider has. `system_one_with(None,
-Some(base_url), options)` builds one for a keyless local server. Answer fields are `Option`s, `None` when the provider
-sent none.
+`decider()` returns `Option<Arc<dyn Decider>>`, which only a `system_one` or an `openrouter` provider has.
+`system_one_with(None, Some(base_url), options)` builds one for a keyless local server. Answer fields are `Option`s,
+`None` when the provider sent none.
 
 ```rust
 use descoped_llm_client::{
