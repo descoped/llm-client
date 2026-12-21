@@ -113,7 +113,8 @@ public interface Provider extends AutoCloseable {
 
     /**
      * Returns the provider's decisions: typed questions answered with probabilities ({@code
-     * spec/v0.1.md} §7.6). Only a {@link ProviderKind#SYSTEM_ONE} provider has one.
+     * spec/v0.1.md} §7.6). A {@link ProviderKind#SYSTEM_ONE} and an {@link ProviderKind#OPENROUTER}
+     * provider have one.
      *
      * @return the decider, or empty when the provider has none
      */

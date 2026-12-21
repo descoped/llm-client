@@ -14,6 +14,8 @@ import org.jspecify.annotations.Nullable;
  *     may be a version of the model asked for
  * @param answers one per question, in the order asked
  * @param usage what the provider counted, or {@code null} when it reports no input tokens
+ * @param upstreamRoute OpenRouter's settled cost and receipt, read as on its chat; only the {@code
+ *     openrouter} decider fills it, and it is {@code null} when the body has neither
  * @param vendor the fields of the answer's body that no field here names, as received; empty when
  *     there are none
  */
@@ -22,6 +24,7 @@ public record DecisionResponse(
         @Nullable String model,
         List<Answer> answers,
         @Nullable DecisionUsage usage,
+        @Nullable UpstreamRoute upstreamRoute,
         JsonValue.JsonObject vendor) {
 
     /** Compact constructor taking an immutable copy of the answers. */
@@ -54,6 +57,9 @@ public record DecisionResponse(
         out.put("answers", JsonValue.array(answers.stream().map(a -> (JsonValue) a.toJson()).toList()));
         if (usage != null) {
             out.put("usage", usage.toJson());
+        }
+        if (upstreamRoute != null) {
+            out.put("upstream_route", upstreamRoute.toJson());
         }
         if (!vendor.isEmpty()) {
             out.put("vendor", vendor);
