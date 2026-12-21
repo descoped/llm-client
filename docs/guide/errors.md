@@ -21,13 +21,13 @@ All six languages expose the same `LlmProviderError` kinds and fields. `upstream
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
 | `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, or failed [preflight](../glossary.md#preflight) |
 | `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
-| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window, or an [embedding](embeddings.md) input exceeds the token limit |
+| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
 | `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, mid-stream rate limit, or limiter refusal |
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
-| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), [strict transcription output validation](transcription.md#strict-output-validation) failure, [empty image response](images.md#policy-refusals-and-empty-responses), or strict `parse_json` failure |
+| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), [strict transcription output validation](transcription.md#strict-output-validation) failure, [empty image response](images.md#policy-refusals-and-empty-responses), a [decision answer](decisions.md#errors) that breaks a rule, or strict `parse_json` failure |
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 

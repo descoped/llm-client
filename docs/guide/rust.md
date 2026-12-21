@@ -33,8 +33,8 @@ disabled via `reqwest::redirect::Policy::none()`.
 See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for endpoint
 rules, credential compatibility, and secret handling.
 
-Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`)
-return `Result<Arc<dyn Provider>, LlmProviderError>`. Each factory pairs with a `*_with` variant that also
+Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`,
+`system_one`) return `Result<Arc<dyn Provider>, LlmProviderError>`. Each factory pairs with a `*_with` variant that also
 takes `ClientOptions` and an optional base URL; `openai_compatible` and `azure_openai` always take their URL, so their
 variants add only `ClientOptions`.
 
@@ -42,7 +42,7 @@ For profile-driven setup, validate `ProviderProfileParams` with `ProviderProfile
 and pass both to `create_provider`. `Arc<dyn Provider>` is `Send + Sync` and clones across Tokio tasks without locks.
 
 Chat is a call interface the provider gives out: `provider.chat()` returns `Option<Arc<dyn Chat>>`, and every adapter
-has one. `Chat` holds `dispatch`, `dispatch_stream`, `capabilities()` and `min_output_tokens()`.
+but `system_one` has one. `Chat` holds `dispatch`, `dispatch_stream`, `capabilities()` and `min_output_tokens()`.
 
 `ProviderCredential` holds keys and tokens in `zeroize::Zeroizing<String>`. Formatting a credential with `Debug` or
 `Display` prints `<redacted:kind>`, and `ProviderCredential` does not implement `Serialize`. There is no `close()`
@@ -570,6 +570,50 @@ async fn speech_stream_example(api_key: String) -> Result<(), Box<dyn std::error
 
 ```text
 67680 bytes, Some(SpeechUsage { input_tokens: Some(6), output_tokens: Some(36) })
+```
+
+## Decisions
+
+See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
+
+`decider()` returns `Option<Arc<dyn Decider>>`, which only a `system_one` provider has. `system_one_with(None,
+Some(base_url), options)` builds one for a keyless local server. Answer fields are `Option`s, `None` when the provider
+sent none.
+
+```rust
+use descoped_llm_client::{
+    Answer, CancellationToken, ClientOptions, DecisionRequest, DecisionState, Question, system_one_with,
+};
+
+async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
+    let provider = system_one_with(None, Some("http://localhost:11434".into()), ClientOptions::default())?;
+    let decider = provider.decider().ok_or("this provider has no decisions")?;
+    let request = DecisionRequest::new(
+        "hf.co/ggml-org/Laya-GGUF:latest",
+        DecisionState::text("My parcel arrived with the screen cracked. I need a replacement before Friday."),
+        vec![
+            Question::yes_no("complaint", "The customer is complaining."),
+            Question::choice("team", "Which team should handle this ticket?", ["billing", "shipping", "returns"]),
+        ],
+    );
+    let response = decider.decide(request, &CancellationToken::new()).await?;
+    for answer in &response.answers {
+        match answer {
+            Answer::YesNo { id, probability, .. } => println!("{id}: yes {probability:?}"),
+            Answer::Choice { id, choice, .. } => println!("{id}: {choice:?}"),
+            Answer::Score { id, score, .. } => println!("{id}: {score:?}"),
+            Answer::Refused { id, .. } => println!("{id}: refused"),
+        }
+    }
+    Ok(())
+}
+```
+
+Output from a local Ollama server:
+
+```text
+complaint: yes Some(0.583586157210414)
+team: Some("shipping")
 ```
 
 ## Streaming

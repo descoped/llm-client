@@ -76,12 +76,12 @@ org.jspecify;`, zero runtime dependency) for static null checkers and Kotlin JVM
 See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire kinds, credential
 compatibility, and secret handling rules.
 
-`Provider` and `ProviderCredential` implement `AutoCloseable`. Static factories on `LlmProviders` (`openai`,
-`gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, and `azureOpenai`) accept either `String` or
+`Provider` and `ProviderCredential` implement `AutoCloseable`. Static factories on `LlmProviders` (`openai`, `gemini`,
+`geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`, and `systemOne`) accept either `String` or
 `char[]` secrets. Every `char[]` overload wipes the caller array in place with `'\0'` before returning, including on
 error. Chat is a call interface the provider gives out ([Providers](providers.md)): `provider.chat()` returns an
-`Optional<Chat>`, present for every built-in adapter, and the `Chat` holds `dispatch`, `dispatchStream`,
-`capabilities()` and `minOutputTokens()`.
+`Optional<Chat>`, present for every built-in adapter but `systemOne`'s, and the `Chat` holds `dispatch`,
+`dispatchStream`, `capabilities()` and `minOutputTokens()`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -592,6 +592,45 @@ try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
 
 ```text
 63840 bytes, SpeechUsage[inputTokens=6, outputTokens=34]
+```
+
+## Decisions
+
+See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
+
+`decider()` returns `Optional<Decider>`, empty on every kind but `system_one`. `LlmProviders.systemOne(baseUrl,
+options)` builds one for a keyless local server. `DecisionState`, `Question`, and `Answer` are sealed interfaces of
+records to match with an exhaustive `switch`; an answer field the provider did not send is `null`.
+
+```java
+import io.descoped.llm.client.*;
+import java.util.List;
+
+try (Provider provider = LlmProviders.systemOne("http://localhost:11434", null)) {
+    Decider decider = provider.decider().orElseThrow();
+    DecisionRequest request = new DecisionRequest(
+            "hf.co/ggml-org/Laya-GGUF:latest",
+            DecisionState.text("My parcel arrived with the screen cracked. I need a replacement before Friday."),
+            List.of(
+                    Question.yesNo("complaint", "The customer is complaining."),
+                    Question.choice(
+                            "team", "Which team should handle this ticket?", "billing", "shipping", "returns")));
+    for (Answer answer : decider.decide(request).answers()) {
+        switch (answer) {
+            case Answer.YesNo yes -> System.out.println(yes.id() + ": yes " + yes.probability());
+            case Answer.Choice choice -> System.out.println(choice.id() + ": " + choice.choice());
+            case Answer.Score score -> System.out.println(score.id() + ": " + score.score());
+            case Answer.Refused refused -> System.out.println(refused.id() + ": refused");
+        }
+    }
+}
+```
+
+Output from a local Ollama server:
+
+```text
+complaint: yes 0.583586157210414
+team: shipping
 ```
 
 ## Streaming

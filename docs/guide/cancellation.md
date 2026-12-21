@@ -8,8 +8,8 @@ section: Reliability and security
 # Cancellation
 
 Every network operation (`dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, `generate_speech`,
-`generate_speech_stream`, and `list_models`) accepts a cooperative cancellation handle. Each implementation uses its
-ecosystem's native cancellation primitive and maps cooperative aborts to `LlmProviderError.cancelled`.
+`generate_speech_stream`, `decide`, and `list_models`) accepts a cooperative cancellation handle. Each implementation
+uses its ecosystem's native cancellation primitive and maps cooperative aborts to `LlmProviderError.cancelled`.
 
 ## Cancellation primitives
 

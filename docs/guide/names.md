@@ -36,6 +36,7 @@ optional options object, and Python uses keyword arguments. Java overloads stati
 | OpenRouter | `openrouter`, `openrouter_with` | `openrouter` | `openrouter` | `LlmProviders.openrouter` | `OpenRouter` |
 | OpenAI-compatible | `openai_compatible`, `openai_compatible_with` | `openaiCompatible` | `openai_compatible` | `LlmProviders.openaiCompatible` | `OpenAICompatible` |
 | Azure OpenAI | `azure_openai`, `azure_openai_with` | `azureOpenai` | `azure_openai` | `LlmProviders.azureOpenai` | `AzureOpenAI` |
+| System One decisions | `system_one`, `system_one_with` | `systemOne` | `system_one` | `LlmProviders.systemOne` | `SystemOne` |
 | Direct factory options | `*_with` parameters | `DirectFactoryOptions` | `base_url`, `options` kwargs | Method overloads | `DirectOption`, `WithBaseURL`, `WithClientOptions` |
 
 ## Profiles, credentials and auth mode
@@ -73,6 +74,7 @@ closing methods and scoped resource syntax.
 | Transcriber accessor | `transcriber()` (`Option`) | `transcriber` (optional property) | `transcriber()` (or `None`) | `transcriber()` (`Optional`) | `Transcriber()` (and a `bool`) |
 | Image generator accessor | `image_generator()` (`Option`) | `imageGenerator` (optional property) | `image_generator()` (or `None`) | `imageGenerator()` (`Optional`) | `ImageGenerator()` (and a `bool`) |
 | Speech generator accessor | `speech_generator()` (`Option`) | `speechGenerator` (optional property) | `speech_generator()` (or `None`) | `speechGenerator()` (`Optional`) | `SpeechGenerator()` (and a `bool`) |
+| Decider accessor | `decider()` (`Option`) | `decider` (optional property) | `decider()` (or `None`) | `decider()` (`Optional`) | `Decider()` (and a `bool`) |
 | No call interfaces (custom provider) | trait defaults | properties left out | method defaults | interface defaults | embed `NoCalls` |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
 | Chat interface | `Chat` | `Chat` | `Chat` | `Chat` | `Chat` |
@@ -239,6 +241,33 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Chunk | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` |
 | Audio chunk | `SpeechChunk::Audio` | `{ type: "audio" }` | `SpeechAudioChunk` | `SpeechChunk.Audio` | `SpeechAudioChunk` |
 | End chunk | `SpeechChunk::End` | `{ type: "end" }` | `SpeechEndChunk` | `SpeechChunk.End` | `SpeechEndChunk` |
+
+## Decisions
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Interface | `Decider` | `Decider` | `Decider` | `Decider` | `Decider` |
+| Call | `decide` | `decide` | `decide` | `decide` | `Decide` |
+| Capabilities | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` |
+| Request | `DecisionRequest::new` + `with_provider_options` | `DecisionRequest` | `DecisionRequest(...)` | `new DecisionRequest(...)` + `withProviderOptions` | `DecisionRequest{...}` |
+| Parse request JSON | `serde_json::from_value` | `parseDecisionRequest` | `DecisionRequest.from_dict` | `DecisionRequest.fromJson`, `fromMap` | `json.Unmarshal` |
+| Text state | `DecisionState::text` | `{ kind: "text" }` | `TextState` | `DecisionState.text` | `TextState` |
+| JSON state | `DecisionState::json` | `{ kind: "json" }` | `JsonState` | `DecisionState.json` | `JSONState` |
+| Yes/no question | `Question::yes_no` + `with_definitions` | `{ kind: "yes_no" }` | `YesNoQuestion` | `Question.yesNo` + `withDefinitions` | `YesNoQuestion` |
+| Choice question | `Question::choice` | `{ kind: "choice" }` | `ChoiceQuestion` | `Question.choice` | `ChoiceQuestion` |
+| Score question | `Question::score` | `{ kind: "score" }` | `ScoreQuestion` | `Question.score` | `ScoreQuestion` |
+| Choice option | `ChoiceOption::new` + `with_description` | `ChoiceOption` | `ChoiceOption` | `ChoiceOption.of` + `withDescription` | `ChoiceOption` |
+| Question kind enum | `QuestionType` | `QuestionType` | `QuestionType` | `QuestionType` | `QuestionType` |
+| Response | `DecisionResponse` | `DecisionResponse` | `DecisionResponse` | `DecisionResponse` | `*DecisionResponse` |
+| Answer by id | `answer(id)` (`Option`) | `decisionAnswer(response, id)` | `answer(id)` (or `None`) | `answer(id)` (`Optional`) | `Answer(id)` (and a `bool`) |
+| Yes/no answer | `Answer::YesNo` | `{ kind: "yes_no" }` | `YesNoAnswer` | `Answer.YesNo` | `YesNoAnswer` |
+| Choice answer | `Answer::Choice` | `{ kind: "choice" }` | `ChoiceAnswer` | `Answer.Choice` | `ChoiceAnswer` |
+| Score answer | `Answer::Score` | `{ kind: "score" }` | `ScoreAnswer` | `Answer.Score` | `ScoreAnswer` |
+| Refused answer | `Answer::Refused` | `{ kind: "refused" }` | `RefusedAnswer` | `Answer.Refused` | `RefusedAnswer` |
+| Option probability | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` |
+| Usage counts | `DecisionUsage` | `DecisionUsage` | `DecisionUsage` | `DecisionUsage` | `*DecisionUsage` |
+| Request checks | `check_decision_request` | `checkDecisionRequest` | `check_decision_request` | `Decisions.checkRequest` | `CheckDecisionRequest` |
+| Parse an answer body | `parse_decision` | `parseDecision` | `parse_decision` | `Decisions.parse` | `ParseDecision` |
 
 ## Structured output helpers
 

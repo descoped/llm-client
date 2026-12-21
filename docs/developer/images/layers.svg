@@ -49,7 +49,7 @@
   <path class="edge" d="M252 160 V172" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="174" width="456" height="40" rx="6"/>
   <text class="title" x="36" y="192">Wire adapters</text>
-  <text class="mono" x="36" y="207">openai · openai_compatible · gemini · anthropic · openrouter</text>
+  <text class="mono" x="36" y="207">openai, openai_compatible, gemini, anthropic, openrouter, system_one</text>
   <path class="edge" d="M252 214 V226" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="228" width="456" height="42" rx="6"/>
   <text class="title" x="36" y="246">Shared egress, SSE parser &amp; StreamAggregator</text>

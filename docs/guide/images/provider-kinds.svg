@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" width="720" height="400" role="img" aria-labelledby="kinds-title kinds-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 464" width="720" height="464" role="img" aria-labelledby="kinds-title kinds-desc">
   <title id="kinds-title">The provider kinds, their wires and what builds them</title>
-  <desc id="kinds-desc">A secret-free ProviderProfile and a secret-bearing ProviderCredential pass into create_provider. The profile kind selects one of the wire adapters, and an incompatible credential is refused. openai speaks the Responses API to api.openai.com, openai_compatible speaks Chat Completions to any endpoint including local servers and Azure OpenAI, gemini speaks generateContent to the Gemini API or Vertex AI, anthropic speaks the Messages API to api.anthropic.com, and openrouter speaks Chat Completions to openrouter.ai at /api/v1/chat/completions. ProviderCredential also projects to a secret-free ProviderAuthMode for status output.</desc>
+  <desc id="kinds-desc">A secret-free ProviderProfile and a secret-bearing ProviderCredential pass into create_provider. The profile kind selects one of the wire adapters, and an incompatible credential is refused. openai speaks the Responses API to api.openai.com, openai_compatible speaks Chat Completions to any endpoint including local servers and Azure OpenAI, gemini speaks generateContent to the Gemini API or Vertex AI, anthropic speaks the Messages API to api.anthropic.com, openrouter speaks Chat Completions to openrouter.ai at /api/v1/chat/completions, and system_one speaks the System One decision protocol to api.typesafe.ai or a local decision server, with no chat. ProviderCredential also projects to a secret-free ProviderAuthMode for status output.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -32,7 +32,7 @@
       <path class="head" d="M0 0 L10 5 L0 10 z"/>
     </marker>
   </defs>
-  <rect class="bg" width="720" height="400"/>
+  <rect class="bg" width="720" height="464"/>
   <rect class="box" x="12" y="64" width="164" height="112" rx="8"/>
   <text class="title" x="24" y="88">ProviderProfile</text>
   <text class="small" x="24" y="108">secret-free</text>
@@ -51,7 +51,7 @@
   <path class="edge dash" d="M94 300 V330" marker-end="url(#kinds-arrow)"/>
   <path class="edge" d="M176 120 H202" marker-end="url(#kinds-arrow)"/>
   <path class="edge" d="M176 258 H202" marker-end="url(#kinds-arrow)"/>
-  <rect class="accent" x="204" y="12" width="352" height="376" rx="12"/>
+  <rect class="accent" x="204" y="12" width="352" height="440" rx="12"/>
   <text class="title" x="218" y="34">create_provider</text>
   <text class="small" x="218" y="52">kind picks the adapter; a wrong credential is refused</text>
   <rect class="part" x="218" y="64" width="324" height="56" rx="6"/>
@@ -99,4 +99,13 @@
   <rect class="box" x="580" y="320" width="128" height="56" rx="8"/>
   <text class="title" x="592" y="344">OpenRouter</text>
   <text class="small" x="592" y="362">openrouter.ai</text>
+  <rect class="part" x="218" y="384" width="324" height="56" rx="6"/>
+  <text class="title" x="230" y="403">system_one</text>
+  <text class="small" x="230" y="419">Decisions</text>
+  <text class="mono" x="336" y="419">POST /v1/systemone</text>
+  <text class="small" x="230" y="434">api_key or oauth_bearer (none on loopback)</text>
+  <path class="edge" d="M542 412 H578" marker-end="url(#kinds-arrow)"/>
+  <rect class="box" x="580" y="384" width="128" height="56" rx="8"/>
+  <text class="title" x="592" y="408">TypeSafe</text>
+  <text class="small" x="592" y="426">or a local server</text>
 </svg>

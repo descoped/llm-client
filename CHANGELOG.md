@@ -6,20 +6,24 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
-- **Decisions:** a sixth provider kind, `system_one`, speaks TypeSafe's System One decision protocol, and its
-  provider gives out a `Decider` and no chat ([the specification](spec/v0.1.md#76-decider-contract)).
+- **Decisions, all five languages:** a sixth provider kind, `system_one`, speaks TypeSafe's System One decision
+  protocol, and its provider gives out a `Decider` and no chat
+  ([the specification](spec/v0.1.md#76-decider-contract), [Decisions](docs/guide/decisions.md)).
   - `decide` asks typed questions about one state, text or JSON, in one call: `yes_no` (with optional definitions of
     yes and no), `choice` (2 to 255 options, in order) and `score` (2 to 10 levels). Each answer comes back typed, in
     question order, with the probabilities, pick, score and confidence the provider sent, a refusal as its own
-    answer, and the fields llm-client has no name for under `vendor`.
+    answer, and the fields llm-client has no name for under `vendor`. The usage holds `input_tokens`,
+    `output_tokens` and `cached_input_tokens` when the provider reports them, and its other usage fields under
+    `vendor`.
   - A request that breaks a rule is refused before any network call; an answer that leaves out a question, answers
     one not asked, or has probabilities that do not add up to 1 is `parse`; `truncated` and the over-context errors
     of TypeSafe, llama.cpp and Ollama are `context_exceeded`.
-  - A `system_one` provider defaults to `https://api.typesafe.ai`, takes an API key or an OAuth bearer token, and
-    runs without either on a loopback address, so a local server that speaks the protocol works as it is.
-    `list_models` reads TypeSafe's model list.
+  - The direct factory (`system_one` in Rust and Python, `systemOne` in TypeScript and Java, `SystemOne` in Go)
+    defaults to `https://api.typesafe.ai` and takes an API key; an OAuth bearer token goes through
+    `create_provider`. Without either it runs on a loopback address, so a local server that speaks the protocol,
+    such as Ollama, works as it is. `list_models` reads TypeSafe's model list.
   - `x-typesafe-request-id` joins the diagnostic headers the observer sees, and the observer has the operation
-    `decide`. A cassette does not record decisions.
+    `decide`; the OpenTelemetry observers name it `decision`. A cassette does not record decisions.
 
 ### Changed
 

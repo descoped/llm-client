@@ -32,11 +32,11 @@ connect directly and bypass proxies.
 See [Providers](providers.md), [Credentials](credentials.md), [Secrets](secrets.md), and
 [Retries and timeouts](retries-and-timeouts.md) for wire protocols, credential rules, redaction, and timeout defaults.
 
-Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, and `openrouter`) take `base_url` and `options` as
-keyword arguments. `openai_compatible` takes `base_url` first and `azure_openai` takes `endpoint` first; both take
-`options` as a keyword argument. Close every provider with `async with` or
-`await provider.aclose()`. Closing releases the `httpx.AsyncClient` pool, wipes the provider's owned secret
-`bytearray`, and causes later calls to raise `LlmProviderError` (`kind == "configuration"`).
+Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, and `system_one`) take `base_url` and
+`options` as keyword arguments. `openai_compatible` takes `base_url` first and `azure_openai` takes `endpoint` first;
+both take `options` as a keyword argument. Close every provider with `async with` or `await provider.aclose()`. Closing
+releases the `httpx.AsyncClient` pool, wipes the provider's owned secret `bytearray`, and causes later calls to raise
+`LlmProviderError` (`kind == "configuration"`).
 
 For profile-driven construction, pass a `ProviderProfile` and a `ProviderCredential` (`ApiKeyCredential`,
 `OauthBearerCredential`, or `GcpAdcCredential`) to `create_provider`. Wrap credentials in `with` or call `cred.close()`
@@ -46,7 +46,7 @@ after `create_provider` clones its own copy. `ClientOptions` is a frozen datacla
 while `RetryContext`, `RetryDecisionRetry`, and `AttemptOutcome` carry integer milliseconds.
 
 A chat call goes through `provider.chat()`, the `Chat` call interface the provider gives out (see
-[Providers](providers.md)). It returns `Chat | None`; every adapter has a chat.
+[Providers](providers.md)). It returns `Chat | None`; every adapter but `system_one` has a chat.
 
 ```python
 import asyncio
@@ -486,6 +486,15 @@ example.
 
 `generate_speech_stream` returns a `SpeechStream`, an async iterator yielding `SpeechAudioChunk` and `SpeechEndChunk`.
 Wrap it in `async with` so early exits close the stream cleanly.
+
+## Decisions
+
+See [Decisions](decisions.md) for question kinds, answers, request checks, errors, and a complete Python example.
+
+`provider.decider()` returns a `Decider`, or `None` on every kind but `system_one`. `system_one(base_url=...)` without
+an API key builds one for a keyless local server. `decide` takes a `DecisionRequest` or its JSON form as a mapping.
+Answers are frozen dataclasses (`YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer`, `RefusedAnswer`) to match with `match`,
+and an answer field the provider did not send is `None`.
 
 ## Streaming
 

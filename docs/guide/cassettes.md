@@ -119,7 +119,7 @@ Cassettes record unary `dispatch` exchanges only.
 | --- | --- | --- |
 | `dispatch` | Forwards to inner provider and records successful responses | Pops next response for request digest, or fails `internal` |
 | `dispatch_stream` | Forwards to inner provider without recording | Fails `capability_unsupported` (`streaming`) |
-| `embedder`, `transcriber`, `image_generator`, `speech_generator` | Delegates to inner provider without recording | None |
+| `embedder`, `transcriber`, `image_generator`, `speech_generator`, `decider` | Delegates to inner provider without recording | None |
 | `list_models` | Forwards to inner provider without recording | Fails `configuration` |
 
 `ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` even when the cassette's `capabilities` list

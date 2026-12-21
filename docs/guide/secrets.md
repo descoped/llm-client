@@ -26,8 +26,8 @@ exposes only `unspecified`, `api_key`, `oauth_bearer`, or `gcp_adc` with no secr
 ## Safe headers, transport errors and redirects
 
 `capture_safe_headers` (`SafeHeaders.capture` in Java) filters response headers through an explicit allowlist. Exact
-allowed names are `retry-after`, `retry-after-ms`, `request-id`, `anthropic-request-id`, and `x-request-id`. Allowed
-prefixes are `x-ratelimit` and `anthropic-ratelimit`.
+allowed names are `retry-after`, `retry-after-ms`, `request-id`, `anthropic-request-id`, `x-request-id`, and
+`x-typesafe-request-id`. Allowed prefixes are `x-ratelimit` and `anthropic-ratelimit`.
 
 Header names match case-insensitively and are reported lowercase, while all other headers are omitted. That excludes
 `authorization`, `x-api-key`, `x-goog-api-key`, `api-key`, `cookie`, and `set-cookie`. Repeated values for one header

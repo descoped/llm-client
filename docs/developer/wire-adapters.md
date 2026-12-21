@@ -8,9 +8,9 @@ order: 4
 # Wire adapters
 
 Wire adapters sit behind `Provider` and its `Chat` and translate between the typed client contract and vendor HTTP APIs.
-Four concrete adapters cover every `ProviderKind` value: `OpenAiResponsesProvider` serves `openai`, `OpenAiChatProvider`
-serves `openai_compatible` and `openrouter`, `GeminiProvider` serves `gemini`, and `AnthropicProvider` serves
-`anthropic`.
+Five concrete adapters cover every `ProviderKind` value: `OpenAiResponsesProvider` serves `openai`, `OpenAiChatProvider`
+serves `openai_compatible` and `openrouter`, `GeminiProvider` serves `gemini`, `AnthropicProvider` serves `anthropic`,
+and `SystemOneProvider` serves `system_one` with a `Decider` and no `Chat`.
 
 See [Architecture](architecture.md) for module layering and [Providers and endpoints](../guide/providers.md) for
 caller-facing profile rules.
@@ -102,8 +102,9 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `strict`, and computer use—plus `429` rate-limit reason and body delay-hint extractors.
 5. **Adapter, factory dispatch, and direct factory in every implementation**: implement the concrete adapter (credential
    checks, auth headers, request/response/stream/error translation, `list_models`, the `chat` with its capabilities and
-   `min_output_tokens`, plus `embedder`, `transcriber`, `image_generator`, and `speech_generator` where supported). Wire
-   it into `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and export public symbols.
+   `min_output_tokens`, plus `embedder`, `transcriber`, `image_generator`, `speech_generator`, and `decider` where
+   supported). Wire it into `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and export
+   public symbols.
 6. **Test and smoke harnesses in every implementation**: update explicit kind switches in TCK runners (such as Go
    `tck_test.go`). Add the new target to the loopback selftest and live smoke harnesses (`live_smoke` /
    `LiveSmokeTest`).
