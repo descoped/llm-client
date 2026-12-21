@@ -15,8 +15,9 @@ All notable changes to `descoped/llm-client` are documented here.
   - A request that breaks a rule is refused before any network call; an answer that leaves out a question, answers
     one not asked, or has probabilities that do not add up to 1 is `parse`; `truncated` and the over-context errors
     of TypeSafe, llama.cpp and Ollama are `context_exceeded`.
-  - The `system_one` factory defaults to `https://api.typesafe.ai` and runs without a key on a loopback address, so
-    a local server that speaks the protocol works as it is. `list_models` reads TypeSafe's model list.
+  - A `system_one` provider defaults to `https://api.typesafe.ai`, takes an API key or an OAuth bearer token, and
+    runs without either on a loopback address, so a local server that speaks the protocol works as it is.
+    `list_models` reads TypeSafe's model list.
   - `x-typesafe-request-id` joins the diagnostic headers the observer sees, and the observer has the operation
     `decide`. A cassette does not record decisions.
 

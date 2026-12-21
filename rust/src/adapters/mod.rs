@@ -239,7 +239,8 @@ pub fn system_one(api_key: impl Into<String>) -> Result<Arc<dyn Provider>, LlmPr
 }
 
 /// Direct factory for a System One server: TypeSafe's without a `base_url`, or one that speaks its protocol,
-/// such as a local server. Without an `api_key` the `base_url` must be an exact loopback address.
+/// such as a local server. Without an `api_key` the `base_url` must be an exact loopback address. An
+/// `oauth_bearer` token goes through [`create_provider`], as for the other kinds that take one.
 pub fn system_one_with(
     api_key: Option<String>,
     base_url: Option<String>,

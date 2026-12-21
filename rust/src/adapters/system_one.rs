@@ -66,7 +66,7 @@ impl SystemOneProvider {
             }
             None if !profile.allows_authless() => {
                 return Err(LlmProviderError::configuration(
-                    "system_one requires an api_key credential unless its base_url is a loopback address",
+                    "system_one requires an api_key or oauth_bearer credential unless its base_url is a loopback address",
                 ));
             }
             None => {}
@@ -85,13 +85,13 @@ impl SystemOneProvider {
 fn auth_header(
     cred: &ProviderCredential,
 ) -> Result<reqwest::header::HeaderValue, LlmProviderError> {
-    let Some(key) = cred.expose_api_key() else {
+    let Some(secret) = cred.expose_api_key().or_else(|| cred.expose_oauth_bearer()) else {
         return Err(LlmProviderError::configuration(format!(
-            "system_one requires an api_key credential, got {}",
+            "system_one requires an api_key or oauth_bearer credential, got {}",
             cred.auth_mode().as_str()
         )));
     };
-    sensitive_header_value(Zeroizing::new(format!("Bearer {key}")))
+    sensitive_header_value(Zeroizing::new(format!("Bearer {secret}")))
 }
 
 impl Connection {
@@ -874,9 +874,12 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_other_than_an_api_key_is_refused() {
+    fn a_bearer_token_is_sent_and_gcp_adc_is_refused() {
         let token = ProviderCredential::oauth_bearer("tok-canary").unwrap();
-        let err = auth_header(&token).unwrap_err();
-        assert!(!err.to_string().contains("tok-canary"));
+        assert!(auth_header(&token).unwrap().is_sensitive());
+        let adc =
+            ProviderCredential::gcp_adc("p", "us-central1", Some("ya29.canary".into())).unwrap();
+        let err = auth_header(&adc).unwrap_err();
+        assert!(!err.to_string().contains("ya29.canary"));
     }
 }

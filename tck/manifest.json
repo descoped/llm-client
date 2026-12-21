@@ -71,7 +71,7 @@
         "vectors/credential/reject-absent-system-one-remote",
         "vectors/credential/accept-absent-system-one-loopback",
         "vectors/credential/accept-system-one-api-key",
-        "vectors/credential/reject-system-one-oauth-bearer",
+        "vectors/credential/accept-system-one-oauth-bearer",
         "vectors/credential/reject-system-one-gcp-adc"
       ]
     },
@@ -678,6 +678,7 @@
         "wire/decisions/json-state",
         "wire/decisions/yes-no-definitions",
         "wire/decisions/refusal",
+        "wire/decisions/oauth-bearer",
         "wire/decisions/keyless-loopback",
         "wire/decisions/provider-options",
         "wire/decisions/err-missing-answer",
