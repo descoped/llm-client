@@ -68,6 +68,15 @@ from descoped_llm_client.adapters._transcription import (
     read_openai_transcript,
 )
 from descoped_llm_client.adapters._transcription import openai_body as openai_transcription_body
+from descoped_llm_client.adapters.system_one import (
+    _CAPABILITIES as _DECISION_CAPABILITIES,
+)
+from descoped_llm_client.adapters.system_one import (
+    _context_exceeded,
+    _read_body,
+    _read_decision,
+    _request_body,
+)
 from descoped_llm_client.cassette import jcs_canonicalize
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -76,13 +85,21 @@ from descoped_llm_client.credential import (
     ProviderCredential,
     _clone_credential,
 )
+from descoped_llm_client.decision import (
+    DecisionCapabilities,
+    DecisionRequest,
+    DecisionResponse,
+    check_decision_request,
+)
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
+from descoped_llm_client.observed import decision_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
     Chat,
     ClientOptions,
+    Decider,
     Embedder,
     ImageGenerator,
     Provider,
@@ -443,6 +460,17 @@ class OpenAiChatProvider(Provider):
             )
         )
 
+    def decider(self) -> Decider | None:
+        """OpenRouter's decision route (`spec/v0.1.md` §7.6, OpenRouter); Chat Completions has
+        none."""
+        match self._dialect:
+            case _ChatDialect.OPENROUTER:
+                return _OpenRouterDecider(self)
+            case _ChatDialect.GENERIC_COMPAT | _ChatDialect.AZURE:
+                return None
+            case _:
+                assert_never(self._dialect)
+
     def image_generator(self) -> ImageGenerator:
         is_openrouter = self._dialect is _ChatDialect.OPENROUTER
         return HttpImageGenerator(
@@ -582,6 +610,76 @@ class OpenAiChatProvider(Provider):
                 self._credential.close()
         finally:
             await self._egress.aclose()
+
+
+class _OpenRouterDecider(Decider):
+    """OpenRouter's decision route, which speaks the System One protocol (`spec/v0.1.md` §7.6,
+    OpenRouter): ``POST {base}/decisions`` with the provider's key, headers and preferences."""
+
+    def __init__(self, provider: OpenAiChatProvider) -> None:
+        self._provider = provider
+
+    def capabilities(self) -> DecisionCapabilities:
+        return _DECISION_CAPABILITIES
+
+    async def decide(
+        self,
+        request: DecisionRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> DecisionResponse:
+        provider = self._provider
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if provider._closed:
+            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
+        req = (
+            request if isinstance(request, DecisionRequest) else DecisionRequest.from_dict(request)
+        )
+        check_decision_request(req, _DECISION_CAPABILITIES)
+        preferences = provider._egress.options.openrouter_provider_preferences
+        body = json_body(_request_body(req, preferences))
+        url = provider._endpoint_url("decisions")
+        return await provider._egress.unary(
+            cancel,
+            CallSpec.decide(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+            lambda client: client.build_request(
+                "POST", url, headers=provider._headers(stream=False), content=body
+            ),
+            lambda resp: _decision_error(provider, resp, req.model),
+            lambda raw_body: parse_decision_answer(req, raw_body),
+            decision_call_usage,
+        )
+
+
+def _decision_error(
+    provider: OpenAiChatProvider, resp: ErrorResponse, model: str
+) -> LlmProviderError:
+    """An error of the decision route: System One's over-context phrases in OpenRouter's message
+    first, then the errors of its chat."""
+    over_context = _context_exceeded(resp.status, _error_message(resp.body), model)
+    return over_context if over_context is not None else provider._classify_error(resp, model)
+
+
+def parse_decision_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
+    """The answer to ``request`` in the body of a ``2xx`` answer from OpenRouter's decision route:
+    System One's, with the cost and the receipt in ``upstream_route`` as on its chat."""
+    body = _read_body(raw_body)
+    upstream_route = _parse_openrouter_route(body)
+    return replace(_read_decision(request, body), upstream_route=upstream_route)
+
+
+def _error_message(body: bytes) -> str:
+    """The message of an OpenRouter error body: ``error.message`` with the provider's text after
+    it, or the body's own text when it has no ``error.message`` string."""
+    named = _with_provider_message(body)
+    try:
+        val = _loads_strict_json(named)
+    except (ValueError, RecursionError):
+        val = None
+    error = val.get("error") if isinstance(val, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    return message if isinstance(message, str) else named.decode("utf-8", errors="replace")
 
 
 def _read_chat_answer(raw_body: bytes, model: str, *, is_openrouter: bool) -> LlmResponse:
