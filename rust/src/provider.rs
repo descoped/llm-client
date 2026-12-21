@@ -145,7 +145,8 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// The provider's decisions (`spec/v0.1.md` §7.6); `None` when it has none.
+    /// The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one` and `openrouter`; `None` when it
+    /// has none.
     fn decider(&self) -> Option<Arc<dyn Decider>> {
         None
     }

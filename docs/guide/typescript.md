@@ -582,9 +582,9 @@ await writeFile("shipped.pcm", Buffer.concat(pieces));
 
 See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
 
-`provider.decider` is an optional property, set only on a `system_one` provider. `systemOne(undefined, { base_url })`
-builds one for a keyless local server. States, questions, and answers are plain objects discriminated on `kind`, and
-`decisionAnswer(response, id)` finds an answer by id.
+`provider.decider` is an optional property, set only on a `system_one` or an `openrouter` provider.
+`systemOne(undefined, { base_url })` builds one for a keyless local server. States, questions, and answers are plain
+objects discriminated on `kind`, and `decisionAnswer(response, id)` finds an answer by id.
 
 ```ts
 import { systemOne } from "@descoped/llm-client";

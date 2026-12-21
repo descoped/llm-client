@@ -4608,6 +4608,681 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/decisions/openrouter-every-type",
+      "description": "OpenRouter's decision route: POST {base}/decisions with its bearer key, attribution headers and provider preferences, the questions as System One writes them; the answer's cost and id are read into upstream_route and stay in the vendor fields",
+      "mode": "decide",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_referer": "https://example.com",
+        "openrouter_title": "TCK Client",
+        "openrouter_provider_preferences": {
+          "allow_fallbacks": false,
+          "sort": "price"
+        }
+      },
+      "request": {
+        "model": "jev-latest",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "defect",
+            "instructions": "Is this a product defect?",
+            "true_means": "The product itself is broken or faulty.",
+            "false_means": "Preference, sizing, shipping delay or pricing complaint."
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low: no action needed soon.",
+              "Medium: handle within a week.",
+              "High: handle within a day.",
+              "Urgent: handle within the hour."
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "content-type": "application/json",
+              "http-referer": "https://example.com",
+              "x-title": "TCK Client"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "jev-latest",
+              "state": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement.",
+              "questions": {
+                "department": {
+                  "type": "choice",
+                  "instructions": "Which department should handle this first?",
+                  "criteria": {
+                    "billing": "Payments, invoices and refunds.",
+                    "technical": "Problems using the product or website.",
+                    "shipping": "Delivery, tracking and damage in transit."
+                  }
+                },
+                "defect": {
+                  "type": "noul",
+                  "instructions": "Is this a product defect?",
+                  "criteria": {
+                    "true": "The product itself is broken or faulty.",
+                    "false": "Preference, sizing, shipping delay or pricing complaint."
+                  }
+                },
+                "urgency": {
+                  "type": "score",
+                  "instructions": "How urgent is this ticket?",
+                  "criteria": [
+                    "Low: no action needed soon.",
+                    "Medium: handle within a week.",
+                    "High: handle within a day.",
+                    "Urgent: handle within the hour."
+                  ]
+                }
+              },
+              "provider": {
+                "allow_fallbacks": false,
+                "sort": "price"
+              }
+            },
+            "key_order": {
+              "questions": [
+                "department",
+                "defect",
+                "urgency"
+              ],
+              "questions.department.criteria": [
+                "billing",
+                "technical",
+                "shipping"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-generation-id": "gen-dec-1700000000-tckJevLatest0001",
+              "x-provider-name": "TypeSafe"
+            },
+            "body_json": {
+              "model": "typesafe/jev-1.16-20261216",
+              "answers": {
+                "department": {
+                  "type": "choice",
+                  "choice": "billing",
+                  "probabilities": {
+                    "billing": 0.52,
+                    "technical": 0,
+                    "shipping": 0.48
+                  },
+                  "confidence": 0.28
+                },
+                "defect": {
+                  "type": "noul",
+                  "noul": 0.94
+                },
+                "urgency": {
+                  "type": "score",
+                  "score": 1.63,
+                  "legend": {
+                    "0": "Low: no action needed soon.",
+                    "1": "Medium: handle within a week.",
+                    "2": "High: handle within a day.",
+                    "3": "Urgent: handle within the hour."
+                  },
+                  "probabilities": {
+                    "0": 0,
+                    "1": 0.37,
+                    "2": 0.63,
+                    "3": 0
+                  },
+                  "confidence": 0.63
+                }
+              },
+              "usage": {
+                "input_tokens": 672,
+                "output_tokens": 160,
+                "cost": 1.4112e-05,
+                "is_byok": false,
+                "cost_details": {
+                  "upstream_inference_cost": 2.8224e-05,
+                  "upstream_inference_prompt_cost": 2.8224e-05,
+                  "upstream_inference_completions_cost": 0
+                }
+              },
+              "id": "gen-dec-1700000000-tckJevLatest0001",
+              "provider": "TypeSafe"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "typesafe/jev-1.16-20261216",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "department",
+              "choice": "billing",
+              "probabilities": [
+                {
+                  "name": "billing",
+                  "probability": 0.52
+                },
+                {
+                  "name": "technical",
+                  "probability": 0
+                },
+                {
+                  "name": "shipping",
+                  "probability": 0.48
+                }
+              ],
+              "confidence": 0.28
+            },
+            {
+              "kind": "yes_no",
+              "id": "defect",
+              "probability": 0.94
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.63,
+              "probabilities": [
+                0,
+                0.37,
+                0.63,
+                0
+              ],
+              "confidence": 0.63
+            }
+          ],
+          "usage": {
+            "input_tokens": 672,
+            "output_tokens": 160,
+            "vendor": {
+              "cost": 1.4112e-05,
+              "is_byok": false,
+              "cost_details": {
+                "upstream_inference_cost": 2.8224e-05,
+                "upstream_inference_prompt_cost": 2.8224e-05,
+                "upstream_inference_completions_cost": 0
+              }
+            }
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.000014112",
+            "provider_receipt": "gen-dec-1700000000-tckJevLatest0001"
+          },
+          "vendor": {
+            "id": "gen-dec-1700000000-tckJevLatest0001",
+            "provider": "TypeSafe"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openrouter-model-refuses-type",
+      "description": "A model that takes none of the question types asked is OpenRouter's 400 naming the types it takes in error.metadata.accepted_question_types: status with its message, refused by the provider and not before the call",
+      "mode": "decide",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "cloudflare/clairic",
+        "state": {
+          "kind": "text",
+          "text": "Ticket 4471 from Dana Ruiz, sent 14 March 2026 at 09:45: the blue mug (order total 38.50 USD) arrived after 6 days with a crack. Priya Shah from support called her on 2 March 2026 and 9 March 2026. The order had 2 mugs and 3 plates."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "Is the product damaged?"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "cloudflare/clairic",
+              "state": "Ticket 4471 from Dana Ruiz, sent 14 March 2026 at 09:45: the blue mug (order total 38.50 USD) arrived after 6 days with a crack. Priya Shah from support called her on 2 March 2026 and 9 March 2026. The order had 2 mugs and 3 plates.",
+              "questions": {
+                "damaged": {
+                  "type": "noul",
+                  "instructions": "Is the product damaged?"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json",
+              "x-openrouter-error-origin": "client"
+            },
+            "body_json": {
+              "error": {
+                "message": "cloudflare/clairic cannot answer noul, predicate, choice, score, box and multi_choice questions; cloudflare/clairic accepts extract_text, extract_number, extract_date, extract_time, extract_datetime, extract_duration, extract_estimate, extract_forecast, multi_extract_text, multi_extract_number and multi_extract_date questions.",
+                "code": 400,
+                "metadata": {
+                  "accepted_question_types": [
+                    "extract_text",
+                    "extract_number",
+                    "extract_date",
+                    "extract_time",
+                    "extract_datetime",
+                    "extract_duration",
+                    "extract_estimate",
+                    "extract_forecast",
+                    "multi_extract_text",
+                    "multi_extract_number",
+                    "multi_extract_date"
+                  ]
+                }
+              },
+              "user_id": "user_tck"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "cloudflare/clairic cannot answer noul, predicate, choice, score, box and multi_choice questions; cloudflare/clairic accepts extract_text, extract_number, extract_date, extract_time, extract_datetime, extract_duration, extract_estimate, extract_forecast, multi_extract_text, multi_extract_number and multi_extract_date questions."
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openrouter-wrapped-over-context",
+      "description": "A provider's over-context 400 that OpenRouter wraps as a string in error.message is context_exceeded with the request's model",
+      "mode": "decide",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "nvidia/nemotron-3.5-decision-8b",
+        "state": {
+          "kind": "text",
+          "text": "FIRST LINE: the order number is 9001."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "q_first",
+            "instructions": "Is the order number 9001?"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "nvidia/nemotron-3.5-decision-8b",
+              "state": "FIRST LINE: the order number is 9001.",
+              "questions": {
+                "q_first": {
+                  "type": "noul",
+                  "instructions": "Is the order number 9001?"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json",
+              "x-openrouter-error-origin": "provider"
+            },
+            "body_text": "{\"error\":{\"message\":\"HTTP 400: {\\\"detail\\\":\\\"{\\\\\\\"error\\\\\\\":{\\\\\\\"message\\\\\\\":\\\\\\\"question 'q_first': 162927 prompt tokens exceed max_num_batched_tokens=131072; a prompt is read in one step and is not truncated\\\\\\\",\\\\\\\"type\\\\\\\":\\\\\\\"BadRequestError\\\\\\\",\\\\\\\"param\\\\\\\":null,\\\\\\\"code\\\\\\\":400}}\\\"}\",\"code\":400}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "nvidia/nemotron-3.5-decision-8b"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openrouter-rate-limited",
+      "description": "A provider's 429 that OpenRouter passes on without Retry-After is rate_limited with reason rate and no delay",
+      "mode": "decide",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "none"
+        }
+      },
+      "request": {
+        "model": "liquid/d1.2",
+        "state": {
+          "kind": "text",
+          "text": "Ticket 4471 from Dana Ruiz, sent 14 March 2026 at 09:45: the blue mug (order total 38.50 USD) arrived after 6 days with a crack. Priya Shah from support called her on 2 March 2026 and 9 March 2026. The order had 2 mugs and 3 plates."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "Is the product damaged?"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "liquid/d1.2",
+              "state": "Ticket 4471 from Dana Ruiz, sent 14 March 2026 at 09:45: the blue mug (order total 38.50 USD) arrived after 6 days with a crack. Priya Shah from support called her on 2 March 2026 and 9 March 2026. The order had 2 mugs and 3 plates.",
+              "questions": {
+                "damaged": {
+                  "type": "noul",
+                  "instructions": "Is the product damaged?"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "x-openrouter-error-origin": "provider"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit exceeded for model `liquid/d1.2`.",
+                "code": 429
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/absent-openai",
+      "description": "The openai kind has no decisions, so its provider has no decider",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/decisions/absent-openai-compatible",
+      "description": "The openai_compatible kind has no decisions, so its provider has no decider",
+      "mode": "decide",
+      "profile": {
+        "id": "compat-decide",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/decisions/absent-gemini",
+      "description": "The gemini kind has no decisions, so its provider has no decider",
+      "mode": "decide",
+      "profile": {
+        "id": "gemini-decide",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gm-tck"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
     }
   ]
 }

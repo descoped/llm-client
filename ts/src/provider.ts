@@ -260,7 +260,7 @@ export interface Provider {
   readonly imageGenerator?: ImageGenerator;
   /** The provider's text to speech (`spec/v0.1.md` §7.5); absent when it has none. */
   readonly speechGenerator?: SpeechGenerator;
-  /** The provider's decisions (`spec/v0.1.md` §7.6); absent when it has none. */
+  /** The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one` and `openrouter`; absent when it has none. */
   readonly decider?: Decider;
   close(): void;
   [Symbol.dispose](): void;

@@ -3,7 +3,7 @@
 
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::types::{TokenUsage, null_as_default};
+use crate::types::{TokenUsage, UpstreamRoute, null_as_default};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashSet};
@@ -242,6 +242,9 @@ pub struct DecisionResponse {
     pub answers: Vec<Answer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<DecisionUsage>,
+    /// OpenRouter's settled cost and receipt, read as on its chat; only the `openrouter` decider fills it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_route: Option<UpstreamRoute>,
     /// The fields of the answer's body that no field here names, as received.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub vendor: Map<String, Value>,
@@ -514,11 +517,13 @@ pub fn parse_decision(
 ) -> Result<DecisionResponse, LlmProviderError> {
     match kind {
         ProviderKind::SystemOne => crate::adapters::system_one::parse_answer(request, body),
+        ProviderKind::Openrouter => {
+            crate::adapters::openai_chat::parse_decision_answer(request, body)
+        }
         ProviderKind::Openai
         | ProviderKind::OpenaiCompatible
         | ProviderKind::Gemini
-        | ProviderKind::Anthropic
-        | ProviderKind::Openrouter => Err(LlmProviderError::configuration(format!(
+        | ProviderKind::Anthropic => Err(LlmProviderError::configuration(format!(
             "a {} provider has no decider",
             kind.catalog_provider()
         ))),
@@ -625,14 +630,13 @@ mod tests {
         for kind in ProviderKind::ALL {
             let result = parse_decision(kind, &request, b"{}");
             match kind {
-                ProviderKind::SystemOne => {
+                ProviderKind::SystemOne | ProviderKind::Openrouter => {
                     assert!(matches!(result, Err(LlmProviderError::Parse { .. })));
                 }
                 ProviderKind::Openai
                 | ProviderKind::OpenaiCompatible
                 | ProviderKind::Gemini
-                | ProviderKind::Anthropic
-                | ProviderKind::Openrouter => {
+                | ProviderKind::Anthropic => {
                     assert!(matches!(
                         result,
                         Err(LlmProviderError::Configuration { .. })

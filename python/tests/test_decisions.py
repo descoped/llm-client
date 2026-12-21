@@ -1,5 +1,6 @@
 """Decisions (spec §7.6): the request rules, the System One body and answer, errors, and what a
-`system_one` provider gives out. The TCK pins the shared cases; these pin the Python forms."""
+`system_one` or `openrouter` provider gives out. The TCK pins the shared cases; these pin the
+Python forms."""
 
 from __future__ import annotations
 
@@ -36,16 +37,24 @@ from descoped_llm_client import (
     ScoreQuestion,
     TextState,
     TokenUsage,
+    UpstreamRoute,
     YesNoAnswer,
     YesNoQuestion,
+    azure_openai,
     check_decision_request,
     create_provider,
     openai_compatible,
+    openrouter,
     parse_decision,
     preflight_check,
     system_one,
 )
 from descoped_llm_client.adapters._common import json_body
+from descoped_llm_client.adapters.openai_chat import (
+    OpenAiChatProvider,
+    _error_message,
+    parse_decision_answer,
+)
 from descoped_llm_client.adapters.system_one import (
     SystemOneProvider,
     _classify_error,
@@ -251,7 +260,8 @@ def test_kinds_without_a_decider_have_no_answer() -> None:
     for kind in ProviderKind:
         with pytest.raises(LlmProviderError) as err:
             parse_decision(kind, request, b"{}")
-        expected = "parse" if kind is ProviderKind.SYSTEM_ONE else "configuration"
+        decides = kind in (ProviderKind.SYSTEM_ONE, ProviderKind.OPENROUTER)
+        expected = "parse" if decides else "configuration"
         assert err.value.kind == expected
 
 
@@ -290,6 +300,11 @@ def test_over_context_is_keyed_on_the_text_not_the_status() -> None:
         (400, b'{"detail":{"code":"max_tokens_exceeded","message":"m"}}'),
         (500, b'{"error":{"message":"input (9 tokens) is too large to process"}}'),
         (400, b'{"error":"The prompt is longer than the context length"}'),
+        (
+            400,
+            b'{"error":{"message":"question \'q\': 9 prompt tokens exceed '
+            b'max_num_batched_tokens=8","type":"BadRequestError","code":400}}',
+        ),
     ]:
         assert _error(status, body).kind == "context_exceeded"
     assert _error(429, b'{"detail":"max_tokens_exceeded"}').kind == "rate_limited"
@@ -364,3 +379,70 @@ async def test_a_chat_request_to_system_one_is_refused() -> None:
                 chat, ProviderKind.SYSTEM_ONE, ProviderAuthMode.UNSPECIFIED, request, False
             )
         assert err.value.kind == "configuration"
+
+
+async def test_only_openrouter_gives_out_a_decider_beside_its_chat() -> None:
+    async with openrouter("sk-or-canary") as routed:
+        decider = routed.decider()
+        assert decider is not None
+        assert decider.capabilities() == ALL
+        assert routed.chat() is not None
+    async with openai_compatible("http://127.0.0.1:8080") as local:
+        assert local.decider() is None
+    async with azure_openai(
+        "https://example.openai.azure.com", "d", "2024-10-21", "az-key"
+    ) as azure:
+        assert azure.decider() is None
+
+
+def test_the_openrouter_body_carries_the_provider_preferences() -> None:
+    request = _request(YesNoQuestion(id="a", instructions="x"))
+    body = json_body(_request_body(request, {"sort": "price"})).decode()
+    assert body.endswith('"provider":{"sort":"price"}}'), body
+
+
+def test_the_openrouter_answer_carries_the_cost_and_the_receipt() -> None:
+    request = _request(YesNoQuestion(id="q", instructions="Q?"))
+    body = (
+        b'{"model":"m-1","answers":{"q":{"type":"noul","noul":0.5}},'
+        b'"usage":{"input_tokens":3,"cost":1.1e-7},"id":"gen-dec-1","provider":"P"}'
+    )
+    response = parse_decision_answer(request, body)
+    assert response.upstream_route == UpstreamRoute(
+        settled_cost_usd="0.00000011", provider_receipt="gen-dec-1"
+    )
+    assert response.usage is not None
+    assert response.usage.vendor["cost"] == 1.1e-7
+    assert response.vendor == {"id": "gen-dec-1", "provider": "P"}
+    assert response.to_dict()["upstream_route"] == {
+        "settled_cost_usd": "0.00000011",
+        "provider_receipt": "gen-dec-1",
+    }
+    assert parse_decision(ProviderKind.SYSTEM_ONE, request, body).upstream_route is None
+
+
+def test_the_openrouter_error_message_holds_the_provider_text() -> None:
+    raw = (
+        b'{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":'
+        b'"{\\"error\\":{\\"message\\":\\"9 prompt tokens exceed max_num_batched_tokens=8\\"}}"}}}'
+    )
+    assert (
+        _error_message(raw)
+        == "Provider returned error: 9 prompt tokens exceed max_num_batched_tokens=8"
+    )
+    assert _error_message(b"Bad Gateway") == "Bad Gateway"
+
+
+async def test_closing_openrouter_wipes_the_secret_and_ends_the_decider() -> None:
+    provider = openrouter("sk-or-canary")
+    decider = provider.decider()
+    assert decider is not None
+    assert isinstance(provider, OpenAiChatProvider)
+    owned = provider._credential
+    assert owned is not None
+    await provider.aclose()
+    assert owned.is_closed
+    with pytest.raises(LlmProviderError) as err:
+        await decider.decide(_request(YesNoQuestion(id="a", instructions="x")))
+    assert err.value.kind == "configuration"
+    assert "sk-or-canary" not in repr(err.value)

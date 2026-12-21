@@ -10,7 +10,8 @@ order: 4
 Wire adapters sit behind `Provider` and its `Chat` and translate between the typed client contract and vendor HTTP APIs.
 Five concrete adapters cover every `ProviderKind` value: `OpenAiResponsesProvider` serves `openai`, `OpenAiChatProvider`
 serves `openai_compatible` and `openrouter`, `GeminiProvider` serves `gemini`, `AnthropicProvider` serves `anthropic`,
-and `SystemOneProvider` serves `system_one` with a `Decider` and no `Chat`.
+and `SystemOneProvider` serves `system_one` with a `Decider` and no `Chat`. `OpenAiChatProvider` gives out a `Decider`
+for `openrouter`, which writes and reads the same body as `SystemOneProvider`.
 
 See [Architecture](architecture.md) for module layering and [Providers and endpoints](../guide/providers.md) for
 caller-facing profile rules.

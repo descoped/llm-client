@@ -603,7 +603,14 @@
         "vectors/decisions/err-repeated-answer-key",
         "vectors/decisions/err-repeated-probability-key",
         "vectors/decisions/err-truncated",
-        "vectors/decisions/err-kind-without-decider"
+        "vectors/decisions/err-kind-without-decider",
+        "vectors/decisions/parse-openrouter-cost-and-receipt",
+        "vectors/decisions/parse-openrouter-cost-string",
+        "vectors/decisions/parse-openrouter-cost-exponent",
+        "vectors/decisions/parse-openrouter-truncated-false",
+        "vectors/decisions/err-kind-without-decider-openai-compatible",
+        "vectors/decisions/err-kind-without-decider-gemini",
+        "vectors/decisions/err-kind-without-decider-anthropic"
       ]
     },
     {
@@ -715,7 +722,14 @@
         "wire/decisions/list-models",
         "wire/decisions/list-models-llamacpp",
         "wire/decisions/err-list-models-openai-shape",
-        "wire/decisions/err-list-models-entry-without-name"
+        "wire/decisions/err-list-models-entry-without-name",
+        "wire/decisions/openrouter-every-type",
+        "wire/decisions/err-openrouter-model-refuses-type",
+        "wire/decisions/err-openrouter-wrapped-over-context",
+        "wire/decisions/err-openrouter-rate-limited",
+        "wire/decisions/absent-openai",
+        "wire/decisions/absent-openai-compatible",
+        "wire/decisions/absent-gemini"
       ]
     },
     {

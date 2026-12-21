@@ -24,6 +24,14 @@ All notable changes to `descoped/llm-client` are documented here.
     such as Ollama, works as it is. `list_models` reads TypeSafe's model list.
   - `x-typesafe-request-id` joins the diagnostic headers the observer sees, and the observer has the operation
     `decide`; the OpenTelemetry observers name it `decision`. A cassette does not record decisions.
+- **Decisions through OpenRouter:** an `openrouter` provider gives out a `Decider` too, beside its chat
+  ([the specification](spec/v0.1.md#76-decider-contract)). `decide` sends the same questions and reads the same
+  answers as `system_one`, over `POST {base}/decisions` with the kind's key, attribution headers and provider
+  preferences. `DecisionResponse.upstream_route` holds the settled cost and the receipt as chat reads them, while the
+  raw `cost` fields stay in the usage's `vendor`. OpenRouter's capability `400` for a model that does not take a kind
+  of question is `status` with its message, and nothing is refused before the call for a model's name. A provider's
+  over-context error that OpenRouter wraps in its message is `context_exceeded`, and the over-context phrases of the
+  decision protocol now also hold DeepInfra's `prompt tokens exceed max_num_batched_tokens`.
 
 ### Changed
 
