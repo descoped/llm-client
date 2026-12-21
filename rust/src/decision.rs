@@ -275,7 +275,7 @@ impl DecisionResponse {
 }
 
 /// What the provider counted. A count it does not report is absent, never zero in its place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionUsage {
     pub input_tokens: u64,
@@ -283,11 +283,14 @@ pub struct DecisionUsage {
     pub output_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input_tokens: Option<u64>,
+    /// The fields of the provider's `usage` that no count here names, as received: a cost, for one.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub vendor: Map<String, Value>,
 }
 
 /// The observer's `usage` (spec §6.5): a count that is not reported is `0` there.
-impl From<DecisionUsage> for TokenUsage {
-    fn from(usage: DecisionUsage) -> Self {
+impl From<&DecisionUsage> for TokenUsage {
+    fn from(usage: &DecisionUsage) -> Self {
         Self {
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens.unwrap_or(0),
@@ -625,10 +628,11 @@ mod tests {
 
     #[test]
     fn usage_reports_absent_counts_as_zero_to_the_observer() {
-        let usage = TokenUsage::from(DecisionUsage {
+        let usage = TokenUsage::from(&DecisionUsage {
             input_tokens: 7,
             output_tokens: None,
             cached_input_tokens: Some(2),
+            vendor: Map::new(),
         });
         assert_eq!(
             (usage.input_tokens, usage.output_tokens, usage.cached_tokens),

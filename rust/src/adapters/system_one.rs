@@ -196,7 +196,7 @@ impl Decider for Connection {
                 },
                 |resp| classify_error(resp, &request.model),
                 |raw| parse_answer(&request, raw),
-                |response| response.usage.map(Into::into),
+                |response| response.usage.as_ref().map(Into::into),
             )
             .await
     }
@@ -359,15 +359,7 @@ pub(crate) fn parse_answer(
         Some(Value::String(model)) if !model.is_empty() => Some(model),
         _ => None,
     };
-    let usage = body.remove("usage").and_then(|usage| {
-        Some(DecisionUsage {
-            input_tokens: usage.get("input_tokens").and_then(token_count)?,
-            output_tokens: usage.get("output_tokens").and_then(token_count),
-            cached_input_tokens: usage
-                .pointer("/input_tokens_details/cached_tokens")
-                .and_then(token_count),
-        })
-    });
+    let usage = body.remove("usage").and_then(read_usage);
     let Some(Value::Object(mut answers)) = body.remove("answers") else {
         return Err(parse("the decision answer has no object of answers".into()));
     };
@@ -394,6 +386,35 @@ pub(crate) fn parse_answer(
         answers,
         usage,
         vendor: body,
+    })
+}
+
+/// `usage`, read as token counts; absent without `input_tokens`. Its fields that no count names are its
+/// `vendor`, `input_tokens_details` among them without `cached_tokens` when anything else is left in it.
+fn read_usage(usage: Value) -> Option<DecisionUsage> {
+    let Value::Object(mut usage) = usage else {
+        return None;
+    };
+    let input_tokens = usage
+        .remove("input_tokens")
+        .as_ref()
+        .and_then(token_count)?;
+    let output_tokens = usage.remove("output_tokens").as_ref().and_then(token_count);
+    let mut cached_input_tokens = None;
+    if let Some(Value::Object(mut details)) = usage.remove("input_tokens_details") {
+        cached_input_tokens = details
+            .remove("cached_tokens")
+            .as_ref()
+            .and_then(token_count);
+        if !details.is_empty() {
+            usage.insert("input_tokens_details".to_owned(), Value::Object(details));
+        }
+    }
+    Some(DecisionUsage {
+        input_tokens,
+        output_tokens,
+        cached_input_tokens,
+        vendor: usage,
     })
 }
 

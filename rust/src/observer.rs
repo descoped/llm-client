@@ -569,7 +569,7 @@ impl Decider for ObservedDecider {
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.decide(request, cancel))
             .await;
-        call.finish_result(&result, |response| response.usage.map(Into::into));
+        call.finish_result(&result, |response| response.usage.as_ref().map(Into::into));
         result
     }
 }
