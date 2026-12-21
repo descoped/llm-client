@@ -22,6 +22,10 @@ const (
 	scopeName = "github.com/descoped/llm-client/otel/go"
 	schemaURL = "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev"
 	own       = "io.descoped.llm_client."
+
+	// unitToken is the unit of every token count; attrErrorType names the error kind of a failed call.
+	unitToken     = "{token}"
+	attrErrorType = "error.type"
 )
 
 // The buckets the conventions give the two metrics of embeddings.
@@ -113,11 +117,11 @@ func NewObserver(options Options) (*Observer, error) {
 		target                  *metric.Int64Counter
 		name, unit, description string
 	}{
-		{&o.inputTokens, "gen_ai.client.inference.usage.input_tokens", "{token}",
+		{&o.inputTokens, "gen_ai.client.inference.usage.input_tokens", unitToken,
 			"Input tokens used, cached tokens included."},
-		{&o.outputTokens, "gen_ai.client.inference.usage.output_tokens", "{token}",
+		{&o.outputTokens, "gen_ai.client.inference.usage.output_tokens", unitToken,
 			"Output tokens used, reasoning tokens included."},
-		{&o.cachedTokens, "gen_ai.client.inference.usage.cache_read.input_tokens", "{token}",
+		{&o.cachedTokens, "gen_ai.client.inference.usage.cache_read.input_tokens", unitToken,
 			"Input tokens served from the provider's cache."},
 		{&o.webSearches, own + "web_searches", "{search}",
 			"Web searches the provider ran."},
@@ -134,7 +138,7 @@ func NewObserver(options Options) (*Observer, error) {
 		return nil, err
 	}
 	if o.embeddingsTokens, err = meter.Int64Histogram("gen_ai.client.embeddings.operation.input_tokens",
-		metric.WithUnit("{token}"), metric.WithDescription("Input tokens of an embeddings call."),
+		metric.WithUnit(unitToken), metric.WithDescription("Input tokens of an embeddings call."),
 		metric.WithExplicitBucketBoundaries(tokenBuckets...)); err != nil {
 		return nil, err
 	}
@@ -220,7 +224,7 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 		attributes = append(attributes, attribute.Float64(own+"audio_seconds", *event.AudioSeconds))
 	}
 	if event.ErrorKind != "" {
-		attributes = append(attributes, attribute.String("error.type", string(event.ErrorKind)))
+		attributes = append(attributes, attribute.String(attrErrorType, string(event.ErrorKind)))
 	}
 	if event.TimeoutPhase != "" {
 		attributes = append(attributes, attribute.String(own+"timeout_phase", string(event.TimeoutPhase)))
@@ -242,7 +246,7 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 func (o *Observer) measureEmbeddings(ctx context.Context, event llmclient.CallEndEvent,
 	attributes []attribute.KeyValue) {
 	if event.ErrorKind != "" {
-		attributes = with(attributes, attribute.String("error.type", string(event.ErrorKind)))
+		attributes = with(attributes, attribute.String(attrErrorType, string(event.ErrorKind)))
 	}
 	var tokens int64
 	if event.Usage != nil {
@@ -255,7 +259,7 @@ func (o *Observer) measureEmbeddings(ctx context.Context, event llmclient.CallEn
 func (o *Observer) measure(ctx context.Context, event llmclient.CallEndEvent, attributes []attribute.KeyValue) {
 	ended := attributes
 	if event.ErrorKind != "" {
-		ended = with(attributes, attribute.String("error.type", string(event.ErrorKind)))
+		ended = with(attributes, attribute.String(attrErrorType, string(event.ErrorKind)))
 	}
 	o.duration.Record(ctx, seconds(event.DurationMs), metric.WithAttributes(ended...))
 	if event.TTFTMs != nil {

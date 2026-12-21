@@ -33,11 +33,7 @@ func writeJCS(value any, out *strings.Builder) error {
 		out.WriteString("null")
 		return nil
 	case bool:
-		if v {
-			out.WriteString("true")
-		} else {
-			out.WriteString("false")
-		}
+		out.WriteString(strconv.FormatBool(v))
 		return nil
 	case int:
 		return writeJCSInt64(int64(v), out)
@@ -64,56 +60,14 @@ func writeJCS(value any, out *strings.Builder) error {
 	case float64:
 		return writeJCSFloat64(v, out)
 	case json.Number:
-		s := v.String()
-		if !strings.ContainsAny(s, ".eE") {
-			if i, err := strconv.ParseInt(s, 10, 64); err == nil && i >= -maxSafeJCSInt && i <= maxSafeJCSInt {
-				out.WriteString(strconv.FormatInt(i, 10))
-				return nil
-			}
-			if u, err := strconv.ParseUint(s, 10, 64); err == nil && u <= maxSafeJCSInt {
-				out.WriteString(strconv.FormatUint(u, 10))
-				return nil
-			}
-		}
-		f, err := v.Float64()
-		if err != nil {
-			return NewInternalError(fmt.Sprintf("invalid JSON number %q: %v", s, err))
-		}
-		return writeJCSFloat64(f, out)
+		return writeJCSNumber(v, out)
 	case string:
 		writeJCSString(v, out)
 		return nil
 	case []any:
-		out.WriteByte('[')
-		for i, item := range v {
-			if i > 0 {
-				out.WriteByte(',')
-			}
-			if err := writeJCS(item, out); err != nil {
-				return err
-			}
-		}
-		out.WriteByte(']')
-		return nil
+		return writeJCSArray(v, out)
 	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for k := range v {
-			keys = append(keys, k)
-		}
-		slices.SortFunc(keys, compareUTF16)
-		out.WriteByte('{')
-		for i, k := range keys {
-			if i > 0 {
-				out.WriteByte(',')
-			}
-			writeJCSString(k, out)
-			out.WriteByte(':')
-			if err := writeJCS(v[k], out); err != nil {
-				return err
-			}
-		}
-		out.WriteByte('}')
-		return nil
+		return writeJCSObject(v, out)
 	default:
 		// Marshal arbitrary structs/slices via encoding/json then canonicalize decoded value.
 		raw, err := json.Marshal(v)
@@ -128,6 +82,65 @@ func writeJCS(value any, out *strings.Builder) error {
 		}
 		return writeJCS(generic, out)
 	}
+}
+
+// writeJCSNumber writes a decoded JSON number: an integer literal within the safe range keeps its
+// exact digits, anything else is formatted as an IEEE 754 double (RFC 8785 §3.2.2.3).
+func writeJCSNumber(v json.Number, out *strings.Builder) error {
+	s := v.String()
+	if !strings.ContainsAny(s, ".eE") {
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil && i >= -maxSafeJCSInt && i <= maxSafeJCSInt {
+			out.WriteString(strconv.FormatInt(i, 10))
+			return nil
+		}
+		if u, err := strconv.ParseUint(s, 10, 64); err == nil && u <= maxSafeJCSInt {
+			out.WriteString(strconv.FormatUint(u, 10))
+			return nil
+		}
+	}
+	f, err := v.Float64()
+	if err != nil {
+		return NewInternalError(fmt.Sprintf("invalid JSON number %q: %v", s, err))
+	}
+	return writeJCSFloat64(f, out)
+}
+
+// writeJCSArray writes an array's elements in their order (RFC 8785 §3.2.1).
+func writeJCSArray(v []any, out *strings.Builder) error {
+	out.WriteByte('[')
+	for i, item := range v {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		if err := writeJCS(item, out); err != nil {
+			return err
+		}
+	}
+	out.WriteByte(']')
+	return nil
+}
+
+// writeJCSObject writes an object's members sorted by the UTF-16 code units of their keys
+// (RFC 8785 §3.2.3).
+func writeJCSObject(v map[string]any, out *strings.Builder) error {
+	keys := make([]string, 0, len(v))
+	for k := range v {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, compareUTF16)
+	out.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		writeJCSString(k, out)
+		out.WriteByte(':')
+		if err := writeJCS(v[k], out); err != nil {
+			return err
+		}
+	}
+	out.WriteByte('}')
+	return nil
 }
 
 func writeJCSInt64(i int64, out *strings.Builder) error {
@@ -171,45 +184,48 @@ func writeJCSFloat64(val float64, out *strings.Builder) error {
 		return NewInternalError(fmt.Sprintf("parse exponent %q: %v", expStr, err))
 	}
 	digits := strings.ReplaceAll(mant, ".", "")
-
 	if exp >= -6 && exp < 21 {
-		if exp >= 0 {
-			intLen := exp + 1
-			if intLen >= len(digits) {
-				out.WriteString(digits)
-				for i := 0; i < intLen-len(digits); i++ {
-					out.WriteByte('0')
-				}
-			} else {
-				out.WriteString(digits[:intLen])
-				out.WriteByte('.')
-				out.WriteString(digits[intLen:])
-			}
-		} else {
-			out.WriteString("0.")
-			for i := 0; i < -exp-1; i++ {
-				out.WriteByte('0')
-			}
-			out.WriteString(digits)
-		}
-		return nil
-	}
-
-	if len(digits) == 1 {
-		out.WriteString(digits)
+		writeJCSDecimalNotation(digits, exp, out)
 	} else {
-		out.WriteByte(digits[0])
+		writeJCSExponentNotation(digits, exp, out)
+	}
+	return nil
+}
+
+// writeJCSDecimalNotation writes the significant digits of a positive number whose decimal exponent
+// is in [-6, 21) without an exponent: padded with zeros on the right, split by the point, or led by
+// "0." and zeros (ECMAScript Number::toString, steps 6 to 8).
+func writeJCSDecimalNotation(digits string, exp int, out *strings.Builder) {
+	if exp < 0 {
+		out.WriteString("0.")
+		out.WriteString(strings.Repeat("0", -exp-1))
+		out.WriteString(digits)
+		return
+	}
+	intLen := exp + 1
+	if intLen >= len(digits) {
+		out.WriteString(digits)
+		out.WriteString(strings.Repeat("0", intLen-len(digits)))
+		return
+	}
+	out.WriteString(digits[:intLen])
+	out.WriteByte('.')
+	out.WriteString(digits[intLen:])
+}
+
+// writeJCSExponentNotation writes the significant digits of a positive number with one digit before
+// the point and a signed exponent, as in 1e+21 or 1.5e-7 (ECMAScript Number::toString, steps 9 and 10).
+func writeJCSExponentNotation(digits string, exp int, out *strings.Builder) {
+	out.WriteByte(digits[0])
+	if len(digits) > 1 {
 		out.WriteByte('.')
 		out.WriteString(digits[1:])
 	}
+	out.WriteByte('e')
 	if exp >= 0 {
-		out.WriteString("e+")
-		out.WriteString(strconv.Itoa(exp))
-	} else {
-		out.WriteByte('e')
-		out.WriteString(strconv.Itoa(exp))
+		out.WriteByte('+')
 	}
-	return nil
+	out.WriteString(strconv.Itoa(exp))
 }
 
 // writeJCSString serializes a JSON string per RFC 8785 §3.2.2.2 without HTML escaping.
@@ -486,7 +502,7 @@ func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	p.mu.Unlock()
 
@@ -497,7 +513,7 @@ func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	q := p.queues[digest]
 	if len(q) > 0 {
@@ -516,7 +532,7 @@ func (p *ReplayProvider) DispatchStream(ctx context.Context, _ LlmRequest) (*Chu
 	closed := p.closed
 	p.mu.Unlock()
 	if closed {
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	return nil, NewCapabilityUnsupportedError(CapabilityStreaming)
 }
@@ -529,7 +545,7 @@ func (p *ReplayProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	closed := p.closed
 	p.mu.Unlock()
 	if closed {
-		return nil, NewConfigurationError("provider has been closed")
+		return nil, NewConfigurationError(errProviderClosed)
 	}
 	return nil, NewConfigurationError("ReplayProvider does not support ListModels")
 }

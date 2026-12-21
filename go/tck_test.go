@@ -178,54 +178,61 @@ func canonicalEqual(a, b any) bool {
 	return err1 == nil && err2 == nil && ca == cb
 }
 
+// recordTCKCase files a TCK case under passed when it ran as expected (err is nil), and otherwise logs
+// why and files it under failed.
+func recordTCKCase(t *testing.T, id string, err error, passed, failed *[]string) {
+	t.Helper()
+	if err != nil {
+		t.Logf("FAIL %s: %v", id, err)
+		*failed = append(*failed, id)
+		return
+	}
+	*passed = append(*passed, id)
+}
+
 func runProfileVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "profile-validation.json"))
 	cases, _ := jsonSlice(doc, "cases")
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		inputBytes, _ := marshalJSONNoEscape(c["input"])
-		prof, err := ParseProviderProfileJSON(inputBytes)
-		exp, _ := jsonMap(c, "expected")
-		wantOK, _ := jsonBool(exp, "ok")
-
-		ok := false
-		if wantOK {
-			if err != nil {
-				t.Logf("%s: expected ok, got %v", id, err)
-			} else {
-				gotBytes, _ := json.Marshal(prof)
-				gotMap, _ := decodeJSONMap(gotBytes)
-				ok = canonicalEqual(gotMap, exp["normalized"])
-				if !ok {
-					t.Logf("%s: normalized mismatch\ngot: %s\nexp: %v", id, string(gotBytes), exp["normalized"])
-				}
-			}
-		} else {
-			if err == nil {
-				t.Logf("%s: expected error, got ok %+v", id, prof)
-			} else {
-				var pe *ProfileError
-				if errors.As(err, &pe) {
-					wantKind, _ := jsonString(exp, "error_kind")
-					kindOK := pe.KindStr() == wantKind
-					fieldOK := true
-					if wantField, hasField := jsonString(exp, "field"); hasField {
-						fieldOK = (pe.Kind == ProfileErrUnknownField || pe.Kind == ProfileErrFieldNotHonoured) && pe.Field == wantField
-					}
-					ok = kindOK && fieldOK
-					if !ok {
-						t.Logf("%s: error mismatch: got %+v, exp %v", id, pe, exp)
-					}
-				}
-			}
-		}
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, checkProfileVectorCase(c), passed, failed)
 	}
+}
+
+// checkProfileVectorCase runs one profile-validation case: the profile parsed from its JSON form, then its
+// normalized form or the error against the expected outcome.
+func checkProfileVectorCase(c map[string]any) error {
+	inputBytes, _ := marshalJSONNoEscape(c["input"])
+	prof, err := ParseProviderProfileJSON(inputBytes)
+	exp, _ := jsonMap(c, "expected")
+	if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+		if err != nil {
+			return fmt.Errorf("expected ok, got %v", err)
+		}
+		gotBytes, _ := json.Marshal(prof)
+		gotMap, _ := decodeJSONMap(gotBytes)
+		if !canonicalEqual(gotMap, exp["normalized"]) {
+			return fmt.Errorf("normalized mismatch\ngot: %s\nexp: %v", string(gotBytes), exp["normalized"])
+		}
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("expected error, got ok %+v", prof)
+	}
+	var pe *ProfileError
+	if !errors.As(err, &pe) {
+		return fmt.Errorf("expected a *ProfileError, got %v", err)
+	}
+	wantKind, _ := jsonString(exp, "error_kind")
+	fieldOK := true
+	if wantField, hasField := jsonString(exp, "field"); hasField {
+		fieldOK = (pe.Kind == ProfileErrUnknownField || pe.Kind == ProfileErrFieldNotHonoured) && pe.Field == wantField
+	}
+	if pe.KindStr() != wantKind || !fieldOK {
+		return fmt.Errorf("error mismatch: got %+v, exp %v", pe, exp)
+	}
+	return nil
 }
 
 // optJSONString returns a pointer to the string at key, or nil when the key is absent.
@@ -242,97 +249,133 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		exp, _ := jsonMap(c, "expected")
-		credMap, _ := jsonMap(c, "credential")
+		recordTCKCase(t, id, checkCredentialVectorCase(t, id, c), passed, failed)
+	}
+}
 
-		ok := false
-		if pkStr, hasPK := jsonString(c, "provider_kind"); hasPK {
-			kind := ProviderKind(pkStr)
-			var cred *ProviderCredential
-			var err error
-			if credMap != nil {
-				cred, err = parseTCKCredential(credMap)
-			}
-			if err != nil {
-				t.Logf("%s: unexpected cred parse error: %v", id, err)
-			} else {
-				if cred != nil {
-					defer cred.Close()
-				}
-				var baseURL *string
-				if u, hasURL := jsonString(c, "base_url"); hasURL {
-					baseURL = &u
-				} else if kind == ProviderKindOpenAICompatible {
-					u := "https://example.com"
-					baseURL = &u
-				}
-				prof, perr := NewProviderProfile(ProviderProfileParams{
-					ID:         "tck-cred-check",
-					Kind:       kind,
-					BaseURL:    baseURL,
-					APIVersion: optJSONString(c, "api_version"),
-					Deployment: optJSONString(c, "deployment"),
-				})
-				if perr != nil {
-					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
-				}
-				opts := DefaultClientOptions()
-				if co, hasCO := jsonMap(c, "client_options"); hasCO {
-					if v, ok := jsonString(co, "openrouter_referer"); ok {
-						opts.OpenRouterReferer = &v
-					}
-					if v, ok := jsonString(co, "openrouter_title"); ok {
-						opts.OpenRouterTitle = &v
-					}
-				}
-				provider, cerr := CreateProvider(prof, cred, opts)
-				wantOK, _ := jsonBool(exp, "ok")
-				if cerr == nil {
-					_ = provider.Close()
-					ok = wantOK
-				} else {
-					var pe *LlmProviderError
-					wantKind, _ := jsonString(exp, "error_kind")
-					ok = !wantOK && errors.As(cerr, &pe) && pe.KindStr() == wantKind && refusalHidesSecret(cerr, exp)
-				}
-			}
-		} else if wantOK, _ := jsonBool(exp, "ok"); wantOK {
-			cred, err := parseTCKCredential(credMap)
-			if err == nil {
-				defer cred.Close()
-				str := cred.String()
-				goStr := cred.GoString()
-				fmtV := fmt.Sprintf("%+v", cred)
-				logVal := cred.LogValue().String()
-				_, jsonErr := json.Marshal(cred)
-				secret, _ := jsonString(exp, "must_not_contain")
-				wantRedacted, _ := jsonString(exp, "redacted_string")
-				wantMode, _ := jsonString(exp, "auth_mode")
-				ok = string(cred.AuthMode()) == wantMode &&
-					str == wantRedacted &&
-					goStr == wantRedacted &&
-					fmtV == wantRedacted &&
-					logVal == wantRedacted &&
-					jsonErr != nil &&
-					!strings.Contains(str, secret) &&
-					!strings.Contains(goStr, secret) &&
-					!strings.Contains(fmtV, secret) &&
-					!strings.Contains(logVal, secret)
-			}
-		} else {
-			_, err := parseTCKCredential(credMap)
-			var pe *LlmProviderError
-			wantKind, _ := jsonString(exp, "error_kind")
-			ok = errors.As(err, &pe) && pe.KindStr() == wantKind && refusalHidesSecret(err, exp)
+// checkCredentialVectorCase runs one credential-redaction case of its kind: a case with a provider_kind
+// creates a provider with the credential, one expected ok checks how the credential is shown, and the
+// rest expect the credential refused.
+func checkCredentialVectorCase(t *testing.T, id string, c map[string]any) error {
+	exp, _ := jsonMap(c, "expected")
+	credMap, _ := jsonMap(c, "credential")
+	if pkStr, hasPK := jsonString(c, "provider_kind"); hasPK {
+		return checkCredentialProviderCreation(t, id, c, ProviderKind(pkStr), credMap, exp)
+	}
+	if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+		return checkCredentialRedaction(credMap, exp)
+	}
+	_, err := parseTCKCredential(credMap)
+	return checkCredentialRefusal(err, exp)
+}
+
+// checkCredentialProviderCreation creates a provider of the case's kind with the credential (none when the
+// case has none): it must succeed when the case expects ok, else be refused as expected.
+func checkCredentialProviderCreation(t *testing.T, id string, c map[string]any, kind ProviderKind, credMap, exp map[string]any) error {
+	var cred *ProviderCredential
+	if credMap != nil {
+		parsed, err := parseTCKCredential(credMap)
+		if err != nil {
+			return fmt.Errorf("unexpected cred parse error: %v", err)
 		}
+		defer parsed.Close()
+		cred = parsed
+	}
+	baseURL := optJSONString(c, "base_url")
+	if baseURL == nil && kind == ProviderKindOpenAICompatible {
+		u := "https://example.com"
+		baseURL = &u
+	}
+	prof, err := NewProviderProfile(ProviderProfileParams{
+		ID:         "tck-cred-check",
+		Kind:       kind,
+		BaseURL:    baseURL,
+		APIVersion: optJSONString(c, "api_version"),
+		Deployment: optJSONString(c, "deployment"),
+	})
+	if err != nil {
+		t.Fatalf("%s: NewProviderProfile failed: %v", id, err)
+	}
+	opts := DefaultClientOptions()
+	if co, hasCO := jsonMap(c, "client_options"); hasCO {
+		applyTCKOpenRouterHeaders(co, &opts)
+	}
+	provider, err := CreateProvider(prof, cred, opts)
+	wantOK, _ := jsonBool(exp, "ok")
+	if err != nil {
+		if wantOK {
+			return fmt.Errorf("expected ok, the provider was refused as %s", providerErrorKindOf(err))
+		}
+		return checkCredentialRefusal(err, exp)
+	}
+	_ = provider.Close()
+	if !wantOK {
+		return fmt.Errorf("provider created, expected a refusal")
+	}
+	return nil
+}
 
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s", id)
-			*failed = append(*failed, id)
+// applyTCKOpenRouterHeaders sets the OpenRouter attribution headers a case's client_options states.
+func applyTCKOpenRouterHeaders(co map[string]any, opts *ClientOptions) {
+	if v, ok := jsonString(co, "openrouter_referer"); ok {
+		opts.OpenRouterReferer = &v
+	}
+	if v, ok := jsonString(co, "openrouter_title"); ok {
+		opts.OpenRouterTitle = &v
+	}
+}
+
+// checkCredentialRedaction checks how an accepted credential is shown: its auth mode, every text form
+// (String, GoString, %+v, slog) exactly the redacted string and never the secret, and no JSON form.
+// A failure never shows a form's text, which may hold the secret.
+func checkCredentialRedaction(credMap, exp map[string]any) error {
+	cred, err := parseTCKCredential(credMap)
+	if err != nil {
+		return fmt.Errorf("credential refused as %s, expected ok", providerErrorKindOf(err))
+	}
+	defer cred.Close()
+	wantMode, _ := jsonString(exp, "auth_mode")
+	if got := string(cred.AuthMode()); got != wantMode {
+		return fmt.Errorf("auth mode: got %q, exp %q", got, wantMode)
+	}
+	if _, jsonErr := json.Marshal(cred); jsonErr == nil {
+		return fmt.Errorf("the credential has a JSON form")
+	}
+	secret, _ := jsonString(exp, "must_not_contain")
+	wantRedacted, _ := jsonString(exp, "redacted_string")
+	for _, form := range []struct{ name, text string }{
+		{"String", cred.String()},
+		{"GoString", cred.GoString()},
+		{"%+v", fmt.Sprintf("%+v", cred)},
+		{"LogValue", cred.LogValue().String()},
+	} {
+		if form.text != wantRedacted || strings.Contains(form.text, secret) {
+			return fmt.Errorf("the %s form is not %q or holds the secret", form.name, wantRedacted)
 		}
 	}
+	return nil
+}
+
+// checkCredentialRefusal checks a refusal: an *LlmProviderError of the expected kind whose text keeps the
+// secret out. A failure never shows the error's text, which may hold the secret.
+func checkCredentialRefusal(err error, exp map[string]any) error {
+	wantKind, _ := jsonString(exp, "error_kind")
+	if got := providerErrorKindOf(err); got != wantKind {
+		return fmt.Errorf("refusal: got %s, exp %q", got, wantKind)
+	}
+	if !refusalHidesSecret(err, exp) {
+		return fmt.Errorf("the refusal's text holds the secret")
+	}
+	return nil
+}
+
+// providerErrorKindOf names an error's LlmProviderError kind, or what the error is when it is none.
+func providerErrorKindOf(err error) string {
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) {
+		return fmt.Sprintf("%T", err)
+	}
+	return pe.KindStr()
 }
 
 // refusalHidesSecret reports whether a refused credential's error keeps the secret out of its text.
@@ -395,71 +438,95 @@ func runRoutingVectors(t *testing.T, root string, passed, failed *[]string) {
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		model, _ := jsonString(c, "model")
-		rawProfs, _ := jsonSlice(c, "profiles")
-		profiles := make([]*ProviderProfile, 0, len(rawProfs))
-		for _, rp := range rawProfs {
-			b, _ := marshalJSONNoEscape(rp)
-			p, err := ParseProviderProfileJSON(b)
-			if err != nil {
-				t.Fatalf("%s: parse profile: %v", id, err)
-			}
-			profiles = append(profiles, p)
-		}
-		operation, hasOp := jsonString(c, "operation")
-		if !hasOp {
-			operation = "resolve_model_route"
-		}
-		var res ResolvedModelRoute
-		var err error
-		switch operation {
-		case "resolve_model_route":
-			res, err = ResolveModelRoute(model, catalog, profiles)
-		case "refuse_ambiguous_routes":
-			err = RefuseAmbiguousRoutes(catalog, profiles)
-		default:
-			t.Fatalf("%s: unknown model-routing operation %q", id, operation)
-		}
-		exp, _ := jsonMap(c, "expected")
-		wantOK, _ := jsonBool(exp, "ok")
-
-		ok := false
-		if wantOK {
-			switch operation {
-			case "resolve_model_route":
-				wantPID, hasPID := jsonString(exp, "profile_id")
-				wantCM, hasCM := jsonString(exp, "canonical_model")
-				ok = err == nil && hasPID && hasCM && res.ProfileID == wantPID && res.CanonicalModel == wantCM
-			case "refuse_ambiguous_routes":
-				_, hasPID := exp["profile_id"]
-				ok = err == nil && !hasPID
-			}
-		} else {
-			var re *ModelRouteError
-			if errors.As(err, &re) {
-				wantKind, _ := jsonString(exp, "error_kind")
-				wantModel, _ := jsonString(exp, "model")
-				if re.KindStr() == wantKind && re.Model == wantModel {
-					switch re.Kind {
-					case RouteErrNotInCatalog:
-						ok = true
-					case RouteErrNoConfiguredProvider:
-						expProvs := toStringSlice(exp["providers"])
-						ok = slices.Equal(re.Providers, expProvs)
-					case RouteErrAmbiguousProvider:
-						expProfs := toStringSlice(exp["profiles"])
-						ok = slices.Equal(re.Profiles, expProfs)
-					}
-				}
-			}
-		}
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s", id)
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, checkRoutingVectorCase(t, id, c, catalog), passed, failed)
 	}
+}
+
+// checkRoutingVectorCase runs one model-routing case: the operation it names (resolve_model_route when
+// it names none) on the catalog and its profiles, then the route or the error against the expected
+// outcome.
+func checkRoutingVectorCase(t *testing.T, id string, c map[string]any, catalog []ModelSpec) error {
+	model, _ := jsonString(c, "model")
+	profiles := routingCaseProfiles(t, id, c)
+	operation, hasOp := jsonString(c, "operation")
+	if !hasOp {
+		operation = "resolve_model_route"
+	}
+	var res ResolvedModelRoute
+	var err error
+	switch operation {
+	case "resolve_model_route":
+		res, err = ResolveModelRoute(model, catalog, profiles)
+	case "refuse_ambiguous_routes":
+		err = RefuseAmbiguousRoutes(catalog, profiles)
+	default:
+		t.Fatalf("%s: unknown model-routing operation %q", id, operation)
+	}
+	exp, _ := jsonMap(c, "expected")
+	if wantOK, _ := jsonBool(exp, "ok"); !wantOK {
+		return checkModelRouteError(err, exp)
+	}
+	if err != nil {
+		return fmt.Errorf("expected ok, got %v", err)
+	}
+	if operation == "refuse_ambiguous_routes" {
+		if _, hasPID := exp["profile_id"]; hasPID {
+			return fmt.Errorf("refuse_ambiguous_routes resolves no route, the case expects profile_id")
+		}
+		return nil
+	}
+	wantPID, hasPID := jsonString(exp, "profile_id")
+	wantCM, hasCM := jsonString(exp, "canonical_model")
+	if !hasPID || !hasCM || res.ProfileID != wantPID || res.CanonicalModel != wantCM {
+		return fmt.Errorf("route: got %+v, exp %v", res, exp)
+	}
+	return nil
+}
+
+// routingCaseProfiles are a model-routing case's profiles, parsed through their JSON form.
+func routingCaseProfiles(t *testing.T, id string, c map[string]any) []*ProviderProfile {
+	rawProfs, _ := jsonSlice(c, "profiles")
+	profiles := make([]*ProviderProfile, 0, len(rawProfs))
+	for _, rp := range rawProfs {
+		b, _ := marshalJSONNoEscape(rp)
+		p, err := ParseProviderProfileJSON(b)
+		if err != nil {
+			t.Fatalf("%s: parse profile: %v", id, err)
+		}
+		profiles = append(profiles, p)
+	}
+	return profiles
+}
+
+// checkModelRouteError compares a routing error with the expected one: its kind and model, and the
+// providers or profiles its kind names.
+func checkModelRouteError(err error, exp map[string]any) error {
+	var re *ModelRouteError
+	if !errors.As(err, &re) {
+		return fmt.Errorf("expected a *ModelRouteError, got %v", err)
+	}
+	wantKind, _ := jsonString(exp, "error_kind")
+	wantModel, _ := jsonString(exp, "model")
+	if re.KindStr() != wantKind || re.Model != wantModel {
+		return fmt.Errorf("route error: got %+v, exp %v", re, exp)
+	}
+	switch re.Kind {
+	case RouteErrNotInCatalog:
+		return nil
+	case RouteErrNoConfiguredProvider:
+		return sameRouteErrorNames("providers", re.Providers, exp)
+	case RouteErrAmbiguousProvider:
+		return sameRouteErrorNames("profiles", re.Profiles, exp)
+	}
+	return fmt.Errorf("unhandled ModelRouteErrorKind: %v", re.Kind)
+}
+
+// sameRouteErrorNames compares the names a routing error lists with exp[key].
+func sameRouteErrorNames(key string, got []string, exp map[string]any) error {
+	if want := toStringSlice(exp[key]); !slices.Equal(got, want) {
+		return fmt.Errorf("%s: got %v, exp %v", key, got, want)
+	}
+	return nil
 }
 
 func toStringSlice(v any) []string {
@@ -502,92 +569,112 @@ func runSSEVectors(t *testing.T, root string, passed, failed *[]string) {
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		exp, _ := jsonMap(c, "expected")
-		parser := NewSSEParser()
-
-		wantOK, _ := jsonBool(exp, "ok")
-		generated, isGenerated := jsonMap(c, "generated")
-		var pushes [][]byte
-		if isGenerated {
-			input := generatedSSEInput(generated)
-			for start := 0; start < len(input); start += sseGeneratedPushBytes {
-				pushes = append(pushes, input[start:min(start+sseGeneratedPushBytes, len(input))])
-			}
-		} else {
-			chunks, _ := jsonSlice(c, "chunks")
-			for _, ch := range chunks {
-				pushes = append(pushes, []byte(ch.(string)))
-			}
-			if raw, ok := c["push_bytes"].(json.Number); ok {
-				size, err := raw.Int64()
-				if err != nil {
-					t.Fatalf("%s: push_bytes: %v", id, err)
-				}
-				pushes = slices.Collect(slices.Chunk(slices.Concat(pushes...), int(size)))
-			}
-		}
-		var gotEvents []SSEEvent
-		var parseErr error
-		for _, push := range pushes {
-			evs, err := parser.PushBytes(push)
-			if err != nil {
-				parseErr = err
-				break
-			}
-			gotEvents = append(gotEvents, evs...)
-		}
-		// A generated case that expects an error must fail in a push, so Finish is not called.
-		if parseErr == nil && (wantOK || !isGenerated) {
-			rem, err := parser.Finish()
-			if err != nil {
-				parseErr = err
-			} else {
-				gotEvents = append(gotEvents, rem...)
-			}
-		}
-
-		ok := false
-		if wantLengths, hasLengths := jsonSlice(exp, "event_data_bytes"); wantOK && hasLengths {
-			if parseErr == nil {
-				got := make([]string, 0, len(gotEvents))
-				for _, ev := range gotEvents {
-					got = append(got, strconv.Itoa(len(ev.Data)))
-				}
-				want := make([]string, 0, len(wantLengths))
-				for _, n := range wantLengths {
-					want = append(want, n.(json.Number).String())
-				}
-				ok = reflect.DeepEqual(got, want)
-			}
-		} else if wantOK {
-			if parseErr == nil {
-				expRaw, _ := jsonSlice(exp, "events")
-				expEvs := make([]SSEEvent, 0, len(expRaw))
-				for _, re := range expRaw {
-					em := re.(map[string]any)
-					var evName *string
-					if s, has := jsonString(em, "event"); has {
-						cp := s
-						evName = &cp
-					}
-					d, _ := jsonString(em, "data")
-					expEvs = append(expEvs, SSEEvent{Event: evName, Data: d})
-				}
-				ok = reflect.DeepEqual(gotEvents, expEvs)
-			}
-		} else if parseErr != nil {
-			pe := sseErrorToProviderError(parseErr)
-			wantKind, _ := jsonString(exp, "error_kind")
-			ok = pe.KindStr() == wantKind
-		}
-
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s", id)
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, checkSSEVectorCase(t, id, c), passed, failed)
 	}
+}
+
+// checkSSEVectorCase runs one sse-parser case: its pushes through one parser, then the events (or their
+// data lengths) or the error against the expected outcome.
+func checkSSEVectorCase(t *testing.T, id string, c map[string]any) error {
+	exp, _ := jsonMap(c, "expected")
+	wantOK, _ := jsonBool(exp, "ok")
+	generated, isGenerated := jsonMap(c, "generated")
+	pushes := sseVectorPushes(t, id, c, generated, isGenerated)
+	// A generated case that expects an error must fail in a push, so Finish is not called.
+	events, parseErr := parseSSEPushes(pushes, wantOK || !isGenerated)
+	if !wantOK {
+		if parseErr == nil {
+			return fmt.Errorf("expected an error, got %d events", len(events))
+		}
+		wantKind, _ := jsonString(exp, "error_kind")
+		if got := sseErrorToProviderError(parseErr).KindStr(); got != wantKind {
+			return fmt.Errorf("error kind: got %q, exp %q", got, wantKind)
+		}
+		return nil
+	}
+	if parseErr != nil {
+		return fmt.Errorf("expected ok, got %v", parseErr)
+	}
+	if wantLengths, hasLengths := jsonSlice(exp, "event_data_bytes"); hasLengths {
+		return sameSSEEventDataLengths(events, wantLengths)
+	}
+	return sameSSEEvents(events, exp)
+}
+
+// sseVectorPushes are the byte pushes of an sse-parser case: a generated input cut into
+// sseGeneratedPushBytes pieces, or the case's chunks, joined and cut again into push_bytes pieces when
+// the case states it.
+func sseVectorPushes(t *testing.T, id string, c, generated map[string]any, isGenerated bool) [][]byte {
+	if isGenerated {
+		return slices.Collect(slices.Chunk(generatedSSEInput(generated), sseGeneratedPushBytes))
+	}
+	var pushes [][]byte
+	chunks, _ := jsonSlice(c, "chunks")
+	for _, ch := range chunks {
+		pushes = append(pushes, []byte(ch.(string)))
+	}
+	raw, ok := c["push_bytes"].(json.Number)
+	if !ok {
+		return pushes
+	}
+	size, err := raw.Int64()
+	if err != nil {
+		t.Fatalf("%s: push_bytes: %v", id, err)
+	}
+	return slices.Collect(slices.Chunk(slices.Concat(pushes...), int(size)))
+}
+
+// parseSSEPushes feeds the pushes to a new parser and, when finish is set, finishes it: the events it
+// gave, up to the first error.
+func parseSSEPushes(pushes [][]byte, finish bool) ([]SSEEvent, error) {
+	parser := NewSSEParser()
+	var events []SSEEvent
+	for _, push := range pushes {
+		evs, err := parser.PushBytes(push)
+		if err != nil {
+			return events, err
+		}
+		events = append(events, evs...)
+	}
+	if !finish {
+		return events, nil
+	}
+	rem, err := parser.Finish()
+	if err != nil {
+		return events, err
+	}
+	return append(events, rem...), nil
+}
+
+// sameSSEEventDataLengths compares the length of each event's data with expected.event_data_bytes.
+func sameSSEEventDataLengths(events []SSEEvent, wantLengths []any) error {
+	got := make([]string, 0, len(events))
+	for _, ev := range events {
+		got = append(got, strconv.Itoa(len(ev.Data)))
+	}
+	want := make([]string, 0, len(wantLengths))
+	for _, n := range wantLengths {
+		want = append(want, n.(json.Number).String())
+	}
+	if !reflect.DeepEqual(got, want) {
+		return fmt.Errorf("event data lengths: got %v, exp %v", got, want)
+	}
+	return nil
+}
+
+// sameSSEEvents compares the events with expected.events.
+func sameSSEEvents(events []SSEEvent, exp map[string]any) error {
+	expRaw, _ := jsonSlice(exp, "events")
+	expEvs := make([]SSEEvent, 0, len(expRaw))
+	for _, re := range expRaw {
+		em := re.(map[string]any)
+		d, _ := jsonString(em, "data")
+		expEvs = append(expEvs, SSEEvent{Event: optJSONString(em, "event"), Data: d})
+	}
+	if !reflect.DeepEqual(events, expEvs) {
+		return fmt.Errorf("events: got %+v, exp %+v", events, expEvs)
+	}
+	return nil
 }
 
 func runAggregatorVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -596,59 +683,55 @@ func runAggregatorVectors(t *testing.T, root string, passed, failed *[]string) {
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		exp, _ := jsonMap(c, "expected")
-		rawChunks, _ := jsonSlice(c, "chunks")
+		recordTCKCase(t, id, checkAggregatorVectorCase(t, id, c), passed, failed)
+	}
+}
 
-		agg := NewStreamAggregator()
-		var aggErr error
-		for _, rc := range rawChunks {
-			b, _ := marshalJSONNoEscape(rc)
-			chunk, err := UnmarshalStreamingChunk(b)
-			if err != nil {
-				t.Fatalf("%s: unmarshal chunk: %v", id, err)
-			}
-			if err := agg.Push(chunk); err != nil {
-				aggErr = err
-				break
-			}
+// checkAggregatorVectorCase runs one stream-aggregator case: its chunks through one aggregator, then the
+// response or the error against the expected outcome.
+func checkAggregatorVectorCase(t *testing.T, id string, c map[string]any) error {
+	exp, _ := jsonMap(c, "expected")
+	rawChunks, _ := jsonSlice(c, "chunks")
+	resp, aggErr := aggregateTCKChunks(t, id, rawChunks)
+	if wantOK, _ := jsonBool(exp, "ok"); !wantOK {
+		var ae *AggregatorError
+		wantKind, _ := jsonString(exp, "error_kind")
+		if !errors.As(aggErr, &ae) || ae.KindStr() != wantKind {
+			return fmt.Errorf("expected error %q, got %v", wantKind, aggErr)
 		}
-		var resp *LlmResponse
-		if aggErr == nil {
-			resp, aggErr = agg.Finalize()
-		}
+		return nil
+	}
+	if aggErr != nil {
+		return fmt.Errorf("expected ok, got %v", aggErr)
+	}
+	expBytes, _ := marshalJSONNoEscape(exp["response"])
+	var expResp LlmResponse
+	if err := json.Unmarshal(expBytes, &expResp); err != nil {
+		t.Fatalf("%s: parse expected response: %v", id, err)
+	}
+	if !canonicalEqual(resp, expResp) {
+		gotJSON, _ := json.MarshalIndent(resp, "", "  ")
+		expJSON, _ := json.MarshalIndent(expResp, "", "  ")
+		return fmt.Errorf("mismatch\ngot: %s\nexp: %s", gotJSON, expJSON)
+	}
+	return nil
+}
 
-		ok := false
-		if wantOK, _ := jsonBool(exp, "ok"); wantOK {
-			if aggErr != nil {
-				t.Logf("%s: expected ok, got %v", id, aggErr)
-			} else {
-				expBytes, _ := marshalJSONNoEscape(exp["response"])
-				var expResp LlmResponse
-				if err := json.Unmarshal(expBytes, &expResp); err != nil {
-					t.Fatalf("%s: parse expected response: %v", id, err)
-				}
-				ok = canonicalEqual(resp, expResp)
-				if !ok {
-					gotJSON, _ := json.MarshalIndent(resp, "", "  ")
-					expJSON, _ := json.MarshalIndent(expResp, "", "  ")
-					t.Logf("%s: mismatch\ngot: %s\nexp: %s", id, gotJSON, expJSON)
-				}
-			}
-		} else {
-			var ae *AggregatorError
-			wantKind, _ := jsonString(exp, "error_kind")
-			ok = errors.As(aggErr, &ae) && ae.KindStr() == wantKind
-			if !ok {
-				t.Logf("%s: expected error %q, got %v", id, wantKind, aggErr)
-			}
+// aggregateTCKChunks pushes a case's chunks into a new StreamAggregator and finalizes it, stopping at the
+// first error.
+func aggregateTCKChunks(t *testing.T, id string, rawChunks []any) (*LlmResponse, error) {
+	agg := NewStreamAggregator()
+	for _, rc := range rawChunks {
+		b, _ := marshalJSONNoEscape(rc)
+		chunk, err := UnmarshalStreamingChunk(b)
+		if err != nil {
+			t.Fatalf("%s: unmarshal chunk: %v", id, err)
 		}
-
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			*failed = append(*failed, id)
+		if err := agg.Push(chunk); err != nil {
+			return nil, err
 		}
 	}
+	return agg.Finalize()
 }
 
 func runSchemaVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -657,58 +740,79 @@ func runSchemaVectors(t *testing.T, root string, passed, failed *[]string) {
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		exp, _ := jsonMap(c, "expected")
-		op, _ := jsonString(c, "operation")
-
-		ok := false
-		switch op {
-		case "validate_dialect":
-			v := ValidateDialect(c["schema"])
-			if wantOK, _ := jsonBool(exp, "ok"); wantOK {
-				ok = v == nil
-			} else if v != nil {
-				if wantPath, hasPath := jsonString(exp, "path"); hasPath {
-					ok = v.Path == wantPath
-				} else {
-					ok = true
-				}
-			}
-		case "is_strict_conformant":
-			wantStrict, _ := jsonBool(exp, "strict")
-			ok = IsStrictConformant(c["schema"]) == wantStrict
-		case "coerce_roundtrip":
-			toolName, _ := jsonString(c, "tool_name")
-			def, choice := CoerceViaToolUse(toolName, "coerce", c["schema"])
-			respBytes, _ := marshalJSONNoEscape(c["response"])
-			var resp LlmResponse
-			if err := json.Unmarshal(respBytes, &resp); err != nil {
-				t.Fatalf("%s: unmarshal response: %v", id, err)
-			}
-			extracted, err := ExtractCoercedResponse(&resp, toolName)
-			tcTool, isTool := choice.(ToolChoiceTool)
-			ok = def.Name == toolName && isTool && tcTool.Name == toolName
-			var coercion *CoercionError
-			if errors.As(err, &coercion) {
-				want, _ := jsonMap(exp, "error")
-				got := map[string]any{"kind": coercion.KindStr()}
-				if coercion.Kind == CoercionErrToolNameMismatch {
-					got["expected"], got["found"] = coercion.Expected, coercion.Found
-				}
-				ok = ok && want != nil && canonicalEqual(got, want)
-			} else {
-				ok = ok && err == nil && canonicalEqual(extracted, exp["extracted"])
-			}
-		default:
-			t.Fatalf("unknown schema op %q", op)
-		}
-
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s", id)
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, checkSchemaVectorCase(t, id, c), passed, failed)
 	}
+}
+
+// checkSchemaVectorCase runs one schema-dialect case of the operation it names.
+func checkSchemaVectorCase(t *testing.T, id string, c map[string]any) error {
+	exp, _ := jsonMap(c, "expected")
+	op, _ := jsonString(c, "operation")
+	switch op {
+	case "validate_dialect":
+		return checkValidateDialectCase(c, exp)
+	case "is_strict_conformant":
+		wantStrict, _ := jsonBool(exp, "strict")
+		if got := IsStrictConformant(c["schema"]); got != wantStrict {
+			return fmt.Errorf("strict: got %v, exp %v", got, wantStrict)
+		}
+		return nil
+	case "coerce_roundtrip":
+		return checkCoerceRoundtripCase(t, id, c, exp)
+	}
+	t.Fatalf("unknown schema op %q", op)
+	return nil
+}
+
+// checkValidateDialectCase compares ValidateDialect with the case: no violation, or one at the path the
+// case states.
+func checkValidateDialectCase(c, exp map[string]any) error {
+	v := ValidateDialect(c["schema"])
+	if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+		if v != nil {
+			return fmt.Errorf("expected no violation, got %+v", v)
+		}
+		return nil
+	}
+	if v == nil {
+		return fmt.Errorf("expected a violation, got none")
+	}
+	if wantPath, hasPath := jsonString(exp, "path"); hasPath && v.Path != wantPath {
+		return fmt.Errorf("violation path: got %q, exp %q", v.Path, wantPath)
+	}
+	return nil
+}
+
+// checkCoerceRoundtripCase coerces through tool use: the tool definition and choice name the case's
+// tool, and the response's tool input comes back as expected.extracted or fails as expected.error.
+func checkCoerceRoundtripCase(t *testing.T, id string, c, exp map[string]any) error {
+	toolName, _ := jsonString(c, "tool_name")
+	def, choice := CoerceViaToolUse(toolName, "coerce", c["schema"])
+	respBytes, _ := marshalJSONNoEscape(c["response"])
+	var resp LlmResponse
+	if err := json.Unmarshal(respBytes, &resp); err != nil {
+		t.Fatalf("%s: unmarshal response: %v", id, err)
+	}
+	extracted, err := ExtractCoercedResponse(&resp, toolName)
+	if tcTool, isTool := choice.(ToolChoiceTool); def.Name != toolName || !isTool || tcTool.Name != toolName {
+		return fmt.Errorf("tool %q, choice %+v, exp both to name %q", def.Name, choice, toolName)
+	}
+	var coercion *CoercionError
+	if !errors.As(err, &coercion) {
+		if err != nil || !canonicalEqual(extracted, exp["extracted"]) {
+			return fmt.Errorf("extracted %v (error %v), exp %v", extracted, err, exp["extracted"])
+		}
+		return nil
+	}
+	want, _ := jsonMap(exp, "error")
+	got := map[string]any{"kind": coercion.KindStr()}
+	if coercion.Kind == CoercionErrToolNameMismatch {
+		got["expected"], got["found"] = coercion.Expected, coercion.Found
+	}
+	if want == nil || !canonicalEqual(got, want) {
+		return fmt.Errorf("coercion error %v, exp %v", got, want)
+	}
+	return nil
 }
 
 func runSafeHeaderVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -744,68 +848,76 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 			continue
 		}
 		id, _ := jsonString(c, "id")
-		reqBytes, _ := marshalJSONNoEscape(c["request"])
-		var req LlmRequest
-		if err := json.Unmarshal(reqBytes, &req); err != nil {
-			t.Fatalf("%s: unmarshal LlmRequest: %v", id, err)
-		}
-		stopMCPTimers, err := setMCPAuthorization(req, c["mcp_authorization"])
-		if err != nil {
-			t.Fatalf("%s: %v", id, err)
-		}
-		stopMCPTimers()
-		marshaled, err := json.Marshal(req)
-		if err != nil {
-			t.Fatalf("%s: marshal LlmRequest: %v", id, err)
-		}
-		val, err := decodeJSONMap(marshaled)
-		if err != nil {
-			t.Fatalf("%s: decode marshaled request: %v", id, err)
-		}
-		canon, err := JcsCanonicalize(val)
-		if err != nil {
-			t.Fatalf("%s: JcsCanonicalize: %v", id, err)
-		}
-		sha, err := RequestDigest(req)
-		if err != nil {
-			t.Fatalf("%s: RequestDigest: %v", id, err)
-		}
-		expCanon, _ := jsonString(c, "expected_canonical_json")
-		expSha, _ := jsonString(c, "expected_sha256_hex")
-		ok := canon == expCanon && sha == expSha
-		// An MCP server's token is never in the JSON form, so neither in the digest, and formatting
-		// the request shows it redacted (spec §1.6).
-		if secrets, has := jsonSlice(c, "must_not_contain"); has {
-			forms := []struct{ name, text string }{
-				{"JSON", string(marshaled)},
-				{"canonical JSON", canon},
-				{"%v", fmt.Sprintf("%v", req)},
-				{"%+v", fmt.Sprintf("%+v", req)},
+		recordTCKCase(t, id, checkCassetteDigestCase(t, id, c), passed, failed)
+	}
+}
+
+// checkCassetteDigestCase runs one cassette digest case: the request's canonical JSON and its SHA-256,
+// then, when the case names secrets, the forms of the request that must not hold them.
+func checkCassetteDigestCase(t *testing.T, id string, c map[string]any) error {
+	reqBytes, _ := marshalJSONNoEscape(c["request"])
+	var req LlmRequest
+	if err := json.Unmarshal(reqBytes, &req); err != nil {
+		t.Fatalf("%s: unmarshal LlmRequest: %v", id, err)
+	}
+	stopMCPTimers, err := setMCPAuthorization(req, c["mcp_authorization"])
+	if err != nil {
+		t.Fatalf("%s: %v", id, err)
+	}
+	stopMCPTimers()
+	defer closeMCPAuthorization(req)
+	marshaled, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("%s: marshal LlmRequest: %v", id, err)
+	}
+	val, err := decodeJSONMap(marshaled)
+	if err != nil {
+		t.Fatalf("%s: decode marshaled request: %v", id, err)
+	}
+	canon, err := JcsCanonicalize(val)
+	if err != nil {
+		t.Fatalf("%s: JcsCanonicalize: %v", id, err)
+	}
+	sha, err := RequestDigest(req)
+	if err != nil {
+		t.Fatalf("%s: RequestDigest: %v", id, err)
+	}
+	expCanon, _ := jsonString(c, "expected_canonical_json")
+	expSha, _ := jsonString(c, "expected_sha256_hex")
+	if canon != expCanon || sha != expSha {
+		return fmt.Errorf("\ncanon got: %s\ncanon exp: %s\nsha got: %s\nsha exp: %s", canon, expCanon, sha, expSha)
+	}
+	secrets, has := jsonSlice(c, "must_not_contain")
+	if !has {
+		return nil
+	}
+	return checkCassetteRequestFormsRedacted(req, marshaled, canon, secrets)
+}
+
+// checkCassetteRequestFormsRedacted checks that an MCP server's token is never in the JSON form, so
+// neither in the digest, and that formatting the request shows it redacted (spec §1.6). A failure names
+// the form and the secret's place in must_not_contain, never its text.
+func checkCassetteRequestFormsRedacted(req LlmRequest, marshaled []byte, canon string, secrets []any) error {
+	forms := []struct{ name, text string }{
+		{"JSON", string(marshaled)},
+		{"canonical JSON", canon},
+		{"%v", fmt.Sprintf("%v", req)},
+		{"%+v", fmt.Sprintf("%+v", req)},
+	}
+	var leaks []error
+	for i, secret := range secrets {
+		for _, form := range forms {
+			if strings.Contains(form.text, secret.(string)) {
+				leaks = append(leaks, fmt.Errorf("the %s form holds must_not_contain[%d]", form.name, i))
 			}
-			// A failure names the form and the secret's place in must_not_contain, never its text.
-			for i, secret := range secrets {
-				for _, form := range forms {
-					if strings.Contains(form.text, secret.(string)) {
-						t.Logf("FAIL %s: the %s form holds must_not_contain[%d]", id, form.name, i)
-						ok = false
-					}
-				}
-			}
-			for _, form := range forms[2:] {
-				if !strings.Contains(form.text, "<redacted:oauth_bearer>") {
-					t.Logf("FAIL %s: %s shows no <redacted:oauth_bearer>", id, form.name)
-					ok = false
-				}
-			}
-		}
-		closeMCPAuthorization(req)
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s\ncanon got: %s\ncanon exp: %s\nsha got: %s\nsha exp: %s", id, canon, expCanon, sha, expSha)
-			*failed = append(*failed, id)
 		}
 	}
+	for _, form := range forms[2:] {
+		if !strings.Contains(form.text, "<redacted:oauth_bearer>") {
+			leaks = append(leaks, fmt.Errorf("%s shows no <redacted:oauth_bearer>", form.name))
+		}
+	}
+	return errors.Join(leaks...)
 }
 
 func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -853,12 +965,7 @@ func runCassetteReplayVectors(t *testing.T, root string, passed, failed *[]strin
 			continue
 		}
 		id, _ := jsonString(c, "id")
-		if err := runCassetteReplayCase(c); err != nil {
-			t.Logf("FAIL %s: %v", id, err)
-			*failed = append(*failed, id)
-		} else {
-			*passed = append(*passed, id)
-		}
+		recordTCKCase(t, id, runCassetteReplayCase(c), passed, failed)
 	}
 }
 
@@ -882,66 +989,80 @@ func runCassetteReplayCase(c map[string]any) error {
 	replayer := NewReplayProvider(ProviderKind(kind), cassette)
 	steps, _ := jsonSlice(c, "steps")
 	for i, rawStep := range steps {
-		step := rawStep.(map[string]any)
-		op, _ := jsonString(step, "op")
-		if op == "close" {
-			if err := replayer.Close(); err != nil {
-				return fmt.Errorf("step %d: close: %w", i, err)
-			}
-			continue
+		if err := runCassetteReplayStep(replayer, rawStep.(map[string]any)); err != nil {
+			return fmt.Errorf("step %d: %w", i, err)
 		}
-		if op == "embedder" {
-			var provider LlmProvider = replayer
-			if _, has := provider.Embedder(); has == step["expected_absent"].(bool) {
-				return fmt.Errorf("step %d: embedder there: %v, expected %v", i, has, step)
-			}
-			continue
+	}
+	return nil
+}
+
+// runCassetteReplayStep runs one step of a replay case: close the replayer, ask it for an embedder, or
+// make a call and compare its outcome.
+func runCassetteReplayStep(replayer *ReplayProvider, step map[string]any) error {
+	op, _ := jsonString(step, "op")
+	switch op {
+	case "close":
+		if err := replayer.Close(); err != nil {
+			return fmt.Errorf("close: %w", err)
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		if cancelled, _ := step["cancelled"].(bool); cancelled {
-			cancel()
+		return nil
+	case "embedder":
+		var provider LlmProvider = replayer
+		if _, has := provider.Embedder(); has == step["expected_absent"].(bool) {
+			return fmt.Errorf("embedder there: %v, expected %v", has, step)
 		}
-		var req LlmRequest
-		if reqVal, hasReq := step["request"]; hasReq {
-			reqBytes, _ := marshalJSONNoEscape(reqVal)
-			if err := json.Unmarshal(reqBytes, &req); err != nil {
-				cancel()
-				return fmt.Errorf("step %d: unmarshal LlmRequest: %w", i, err)
-			}
+		return nil
+	}
+	var req LlmRequest
+	if reqVal, hasReq := step["request"]; hasReq {
+		reqBytes, _ := marshalJSONNoEscape(reqVal)
+		if err := json.Unmarshal(reqBytes, &req); err != nil {
+			return fmt.Errorf("unmarshal LlmRequest: %w", err)
 		}
-		var resp *LlmResponse
-		var callErr error
-		switch op {
-		case "dispatch":
-			resp, callErr = replayer.Dispatch(ctx, req)
-		case "dispatch_stream":
-			var stream *ChunkStream
-			stream, callErr = replayer.DispatchStream(ctx, req)
-			if stream != nil {
-				_ = stream.Close()
-			}
-		case "list_models":
-			_, callErr = replayer.ListModels(ctx)
-		default:
-			callErr = fmt.Errorf("unknown op %q", op)
-		}
+	}
+	cancelled, _ := step["cancelled"].(bool)
+	resp, callErr := callCassetteReplayStep(replayer, op, req, cancelled)
+	return checkCassetteReplayStepOutcome(step, resp, callErr)
+}
+
+// callCassetteReplayStep makes a step's call (dispatch, dispatch_stream or list_models) on a context of its
+// own, cancelled before the call when the step is cancelled. Only dispatch has a response.
+func callCassetteReplayStep(replayer *ReplayProvider, op string, req LlmRequest, cancelled bool) (*LlmResponse, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cancelled {
 		cancel()
-		expResp, wantsResp := step["expected_response"]
-		expErr, wantsErr := jsonMap(step, "expected_error")
-		switch {
-		case callErr != nil && wantsErr:
-			if err := verifyExpectedProviderError(callErr, expErr); err != nil {
-				return fmt.Errorf("step %d: %w", i, err)
-			}
-		case callErr != nil:
-			return fmt.Errorf("step %d: failed with %v, expected %v", i, callErr, step)
-		case !wantsResp || resp == nil:
-			return fmt.Errorf("step %d: succeeded, expected %v", i, step)
-		default:
-			if err := sameJSON(resp, expResp); err != nil {
-				return fmt.Errorf("step %d: response: %w", i, err)
-			}
+	}
+	switch op {
+	case "dispatch":
+		return replayer.Dispatch(ctx, req)
+	case "dispatch_stream":
+		stream, err := replayer.DispatchStream(ctx, req)
+		if stream != nil {
+			_ = stream.Close()
 		}
+		return nil, err
+	case "list_models":
+		_, err := replayer.ListModels(ctx)
+		return nil, err
+	}
+	return nil, fmt.Errorf("unknown op %q", op)
+}
+
+// checkCassetteReplayStepOutcome compares a step's call with expected_error or expected_response.
+func checkCassetteReplayStepOutcome(step map[string]any, resp *LlmResponse, callErr error) error {
+	expResp, wantsResp := step["expected_response"]
+	expErr, wantsErr := jsonMap(step, "expected_error")
+	switch {
+	case callErr != nil && wantsErr:
+		return verifyExpectedProviderError(callErr, expErr)
+	case callErr != nil:
+		return fmt.Errorf("failed with %v, expected %v", callErr, step)
+	case !wantsResp || resp == nil:
+		return fmt.Errorf("succeeded, expected %v", step)
+	}
+	if err := sameJSON(resp, expResp); err != nil {
+		return fmt.Errorf("response: %w", err)
 	}
 	return nil
 }
@@ -992,93 +1113,129 @@ func runResponseHelperVectors(t *testing.T, root string, passed, failed *[]strin
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		respBytes, _ := marshalJSONNoEscape(c["response"])
-		var resp LlmResponse
-		if err := json.Unmarshal(respBytes, &resp); err != nil {
-			t.Fatalf("%s: unmarshal LlmResponse: %v", id, err)
-		}
-		exp, _ := jsonMap(c, "expected")
-		ok := true
-
-		if expText, has := jsonString(exp, "text"); has {
-			if resp.Text() != expText {
-				t.Logf("%s: text mismatch: got %q, exp %q", id, resp.Text(), expText)
-				ok = false
-			}
-		}
-		if want, has := exp["container_id"]; has {
-			var got any
-			if id := resp.ContainerID(); id != nil {
-				got = *id
-			}
-			if got != want {
-				t.Logf("%s: container id mismatch: got %v, exp %v", id, got, want)
-				ok = false
-			}
-		}
-		if expThinking, has := jsonString(exp, "thinking"); has {
-			if resp.Thinking() != expThinking {
-				t.Logf("%s: thinking mismatch: got %q, exp %q", id, resp.Thinking(), expThinking)
-				ok = false
-			}
-		}
-		if expTools, has := exp["tool_uses"]; has && expTools != nil {
-			actualTools := resp.ToolUses()
-			actualBytes, err := json.Marshal(actualTools)
-			if err != nil {
-				t.Fatalf("%s: marshal ToolUses: %v", id, err)
-			}
-			var actualAny any
-			dec := json.NewDecoder(bytes.NewReader(actualBytes))
-			dec.UseNumber()
-			if err := dec.Decode(&actualAny); err != nil {
-				t.Fatalf("%s: decode ToolUses: %v", id, err)
-			}
-			if !canonicalEqual(actualAny, expTools) {
-				t.Logf("%s: tool_uses mismatch\ngot: %s\nexp: %v", id, string(actualBytes), expTools)
-				ok = false
-			}
-		}
-		if expMsgVal, has := exp["assistant_message"]; has && expMsgVal != nil {
-			expMsgBytes, _ := marshalJSONNoEscape(expMsgVal)
-			var expMsg Message
-			if err := json.Unmarshal(expMsgBytes, &expMsg); err != nil {
-				t.Fatalf("%s: unmarshal expected assistant_message: %v", id, err)
-			}
-			gotMsg := resp.ToAssistantMessage()
-			if !canonicalEqual(gotMsg, expMsg) {
-				t.Logf("%s: assistant_message mismatch\ngot: %+v\nexp: %+v", id, gotMsg, expMsg)
-				ok = false
-			}
-		}
-		if pj, has := jsonMap(exp, "parse_json"); has {
-			outcome, _ := jsonString(pj, "outcome")
-			var decoded any
-			err := resp.DecodeJSON(&decoded)
-			switch outcome {
-			case "ok":
-				if err != nil || !canonicalEqual(decoded, pj["value"]) {
-					t.Logf("%s: DecodeJSON mismatch: err=%v got=%v exp=%v", id, err, decoded, pj["value"])
-					ok = false
-				}
-			case "error":
-				wantKind, _ := jsonString(pj, "error_kind")
-				var pe *LlmProviderError
-				if !errors.As(err, &pe) || pe.KindStr() != wantKind {
-					t.Logf("%s: DecodeJSON expected error %q, got %v", id, wantKind, err)
-					ok = false
-				}
-			default:
-				ok = false
-			}
-		}
-
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, checkResponseHelperCase(t, id, c), passed, failed)
 	}
+}
+
+// checkResponseHelperCase runs one response-helpers case: every LlmResponse projection the case states
+// an expected value for is compared, and each mismatch is reported.
+func checkResponseHelperCase(t *testing.T, id string, c map[string]any) error {
+	respBytes, _ := marshalJSONNoEscape(c["response"])
+	var resp LlmResponse
+	if err := json.Unmarshal(respBytes, &resp); err != nil {
+		t.Fatalf("%s: unmarshal LlmResponse: %v", id, err)
+	}
+	exp, _ := jsonMap(c, "expected")
+	var mismatches []error
+	for _, check := range []func(*LlmResponse, map[string]any) error{
+		checkResponseHelperText,
+		checkResponseHelperContainerID,
+		checkResponseHelperThinking,
+		checkResponseHelperToolUses,
+		checkResponseHelperAssistantMessage,
+		checkResponseHelperParseJSON,
+	} {
+		mismatches = append(mismatches, check(&resp, exp))
+	}
+	return errors.Join(mismatches...)
+}
+
+// checkResponseHelperText compares Text() with expected.text.
+func checkResponseHelperText(resp *LlmResponse, exp map[string]any) error {
+	if expText, has := jsonString(exp, "text"); has && resp.Text() != expText {
+		return fmt.Errorf("text mismatch: got %q, exp %q", resp.Text(), expText)
+	}
+	return nil
+}
+
+// checkResponseHelperContainerID compares ContainerID() with expected.container_id (null: none).
+func checkResponseHelperContainerID(resp *LlmResponse, exp map[string]any) error {
+	want, has := exp["container_id"]
+	if !has {
+		return nil
+	}
+	var got any
+	if containerID := resp.ContainerID(); containerID != nil {
+		got = *containerID
+	}
+	if got != want {
+		return fmt.Errorf("container id mismatch: got %v, exp %v", got, want)
+	}
+	return nil
+}
+
+// checkResponseHelperThinking compares Thinking() with expected.thinking.
+func checkResponseHelperThinking(resp *LlmResponse, exp map[string]any) error {
+	if expThinking, has := jsonString(exp, "thinking"); has && resp.Thinking() != expThinking {
+		return fmt.Errorf("thinking mismatch: got %q, exp %q", resp.Thinking(), expThinking)
+	}
+	return nil
+}
+
+// checkResponseHelperToolUses compares the JSON form of ToolUses() with expected.tool_uses.
+func checkResponseHelperToolUses(resp *LlmResponse, exp map[string]any) error {
+	expTools := exp["tool_uses"]
+	if expTools == nil {
+		return nil
+	}
+	actualBytes, err := json.Marshal(resp.ToolUses())
+	if err != nil {
+		return fmt.Errorf("marshal ToolUses: %w", err)
+	}
+	var actualAny any
+	dec := json.NewDecoder(bytes.NewReader(actualBytes))
+	dec.UseNumber()
+	if err := dec.Decode(&actualAny); err != nil {
+		return fmt.Errorf("decode ToolUses: %w", err)
+	}
+	if !canonicalEqual(actualAny, expTools) {
+		return fmt.Errorf("tool_uses mismatch\ngot: %s\nexp: %v", string(actualBytes), expTools)
+	}
+	return nil
+}
+
+// checkResponseHelperAssistantMessage compares ToAssistantMessage() with expected.assistant_message.
+func checkResponseHelperAssistantMessage(resp *LlmResponse, exp map[string]any) error {
+	expMsgVal := exp["assistant_message"]
+	if expMsgVal == nil {
+		return nil
+	}
+	expMsgBytes, _ := marshalJSONNoEscape(expMsgVal)
+	var expMsg Message
+	if err := json.Unmarshal(expMsgBytes, &expMsg); err != nil {
+		return fmt.Errorf("unmarshal expected assistant_message: %w", err)
+	}
+	if gotMsg := resp.ToAssistantMessage(); !canonicalEqual(gotMsg, expMsg) {
+		return fmt.Errorf("assistant_message mismatch\ngot: %+v\nexp: %+v", gotMsg, expMsg)
+	}
+	return nil
+}
+
+// checkResponseHelperParseJSON compares DecodeJSON with expected.parse_json: the value it decodes, or the
+// kind of error it fails with.
+func checkResponseHelperParseJSON(resp *LlmResponse, exp map[string]any) error {
+	pj, has := jsonMap(exp, "parse_json")
+	if !has {
+		return nil
+	}
+	outcome, _ := jsonString(pj, "outcome")
+	var decoded any
+	err := resp.DecodeJSON(&decoded)
+	switch outcome {
+	case "ok":
+		if err != nil || !canonicalEqual(decoded, pj["value"]) {
+			return fmt.Errorf("DecodeJSON mismatch: err=%v got=%v exp=%v", err, decoded, pj["value"])
+		}
+		return nil
+	case "error":
+		wantKind, _ := jsonString(pj, "error_kind")
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.KindStr() != wantKind {
+			return fmt.Errorf("DecodeJSON expected error %q, got %v", wantKind, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown parse_json outcome %q", outcome)
 }
 
 func runMessageHelperVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -1087,71 +1244,85 @@ func runMessageHelperVectors(t *testing.T, root string, passed, failed *[]string
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
 		id, _ := jsonString(c, "id")
-		op, _ := jsonString(c, "op")
-		exp, _ := jsonMap(c, "expected")
-
-		var gotMsg Message
-		var gotErr error
-		switch op {
-		case "tool_result":
-			tid, _ := jsonString(c, "tool_use_id")
-			out, _ := jsonString(c, "output")
-			gotMsg = ToolResultMessage(tid, out)
-		case "tool_error":
-			tid, _ := jsonString(c, "tool_use_id")
-			out, _ := jsonString(c, "output")
-			gotMsg = ToolErrorMessage(tid, out)
-		case "tool_results":
-			rawBlocks, _ := jsonSlice(c, "blocks")
-			blocks := make([]ToolResultBlock, 0, len(rawBlocks))
-			for _, rb := range rawBlocks {
-				bBytes, _ := marshalJSONNoEscape(rb)
-				cb, err := UnmarshalContentBlock(bBytes)
-				if err != nil {
-					t.Fatalf("%s: unmarshal content block: %v", id, err)
-				}
-				trb, ok := cb.(ToolResultBlock)
-				if !ok {
-					t.Fatalf("%s: expected ToolResultBlock, got %T", id, cb)
-				}
-				blocks = append(blocks, trb)
-			}
-			gotMsg, gotErr = ToolResultsMessage(blocks...)
-		default:
-			t.Fatalf("unknown message-helper op %q", op)
-		}
-
-		outcome, _ := jsonString(exp, "outcome")
-		ok := false
-		switch outcome {
-		case "ok":
-			if gotErr == nil {
-				expMsgBytes, _ := marshalJSONNoEscape(exp["message"])
-				var expMsg Message
-				if err := json.Unmarshal(expMsgBytes, &expMsg); err != nil {
-					t.Fatalf("%s: unmarshal expected message: %v", id, err)
-				}
-				ok = canonicalEqual(gotMsg, expMsg)
-			}
-		case "error":
-			if gotErr != nil {
-				if expErrObj, hasErr := jsonMap(exp, "error"); hasErr {
-					expKind, _ := jsonString(expErrObj, "kind")
-					var pe *LlmProviderError
-					ok = errors.As(gotErr, &pe) && string(pe.Kind) == expKind
-				} else {
-					ok = true
-				}
-			}
-		}
-
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s: msg=%+v err=%v", id, gotMsg, gotErr)
-			*failed = append(*failed, id)
-		}
+		recordTCKCase(t, id, checkMessageHelperCase(t, id, c), passed, failed)
 	}
+}
+
+// checkMessageHelperCase runs one message-helpers case: the Message constructor it names, then the
+// message or error against the expected outcome.
+func checkMessageHelperCase(t *testing.T, id string, c map[string]any) error {
+	gotMsg, gotErr := runMessageHelper(t, id, c)
+	exp, _ := jsonMap(c, "expected")
+	outcome, _ := jsonString(exp, "outcome")
+	ok := false
+	switch outcome {
+	case "ok":
+		ok = gotErr == nil && canonicalEqual(gotMsg, expectedHelperMessage(t, id, exp))
+	case "error":
+		ok = gotErr != nil && messageHelperErrorMatches(gotErr, exp)
+	}
+	if !ok {
+		return fmt.Errorf("msg=%+v err=%v", gotMsg, gotErr)
+	}
+	return nil
+}
+
+// runMessageHelper calls the Message constructor a message-helpers case names with the case's arguments.
+func runMessageHelper(t *testing.T, id string, c map[string]any) (Message, error) {
+	op, _ := jsonString(c, "op")
+	tid, _ := jsonString(c, "tool_use_id")
+	out, _ := jsonString(c, "output")
+	switch op {
+	case "tool_result":
+		return ToolResultMessage(tid, out), nil
+	case "tool_error":
+		return ToolErrorMessage(tid, out), nil
+	case "tool_results":
+		return ToolResultsMessage(messageHelperToolResultBlocks(t, id, c)...)
+	}
+	t.Fatalf("unknown message-helper op %q", op)
+	return Message{}, nil
+}
+
+// messageHelperToolResultBlocks are a tool_results case's blocks, each of which must be a tool result.
+func messageHelperToolResultBlocks(t *testing.T, id string, c map[string]any) []ToolResultBlock {
+	rawBlocks, _ := jsonSlice(c, "blocks")
+	blocks := make([]ToolResultBlock, 0, len(rawBlocks))
+	for _, rb := range rawBlocks {
+		bBytes, _ := marshalJSONNoEscape(rb)
+		cb, err := UnmarshalContentBlock(bBytes)
+		if err != nil {
+			t.Fatalf("%s: unmarshal content block: %v", id, err)
+		}
+		trb, ok := cb.(ToolResultBlock)
+		if !ok {
+			t.Fatalf("%s: expected ToolResultBlock, got %T", id, cb)
+		}
+		blocks = append(blocks, trb)
+	}
+	return blocks
+}
+
+// expectedHelperMessage is a message-helpers case's expected.message.
+func expectedHelperMessage(t *testing.T, id string, exp map[string]any) Message {
+	expMsgBytes, _ := marshalJSONNoEscape(exp["message"])
+	var expMsg Message
+	if err := json.Unmarshal(expMsgBytes, &expMsg); err != nil {
+		t.Fatalf("%s: unmarshal expected message: %v", id, err)
+	}
+	return expMsg
+}
+
+// messageHelperErrorMatches reports whether a constructor's error has the kind of expected.error, when the
+// case states one.
+func messageHelperErrorMatches(err error, exp map[string]any) bool {
+	expErrObj, hasErr := jsonMap(exp, "error")
+	if !hasErr {
+		return true
+	}
+	expKind, _ := jsonString(expErrObj, "kind")
+	var pe *LlmProviderError
+	return errors.As(err, &pe) && string(pe.Kind) == expKind
 }
 
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
@@ -1174,127 +1345,57 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 		for _, rawSC := range scenarios {
 			sc := rawSC.(map[string]any)
 			id, _ := jsonString(sc, "id")
-			if err := executeWireScenario(httpClient, serverURL, sc); err != nil {
-				t.Logf("FAIL %s: %v", id, err)
-				*failed = append(*failed, id)
-			} else {
-				*passed = append(*passed, id)
-			}
+			recordTCKCase(t, id, executeWireScenario(httpClient, serverURL, sc), passed, failed)
 		}
 	}
 }
 
+// wireScenarioRun is a wire scenario under way (spec §8.2): the scenario, its expectations, and what the
+// checks after the call need.
+type wireScenarioRun struct {
+	sc       map[string]any
+	exp      map[string]any
+	outcome  string
+	recorder *recordingObserver
+	parts    retryParts
+	secret   string
+	// verifyExchanges asks tck/server whether the session's HTTP exchanges were the expected ones.
+	verifyExchanges func() error
+}
+
 func executeWireScenario(httpClient *http.Client, serverURL string, sc map[string]any) error {
 	id, _ := jsonString(sc, "id")
-	beginBody, _ := json.Marshal(map[string]string{"scenario_id": id})
-	resp, err := httpClient.Post(serverURL+"/__tck/session", "application/json", bytes.NewReader(beginBody))
+	sid, baseURL, err := beginWireSession(httpClient, serverURL, id)
 	if err != nil {
-		return fmt.Errorf("begin session HTTP error: %w", err)
+		return err
 	}
-	defer resp.Body.Close()
-	var begin map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&begin); err != nil {
-		return fmt.Errorf("begin session JSON error: %w", err)
-	}
-	sid, _ := jsonString(begin, "session_id")
-	baseURL, _ := jsonString(begin, "base_url")
-	if sid == "" || baseURL == "" {
-		return fmt.Errorf("missing session_id/base_url in %v", begin)
-	}
-
 	profV, _ := jsonMap(sc, "profile")
-	if suffix, ok := jsonString(profV, "base_url_suffix"); ok {
-		baseURL += suffix
-	}
-	profID, _ := jsonString(profV, "id")
-	kindStr, _ := jsonString(profV, "kind")
-	var apiVer, dep *string
-	if s, ok := jsonString(profV, "api_version"); ok {
-		apiVer = &s
-	}
-	var reasoningField *ReasoningField
-	if s, ok := jsonString(profV, "reasoning_field"); ok {
-		f := ReasoningField(s)
-		reasoningField = &f
-	}
-	if s, ok := jsonString(profV, "deployment"); ok {
-		dep = &s
-	}
-	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:             profID,
-		Kind:           ProviderKind(kindStr),
-		BaseURL:        &baseURL,
-		APIVersion:     apiVer,
-		Deployment:     dep,
-		ReasoningField: reasoningField,
-	})
+	profile, err := wireScenarioProfile(profV, baseURL)
 	if err != nil {
-		return fmt.Errorf("NewProviderProfile failed: %w", err)
+		return err
 	}
-
-	var cred *ProviderCredential
-	if credMap, ok := jsonMap(sc, "credential"); ok {
-		c, err := parseTCKCredential(credMap)
-		if err != nil {
-			return fmt.Errorf("parseTCKCredential: %w", err)
-		}
-		cred = c
+	cred, err := wireScenarioCredential(sc)
+	if err != nil {
+		return err
+	}
+	if cred != nil {
 		defer cred.Close()
 	}
 
-	opts := DefaultClientOptions()
-	if capsRaw, ok := jsonSlice(profV, "capabilities_override"); ok {
-		set := NewCapabilitySet()
-		for _, item := range capsRaw {
-			if s, ok := item.(string); ok {
-				set[ProviderCapability(s)] = struct{}{}
-			}
-		}
-		opts.CapabilitiesOverride = set
+	credMap, _ := jsonMap(sc, "credential")
+	secret, _ := jsonString(credMap, "key")
+	run := &wireScenarioRun{
+		sc:              sc,
+		exp:             exp0(sc),
+		recorder:        &recordingObserver{},
+		secret:          secret,
+		verifyExchanges: func() error { return verifySession(httpClient, serverURL, sid) },
 	}
-
-	var cancelAfterMs *uint64
-	var parts retryParts
-	if co, ok := jsonMap(sc, "client_options"); ok {
-		if v, ok := jsonUint64(co, "unary_deadline_ms"); ok {
-			opts.UnaryDeadline = time.Duration(v) * time.Millisecond
-		}
-		if v, ok := jsonUint64(co, "awaiting_response_ms"); ok {
-			opts.AwaitingResponse = time.Duration(v) * time.Millisecond
-		}
-		if v, ok := jsonUint64(co, "stream_idle_ms"); ok {
-			opts.StreamIdle = time.Duration(v) * time.Millisecond
-		}
-		var err error
-		if parts, err = applyRetryOptions(co, &opts); err != nil {
-			return err
-		}
-		if v, ok := jsonUint64(co, "cancel_after_ms"); ok {
-			cp := v
-			cancelAfterMs = &cp
-		}
-		if v, ok := jsonString(co, "openrouter_referer"); ok {
-			opts.OpenRouterReferer = &v
-		}
-		if v, ok := jsonString(co, "openrouter_title"); ok {
-			opts.OpenRouterTitle = &v
-		}
-		if v, exists := co["openrouter_provider_preferences"]; exists && v != nil {
-			opts.OpenRouterProviderPreferences = v
-		}
+	run.outcome, _ = jsonString(run.exp, "outcome")
+	opts, err := run.clientOptions(profV)
+	if err != nil {
+		return err
 	}
-
-	recorder := &recordingObserver{}
-	if faulty, _ := sc["faulty_observer"].(bool); faulty {
-		opts.Observer = panickingObserver{}
-	} else if _, observed := exp0(sc)["observer"]; observed {
-		opts.Observer = recorder
-	}
-	secret := ""
-	if credMap, ok := jsonMap(sc, "credential"); ok {
-		secret, _ = jsonString(credMap, "key")
-	}
-
 	provider, err := CreateProvider(profile, cred, opts)
 	if err != nil {
 		return fmt.Errorf("CreateProvider failed: %w", err)
@@ -1305,13 +1406,10 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if cancelAfterMs != nil {
-		if *cancelAfterMs == 0 {
-			cancel()
-		} else {
-			delay := time.Duration(*cancelAfterMs) * time.Millisecond
-			time.AfterFunc(delay, cancel)
-		}
+	co, _ := jsonMap(sc, "client_options")
+	// cancel_after_ms: the call is cancelled that long after it starts; 0 cancels it now.
+	if cancelAfterMs, ok := jsonUint64(co, "cancel_after_ms"); ok {
+		afterTCKMillis(cancelAfterMs, cancel)
 	}
 	// Taken before the provider is closed: closing must end it too.
 	embedder, hasEmbedder := provider.Embedder()
@@ -1319,15 +1417,8 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	generator, hasGenerator := provider.ImageGenerator()
 	speaker, hasSpeaker := provider.SpeechGenerator()
 	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
-	if co, ok := jsonMap(sc, "client_options"); ok {
-		if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
-			closeProvider := func() { _ = provider.(interface{ Close() error }).Close() }
-			if closeAfterMs == 0 {
-				closeProvider()
-			} else {
-				time.AfterFunc(time.Duration(closeAfterMs)*time.Millisecond, closeProvider)
-			}
-		}
+	if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
+		afterTCKMillis(closeAfterMs, func() { _ = provider.(interface{ Close() error }).Close() })
 	}
 	// drop_after_ms: Go's native task cancellation is its context.
 	if dropAfterMs, ok := jsonUint64(sc, "drop_after_ms"); ok {
@@ -1335,388 +1426,453 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	}
 
 	mode, _ := jsonString(sc, "mode")
-	exp, _ := jsonMap(sc, "expected")
-	outcome, _ := jsonString(exp, "outcome")
-
-	if mode == "embed" {
-		if hasEmbedder == (outcome == "absent") {
-			return fmt.Errorf("embedder there: %v, expected outcome %q", hasEmbedder, outcome)
-		}
-		if !hasEmbedder {
-			return nil
-		}
-		var req EmbeddingRequest
-		reqBytes, _ := marshalJSONNoEscape(sc["request"])
-		if err := json.Unmarshal(reqBytes, &req); err != nil {
-			return fmt.Errorf("unmarshal EmbeddingRequest: %w", err)
-		}
-		resp, embedErr := embedder.Embed(ctx, req)
-		switch outcome {
-		case "ok":
-			if embedErr != nil {
-				return fmt.Errorf("expected ok, got error: %v", embedErr)
-			}
-			if err := sameJSON(resp, exp["embedding_response"]); err != nil {
-				return fmt.Errorf("embedding response: %w", err)
-			}
-		case "error":
-			if embedErr == nil {
-				return fmt.Errorf("expected error, got %+v", resp)
-			}
-			expErr, _ := jsonMap(exp, "error")
-			if err := verifyExpectedProviderError(embedErr, expErr); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unknown expected outcome %q", outcome)
-		}
-		if err := checkObserver(recorder, exp, secret); err != nil {
-			return err
-		}
-		if err := parts.check(exp); err != nil {
-			return err
-		}
-		return verifySession(httpClient, serverURL, sid)
+	switch mode {
+	case "embed":
+		return runWireOptionalOperation(ctx, run, "embedder", hasEmbedder, "embedding_response",
+			func(ctx context.Context, req EmbeddingRequest) (any, error) { return embedder.Embed(ctx, req) })
+	case "transcribe":
+		return runWireOptionalOperation(ctx, run, "transcriber", hasTranscriber, "transcription_response",
+			func(ctx context.Context, req TranscriptionRequest) (any, error) {
+				return transcriber.Transcribe(ctx, req)
+			})
+	case "generate_image":
+		return runWireOptionalOperation(ctx, run, "image generator", hasGenerator, "image_response",
+			func(ctx context.Context, req ImageRequest) (any, error) { return generator.GenerateImage(ctx, req) })
+	case "generate_speech_stream":
+		return run.generateSpeechStream(ctx, speaker, hasSpeaker)
+	case "generate_speech":
+		return runWireOptionalOperation(ctx, run, "speech generator", hasSpeaker, "speech_response",
+			func(ctx context.Context, req SpeechRequest) (any, error) { return speaker.GenerateSpeech(ctx, req) })
+	case "list_models":
+		return run.listModels(ctx, provider)
 	}
+	return run.dispatch(ctx, provider, mode)
+}
 
-	if mode == "transcribe" {
-		if hasTranscriber == (outcome == "absent") {
-			return fmt.Errorf("transcriber there: %v, expected outcome %q", hasTranscriber, outcome)
-		}
-		if !hasTranscriber {
-			return nil
-		}
-		var req TranscriptionRequest
-		reqBytes, _ := marshalJSONNoEscape(sc["request"])
-		if err := json.Unmarshal(reqBytes, &req); err != nil {
-			return fmt.Errorf("unmarshal TranscriptionRequest: %w", err)
-		}
-		resp, transcribeErr := transcriber.Transcribe(ctx, req)
-		switch outcome {
-		case "ok":
-			if transcribeErr != nil {
-				return fmt.Errorf("expected ok, got error: %v", transcribeErr)
-			}
-			if err := sameJSON(resp, exp["transcription_response"]); err != nil {
-				return fmt.Errorf("transcription response: %w", err)
-			}
-		case "error":
-			if transcribeErr == nil {
-				return fmt.Errorf("expected error, got %+v", resp)
-			}
-			expErr, _ := jsonMap(exp, "error")
-			if err := verifyExpectedProviderError(transcribeErr, expErr); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unknown expected outcome %q", outcome)
-		}
-		if err := checkObserver(recorder, exp, secret); err != nil {
-			return err
-		}
-		if err := parts.check(exp); err != nil {
-			return err
-		}
-		return verifySession(httpClient, serverURL, sid)
+// beginWireSession opens a tck/server session for the scenario: its id and the base URL to call.
+func beginWireSession(httpClient *http.Client, serverURL, scenarioID string) (sid, baseURL string, err error) {
+	beginBody, _ := json.Marshal(map[string]string{"scenario_id": scenarioID})
+	resp, err := httpClient.Post(serverURL+"/__tck/session", "application/json", bytes.NewReader(beginBody))
+	if err != nil {
+		return "", "", fmt.Errorf("begin session HTTP error: %w", err)
 	}
-
-	if mode == "generate_image" {
-		if hasGenerator == (outcome == "absent") {
-			return fmt.Errorf("image generator there: %v, expected outcome %q", hasGenerator, outcome)
-		}
-		if !hasGenerator {
-			return nil
-		}
-		var req ImageRequest
-		reqBytes, _ := marshalJSONNoEscape(sc["request"])
-		if err := json.Unmarshal(reqBytes, &req); err != nil {
-			return fmt.Errorf("unmarshal ImageRequest: %w", err)
-		}
-		resp, imageErr := generator.GenerateImage(ctx, req)
-		switch outcome {
-		case "ok":
-			if imageErr != nil {
-				return fmt.Errorf("expected ok, got error: %v", imageErr)
-			}
-			if err := sameJSON(resp, exp["image_response"]); err != nil {
-				return fmt.Errorf("image response: %w", err)
-			}
-		case "error":
-			if imageErr == nil {
-				return fmt.Errorf("expected error, got %+v", resp)
-			}
-			expErr, _ := jsonMap(exp, "error")
-			if err := verifyExpectedProviderError(imageErr, expErr); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unknown expected outcome %q", outcome)
-		}
-		if err := checkObserver(recorder, exp, secret); err != nil {
-			return err
-		}
-		if err := parts.check(exp); err != nil {
-			return err
-		}
-		return verifySession(httpClient, serverURL, sid)
+	defer resp.Body.Close()
+	var begin map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&begin); err != nil {
+		return "", "", fmt.Errorf("begin session JSON error: %w", err)
 	}
-
-	if mode == "generate_speech_stream" {
-		if !hasSpeaker {
-			return fmt.Errorf("no speech generator")
-		}
-		var req SpeechRequest
-		reqBytes, _ := marshalJSONNoEscape(sc["request"])
-		if err := json.Unmarshal(reqBytes, &req); err != nil {
-			return fmt.Errorf("unmarshal SpeechRequest: %w", err)
-		}
-		abandonAfter, abandon := jsonUint64(sc, "abandon_after_chunks")
-		var received []SpeechChunk
-		abandoned := false
-		stream, streamErr := speaker.GenerateSpeechStream(ctx, req)
-		if streamErr == nil {
-			for {
-				if abandon && uint64(len(received)) >= abandonAfter {
-					_ = stream.Close()
-					abandoned = true
-					break
-				}
-				chunk, more, err := stream.Next()
-				if err != nil {
-					streamErr = err
-					break
-				}
-				if !more {
-					break
-				}
-				received = append(received, chunk)
-			}
-		}
-		// The pieces a reader gets from a body depend on the transport (spec §8.2): adjacent audio chunks of one
-		// media type are joined.
-		joined := []SpeechChunk{}
-		for _, chunk := range received {
-			audio, isAudio := chunk.(SpeechAudioChunk)
-			if isAudio && len(joined) > 0 {
-				if last, ok := joined[len(joined)-1].(SpeechAudioChunk); ok && last.MediaType == audio.MediaType {
-					last.Data = append(slices.Clone(last.Data), audio.Data...)
-					joined[len(joined)-1] = last
-					continue
-				}
-			}
-			joined = append(joined, chunk)
-		}
-		want := exp["speech_chunks"]
-		if want == nil {
-			want = []any{}
-		}
-		if err := sameJSON(joined, want); err != nil {
-			return fmt.Errorf("speech chunks: %w", err)
-		}
-		if abandoned != (outcome == "abandoned") {
-			return fmt.Errorf("expected outcome %q, abandoned: %v", outcome, abandoned)
-		}
-		switch outcome {
-		case "abandoned":
-		case "ok":
-			if streamErr != nil {
-				return fmt.Errorf("expected ok, got error: %v", streamErr)
-			}
-		case "error":
-			if streamErr == nil {
-				return fmt.Errorf("expected error, got a stream that ended well")
-			}
-			expErr, _ := jsonMap(exp, "error")
-			if err := verifyExpectedProviderError(streamErr, expErr); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unknown expected outcome %q", outcome)
-		}
-		if err := checkObserver(recorder, exp, secret); err != nil {
-			return err
-		}
-		if err := parts.check(exp); err != nil {
-			return err
-		}
-		return verifySession(httpClient, serverURL, sid)
+	sid, _ = jsonString(begin, "session_id")
+	baseURL, _ = jsonString(begin, "base_url")
+	if sid == "" || baseURL == "" {
+		return "", "", fmt.Errorf("missing session_id/base_url in %v", begin)
 	}
+	return sid, baseURL, nil
+}
 
-	if mode == "generate_speech" {
-		if hasSpeaker == (outcome == "absent") {
-			return fmt.Errorf("speech generator there: %v, expected outcome %q", hasSpeaker, outcome)
-		}
-		if !hasSpeaker {
-			return nil
-		}
-		var req SpeechRequest
-		reqBytes, _ := marshalJSONNoEscape(sc["request"])
-		if err := json.Unmarshal(reqBytes, &req); err != nil {
-			return fmt.Errorf("unmarshal SpeechRequest: %w", err)
-		}
-		resp, speechErr := speaker.GenerateSpeech(ctx, req)
-		switch outcome {
-		case "ok":
-			if speechErr != nil {
-				return fmt.Errorf("expected ok, got error: %v", speechErr)
-			}
-			if err := sameJSON(resp, exp["speech_response"]); err != nil {
-				return fmt.Errorf("speech response: %w", err)
-			}
-		case "error":
-			if speechErr == nil {
-				return fmt.Errorf("expected error, got %+v", resp)
-			}
-			expErr, _ := jsonMap(exp, "error")
-			if err := verifyExpectedProviderError(speechErr, expErr); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unknown expected outcome %q", outcome)
-		}
-		if err := checkObserver(recorder, exp, secret); err != nil {
-			return err
-		}
-		if err := parts.check(exp); err != nil {
-			return err
-		}
-		return verifySession(httpClient, serverURL, sid)
+// wireScenarioProfile is the scenario's profile, pointed at the session's base URL plus base_url_suffix.
+func wireScenarioProfile(profV map[string]any, baseURL string) (*ProviderProfile, error) {
+	if suffix, ok := jsonString(profV, "base_url_suffix"); ok {
+		baseURL += suffix
 	}
-
-	if mode == "list_models" {
-		models, listErr := provider.ListModels(ctx)
-		switch outcome {
-		case "ok":
-			if listErr != nil {
-				return fmt.Errorf("expected ok, got error: %v", listErr)
-			}
-			expModels, ok := jsonSlice(exp, "models")
-			if !ok {
-				return fmt.Errorf("expected.models must be an array")
-			}
-			if len(models) != len(expModels) {
-				return fmt.Errorf("model count mismatch: got %d, exp %d", len(models), len(expModels))
-			}
-			for i, rawExp := range expModels {
-				em := rawExp.(map[string]any)
-				actual := models[i]
-				expID, _ := jsonString(em, "id")
-				if actual.ID != expID {
-					return fmt.Errorf("models[%d].id mismatch: got %q, exp %q", i, actual.ID, expID)
-				}
-				var expDN *string
-				if s, has := jsonString(em, "display_name"); has {
-					cp := s
-					expDN = &cp
-				}
-				if !equalOptString(actual.DisplayName, expDN) {
-					return fmt.Errorf("models[%d].display_name mismatch: got %v, exp %v", i, actual.DisplayName, expDN)
-				}
-				var expCW *uint64
-				if n, has := jsonUint64(em, "context_window"); has {
-					cp := n
-					expCW = &cp
-				}
-				if !equalOptUint64(actual.ContextWindow, expCW) {
-					return fmt.Errorf("models[%d].context_window mismatch: got %v, exp %v", i, actual.ContextWindow, expCW)
-				}
-				var expMO *uint64
-				if n, has := jsonUint64(em, "max_output"); has {
-					cp := n
-					expMO = &cp
-				}
-				if !equalOptUint64(actual.MaxOutput, expMO) {
-					return fmt.Errorf("models[%d].max_output mismatch: got %v, exp %v", i, actual.MaxOutput, expMO)
-				}
-				for _, f := range []struct {
-					name string
-					got  any
-				}{
-					{"input_modalities", actual.InputModalities},
-					{"output_modalities", actual.OutputModalities},
-					{"reasoning_efforts", actual.ReasoningEfforts},
-					{"tool_use", actual.ToolUse},
-					{"structured_outputs", actual.StructuredOutputs},
-					{"web_search", actual.WebSearch},
-					{"code_execution", actual.CodeExecution},
-				} {
-					got, _ := json.Marshal(f.got)
-					want, _ := json.Marshal(em[f.name])
-					if !bytes.Equal(got, want) {
-						return fmt.Errorf("models[%d].%s mismatch: got %s, exp %s", i, f.name, got, want)
-					}
-				}
-			}
-		case "error":
-			if listErr == nil {
-				return fmt.Errorf("expected error, got ok model list: %+v", models)
-			}
-			expErr, _ := jsonMap(exp, "error")
-			if err := verifyExpectedProviderError(listErr, expErr); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unknown expected outcome %q", outcome)
-		}
-
-		if err := checkObserver(recorder, exp, secret); err != nil {
-			return err
-		}
-		if err := parts.check(exp); err != nil {
-			return err
-		}
-		return verifySession(httpClient, serverURL, sid)
+	profID, _ := jsonString(profV, "id")
+	kindStr, _ := jsonString(profV, "kind")
+	var reasoningField *ReasoningField
+	if s, ok := jsonString(profV, "reasoning_field"); ok {
+		f := ReasoningField(s)
+		reasoningField = &f
 	}
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:             profID,
+		Kind:           ProviderKind(kindStr),
+		BaseURL:        &baseURL,
+		APIVersion:     optJSONString(profV, "api_version"),
+		Deployment:     optJSONString(profV, "deployment"),
+		ReasoningField: reasoningField,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("NewProviderProfile failed: %w", err)
+	}
+	return profile, nil
+}
 
+// wireScenarioCredential is the scenario's credential, nil when it states none; the caller closes it.
+func wireScenarioCredential(sc map[string]any) (*ProviderCredential, error) {
+	credMap, ok := jsonMap(sc, "credential")
+	if !ok {
+		return nil, nil
+	}
+	cred, err := parseTCKCredential(credMap)
+	if err != nil {
+		return nil, fmt.Errorf("parseTCKCredential: %w", err)
+	}
+	return cred, nil
+}
+
+// clientOptions are the scenario's client options: the profile's capabilities_override, what
+// client_options states, and the observer the scenario asks for (a panicking one for faulty_observer, the
+// recording one when expected.observer is stated).
+func (r *wireScenarioRun) clientOptions(profV map[string]any) (ClientOptions, error) {
+	opts := DefaultClientOptions()
+	if capsRaw, ok := jsonSlice(profV, "capabilities_override"); ok {
+		set := NewCapabilitySet()
+		for _, item := range capsRaw {
+			if s, ok := item.(string); ok {
+				set[ProviderCapability(s)] = struct{}{}
+			}
+		}
+		opts.CapabilitiesOverride = set
+	}
+	if co, ok := jsonMap(r.sc, "client_options"); ok {
+		parts, err := applyWireClientOptions(co, &opts)
+		if err != nil {
+			return opts, err
+		}
+		r.parts = parts
+	}
+	if faulty, _ := r.sc["faulty_observer"].(bool); faulty {
+		opts.Observer = panickingObserver{}
+	} else if _, observed := r.exp["observer"]; observed {
+		opts.Observer = r.recorder
+	}
+	return opts, nil
+}
+
+// applyWireClientOptions sets what a scenario's client_options states: the timeouts, the retry policy and
+// limiter (spec §8.2), and the OpenRouter options.
+func applyWireClientOptions(co map[string]any, opts *ClientOptions) (retryParts, error) {
+	for key, timeout := range map[string]*time.Duration{
+		"unary_deadline_ms":    &opts.UnaryDeadline,
+		"awaiting_response_ms": &opts.AwaitingResponse,
+		"stream_idle_ms":       &opts.StreamIdle,
+	} {
+		if d, ok := durationMsField(co, key); ok {
+			*timeout = d
+		}
+	}
+	parts, err := applyRetryOptions(co, opts)
+	if err != nil {
+		return parts, err
+	}
+	applyTCKOpenRouterHeaders(co, opts)
+	if v, exists := co["openrouter_provider_preferences"]; exists && v != nil {
+		opts.OpenRouterProviderPreferences = v
+	}
+	return parts, nil
+}
+
+// afterTCKMillis runs f that many milliseconds from now, or at once for 0.
+func afterTCKMillis(ms uint64, f func()) {
+	if ms == 0 {
+		f()
+		return
+	}
+	time.AfterFunc(time.Duration(ms)*time.Millisecond, f)
+}
+
+// decodeWireRequest is the scenario's request as a Req; a failure to decode it is reported as what.
+func decodeWireRequest[Req any](sc map[string]any, what string) (Req, error) {
+	var req Req
 	reqBytes, _ := marshalJSONNoEscape(sc["request"])
-	var req LlmRequest
 	if err := json.Unmarshal(reqBytes, &req); err != nil {
-		return fmt.Errorf("parse LlmRequest: %w", err)
+		return req, fmt.Errorf("%s: %w", what, err)
 	}
-	stopMCPTimers, err := setMCPAuthorization(req, sc["mcp_authorization"])
+	return req, nil
+}
+
+// checkAfterCall checks what the call left behind: the observer's events, the scripted policy's and
+// recording limiter's records, and the outbound wire expectations tck/server verifies (headers, query,
+// body, exchange count).
+func (r *wireScenarioRun) checkAfterCall() error {
+	if err := checkObserver(r.recorder, r.exp, r.secret); err != nil {
+		return err
+	}
+	if err := r.parts.check(r.exp); err != nil {
+		return err
+	}
+	return r.verifyExchanges()
+}
+
+// checkWireCallOutcome checks a call against expected.outcome: ok runs checkResponse on what the call
+// gave, error compares the call's error with expected.error. unexpectedOK describes the result of a call
+// that succeeded where an error was expected.
+func checkWireCallOutcome(outcome string, callErr error, exp map[string]any, unexpectedOK string, checkResponse func() error) error {
+	switch outcome {
+	case "ok":
+		if callErr != nil {
+			return fmt.Errorf("expected ok, got error: %v", callErr)
+		}
+		return checkResponse()
+	case "error":
+		if callErr == nil {
+			return fmt.Errorf("expected error, got %s", unexpectedOK)
+		}
+		expErr, _ := jsonMap(exp, "error")
+		return verifyExpectedProviderError(callErr, expErr)
+	}
+	return fmt.Errorf("unknown expected outcome %q", outcome)
+}
+
+// checkOutcome checks the outcome of a call whose stream the scenario may abandon: abandoned exactly when
+// the outcome says so, else ok or error as checkWireCallOutcome checks them.
+func (r *wireScenarioRun) checkOutcome(abandoned bool, callErr error, unexpectedOK string, checkResponse func() error) error {
+	if abandoned != (r.outcome == "abandoned") {
+		return fmt.Errorf("expected outcome %q, abandoned: %v", r.outcome, abandoned)
+	}
+	if abandoned {
+		return nil
+	}
+	return checkWireCallOutcome(r.outcome, callErr, r.exp, unexpectedOK, checkResponse)
+}
+
+// runWireOptionalOperation runs a scenario on one of the provider's optional operations (embed,
+// transcribe, generate_image, generate_speech): the outcome is absent exactly when the provider has no
+// operation of the kind, named name; otherwise the call with the scenario's request, its outcome against
+// expected[responseKey] or expected.error, and the checks after the call.
+func runWireOptionalOperation[Req any](ctx context.Context, r *wireScenarioRun, name string, present bool, responseKey string, call func(context.Context, Req) (any, error)) error {
+	if present == (r.outcome == "absent") {
+		return fmt.Errorf("%s there: %v, expected outcome %q", name, present, r.outcome)
+	}
+	if !present {
+		return nil
+	}
+	req, err := decodeWireRequest[Req](r.sc, "unmarshal "+reflect.TypeFor[Req]().Name())
+	if err != nil {
+		return err
+	}
+	resp, callErr := call(ctx, req)
+	err = checkWireCallOutcome(r.outcome, callErr, r.exp, fmt.Sprintf("%+v", resp), func() error {
+		if err := sameJSON(resp, r.exp[responseKey]); err != nil {
+			return fmt.Errorf("%s: %w", strings.ReplaceAll(responseKey, "_", " "), err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return r.checkAfterCall()
+}
+
+// generateSpeechStream runs a generate_speech_stream scenario: the chunks read until the end, an error or
+// abandon_after_chunks, compared with expected.speech_chunks; the outcome; and the checks after the call.
+func (r *wireScenarioRun) generateSpeechStream(ctx context.Context, speaker SpeechGenerator, present bool) error {
+	if !present {
+		return fmt.Errorf("no speech generator")
+	}
+	req, err := decodeWireRequest[SpeechRequest](r.sc, "unmarshal SpeechRequest")
+	if err != nil {
+		return err
+	}
+	received, abandoned, streamErr := readWireSpeechStream(ctx, speaker, req, r.sc)
+	want := r.exp["speech_chunks"]
+	if want == nil {
+		want = []any{}
+	}
+	if err := sameJSON(joinAdjacentSpeechAudio(received), want); err != nil {
+		return fmt.Errorf("speech chunks: %w", err)
+	}
+	err = r.checkOutcome(abandoned, streamErr, "a stream that ended well", func() error { return nil })
+	if err != nil {
+		return err
+	}
+	return r.checkAfterCall()
+}
+
+// readWireSpeechStream reads a speech stream to its end or its error, or until abandon_after_chunks
+// chunks have arrived, when it closes the stream and reports it abandoned.
+func readWireSpeechStream(ctx context.Context, speaker SpeechGenerator, req SpeechRequest, sc map[string]any) (received []SpeechChunk, abandoned bool, streamErr error) {
+	abandonAfter, abandon := jsonUint64(sc, "abandon_after_chunks")
+	stream, err := speaker.GenerateSpeechStream(ctx, req)
+	if err != nil {
+		return nil, false, err
+	}
+	for {
+		if abandon && uint64(len(received)) >= abandonAfter {
+			_ = stream.Close()
+			return received, true, nil
+		}
+		chunk, more, err := stream.Next()
+		if err != nil {
+			return received, false, err
+		}
+		if !more {
+			return received, false, nil
+		}
+		received = append(received, chunk)
+	}
+}
+
+// joinAdjacentSpeechAudio joins adjacent audio chunks of one media type: the pieces a reader gets from a
+// body depend on the transport (spec §8.2).
+func joinAdjacentSpeechAudio(received []SpeechChunk) []SpeechChunk {
+	joined := []SpeechChunk{}
+	for _, chunk := range received {
+		audio, isAudio := chunk.(SpeechAudioChunk)
+		if isAudio && len(joined) > 0 {
+			if last, ok := joined[len(joined)-1].(SpeechAudioChunk); ok && last.MediaType == audio.MediaType {
+				last.Data = append(slices.Clone(last.Data), audio.Data...)
+				joined[len(joined)-1] = last
+				continue
+			}
+		}
+		joined = append(joined, chunk)
+	}
+	return joined
+}
+
+// listModels runs a list_models scenario: the outcome against expected.models or expected.error, and the
+// checks after the call.
+func (r *wireScenarioRun) listModels(ctx context.Context, provider LlmProvider) error {
+	models, listErr := provider.ListModels(ctx)
+	err := checkWireCallOutcome(r.outcome, listErr, r.exp, fmt.Sprintf("ok model list: %+v", models),
+		func() error { return sameWireModels(models, r.exp) })
+	if err != nil {
+		return err
+	}
+	return r.checkAfterCall()
+}
+
+// sameWireModels compares the listed models with expected.models, one by one in order.
+func sameWireModels(models []ModelInfo, exp map[string]any) error {
+	expModels, ok := jsonSlice(exp, "models")
+	if !ok {
+		return fmt.Errorf("expected.models must be an array")
+	}
+	if len(models) != len(expModels) {
+		return fmt.Errorf("model count mismatch: got %d, exp %d", len(models), len(expModels))
+	}
+	for i, rawExp := range expModels {
+		if err := sameWireModel(i, models[i], rawExp.(map[string]any)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sameWireModel compares models[i] with its expected entry: an absent field is one the provider does not
+// publish.
+func sameWireModel(i int, actual ModelInfo, em map[string]any) error {
+	expID, _ := jsonString(em, "id")
+	if actual.ID != expID {
+		return fmt.Errorf("models[%d].id mismatch: got %q, exp %q", i, actual.ID, expID)
+	}
+	if expDN := optJSONString(em, "display_name"); !equalOptString(actual.DisplayName, expDN) {
+		return fmt.Errorf("models[%d].display_name mismatch: got %v, exp %v", i, actual.DisplayName, expDN)
+	}
+	if expCW := optTCKUint64(em, "context_window"); !equalOptUint64(actual.ContextWindow, expCW) {
+		return fmt.Errorf("models[%d].context_window mismatch: got %v, exp %v", i, actual.ContextWindow, expCW)
+	}
+	if expMO := optTCKUint64(em, "max_output"); !equalOptUint64(actual.MaxOutput, expMO) {
+		return fmt.Errorf("models[%d].max_output mismatch: got %v, exp %v", i, actual.MaxOutput, expMO)
+	}
+	for _, f := range []struct {
+		name string
+		got  any
+	}{
+		{"input_modalities", actual.InputModalities},
+		{"output_modalities", actual.OutputModalities},
+		{"reasoning_efforts", actual.ReasoningEfforts},
+		{"tool_use", actual.ToolUse},
+		{"structured_outputs", actual.StructuredOutputs},
+		{"web_search", actual.WebSearch},
+		{"code_execution", actual.CodeExecution},
+	} {
+		got, _ := json.Marshal(f.got)
+		want, _ := json.Marshal(em[f.name])
+		if !bytes.Equal(got, want) {
+			return fmt.Errorf("models[%d].%s mismatch: got %s, exp %s", i, f.name, got, want)
+		}
+	}
+	return nil
+}
+
+// optTCKUint64 returns a pointer to the unsigned integer at key, or nil when the key is absent.
+func optTCKUint64(m map[string]any, key string) *uint64 {
+	if v, ok := jsonUint64(m, key); ok {
+		return &v
+	}
+	return nil
+}
+
+// wireLlmCallResult is what a dispatch or dispatch_stream call gave the caller: the chunks received, whether
+// the scenario abandoned the stream, and the response or error.
+type wireLlmCallResult struct {
+	received  []StreamingChunk
+	abandoned bool
+	resp      *LlmResponse
+	err       error
+}
+
+// dispatch runs a unary or stream scenario: the request (with the MCP servers' credentials it names), the
+// call, exactly the chunks the caller received, the outcome against expected.response or expected.error,
+// and the checks after the call.
+func (r *wireScenarioRun) dispatch(ctx context.Context, provider LlmProvider, mode string) error {
+	req, err := decodeWireRequest[LlmRequest](r.sc, "parse LlmRequest")
+	if err != nil {
+		return err
+	}
+	stopMCPTimers, err := setMCPAuthorization(req, r.sc["mcp_authorization"])
 	if err != nil {
 		return err
 	}
 	defer stopMCPTimers()
 
-	received := []StreamingChunk{}
-	abandoned := false
-	var callResp *LlmResponse
-	var callErr error
-
+	result := wireLlmCallResult{received: []StreamingChunk{}}
 	switch mode {
 	case "unary":
-		callResp, callErr = provider.Dispatch(ctx, req)
+		result.resp, result.err = provider.Dispatch(ctx, req)
 	case "stream":
-		stream, err := provider.DispatchStream(ctx, req)
-		if err != nil {
-			callErr = err
-		} else if n, ok := jsonUint64(sc, "abandon_after_chunks"); ok {
-			for i := uint64(0); i < n; i++ {
-				chunk, more, err := stream.Next()
-				if err != nil || !more {
-					return fmt.Errorf("stream ended before %d chunks: %v", n, err)
-				}
-				received = append(received, chunk)
-			}
-			_ = stream.Close()
-			abandoned = true
-		} else {
-			// pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
-			pauseMs, pause := jsonUint64(sc, "pause_after_first_chunk_ms")
-			callResp, callErr = CollectStream(stream, func(chunk StreamingChunk) {
-				received = append(received, chunk)
-				if pause && len(received) == 1 {
-					time.Sleep(time.Duration(pauseMs) * time.Millisecond)
-				}
-			})
+		if err := streamWireLlm(ctx, provider, req, r.sc, &result); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 
-	// Exactly the chunks the caller received, before an error too; a case without any says so by
-	// leaving `expected.chunks` out.
+	if err := sameWireChunks(result.received, r.exp); err != nil {
+		return err
+	}
+	err = r.checkOutcome(result.abandoned, result.err, fmt.Sprintf("ok response: %+v", result.resp),
+		func() error { return sameWireResponse(result.resp, r.exp) })
+	if err != nil {
+		return err
+	}
+	return r.checkAfterCall()
+}
+
+// streamWireLlm makes a dispatch_stream call. With abandon_after_chunks it reads that many chunks and
+// closes the stream (a stream that ends sooner fails the scenario); otherwise it collects the stream, the
+// consumer pausing pause_after_first_chunk_ms after the first chunk.
+func streamWireLlm(ctx context.Context, provider LlmProvider, req LlmRequest, sc map[string]any, result *wireLlmCallResult) error {
+	stream, err := provider.DispatchStream(ctx, req)
+	if err != nil {
+		result.err = err
+		return nil
+	}
+	if n, ok := jsonUint64(sc, "abandon_after_chunks"); ok {
+		for i := uint64(0); i < n; i++ {
+			chunk, more, err := stream.Next()
+			if err != nil || !more {
+				return fmt.Errorf("stream ended before %d chunks: %v", n, err)
+			}
+			result.received = append(result.received, chunk)
+		}
+		_ = stream.Close()
+		result.abandoned = true
+		return nil
+	}
+	pauseMs, pause := jsonUint64(sc, "pause_after_first_chunk_ms")
+	result.resp, result.err = CollectStream(stream, func(chunk StreamingChunk) {
+		result.received = append(result.received, chunk)
+		if pause && len(result.received) == 1 {
+			time.Sleep(time.Duration(pauseMs) * time.Millisecond)
+		}
+	})
+	return nil
+}
+
+// sameWireChunks compares exactly the chunks the caller received, before an error too, with
+// expected.chunks; a case without any says so by leaving `expected.chunks` out.
+func sameWireChunks(received []StreamingChunk, exp map[string]any) error {
 	expChunks := []StreamingChunk{}
 	expChunkVals, _ := jsonSlice(exp, "chunks")
 	for _, v := range expChunkVals {
@@ -1732,46 +1888,22 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		want, _ := marshalJSONNoEscape(expChunks)
 		return fmt.Errorf("chunks mismatch\ngot: %s\nexp: %s", got, want)
 	}
-	if abandoned != (outcome == "abandoned") {
-		return fmt.Errorf("expected outcome %q, abandoned: %v", outcome, abandoned)
-	}
-	switch outcome {
-	case "abandoned":
-	case "ok":
-		if callErr != nil {
-			return fmt.Errorf("expected ok, got error: %v", callErr)
-		}
-		expRespBytes, _ := marshalJSONNoEscape(exp["response"])
-		var expResp LlmResponse
-		if err := json.Unmarshal(expRespBytes, &expResp); err != nil {
-			return fmt.Errorf("parse expected response: %w", err)
-		}
-		if !canonicalEqual(callResp, expResp) {
-			gotPretty, _ := json.MarshalIndent(callResp, "", "  ")
-			expPretty, _ := json.MarshalIndent(expResp, "", "  ")
-			return fmt.Errorf("response mismatch\ngot: %s\nexp: %s", gotPretty, expPretty)
-		}
-	case "error":
-		if callErr == nil {
-			return fmt.Errorf("expected error, got ok response: %+v", callResp)
-		}
-		expErr, _ := jsonMap(exp, "error")
-		if err := verifyExpectedProviderError(callErr, expErr); err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("unknown expected outcome %q", outcome)
-	}
+	return nil
+}
 
-	if err := checkObserver(recorder, exp, secret); err != nil {
-		return err
+// sameWireResponse compares a call's response with expected.response.
+func sameWireResponse(resp *LlmResponse, exp map[string]any) error {
+	expRespBytes, _ := marshalJSONNoEscape(exp["response"])
+	var expResp LlmResponse
+	if err := json.Unmarshal(expRespBytes, &expResp); err != nil {
+		return fmt.Errorf("parse expected response: %w", err)
 	}
-	if err := parts.check(exp); err != nil {
-		return err
+	if !canonicalEqual(resp, expResp) {
+		gotPretty, _ := json.MarshalIndent(resp, "", "  ")
+		expPretty, _ := json.MarshalIndent(expResp, "", "  ")
+		return fmt.Errorf("response mismatch\ngot: %s\nexp: %s", gotPretty, expPretty)
 	}
-
-	// Verify server-side outbound wire expectations (headers, query, body, exchange count).
-	return verifySession(httpClient, serverURL, sid)
+	return nil
 }
 
 func exp0(sc map[string]any) map[string]any {
@@ -1829,22 +1961,8 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 	rec.mu.Unlock()
 
 	expAttempts, _ := jsonSlice(obs, "attempts")
-	if len(attempts) != len(expAttempts) {
-		return fmt.Errorf("observer: expected %d attempt events, got %d: %+v", len(expAttempts), len(attempts), attempts)
-	}
-	for i, expAttempt := range expAttempts {
-		got, err := eventAsJSON(attempts[i])
-		if err != nil {
-			return err
-		}
-		got["has_queued_ms"] = attempts[i].QueuedMs != nil
-		// safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
-		expObj, _ := expAttempt.(map[string]any)
-		expHeaders, statesHeaders := expObj["safe_headers"]
-		headersDiffer := statesHeaders && !reflect.DeepEqual(expHeaders, got["safe_headers"])
-		if headersDiffer || !isSubset(expAttempt, got) {
-			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
-		}
+	if err := checkObserverAttempts(attempts, expAttempts); err != nil {
+		return err
 	}
 	if len(calls) != 1 {
 		return fmt.Errorf("observer: expected exactly one call event, got %d", len(calls))
@@ -1872,6 +1990,29 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 	return nil
 }
 
+// checkObserverAttempts compares the attempt events with expected.observer.attempts: the same count,
+// each a subset with has_queued_ms standing in for queued_ms, and its safe_headers exactly.
+func checkObserverAttempts(attempts []AttemptEndEvent, expAttempts []any) error {
+	if len(attempts) != len(expAttempts) {
+		return fmt.Errorf("observer: expected %d attempt events, got %d: %+v", len(expAttempts), len(attempts), attempts)
+	}
+	for i, expAttempt := range expAttempts {
+		got, err := eventAsJSON(attempts[i])
+		if err != nil {
+			return err
+		}
+		got["has_queued_ms"] = attempts[i].QueuedMs != nil
+		// safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+		expObj, _ := expAttempt.(map[string]any)
+		expHeaders, statesHeaders := expObj["safe_headers"]
+		headersDiffer := statesHeaders && !reflect.DeepEqual(expHeaders, got["safe_headers"])
+		if headersDiffer || !isSubset(expAttempt, got) {
+			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
+		}
+	}
+	return nil
+}
+
 func equalOptString(a, b *string) bool {
 	if a == nil && b == nil {
 		return true
@@ -1892,6 +2033,8 @@ func equalOptUint64(a, b *uint64) bool {
 	return *a == *b
 }
 
+// verifyExpectedProviderError compares an error with a case's expected error: its kind, and the fields
+// of that kind the case states.
 func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 	var pe *LlmProviderError
 	if !errors.As(callErr, &pe) {
@@ -1903,40 +2046,50 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 	}
 	switch pe.Kind {
 	case ErrKindCapabilityUnsupported:
-		if wantCap, ok := jsonString(expErr, "capability"); ok && string(pe.Capability) != wantCap {
-			return fmt.Errorf("capability mismatch: got %q, exp %q", pe.Capability, wantCap)
-		}
+		return sameExpectedErrorString(expErr, "capability", string(pe.Capability))
 	case ErrKindContextExceeded:
-		if wantModel, ok := jsonString(expErr, "model"); ok && pe.Model != wantModel {
-			return fmt.Errorf("model mismatch: got %q, exp %q", pe.Model, wantModel)
+		return sameExpectedErrorString(expErr, "model", pe.Model)
+	case ErrKindTransient:
+		if err := sameExpectedErrorStatus(expErr, pe.Status); err != nil {
+			return err
 		}
-	case ErrKindTransient, ErrKindStatus:
-		if wantStatus, ok := jsonUint64(expErr, "status"); ok && uint64(pe.Status) != wantStatus {
-			return fmt.Errorf("status mismatch: got %d, exp %d", pe.Status, wantStatus)
+		return sameExpectedErrorString(expErr, "detail", pe.Message)
+	case ErrKindStatus:
+		if err := sameExpectedErrorStatus(expErr, pe.Status); err != nil {
+			return err
 		}
-		if wantDetail, ok := jsonString(expErr, "detail"); ok && pe.Kind == ErrKindTransient && pe.Message != wantDetail {
-			return fmt.Errorf("detail mismatch: got %q, exp %q", pe.Message, wantDetail)
-		}
-		if wantMessage, ok := jsonString(expErr, "message"); ok && pe.Kind == ErrKindStatus && pe.Message != wantMessage {
-			return fmt.Errorf("message mismatch: got %q, exp %q", pe.Message, wantMessage)
-		}
+		return sameExpectedErrorString(expErr, "message", pe.Message)
 	case ErrKindFiltered:
 		if err := sameJSON(pe.Reason, expErr["reason"]); err != nil {
 			return fmt.Errorf("reason: %w", err)
 		}
 	case ErrKindUpstreamTimeout:
-		if wantPhase, ok := jsonString(expErr, "phase"); ok && string(pe.Phase) != wantPhase {
-			return fmt.Errorf("phase mismatch: got %q, exp %q", pe.Phase, wantPhase)
-		}
+		return sameExpectedErrorString(expErr, "phase", string(pe.Phase))
 	case ErrKindRateLimited:
-		if wantReason, ok := jsonString(expErr, "reason"); ok && string(pe.RateLimitReason) != wantReason {
-			return fmt.Errorf("reason mismatch: got %q, exp %q", pe.RateLimitReason, wantReason)
+		if err := sameExpectedErrorString(expErr, "reason", string(pe.RateLimitReason)); err != nil {
+			return err
 		}
-		if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok {
-			if pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec {
-				return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
-			}
+		if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok && (pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec) {
+			return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
 		}
+	case ErrKindCancelled, ErrKindConfiguration, ErrKindParse, ErrKindHTTP, ErrKindInternal:
+		// The kind is all a case states of these.
+	}
+	return nil
+}
+
+// sameExpectedErrorString compares an error's field with expErr[key] when the case states it.
+func sameExpectedErrorString(expErr map[string]any, key, got string) error {
+	if want, ok := jsonString(expErr, key); ok && got != want {
+		return fmt.Errorf("%s mismatch: got %q, exp %q", key, got, want)
+	}
+	return nil
+}
+
+// sameExpectedErrorStatus compares an error's HTTP status with expErr.status when the case states it.
+func sameExpectedErrorStatus(expErr map[string]any, got uint16) error {
+	if want, ok := jsonUint64(expErr, "status"); ok && uint64(got) != want {
+		return fmt.Errorf("status mismatch: got %d, exp %d", got, want)
 	}
 	return nil
 }
@@ -2081,134 +2234,65 @@ func TestCassetteRecordingAndReplayRoundtrip(t *testing.T) {
 	// Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
 }
 
+// requireCanaryHandles fails the test on the first value of a closed vocabulary that handled leaves out.
+func requireCanaryHandles[T comparable](t *testing.T, name string, all []T, handled ...T) {
+	t.Helper()
+	for _, v := range all {
+		if !slices.Contains(handled, v) {
+			t.Fatalf("unhandled %s: %v", name, v)
+		}
+	}
+}
+
+// requireCanaryHandlesVariants fails the test on the first value of a sealed sum type whose variant
+// variants leaves out. Each variant is a value of the sum type, so naming a type that is not one of its
+// variants does not compile.
+func requireCanaryHandlesVariants[T any](t *testing.T, name string, values []T, variants ...T) {
+	t.Helper()
+	for _, v := range values {
+		if !slices.ContainsFunc(variants, func(variant T) bool { return reflect.TypeOf(variant) == reflect.TypeOf(v) }) {
+			t.Fatalf("unhandled %s: %T", name, v)
+		}
+	}
+}
+
 func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
-	for _, k := range AllProviderKinds() {
-		switch k {
-		case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
-		default:
-			t.Fatalf("unhandled ProviderKind: %v", k)
-		}
-	}
-	for _, p := range AllUpstreamTimeoutPhases() {
-		switch p {
-		case TimeoutPhaseRequestDeadline, TimeoutPhaseAwaitingResponse, TimeoutPhaseStreamIdle:
-		default:
-			t.Fatalf("unhandled UpstreamTimeoutPhase: %v", p)
-		}
-	}
-	for _, m := range AllProviderAuthModes() {
-		switch m {
-		case AuthModeUnspecified, AuthModeAPIKey, AuthModeOAuthBearer, AuthModeGCPADC:
-		default:
-			t.Fatalf("unhandled ProviderAuthMode: %v", m)
-		}
-	}
-	for _, r := range AllRoles() {
-		switch r {
-		case RoleSystem, RoleUser, RoleAssistant:
-		default:
-			t.Fatalf("unhandled Role: %v", r)
-		}
-	}
-	for _, e := range AllReasoningEfforts() {
-		switch e {
-		case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax:
-		default:
-			t.Fatalf("unhandled ReasoningEffort: %v", e)
-		}
-	}
-	for _, e := range AllComputerEnvironments() {
-		switch e {
-		case ComputerEnvironmentBrowser, ComputerEnvironmentMobile, ComputerEnvironmentDesktop:
-		default:
-			t.Fatalf("unhandled ComputerEnvironment: %v", e)
-		}
-	}
-	for _, f := range AllReasoningFields() {
-		switch f {
-		case ReasoningFieldReasoningContent, ReasoningFieldReasoning:
-		default:
-			t.Fatalf("unhandled ReasoningField: %v", f)
-		}
-	}
-	for _, c := range AllProviderCapabilities() {
-		switch c {
-		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
-			CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityToolSearch, CapabilityComputerUse:
-		default:
-			t.Fatalf("unhandled ProviderCapability: %v", c)
-		}
-	}
-	for _, r := range AllRateLimitReasons() {
-		switch r {
-		case RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter:
-		default:
-			t.Fatalf("unhandled RateLimitReason: %v", r)
-		}
-	}
-	for _, k := range AllAimdKeys() {
-		switch k {
-		case AimdKeyProviderModel, AimdKeyProvider:
-		default:
-			t.Fatalf("unhandled AimdKey: %v", k)
-		}
-	}
-	for _, src := range AllRetrySources() {
-		switch src {
-		case RetrySourceRetryAfter, RetrySourceBackoff:
-		default:
-			t.Fatalf("unhandled RetrySource: %v", src)
-		}
-	}
-	decisions := []RetryDecision{RetryDecisionStop{}, RetryDecisionRetry{}}
-	for _, d := range decisions {
-		switch d.(type) {
-		case RetryDecisionStop, RetryDecisionRetry:
-		default:
-			t.Fatalf("unhandled RetryDecision: %T", d)
-		}
-	}
-	admissions := []Admission{AdmissionAdmitted{}, AdmissionQueued{}, AdmissionRefused{}}
-	for _, a := range admissions {
-		switch a.(type) {
-		case AdmissionAdmitted, AdmissionQueued, AdmissionRefused:
-		default:
-			t.Fatalf("unhandled Admission: %T", a)
-		}
-	}
-	for _, ek := range AllLlmProviderErrorKinds() {
-		switch ek {
-		case ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,
-			ErrKindFiltered, ErrKindRateLimited, ErrKindTransient, ErrKindUpstreamTimeout,
-			ErrKindStatus, ErrKindParse, ErrKindHTTP, ErrKindInternal:
-		default:
-			t.Fatalf("unhandled LlmProviderErrorKind: %v", ek)
-		}
-	}
-	for _, pk := range AllProfileErrorKinds() {
-		switch pk {
-		case ProfileErrUnknownField, ProfileErrInvalidID,
-			ProfileErrMissingBaseURL, ProfileErrInvalidBaseURL,
-			ProfileErrInsecureBaseURL, ProfileErrInvalidAzureConfig, ProfileErrFieldNotHonoured:
-		default:
-			t.Fatalf("unhandled ProfileErrorKind: %v", pk)
-		}
-	}
-	for _, rk := range AllModelRouteErrorKinds() {
-		switch rk {
-		case RouteErrNotInCatalog, RouteErrNoConfiguredProvider, RouteErrAmbiguousProvider:
-		default:
-			t.Fatalf("unhandled ModelRouteErrorKind: %v", rk)
-		}
-	}
-	for _, ak := range AllAggregatorErrorKinds() {
-		switch ak {
-		case AggErrOverlappingToolUseStart, AggErrUnstartedToolUseDelta, AggErrUnstartedToolUseSignature,
-			AggErrUnstartedToolUseStop, AggErrInvalidToolArgs, AggErrMissingFinishReason, AggErrUnterminatedToolUse:
-		default:
-			t.Fatalf("unhandled AggregatorErrorKind: %v", ak)
-		}
-	}
+	requireCanaryHandles(t, "ProviderKind", AllProviderKinds(),
+		ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter)
+	requireCanaryHandles(t, "UpstreamTimeoutPhase", AllUpstreamTimeoutPhases(),
+		TimeoutPhaseRequestDeadline, TimeoutPhaseAwaitingResponse, TimeoutPhaseStreamIdle)
+	requireCanaryHandles(t, "ProviderAuthMode", AllProviderAuthModes(),
+		AuthModeUnspecified, AuthModeAPIKey, AuthModeOAuthBearer, AuthModeGCPADC)
+	requireCanaryHandles(t, "Role", AllRoles(), RoleSystem, RoleUser, RoleAssistant)
+	requireCanaryHandles(t, "ReasoningEffort", AllReasoningEfforts(),
+		ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax)
+	requireCanaryHandles(t, "ComputerEnvironment", AllComputerEnvironments(),
+		ComputerEnvironmentBrowser, ComputerEnvironmentMobile, ComputerEnvironmentDesktop)
+	requireCanaryHandles(t, "ReasoningField", AllReasoningFields(), ReasoningFieldReasoningContent, ReasoningFieldReasoning)
+	requireCanaryHandles(t, "ProviderCapability", AllProviderCapabilities(),
+		CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
+		CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityToolSearch, CapabilityComputerUse)
+	requireCanaryHandles(t, "RateLimitReason", AllRateLimitReasons(),
+		RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter)
+	requireCanaryHandles(t, "AimdKey", AllAimdKeys(), AimdKeyProviderModel, AimdKeyProvider)
+	requireCanaryHandles(t, "RetrySource", AllRetrySources(), RetrySourceRetryAfter, RetrySourceBackoff)
+	requireCanaryHandlesVariants[RetryDecision](t, "RetryDecision", []RetryDecision{RetryDecisionStop{}, RetryDecisionRetry{}},
+		RetryDecisionStop{}, RetryDecisionRetry{})
+	requireCanaryHandlesVariants[Admission](t, "Admission", []Admission{AdmissionAdmitted{}, AdmissionQueued{}, AdmissionRefused{}},
+		AdmissionAdmitted{}, AdmissionQueued{}, AdmissionRefused{})
+	requireCanaryHandles(t, "LlmProviderErrorKind", AllLlmProviderErrorKinds(),
+		ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,
+		ErrKindFiltered, ErrKindRateLimited, ErrKindTransient, ErrKindUpstreamTimeout,
+		ErrKindStatus, ErrKindParse, ErrKindHTTP, ErrKindInternal)
+	requireCanaryHandles(t, "ProfileErrorKind", AllProfileErrorKinds(),
+		ProfileErrUnknownField, ProfileErrInvalidID,
+		ProfileErrMissingBaseURL, ProfileErrInvalidBaseURL,
+		ProfileErrInsecureBaseURL, ProfileErrInvalidAzureConfig, ProfileErrFieldNotHonoured)
+	requireCanaryHandles(t, "ModelRouteErrorKind", AllModelRouteErrorKinds(),
+		RouteErrNotInCatalog, RouteErrNoConfiguredProvider, RouteErrAmbiguousProvider)
+	requireCanaryHandles(t, "AggregatorErrorKind", AllAggregatorErrorKinds(),
+		AggErrOverlappingToolUseStart, AggErrUnstartedToolUseDelta, AggErrUnstartedToolUseSignature,
+		AggErrUnstartedToolUseStop, AggErrInvalidToolArgs, AggErrMissingFinishReason, AggErrUnterminatedToolUse)
 
 	safety := []SafetyCategory{
 		SafetyCategorySafety{},
@@ -2223,16 +2307,11 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		SafetyCategoryGeneralHarms{},
 		SafetyCategoryOther{Reason: "x"},
 	}
-	for _, s := range safety {
-		switch s.(type) {
-		case SafetyCategorySafety, SafetyCategoryRecitation, SafetyCategoryBlocklist,
-			SafetyCategoryProhibitedContent, SafetyCategorySensitivePII, SafetyCategoryMalformedToolCall,
-			SafetyCategoryCyber, SafetyCategoryBio, SafetyCategoryFrontierLLM,
-			SafetyCategoryGeneralHarms, SafetyCategoryOther:
-		default:
-			t.Fatalf("unhandled SafetyCategory: %T", s)
-		}
-	}
+	requireCanaryHandlesVariants[SafetyCategory](t, "SafetyCategory", safety,
+		SafetyCategorySafety{}, SafetyCategoryRecitation{}, SafetyCategoryBlocklist{},
+		SafetyCategoryProhibitedContent{}, SafetyCategorySensitivePII{}, SafetyCategoryMalformedToolCall{},
+		SafetyCategoryCyber{}, SafetyCategoryBio{}, SafetyCategoryFrontierLLM{},
+		SafetyCategoryGeneralHarms{}, SafetyCategoryOther{})
 
 	finishReasons := []FinishReason{
 		FinishReasonEndTurn{},
@@ -2242,26 +2321,15 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		FinishReasonPaused{},
 		FinishReasonFiltered{Reason: SafetyCategorySafety{}},
 	}
-	for _, fr := range finishReasons {
-		switch fr.(type) {
-		case FinishReasonEndTurn, FinishReasonMaxTokens, FinishReasonStopSequence,
-			FinishReasonToolUse, FinishReasonPaused, FinishReasonFiltered:
-		default:
-			t.Fatalf("unhandled FinishReason: %T", fr)
-		}
-	}
+	requireCanaryHandlesVariants[FinishReason](t, "FinishReason", finishReasons,
+		FinishReasonEndTurn{}, FinishReasonMaxTokens{}, FinishReasonStopSequence{},
+		FinishReasonToolUse{}, FinishReasonPaused{}, FinishReasonFiltered{})
 
 	rfs := []ResponseFormat{
 		ResponseFormatAuto{},
 		ResponseFormatJSONSchema{Name: "n", Schema: map[string]any{}},
 	}
-	for _, r := range rfs {
-		switch r.(type) {
-		case ResponseFormatAuto, ResponseFormatJSONSchema:
-		default:
-			t.Fatalf("unhandled ResponseFormat: %T", r)
-		}
-	}
+	requireCanaryHandlesVariants[ResponseFormat](t, "ResponseFormat", rfs, ResponseFormatAuto{}, ResponseFormatJSONSchema{})
 
 	tcs := []ToolChoice{
 		ToolChoiceAuto{},
@@ -2269,13 +2337,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ToolChoiceRequired{},
 		ToolChoiceTool{Name: "f"},
 	}
-	for _, tc := range tcs {
-		switch tc.(type) {
-		case ToolChoiceAuto, ToolChoiceNone, ToolChoiceRequired, ToolChoiceTool:
-		default:
-			t.Fatalf("unhandled ToolChoice: %T", tc)
-		}
-	}
+	requireCanaryHandlesVariants[ToolChoice](t, "ToolChoice", tcs, ToolChoiceAuto{}, ToolChoiceNone{}, ToolChoiceRequired{}, ToolChoiceTool{})
 
 	blocks := []ContentBlock{
 		TextBlock{Text: "a"},
@@ -2287,34 +2349,18 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ImageBlock{Source: URLSource{URL: "https://example.com/a.png"}},
 		DocumentBlock{Source: Base64Source{MediaType: "application/pdf", Data: "JVBERg=="}},
 	}
-	for _, b := range blocks {
-		switch b.(type) {
-		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
-		default:
-			t.Fatalf("unhandled ContentBlock: %T", b)
-		}
-	}
+	requireCanaryHandlesVariants[ContentBlock](t, "ContentBlock", blocks,
+		TextBlock{}, ImageBlock{}, DocumentBlock{}, ToolUseBlock{}, ToolResultBlock{}, ThinkingBlock{}, RedactedThinkingBlock{}, ProviderToolBlock{})
 
 	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}, CodeExecutionTool{}, FileSearchTool{}, MCPTool{}, ToolSearchTool{}}
-	for _, tool := range providerTools {
-		switch tool.(type) {
-		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool, MCPTool, ToolSearchTool:
-		default:
-			t.Fatalf("unhandled ProviderTool: %T", tool)
-		}
-	}
+	requireCanaryHandlesVariants[ProviderTool](t, "ProviderTool", providerTools,
+		WebSearchTool{}, WebFetchTool{}, CodeExecutionTool{}, FileSearchTool{}, MCPTool{}, ToolSearchTool{})
 
 	sources := []MediaSource{
 		Base64Source{MediaType: "image/png", Data: "iVBORw=="},
 		URLSource{URL: "https://example.com/a.png"},
 	}
-	for _, s := range sources {
-		switch s.(type) {
-		case Base64Source, URLSource:
-		default:
-			t.Fatalf("unhandled MediaSource: %T", s)
-		}
-	}
+	requireCanaryHandlesVariants[MediaSource](t, "MediaSource", sources, Base64Source{}, URLSource{})
 
 	chunks := []StreamingChunk{
 		TextDeltaChunk{Text: "a"},
@@ -2333,39 +2379,36 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ModelIDChunk{Model: "m"},
 		UpstreamRouteChunk{Route: UpstreamRoute{}},
 	}
-	for _, ch := range chunks {
-		switch ch.(type) {
-		case TextDeltaChunk, TextStopChunk, CitationChunk, ProviderToolChunk,
-			ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk,
-			RedactedThinkingChunk, ToolUseStartChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
-			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
-		default:
-			t.Fatalf("unhandled StreamingChunk: %T", ch)
-		}
-	}
+	requireCanaryHandlesVariants[StreamingChunk](t, "StreamingChunk", chunks,
+		TextDeltaChunk{}, TextStopChunk{}, CitationChunk{}, ProviderToolChunk{},
+		ThinkingDeltaChunk{}, ThinkingSignatureChunk{}, ThinkingEncryptedChunk{},
+		RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
+		ToolUseStopChunk{}, MessageDeltaChunk{}, ModelIDChunk{}, UpstreamRouteChunk{})
 
-	for _, ch := range []SpeechChunk{SpeechAudioChunk{Data: []byte{1}, MediaType: "audio/pcm"}, SpeechEndChunk{}} {
-		switch ch.(type) {
-		case SpeechAudioChunk, SpeechEndChunk:
-		default:
-			t.Fatalf("unhandled SpeechChunk: %T", ch)
-		}
-	}
+	requireCanaryHandlesVariants[SpeechChunk](t, "SpeechChunk",
+		[]SpeechChunk{SpeechAudioChunk{Data: []byte{1}, MediaType: "audio/pcm"}, SpeechEndChunk{}},
+		SpeechAudioChunk{}, SpeechEndChunk{})
 
 	operations := []Operation{OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed,
 		OperationTranscribe, OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream}
-	for _, op := range operations {
-		switch op {
-		case OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed, OperationTranscribe,
-			OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream:
-		default:
-			t.Fatalf("unhandled Operation: %v", op)
-		}
-	}
+	requireCanaryHandles(t, "Operation", operations,
+		OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed, OperationTranscribe,
+		OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream)
 }
 
 func TestReviewRegressionsFailClosed(t *testing.T) {
-	// 1. Unknown fields on core request/sampling structs must fail closed.
+	t.Run("unknown fields and malformed profiles", reviewRegressionUnknownFieldsFailClosed)
+	t.Run("hostile Vertex project and location", reviewRegressionHostileGCPADCRefused)
+	t.Run("SSE line cap", reviewRegressionSSELineCap)
+	t.Run("conflicting aliases", reviewRegressionConflictingAliasesFailClosed)
+	t.Run("credential redaction and wipe", reviewRegressionCredentialRedactedAndWiped)
+	t.Run("safe header allowlist", reviewRegressionSafeHeaderAllowlist)
+	t.Run("chat thinking replay and block placement", reviewRegressionChatThinkingReplay)
+}
+
+// 1. Unknown fields on core request/sampling structs must fail closed, and so must a profile with a
+// duplicate JSON key or an IPv4-mapped loopback base URL.
+func reviewRegressionUnknownFieldsFailClosed(t *testing.T) {
 	var req LlmRequest
 	err := json.Unmarshal([]byte(`{
 		"model": "gpt-6.2-sol",
@@ -2377,7 +2420,6 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 		t.Fatalf("expected unknown field error on Sampling, got: %v", err)
 	}
 
-	// Unknown field on LlmRequest itself.
 	if _, err := ParseProviderProfileJSON([]byte(`{"id":"dup","kind":"openai","kind":"gemini"}`)); err == nil {
 		t.Fatalf("expected duplicate JSON key error in ParseProviderProfileJSON")
 	}
@@ -2389,6 +2431,8 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 			t.Fatalf("expected ProfileErrInsecureBaseURL, got: %v", err)
 		}
 	}
+
+	// Unknown field on LlmRequest itself.
 	err = json.Unmarshal([]byte(`{
 		"model": "gpt-6.2-sol",
 		"messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
@@ -2412,8 +2456,10 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("expected unknown field error on ModelSpec, got: %v", err)
 	}
+}
 
-	// 2. Hostile Vertex project/location values must be rejected in NewGCPADCCredential.
+// 2. Hostile Vertex project/location values must be rejected in NewGCPADCCredential.
+func reviewRegressionHostileGCPADCRefused(t *testing.T) {
 	tok := "tok"
 	if _, err := NewGCPADCCredential("my-proj", "attacker.example/x", &tok); err == nil {
 		t.Fatal("expected error for hostile location")
@@ -2426,8 +2472,10 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 		t.Fatalf("expected valid gcp_adc, got: %v", err)
 	}
 	defer validADC.Close()
+}
 
-	// 3. An SSE line of exactly the cap ending with CRLF must succeed; one byte more must fail.
+// 3. An SSE line of exactly the cap ending with CRLF must succeed; one byte more must fail.
+func reviewRegressionSSELineCap(t *testing.T) {
 	parser := NewSSEParser()
 	exactLine := make([]byte, MaxSSELineBytes+4)
 	copy(exactLine, "data: ")
@@ -2453,8 +2501,10 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	if _, err := parser2.PushBytes(overLine); !errors.Is(err, ErrSSELineTooLong) {
 		t.Fatalf("expected ErrSSELineTooLong, got: %v", err)
 	}
+}
 
-	// 4. Conflicting canonical_model aliases on the same profile must fail closed as AmbiguousProvider.
+// 4. Conflicting canonical_model aliases on the same profile must fail closed as AmbiguousProvider.
+func reviewRegressionConflictingAliasesFailClosed(t *testing.T) {
 	dupProfile, err := NewProviderProfile(ProviderProfileParams{
 		ID:   "dup",
 		Kind: ProviderKindOpenAI,
@@ -2495,8 +2545,10 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	if err := RefuseAmbiguousRoutes(catalog, []*ProviderProfile{dupProfile}); err != nil {
 		t.Fatalf("expected RefuseAmbiguousRoutes ok for single profile, got: %v", err)
 	}
+}
 
-	// 5. Credential redaction in slog, MarshalJSON refusal, and Close() zeroing backing bytes.
+// 5. Credential redaction in slog, MarshalJSON refusal, and Close() zeroing backing bytes.
+func reviewRegressionCredentialRedactedAndWiped(t *testing.T) {
 	cred, err := NewAPIKeyCredential("sk-zeroize-canary-123456")
 	if err != nil {
 		t.Fatalf("NewAPIKeyCredential: %v", err)
@@ -2517,8 +2569,10 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 			t.Fatalf("expected backing secret byte %d to be zeroed on Close(), got %d", i, b)
 		}
 	}
+}
 
-	// 6. Safe header allowlist omits secret headers and renders non-ASCII as "<non-ascii>".
+// 6. Safe header allowlist omits secret headers and renders non-ASCII as "<non-ascii>".
+func reviewRegressionSafeHeaderAllowlist(t *testing.T) {
 	hdrs := http.Header{
 		"Authorization":        {"Bearer sk-secret"},
 		"X-Api-Key":            {"sk-ant-secret"},
@@ -2538,8 +2592,10 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 		safe["x-ratelimit-reset"] != "10" || safe["anthropic-request-id"] != "<non-ascii>" {
 		t.Fatalf("unexpected safe headers: %v", safe)
 	}
+}
 
-	// 7. OpenAI Chat omits a ThinkingBlock on replay without a reasoning_field and fails closed on invalid block placements.
+// 7. OpenAI Chat omits a ThinkingBlock on replay without a reasoning_field and fails closed on invalid block placements.
+func reviewRegressionChatThinkingReplay(t *testing.T) {
 	chatBody, err := buildChatBody(LlmRequest{
 		Model: "qwen3-coder",
 		Messages: []Message{

@@ -46,23 +46,7 @@ func NewSSEParser() *SSEParser {
 func (p *SSEParser) PushBytes(data []byte) ([]SSEEvent, error) {
 	var events []SSEEvent
 	for _, b := range data {
-		if b == '\n' {
-			if len(p.lineBuf) > 0 && p.lineBuf[len(p.lineBuf)-1] == '\r' {
-				p.lineBuf = p.lineBuf[:len(p.lineBuf)-1]
-			}
-			if len(p.lineBuf) > MaxSSELineBytes {
-				return nil, ErrSSELineTooLong
-			}
-			line := strings.ToValidUTF8(string(p.lineBuf), "\uFFFD")
-			p.lineBuf = p.lineBuf[:0]
-			ev, ok, err := p.processLine(line)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				events = append(events, ev)
-			}
-		} else {
+		if b != '\n' {
 			p.lineBuf = append(p.lineBuf, b)
 			// Allow one extra byte while it could still be the \r of a \r\n terminator.
 			overLimit := len(p.lineBuf) > MaxSSELineBytes+1 ||
@@ -70,6 +54,14 @@ func (p *SSEParser) PushBytes(data []byte) ([]SSEEvent, error) {
 			if overLimit {
 				return nil, ErrSSELineTooLong
 			}
+			continue
+		}
+		ev, ok, err := p.endLine()
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			events = append(events, ev)
 		}
 	}
 	return events, nil
@@ -79,15 +71,7 @@ func (p *SSEParser) PushBytes(data []byte) ([]SSEEvent, error) {
 func (p *SSEParser) Finish() ([]SSEEvent, error) {
 	var events []SSEEvent
 	if len(p.lineBuf) > 0 {
-		if p.lineBuf[len(p.lineBuf)-1] == '\r' {
-			p.lineBuf = p.lineBuf[:len(p.lineBuf)-1]
-		}
-		if len(p.lineBuf) > MaxSSELineBytes {
-			return nil, ErrSSELineTooLong
-		}
-		line := strings.ToValidUTF8(string(p.lineBuf), "\uFFFD")
-		p.lineBuf = p.lineBuf[:0]
-		ev, ok, err := p.processLine(line)
+		ev, ok, err := p.endLine()
 		if err != nil {
 			return nil, err
 		}
@@ -99,6 +83,21 @@ func (p *SSEParser) Finish() ([]SSEEvent, error) {
 		events = append(events, ev)
 	}
 	return events, nil
+}
+
+// endLine ends the buffered line at its terminator (or at EOF): it drops one trailing \r, enforces
+// MaxSSELineBytes, decodes the bytes as UTF-8 (an invalid sequence becomes U+FFFD) and processes the
+// line.
+func (p *SSEParser) endLine() (SSEEvent, bool, error) {
+	if len(p.lineBuf) > 0 && p.lineBuf[len(p.lineBuf)-1] == '\r' {
+		p.lineBuf = p.lineBuf[:len(p.lineBuf)-1]
+	}
+	if len(p.lineBuf) > MaxSSELineBytes {
+		return SSEEvent{}, false, ErrSSELineTooLong
+	}
+	line := strings.ToValidUTF8(string(p.lineBuf), "\uFFFD")
+	p.lineBuf = p.lineBuf[:0]
+	return p.processLine(line)
 }
 
 func (p *SSEParser) processLine(line string) (SSEEvent, bool, error) {

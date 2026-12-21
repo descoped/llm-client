@@ -95,8 +95,8 @@ type RetryDecisionRetry struct {
 	Source RetrySource
 }
 
-func (RetryDecisionStop) isRetryDecision()  {}
-func (RetryDecisionRetry) isRetryDecision() {}
+func (RetryDecisionStop) isRetryDecision()  { /* seals the RetryDecision union */ }
+func (RetryDecisionRetry) isRetryDecision() { /* seals the RetryDecision union */ }
 
 // DefaultRandom is the ordinary non-cryptographic generator of math/rand/v2: a number in [0, 1).
 func DefaultRandom() float64 {

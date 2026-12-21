@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -35,39 +34,25 @@ func NewOpenAIResponsesProvider(
 	if profile == nil || profile.Kind() != ProviderKindOpenAI {
 		return nil, NewConfigurationError("OpenAIResponsesProvider requires ProviderKindOpenAI")
 	}
-	if cred == nil {
-		return nil, NewConfigurationError("openai provider requires an api_key credential")
+	authHeader, err := apiKeyBearer(cred, "openai provider")
+	if err != nil {
+		return nil, err
 	}
-	keyBytes, ok := cred.exposeAPIKey()
-	if !ok {
-		return nil, NewConfigurationError(fmt.Sprintf(
-			"openai provider requires api_key credential, got %s",
-			cred.AuthMode(),
-		))
-	}
-	defer clear(keyBytes)
 
-	authHeader := make([]byte, 0, len("Bearer ")+len(keyBytes))
-	authHeader = append(authHeader, "Bearer "...)
-	authHeader = append(authHeader, keyBytes...)
-
-	caps := options.CapabilitiesOverride.Clone()
-	if caps == nil {
-		caps = NewCapabilitySet(
-			CapabilityBasicCompletion,
-			CapabilityStreaming,
-			CapabilityToolUse,
-			CapabilityStructuredOutputs,
-			CapabilityMultiTurnReasoning,
-			CapabilityPromptCaching,
-			CapabilityWebSearch,
-			CapabilityCodeExecution,
-			CapabilityMCP,
-			CapabilityToolSearch,
-			CapabilityComputerUse,
-			CapabilityFileSearch,
-		)
-	}
+	caps := providerCapabilities(options,
+		CapabilityBasicCompletion,
+		CapabilityStreaming,
+		CapabilityToolUse,
+		CapabilityStructuredOutputs,
+		CapabilityMultiTurnReasoning,
+		CapabilityPromptCaching,
+		CapabilityWebSearch,
+		CapabilityCodeExecution,
+		CapabilityMCP,
+		CapabilityToolSearch,
+		CapabilityComputerUse,
+		CapabilityFileSearch,
+	)
 
 	return &OpenAIResponsesProvider{
 		profile:      profile,
@@ -175,7 +160,7 @@ func (p *OpenAIResponsesProvider) checkOpen(ctx context.Context) error {
 	closed := p.closed
 	p.mu.RUnlock()
 	if closed {
-		return NewConfigurationError("provider has been closed")
+		return NewConfigurationError(errProviderClosed)
 	}
 	return nil
 }
@@ -184,7 +169,7 @@ func (p *OpenAIResponsesProvider) authHeaderString() (string, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.closed || p.authHeader == nil {
-		return "", NewConfigurationError("provider has been closed")
+		return "", NewConfigurationError(errProviderClosed)
 	}
 	return string(p.authHeader.b), nil
 }
@@ -195,7 +180,7 @@ func (p *OpenAIResponsesProvider) applyHeaders(req *http.Request, stream bool) e
 		return err
 	}
 	req.Header.Set("Authorization", authVal)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(headerContentType, "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -218,25 +203,7 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 	}
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			url := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Responses request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := decodeJSONMap(rawBody)
@@ -247,6 +214,20 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 		},
 		responseUsage,
 	)
+}
+
+// attemptRequest builds the request of a dispatch, streamed or not, at each attempt (spec §6.2.1).
+func (p *OpenAIResponsesProvider) attemptRequest(req LlmRequest, body map[string]any, stream bool) func(context.Context) (*http.Request, error) {
+	what := "Responses request"
+	if stream {
+		what = "Responses stream request"
+	}
+	return attemptPost{
+		request: req,
+		url:     func() (string, error) { return p.endpointURL(), nil },
+		encode:  func() ([]byte, error) { return attemptBody(body, what) },
+		headers: func(r *http.Request) error { return p.applyHeaders(r, stream) },
+	}.build
 }
 
 func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -265,25 +246,7 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 	}
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
-			if err := requireWellFormed(req); err != nil {
-				return nil, err
-			}
-			url := p.endpointURL()
-			bodyBytes, err := attemptBody(bodyMap, "Responses stream request")
-			if err != nil {
-				return nil, err
-			}
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, true); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 	)
 	if err != nil {
@@ -533,112 +496,9 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	toolsets := toolsetsByID(req.Messages)
-	inputItems := make([]any, 0, len(req.Messages))
-	for _, msg := range req.Messages {
-		if msg.Role == RoleSystem {
-			continue
-		}
-		roleStr := "user"
-		textPartType := "input_text"
-		if msg.Role == RoleAssistant {
-			roleStr = "assistant"
-			textPartType = "output_text"
-		}
-		var pendingParts []any
-		flushParts := func() {
-			if len(pendingParts) > 0 {
-				inputItems = append(inputItems, map[string]any{
-					"type":    "message",
-					"role":    roleStr,
-					"content": pendingParts,
-				})
-				pendingParts = nil
-			}
-		}
-		for _, block := range msg.Content {
-			switch b := block.(type) {
-			case TextBlock:
-				pendingParts = append(pendingParts, map[string]any{
-					"type": textPartType,
-					"text": b.Text,
-				})
-			case ImageBlock, DocumentBlock:
-				part, err := responsesMediaPart(block)
-				if err != nil {
-					return nil, err
-				}
-				pendingParts = append(pendingParts, part)
-			case ToolUseBlock:
-				flushParts()
-				if b.Toolset != nil && *b.Toolset == openAIComputerCall {
-					item := startingWith(b.Input)
-					item["type"] = openAIComputerCall
-					item["call_id"] = b.ID
-					inputItems = append(inputItems, item)
-					continue
-				}
-				inp := b.Input
-				if inp == nil {
-					inp = map[string]any{}
-				}
-				argsBytes, err := jsonInString(inp)
-				if err != nil {
-					return nil, NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
-				}
-				call := map[string]any{
-					"type":      "function_call",
-					"call_id":   b.ID,
-					"name":      b.Name,
-					"arguments": string(argsBytes),
-				}
-				// OpenAI refuses a loaded tool's call without its namespace (spec §7).
-				if b.Namespace != nil {
-					call["namespace"] = *b.Namespace
-				}
-				inputItems = append(inputItems, call)
-			case ToolResultBlock:
-				flushParts()
-				item := startingWith(b.Data)
-				item["call_id"] = b.ToolUseID
-				if toolsets[b.ToolUseID] == openAIComputerCall {
-					item["type"] = "computer_call_output"
-					item["output"], err = computerScreenshot(b.Media)
-				} else {
-					item["type"] = "function_call_output"
-					item["output"], err = toolResultOutput(b, "input_text", responsesMediaPart)
-				}
-				if err != nil {
-					return nil, err
-				}
-				inputItems = append(inputItems, item)
-			case ThinkingBlock:
-				flushParts()
-				if b.Text == "" && b.Encrypted == nil {
-					continue
-				}
-				summary := []any{}
-				if b.Text != "" {
-					summary = []any{map[string]any{"type": "summary_text", "text": b.Text}}
-				}
-				item := map[string]any{
-					"type":    "reasoning",
-					"summary": summary,
-				}
-				if b.Encrypted != nil {
-					item["encrypted_content"] = *b.Encrypted
-				}
-				inputItems = append(inputItems, item)
-			case ProviderToolBlock:
-				if b.Provider == ProviderKindOpenAI {
-					flushParts()
-					inputItems = append(inputItems, b.Data)
-				}
-			case RedactedThinkingBlock:
-			}
-		}
-		flushParts()
+	inputItems, err := responsesInputItems(req.Messages)
+	if err != nil {
+		return nil, err
 	}
 
 	body := map[string]any{
@@ -651,68 +511,19 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if instructions != nil {
 		body["instructions"] = *instructions
 	}
-	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 || req.ComputerUse != nil {
-		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
-		for _, t := range req.Tools {
-			function := map[string]any{
-				"type":        "function",
-				"name":        t.Name,
-				"description": t.Description,
-				"parameters":  t.InputSchema,
-				"strict":      strictTool(t),
-			}
-			if isTrue(t.DeferLoading) {
-				function["defer_loading"] = true
-			}
-			tools = append(tools, function)
-		}
-		var include []string // what OpenAI adds to its answer only when asked: what the tool found
-		for _, t := range req.ProviderTools {
-			switch tool := t.(type) {
-			case WebSearchTool:
-				tools = append(tools, responsesWebSearch(tool))
-				// OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
-				if tool.MaxUses != nil {
-					body["max_tool_calls"] = *tool.MaxUses
-				}
-			case WebFetchTool:
-				// Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
-				return nil, NewCapabilityUnsupportedError(CapabilityWebFetch)
-			case CodeExecutionTool:
-				var container any = map[string]any{"type": "auto"}
-				if tool.Container != nil {
-					container = *tool.Container
-				}
-				tools = append(tools, map[string]any{"type": "code_interpreter", "container": container})
-				include = append(include, "code_interpreter_call.outputs")
-			case FileSearchTool:
-				tools = append(tools, responsesFileSearch(tool))
-				include = append(include, "file_search_call.results")
-			case MCPTool:
-				tools = append(tools, responsesMCPServers(tool)...)
-			case ToolSearchTool:
-				tools = append(tools, map[string]any{"type": "tool_search"})
-			}
-		}
-		if req.ComputerUse != nil {
-			tools = append(tools, map[string]any{"type": "computer"})
-		}
-		body["tools"] = tools
-		if len(include) > 0 {
-			body["include"] = include
-		}
+	if err := responsesTools(body, req); err != nil {
+		return nil, err
 	}
-	if req.ToolChoice != nil {
-		switch tc := req.ToolChoice.(type) {
-		case ToolChoiceAuto:
-			body["tool_choice"] = "auto"
-		case ToolChoiceNone:
-			body["tool_choice"] = "none"
-		case ToolChoiceRequired:
-			body["tool_choice"] = "required"
-		case ToolChoiceTool:
-			body["tool_choice"] = map[string]any{"type": "function", "name": tc.Name}
-		}
+	switch tc := req.ToolChoice.(type) {
+	case nil:
+	case ToolChoiceAuto:
+		body["tool_choice"] = "auto"
+	case ToolChoiceNone:
+		body["tool_choice"] = "none"
+	case ToolChoiceRequired:
+		body["tool_choice"] = "required"
+	case ToolChoiceTool:
+		body["tool_choice"] = map[string]any{"type": "function", "name": tc.Name}
 	}
 	switch rf := req.ResponseFormat.(type) {
 	case nil, ResponseFormatAuto:
@@ -738,6 +549,223 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	return withProviderOptions(body, req.ProviderOptions)
 }
 
+// responsesInputItems is the input of a Responses request: the items of every message but the
+// system message, which goes in instructions.
+func responsesInputItems(messages []Message) ([]any, error) {
+	toolsets := toolsetsByID(messages)
+	inputItems := make([]any, 0, len(messages))
+	for _, msg := range messages {
+		if msg.Role == RoleSystem {
+			continue
+		}
+		items, err := responsesMessageItems(msg, toolsets)
+		if err != nil {
+			return nil, err
+		}
+		inputItems = append(inputItems, items...)
+	}
+	return inputItems, nil
+}
+
+// responsesMessageItems is the input items of one message, in order: its text and media in message
+// items, broken by an item of its own for each tool call, tool result, reasoning and OpenAI tool
+// block.
+func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, error) {
+	roleStr := "user"
+	textPartType := "input_text"
+	if msg.Role == RoleAssistant {
+		roleStr = "assistant"
+		textPartType = "output_text"
+	}
+	var items []any
+	var pendingParts []any
+	flushParts := func() {
+		if len(pendingParts) > 0 {
+			items = append(items, map[string]any{
+				"type":    "message",
+				"role":    roleStr,
+				"content": pendingParts,
+			})
+			pendingParts = nil
+		}
+	}
+	for _, block := range msg.Content {
+		switch b := block.(type) {
+		case TextBlock:
+			pendingParts = append(pendingParts, map[string]any{
+				"type": textPartType,
+				"text": b.Text,
+			})
+		case ImageBlock, DocumentBlock:
+			part, err := responsesMediaPart(block)
+			if err != nil {
+				return nil, err
+			}
+			pendingParts = append(pendingParts, part)
+		case ToolUseBlock:
+			flushParts()
+			call, err := responsesToolCallItem(b)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, call)
+		case ToolResultBlock:
+			flushParts()
+			result, err := responsesToolResultItem(b, toolsets)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, result)
+		case ThinkingBlock:
+			flushParts()
+			if reasoning, ok := responsesReasoningItem(b); ok {
+				items = append(items, reasoning)
+			}
+		case ProviderToolBlock:
+			if b.Provider == ProviderKindOpenAI {
+				flushParts()
+				items = append(items, b.Data)
+			}
+		case RedactedThinkingBlock:
+		}
+	}
+	flushParts()
+	return items, nil
+}
+
+// responsesToolCallItem is the input item of a tool call: a computer_call as it came, else a
+// function_call.
+func responsesToolCallItem(b ToolUseBlock) (map[string]any, error) {
+	if b.Toolset != nil && *b.Toolset == openAIComputerCall {
+		item := startingWith(b.Input)
+		item["type"] = openAIComputerCall
+		item["call_id"] = b.ID
+		return item, nil
+	}
+	args, err := openAIToolCallArguments(b.Input)
+	if err != nil {
+		return nil, err
+	}
+	call := map[string]any{
+		"type":      "function_call",
+		"call_id":   b.ID,
+		"name":      b.Name,
+		"arguments": args,
+	}
+	// OpenAI refuses a loaded tool's call without its namespace (spec §7).
+	if b.Namespace != nil {
+		call["namespace"] = *b.Namespace
+	}
+	return call, nil
+}
+
+// responsesToolResultItem is the input item of a tool result: the screenshot of a computer call,
+// else a function_call_output.
+func responsesToolResultItem(b ToolResultBlock, toolsets map[string]string) (map[string]any, error) {
+	item := startingWith(b.Data)
+	item["call_id"] = b.ToolUseID
+	var err error
+	if toolsets[b.ToolUseID] == openAIComputerCall {
+		item["type"] = "computer_call_output"
+		item["output"], err = computerScreenshot(b.Media)
+	} else {
+		item["type"] = "function_call_output"
+		item["output"], err = toolResultOutput(b, "input_text", responsesMediaPart)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+// responsesReasoningItem is the reasoning item of a thinking block: its summary and encrypted
+// value; false for a block with neither.
+func responsesReasoningItem(b ThinkingBlock) (map[string]any, bool) {
+	if b.Text == "" && b.Encrypted == nil {
+		return nil, false
+	}
+	summary := []any{}
+	if b.Text != "" {
+		summary = []any{map[string]any{"type": "summary_text", "text": b.Text}}
+	}
+	item := map[string]any{
+		"type":    "reasoning",
+		"summary": summary,
+	}
+	if b.Encrypted != nil {
+		item["encrypted_content"] = *b.Encrypted
+	}
+	return item, true
+}
+
+// responsesTools puts the tools of a request in body: the functions, OpenAI's tools and the
+// computer, with include for what a tool found and max_tool_calls for a web search's limit.
+func responsesTools(body map[string]any, req LlmRequest) error {
+	if len(req.Tools) == 0 && len(req.ProviderTools) == 0 && req.ComputerUse == nil {
+		return nil
+	}
+	tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
+	for _, t := range req.Tools {
+		tools = append(tools, responsesFunctionTool(t))
+	}
+	var include []string // what OpenAI adds to its answer only when asked: what the tool found
+	for _, t := range req.ProviderTools {
+		switch tool := t.(type) {
+		case WebSearchTool:
+			tools = append(tools, responsesWebSearch(tool))
+			// OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
+			if tool.MaxUses != nil {
+				body["max_tool_calls"] = *tool.MaxUses
+			}
+		case WebFetchTool:
+			// Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
+			return NewCapabilityUnsupportedError(CapabilityWebFetch)
+		case CodeExecutionTool:
+			tools = append(tools, responsesCodeInterpreter(tool))
+			include = append(include, "code_interpreter_call.outputs")
+		case FileSearchTool:
+			tools = append(tools, responsesFileSearch(tool))
+			include = append(include, "file_search_call.results")
+		case MCPTool:
+			tools = append(tools, responsesMCPServers(tool)...)
+		case ToolSearchTool:
+			tools = append(tools, map[string]any{"type": "tool_search"})
+		}
+	}
+	if req.ComputerUse != nil {
+		tools = append(tools, map[string]any{"type": "computer"})
+	}
+	body["tools"] = tools
+	if len(include) > 0 {
+		body["include"] = include
+	}
+	return nil
+}
+
+// responsesFunctionTool is a function tool, deferred when it is loaded through tool search.
+func responsesFunctionTool(t ToolDefinition) map[string]any {
+	function := map[string]any{
+		"type":        "function",
+		"name":        t.Name,
+		"description": t.Description,
+		"parameters":  t.InputSchema,
+		"strict":      strictTool(t),
+	}
+	if isTrue(t.DeferLoading) {
+		function["defer_loading"] = true
+	}
+	return function
+}
+
+// responsesCodeInterpreter is the code interpreter in the given container, else in a new one.
+func responsesCodeInterpreter(tool CodeExecutionTool) map[string]any {
+	var container any = map[string]any{"type": "auto"}
+	if tool.Container != nil {
+		container = *tool.Container
+	}
+	return map[string]any{"type": "code_interpreter", "container": container}
+}
+
 func parseResponsesUsage(usageVal map[string]any) TokenUsage {
 	if usageVal == nil {
 		return TokenUsage{}
@@ -757,148 +785,25 @@ func parseResponsesUsage(usageVal map[string]any) TokenUsage {
 }
 
 func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
-	content := []ContentBlock{}
-	sawRefusal := false
-	sawToolCall := false
-	// A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
-	sawCutCall := false
 	statusStr, _ := jsonString(val, "status")
 	if statusStr == "failed" {
 		return nil, failedResponseError(val, fallbackModel)
 	}
 
-	if outputs, ok := jsonSlice(val, "output"); ok {
-		for _, rawItem := range outputs {
-			item, ok := rawItem.(map[string]any)
-			if !ok {
-				continue
-			}
-			ty, _ := jsonString(item, "type")
-			switch ty {
-			case "message":
-				if parts, ok := jsonSlice(item, "content"); ok {
-					for _, rawPart := range parts {
-						p, ok := rawPart.(map[string]any)
-						if !ok {
-							continue
-						}
-						pt, _ := jsonString(p, "type")
-						switch pt {
-						case "output_text":
-							if t, ok := jsonString(p, "text"); ok && t != "" {
-								content = append(content, TextBlock{
-									Text:      t,
-									Citations: citationsIn(p, "annotations", parseResponsesAnnotation),
-								})
-							}
-						case "refusal":
-							sawRefusal = true
-							if t, ok := jsonString(p, "refusal"); ok && t != "" {
-								content = append(content, TextBlock{Text: t})
-							}
-						}
-					}
-				}
-			case "reasoning":
-				var summaryParts []string
-				if arr, ok := jsonSlice(item, "summary"); ok {
-					for _, rawS := range arr {
-						if sm, ok := rawS.(map[string]any); ok {
-							if t, ok := jsonString(sm, "text"); ok {
-								summaryParts = append(summaryParts, t)
-							}
-						}
-					}
-				}
-				summaryText := strings.Join(summaryParts, "\n")
-				var encrypted *string
-				if enc, ok := jsonString(item, "encrypted_content"); ok && enc != "" {
-					e := enc
-					encrypted = &e
-				}
-				if summaryText != "" || encrypted != nil {
-					content = append(content, ThinkingBlock{
-						Text:      summaryText,
-						Encrypted: encrypted,
-					})
-				}
-			case "function_call":
-				// A cut-off call can only be the last one: the stream fails a later start as
-				// overlapping_tool_use_start (spec §7).
-				if sawCutCall {
-					return nil, NewParseError("OpenAI function_call item after a cut-off function_call")
-				}
-				id, ok := jsonString(item, "call_id")
-				if !ok || id == "" {
-					id, _ = jsonString(item, "id")
-				}
-				name, _ := jsonString(item, "name")
-				argsStr, _ := jsonString(item, "arguments")
-				input, complete := toolArgsObject(argsStr)
-				if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" || !complete {
-					sawCutCall = true
-					continue
-				}
-				sawToolCall = true
-				content = append(content, ToolUseBlock{
-					ID:        id,
-					Name:      name,
-					Input:     input,
-					Namespace: nonEmptyString(item, "namespace"),
-				})
-			case openAIComputerCall:
-				if sawCutCall {
-					return nil, NewParseError("OpenAI computer_call item after a cut-off call")
-				}
-				input, complete := computerInput(item)
-				if !complete {
-					sawCutCall = true
-					continue
-				}
-				sawToolCall = true
-				call := computerCallStart(item)
-				content = append(content, ToolUseBlock{
-					ID:      call.ID,
-					Name:    call.Name,
-					Input:   input,
-					Toolset: call.Toolset,
-				})
-			case "refusal":
-				sawRefusal = true
-				if t, ok := jsonString(item, "refusal"); ok && t != "" {
-					content = append(content, TextBlock{Text: t})
-				}
-			default:
-				if isResponsesProviderTool(ty) {
-					content = append(content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
-				}
-			}
+	output := responsesOutput{content: []ContentBlock{}}
+	items, _ := jsonSlice(val, "output")
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		if err := output.addItem(item); err != nil {
+			return nil, err
 		}
 	}
-
-	var finishReason FinishReason
-	switch {
-	case sawRefusal:
-		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-	case statusStr == "incomplete":
-		var reason string
-		if details, ok := jsonMap(val, "incomplete_details"); ok {
-			reason, _ = jsonString(details, "reason")
-		}
-		finishReason = mapIncompleteReason(reason)
-	case sawToolCall:
-		finishReason = FinishReasonToolUse{}
-	default:
-		finishReason = FinishReasonEndTurn{}
-	}
-	// As the aggregator does with a call still open: dropped under max_tokens or filtered, refused
-	// otherwise, since a completed response with a cut-off call contradicts itself (spec §7).
-	if sawCutCall {
-		switch finishReason.(type) {
-		case FinishReasonMaxTokens, FinishReasonFiltered:
-		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonStopSequence, FinishReasonPaused:
-			return nil, NewParseError("OpenAI function_call cut off in a completed response")
-		}
+	finishReason, err := output.finishReason(val, statusStr)
+	if err != nil {
+		return nil, err
 	}
 
 	modelID, ok := jsonString(val, "model")
@@ -908,11 +813,184 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	usageMap, _ := jsonMap(val, "usage")
 
 	return &LlmResponse{
-		Content:      content,
+		Content:      output.content,
 		FinishReason: finishReason,
 		Usage:        parseResponsesUsage(usageMap),
 		ModelID:      modelID,
 	}, nil
+}
+
+// responsesOutput is the content of a Responses answer, read one output item at a time, with what
+// decides its finish reason.
+type responsesOutput struct {
+	content []ContentBlock
+	refused bool
+	called  bool
+	// cutCall is set by a call cut off (incomplete, or arguments not an object): the stream leaves it open.
+	cutCall bool
+}
+
+// addItem adds one output item by its type.
+func (o *responsesOutput) addItem(item map[string]any) error {
+	ty, _ := jsonString(item, "type")
+	switch ty {
+	case "message":
+		o.addMessage(item)
+	case "reasoning":
+		o.addReasoning(item)
+	case "function_call":
+		return o.addFunctionCall(item)
+	case openAIComputerCall:
+		return o.addComputerCall(item)
+	case "refusal":
+		o.addRefusal(item)
+	default:
+		if isResponsesProviderTool(ty) {
+			o.content = append(o.content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
+		}
+	}
+	return nil
+}
+
+// addMessage adds a message item's text and refusal parts.
+func (o *responsesOutput) addMessage(item map[string]any) {
+	parts, _ := jsonSlice(item, "content")
+	for _, rawPart := range parts {
+		p, ok := rawPart.(map[string]any)
+		if !ok {
+			continue
+		}
+		pt, _ := jsonString(p, "type")
+		switch pt {
+		case "output_text":
+			if t, ok := jsonString(p, "text"); ok && t != "" {
+				o.content = append(o.content, TextBlock{
+					Text:      t,
+					Citations: citationsIn(p, "annotations", parseResponsesAnnotation),
+				})
+			}
+		case "refusal":
+			o.addRefusal(p)
+		}
+	}
+}
+
+// addRefusal adds a refusal, an item or a message part; it makes the answer filtered even when its
+// text is empty.
+func (o *responsesOutput) addRefusal(refusal map[string]any) {
+	o.refused = true
+	if t, ok := jsonString(refusal, "refusal"); ok && t != "" {
+		o.content = append(o.content, TextBlock{Text: t})
+	}
+}
+
+// addReasoning adds a reasoning item: its summary parts joined by a line break, with its encrypted
+// value; nothing when it has neither.
+func (o *responsesOutput) addReasoning(item map[string]any) {
+	var summaryParts []string
+	summaries, _ := jsonSlice(item, "summary")
+	for _, rawS := range summaries {
+		sm, _ := rawS.(map[string]any)
+		if t, ok := jsonString(sm, "text"); ok {
+			summaryParts = append(summaryParts, t)
+		}
+	}
+	summaryText := strings.Join(summaryParts, "\n")
+	encrypted := nonEmptyString(item, "encrypted_content")
+	if summaryText != "" || encrypted != nil {
+		o.content = append(o.content, ThinkingBlock{
+			Text:      summaryText,
+			Encrypted: encrypted,
+		})
+	}
+}
+
+// addFunctionCall adds a function_call item, unless it was cut off.
+func (o *responsesOutput) addFunctionCall(item map[string]any) error {
+	// A cut-off call can only be the last one: the stream fails a later start as
+	// overlapping_tool_use_start (spec §7).
+	if o.cutCall {
+		return NewParseError("OpenAI function_call item after a cut-off function_call")
+	}
+	argsStr, _ := jsonString(item, "arguments")
+	input, complete := toolArgsObject(argsStr)
+	if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" || !complete {
+		o.cutCall = true
+		return nil
+	}
+	name, _ := jsonString(item, "name")
+	o.called = true
+	o.content = append(o.content, ToolUseBlock{
+		ID:        responsesCallID(item),
+		Name:      name,
+		Input:     input,
+		Namespace: nonEmptyString(item, "namespace"),
+	})
+	return nil
+}
+
+// addComputerCall adds a computer_call item, unless it was cut off.
+func (o *responsesOutput) addComputerCall(item map[string]any) error {
+	if o.cutCall {
+		return NewParseError("OpenAI computer_call item after a cut-off call")
+	}
+	input, complete := computerInput(item)
+	if !complete {
+		o.cutCall = true
+		return nil
+	}
+	o.called = true
+	call := computerCallStart(item)
+	o.content = append(o.content, ToolUseBlock{
+		ID:      call.ID,
+		Name:    call.Name,
+		Input:   input,
+		Toolset: call.Toolset,
+	})
+	return nil
+}
+
+// finishReason is the answer's finish reason. As the aggregator does with a call still open, a
+// cut-off call is dropped under max_tokens or filtered and refused otherwise, since a completed
+// response with a cut-off call contradicts itself (spec §7).
+func (o *responsesOutput) finishReason(val map[string]any, statusStr string) (FinishReason, error) {
+	var finishReason FinishReason
+	switch {
+	case o.refused:
+		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+	case statusStr == "incomplete":
+		finishReason = responsesIncompleteReason(val)
+	case o.called:
+		finishReason = FinishReasonToolUse{}
+	default:
+		finishReason = FinishReasonEndTurn{}
+	}
+	if !o.cutCall {
+		return finishReason, nil
+	}
+	switch finishReason.(type) {
+	case FinishReasonMaxTokens, FinishReasonFiltered:
+	case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonStopSequence, FinishReasonPaused:
+		return nil, NewParseError("OpenAI function_call cut off in a completed response")
+	}
+	return finishReason, nil
+}
+
+// responsesCallID is a function_call item's call_id, else its id.
+func responsesCallID(item map[string]any) string {
+	if id, ok := jsonString(item, "call_id"); ok && id != "" {
+		return id
+	}
+	id, _ := jsonString(item, "id")
+	return id
+}
+
+// responsesIncompleteReason is the finish reason of an incomplete response, by its
+// incomplete_details.reason.
+func responsesIncompleteReason(response map[string]any) FinishReason {
+	details, _ := jsonMap(response, "incomplete_details")
+	reason, _ := jsonString(details, "reason")
+	return mapIncompleteReason(reason)
 }
 
 func mapIncompleteReason(reason string) FinishReason {
@@ -926,12 +1004,16 @@ func mapIncompleteReason(reason string) FinishReason {
 	}
 }
 
+// eventResponseFailed is the stream event of a failed response, and the message of its error when the response
+// names none.
+const eventResponseFailed = "response.failed"
+
 // failedResponseError is the error a failed response names: it is never an answer (spec §7).
 func failedResponseError(response map[string]any, model string) *LlmProviderError {
 	if errObj, ok := jsonMap(response, "error"); ok {
 		return classifyErrorObject(errObj, model)
 	}
-	return NewTransientError(500, "response.failed")
+	return NewTransientError(500, eventResponseFailed)
 }
 
 // classifyErrorObject is the error an OpenAI error object gives outside an error response: a
@@ -1026,7 +1108,6 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 		return nil, nil
 	}
 
-	var chunks []StreamingChunk
 	switch eventName {
 	case "error":
 		errObj, ok := jsonMap(val, "error")
@@ -1035,140 +1116,197 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 		}
 		return nil, classifyErrorObject(errObj, t.model)
 	case "response.created":
-		if resp, ok := jsonMap(val, "response"); ok {
-			if m, ok := jsonString(resp, "model"); ok && m != "" {
-				chunks = append(chunks, ModelIDChunk{Model: m})
-			}
-		}
+		resp, _ := jsonMap(val, "response")
+		return responsesModelChunks(resp), nil
 	case "response.output_item.added":
-		idx, _ := jsonUint64(val, "output_index")
-		if item, ok := jsonMap(val, "item"); ok {
-			ty, _ := jsonString(item, "type")
-			t.openItems[idx] = ty
-			if ty == "function_call" {
-				id, ok := jsonString(item, "call_id")
-				if !ok || id == "" {
-					id, _ = jsonString(item, "id")
-				}
-				if id == "" {
-					id = "openai-call:" + mintUUIDv7()
-				}
-				name, _ := jsonString(item, "name")
-				t.callArgs[idx] = &strings.Builder{}
-				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name, Namespace: nonEmptyString(item, "namespace")})
-			}
-		}
+		return t.outputItemAdded(val), nil
 	case "response.output_item.done":
-		idx, _ := jsonUint64(val, "output_index")
-		if ty, exists := t.openItems[idx]; exists {
-			delete(t.openItems, idx)
-			if ty == "function_call" {
-				itemStatus := ""
-				if item, ok := jsonMap(val, "item"); ok {
-					itemStatus, _ = jsonString(item, "status")
-				}
-				args := ""
-				if b, open := t.callArgs[idx]; open {
-					args = b.String()
-				}
-				delete(t.callArgs, idx)
-				// An incomplete or cut-off call stays open: the aggregator discards it under
-				// max_tokens or filtered and fails closed otherwise (spec §7).
-				if _, complete := toolArgsObject(args); itemStatus != "incomplete" && complete {
-					t.sawToolCall = true
-					chunks = append(chunks, ToolUseStopChunk{})
-				}
-			} else if item, ok := jsonMap(val, "item"); ok && ty == openAIComputerCall {
-				chunks = append(chunks, computerCallStart(item))
-				if input, complete := computerInput(item); complete {
-					args, err := jsonInString(input)
-					if err != nil {
-						return nil, NewInternalError(fmt.Sprintf("serialize computer call: %v", err))
-					}
-					t.sawToolCall = true
-					chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: string(args)}, ToolUseStopChunk{})
-				}
-			} else if ty == "reasoning" {
-				if item, ok := jsonMap(val, "item"); ok {
-					if enc, ok := jsonString(item, "encrypted_content"); ok && enc != "" {
-						chunks = append(chunks, ThinkingEncryptedChunk{Encrypted: enc})
-					}
-				}
-			} else if item, ok := jsonMap(val, "item"); ok {
-				if ty, _ := jsonString(item, "type"); isResponsesProviderTool(ty) {
-					chunks = append(chunks, ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item})
-				}
-			}
-		}
+		return t.outputItemDone(val)
 	case "response.output_text.delta":
-		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
-			chunks = t.text.push(chunks, responsesPart(val), delta)
-		}
+		return t.textDelta(val), nil
 	case "response.output_text.annotation.added":
-		if annotation, ok := jsonMap(val, "annotation"); ok && t.text.isOpen(responsesPart(val)) {
-			if citation, ok := parseResponsesAnnotation(annotation); ok {
-				chunks = append(chunks, CitationChunk{Citation: citation})
-			}
-		}
+		return t.annotationAdded(val), nil
 	case "response.refusal.delta":
 		t.sawRefusal = true
-		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
-			chunks = t.text.push(chunks, responsesPart(val), delta)
-		}
+		return t.textDelta(val), nil
 	case "response.function_call_arguments.delta":
-		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
-			idx, _ := jsonUint64(val, "output_index")
-			if b, open := t.callArgs[idx]; open {
-				b.WriteString(delta)
-			}
-			chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: delta})
-		}
+		return t.functionCallArgumentsDelta(val), nil
 	case "response.reasoning_summary_part.added":
 		// Unary joins the parts of a summary with a line break; so does the stream (spec §7).
 		if index, _ := jsonUint64(val, "summary_index"); index > 0 {
-			chunks = append(chunks, ThinkingDeltaChunk{Text: "\n"})
+			return []StreamingChunk{ThinkingDeltaChunk{Text: "\n"}}, nil
 		}
 	case "response.reasoning_summary_text.delta":
-		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
-			chunks = append(chunks, ThinkingDeltaChunk{Text: delta})
+		if delta, ok := responsesEventDelta(val); ok {
+			return []StreamingChunk{ThinkingDeltaChunk{Text: delta}}, nil
 		}
-	case "response.completed", "response.incomplete", "response.failed":
-		resp, ok := jsonMap(val, "response")
-		if !ok {
-			resp = val
-		}
-		status, _ := jsonString(resp, "status")
-		if status == "failed" || eventName == "response.failed" {
-			return nil, failedResponseError(resp, t.model)
-		}
-		if m, ok := jsonString(resp, "model"); ok && m != "" {
-			chunks = append(chunks, ModelIDChunk{Model: m})
-		}
-		incomplete := status == "incomplete" || eventName == "response.incomplete"
-		var finishReason FinishReason
-		switch {
-		case t.sawRefusal:
-			finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-		case incomplete:
-			var reason string
-			if details, ok := jsonMap(resp, "incomplete_details"); ok {
-				reason, _ = jsonString(details, "reason")
-			}
-			finishReason = mapIncompleteReason(reason)
-		case t.sawToolCall && status == "completed":
-			finishReason = FinishReasonToolUse{}
-		default:
-			finishReason = FinishReasonEndTurn{}
-		}
-		var usage *TokenUsage
-		if uMap, ok := jsonMap(resp, "usage"); ok {
-			u := parseResponsesUsage(uMap)
-			usage = &u
-		}
-		chunks = append(chunks, MessageDeltaChunk{
-			FinishReason: finishReason,
-			Usage:        usage,
-		})
+	case "response.completed", "response.incomplete", eventResponseFailed:
+		return t.responseFinished(eventName, val)
 	}
-	return chunks, nil
+	return nil, nil
+}
+
+// responsesEventDelta is an event's delta; false when it is empty.
+func responsesEventDelta(event map[string]any) (string, bool) {
+	delta, _ := jsonString(event, "delta")
+	return delta, delta != ""
+}
+
+// responsesModelChunks is the model chunk of a response that names its model, else none.
+func responsesModelChunks(response map[string]any) []StreamingChunk {
+	if m, ok := jsonString(response, "model"); ok && m != "" {
+		return []StreamingChunk{ModelIDChunk{Model: m}}
+	}
+	return nil
+}
+
+// outputItemAdded opens an output item; a function_call starts a tool call.
+func (t *responsesStreamTranslator) outputItemAdded(val map[string]any) []StreamingChunk {
+	idx, _ := jsonUint64(val, "output_index")
+	item, ok := jsonMap(val, "item")
+	if !ok {
+		return nil
+	}
+	ty, _ := jsonString(item, "type")
+	t.openItems[idx] = ty
+	if ty != "function_call" {
+		return nil
+	}
+	id := responsesCallID(item)
+	if id == "" {
+		id = "openai-call:" + mintUUIDv7()
+	}
+	name, _ := jsonString(item, "name")
+	t.callArgs[idx] = &strings.Builder{}
+	return []StreamingChunk{ToolUseStartChunk{ID: id, Name: name, Namespace: nonEmptyString(item, "namespace")}}
+}
+
+// outputItemDone closes an open output item by its type: a function_call or computer_call ends its
+// tool call, a reasoning item gives its encrypted value, and an OpenAI tool's item is passed on.
+func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]StreamingChunk, error) {
+	idx, _ := jsonUint64(val, "output_index")
+	ty, exists := t.openItems[idx]
+	if !exists {
+		return nil, nil
+	}
+	delete(t.openItems, idx)
+	item, hasItem := jsonMap(val, "item")
+	switch {
+	case ty == "function_call":
+		return t.functionCallDone(idx, item), nil
+	case hasItem && ty == openAIComputerCall:
+		return t.computerCallDone(item)
+	case ty == "reasoning":
+		if enc, ok := jsonString(item, "encrypted_content"); ok && enc != "" {
+			return []StreamingChunk{ThinkingEncryptedChunk{Encrypted: enc}}, nil
+		}
+	case hasItem:
+		if itemType, _ := jsonString(item, "type"); isResponsesProviderTool(itemType) {
+			return []StreamingChunk{ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item}}, nil
+		}
+	}
+	return nil, nil
+}
+
+// functionCallDone ends a function_call's tool call. An incomplete or cut-off call stays open: the
+// aggregator discards it under max_tokens or filtered and fails closed otherwise (spec §7).
+func (t *responsesStreamTranslator) functionCallDone(idx uint64, item map[string]any) []StreamingChunk {
+	itemStatus, _ := jsonString(item, "status")
+	args := ""
+	if b, open := t.callArgs[idx]; open {
+		args = b.String()
+	}
+	delete(t.callArgs, idx)
+	if _, complete := toolArgsObject(args); itemStatus != "incomplete" && complete {
+		t.sawToolCall = true
+		return []StreamingChunk{ToolUseStopChunk{}}
+	}
+	return nil
+}
+
+// computerCallDone is a computer_call's tool call, which comes whole: its start, then, unless it was
+// cut off, its input and its end.
+func (t *responsesStreamTranslator) computerCallDone(item map[string]any) ([]StreamingChunk, error) {
+	chunks := []StreamingChunk{computerCallStart(item)}
+	input, complete := computerInput(item)
+	if !complete {
+		return chunks, nil
+	}
+	args, err := jsonInString(input)
+	if err != nil {
+		return nil, NewInternalError(fmt.Sprintf("serialize computer call: %v", err))
+	}
+	t.sawToolCall = true
+	return append(chunks, ToolUseDeltaChunk{PartialArgs: string(args)}, ToolUseStopChunk{}), nil
+}
+
+// textDelta is the text of an output_text or refusal delta, in its part's text block.
+func (t *responsesStreamTranslator) textDelta(val map[string]any) []StreamingChunk {
+	delta, ok := responsesEventDelta(val)
+	if !ok {
+		return nil
+	}
+	return t.text.push(nil, responsesPart(val), delta)
+}
+
+// annotationAdded is the citation of an annotation on a text part that is still open.
+func (t *responsesStreamTranslator) annotationAdded(val map[string]any) []StreamingChunk {
+	annotation, ok := jsonMap(val, "annotation")
+	if !ok || !t.text.isOpen(responsesPart(val)) {
+		return nil
+	}
+	citation, ok := parseResponsesAnnotation(annotation)
+	if !ok {
+		return nil
+	}
+	return []StreamingChunk{CitationChunk{Citation: citation}}
+}
+
+// functionCallArgumentsDelta passes on a function_call's argument delta and joins it to the call's
+// arguments.
+func (t *responsesStreamTranslator) functionCallArgumentsDelta(val map[string]any) []StreamingChunk {
+	delta, ok := responsesEventDelta(val)
+	if !ok {
+		return nil
+	}
+	idx, _ := jsonUint64(val, "output_index")
+	if b, open := t.callArgs[idx]; open {
+		b.WriteString(delta)
+	}
+	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: delta}}
+}
+
+// responseFinished ends the answer at response.completed or response.incomplete with its model,
+// finish reason and usage; a failed response is its error (spec §7).
+func (t *responsesStreamTranslator) responseFinished(eventName string, val map[string]any) ([]StreamingChunk, error) {
+	resp, ok := jsonMap(val, "response")
+	if !ok {
+		resp = val
+	}
+	status, _ := jsonString(resp, "status")
+	if status == "failed" || eventName == eventResponseFailed {
+		return nil, failedResponseError(resp, t.model)
+	}
+	chunks := responsesModelChunks(resp)
+	incomplete := status == "incomplete" || eventName == "response.incomplete"
+	var finishReason FinishReason
+	switch {
+	case t.sawRefusal:
+		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+	case incomplete:
+		finishReason = responsesIncompleteReason(resp)
+	case t.sawToolCall && status == "completed":
+		finishReason = FinishReasonToolUse{}
+	default:
+		finishReason = FinishReasonEndTurn{}
+	}
+	var usage *TokenUsage
+	if uMap, ok := jsonMap(resp, "usage"); ok {
+		u := parseResponsesUsage(uMap)
+		usage = &u
+	}
+	return append(chunks, MessageDeltaChunk{
+		FinishReason: finishReason,
+		Usage:        usage,
+	}), nil
 }

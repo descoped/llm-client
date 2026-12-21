@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -46,8 +45,8 @@ type SpeechEndChunk struct {
 	Usage *SpeechUsage
 }
 
-func (SpeechAudioChunk) isSpeechChunk() {}
-func (SpeechEndChunk) isSpeechChunk()   {}
+func (SpeechAudioChunk) isSpeechChunk() { /* seals the SpeechChunk union */ }
+func (SpeechEndChunk) isSpeechChunk()   { /* seals the SpeechChunk union */ }
 
 func (SpeechAudioChunk) SpeechChunkKind() string { return "audio" }
 func (SpeechEndChunk) SpeechChunkKind() string   { return "end" }
@@ -303,7 +302,7 @@ func (g *httpSpeechGenerator) GenerateSpeechStream(ctx context.Context, req Spee
 	if err != nil {
 		return nil, err
 	}
-	contentType := head.resp.Header.Get("Content-Type")
+	contentType := head.resp.Header.Get(headerContentType)
 	decoder := g.streamDecoder(contentType, req)
 	if decoder == nil {
 		return nil, g.egress.refuseStream(ctx, call, head, func(body []byte) error {
@@ -362,28 +361,13 @@ func checkSpeechRequest(kind ProviderKind, req SpeechRequest) error {
 func (g *httpSpeechGenerator) request(
 	req SpeechRequest, payload callBody, url func(SpeechRequest) (string, error), events bool,
 ) func(context.Context) (*http.Request, error) {
-	return func(reqCtx context.Context) (*http.Request, error) {
-		if err := requireWellFormed(req); err != nil {
-			return nil, err
-		}
-		endpoint, err := url(req)
-		if err != nil {
-			return nil, err
-		}
-		content, err := payload.encode()
-		if err != nil {
-			return nil, err
-		}
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := g.applyHeaders(httpReq, events); err != nil {
-			return nil, err
-		}
-		httpReq.Header.Set("Content-Type", payload.contentType)
-		return httpReq, nil
-	}
+	return attemptPost{
+		request:     req,
+		url:         func() (string, error) { return url(req) },
+		encode:      payload.encode,
+		headers:     func(r *http.Request) error { return g.applyHeaders(r, events) },
+		contentType: payload.contentType,
+	}.build
 }
 
 // checkSpeechStreamRequest is checkSpeechRequest, and wav on Gemini, whose pieces do not join into one file.
@@ -476,10 +460,13 @@ func readAudio(contentType string, raw []byte, req SpeechRequest, isOpenRouter b
 		return nil, NewParseError("the answer is " + mediaEssence(contentType) + ", not audio")
 	}
 	if len(raw) == 0 {
-		return nil, NewParseError("the answer has no audio")
+		return nil, NewParseError(errNoAudio)
 	}
 	return &SpeechResponse{Audio: raw, MediaType: mediaType}, nil
 }
+
+// errNoAudio is the parse error of an answer, unary or streamed, that holds no audio (spec §7.5).
+const errNoAudio = "the answer has no audio"
 
 // mediaEssence is the type and subtype of a media type, in lower case (RFC 9110 §8.3.1); empty when there is none.
 func mediaEssence(contentType string) string {
@@ -523,7 +510,7 @@ func (d *audioDecoder) push(data []byte) ([]SpeechChunk, error) {
 
 func (d *audioDecoder) finish() ([]SpeechChunk, error) {
 	if !d.heard {
-		return nil, NewParseError("the answer has no audio")
+		return nil, NewParseError(errNoAudio)
 	}
 	return []SpeechChunk{SpeechEndChunk{}}, nil
 }
@@ -621,7 +608,7 @@ func (d *geminiSpeechDecoder) finish() ([]SpeechChunk, error) {
 		return out, err
 	}
 	if !d.heard {
-		return out, NewParseError("the answer has no audio")
+		return out, NewParseError(errNoAudio)
 	}
 	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: d.usage}), nil
 }

@@ -134,15 +134,15 @@ type FileFilterExpression string
 // FileFilterObject is a filter as a JSON object, the form openai takes.
 type FileFilterObject map[string]any
 
-func (FileFilterExpression) isFileFilter() {}
-func (FileFilterObject) isFileFilter()     {}
+func (FileFilterExpression) isFileFilter() { /* seals the FileFilter union */ }
+func (FileFilterObject) isFileFilter()     { /* seals the FileFilter union */ }
 
-func (WebSearchTool) isProviderTool()     {}
-func (WebFetchTool) isProviderTool()      {}
-func (CodeExecutionTool) isProviderTool() {}
-func (FileSearchTool) isProviderTool()    {}
-func (MCPTool) isProviderTool()           {}
-func (ToolSearchTool) isProviderTool()    {}
+func (WebSearchTool) isProviderTool()     { /* seals the ProviderTool union */ }
+func (WebFetchTool) isProviderTool()      { /* seals the ProviderTool union */ }
+func (CodeExecutionTool) isProviderTool() { /* seals the ProviderTool union */ }
+func (FileSearchTool) isProviderTool()    { /* seals the ProviderTool union */ }
+func (MCPTool) isProviderTool()           { /* seals the ProviderTool union */ }
+func (ToolSearchTool) isProviderTool()    { /* seals the ProviderTool union */ }
 
 func (WebSearchTool) ProviderToolKind() string     { return "web_search" }
 func (WebFetchTool) ProviderToolKind() string      { return "web_fetch" }

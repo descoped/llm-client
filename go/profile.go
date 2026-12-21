@@ -163,78 +163,16 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		reasoningField = &f
 	}
 
-	// Fields allowed ONLY on openai_compatible.
-	if params.Kind != ProviderKindOpenAICompatible {
-		if params.APIVersion != nil {
-			return nil, &ProfileError{
-				Kind:         ProfileErrFieldNotHonoured,
-				Field:        "api_version",
-				ProviderKind: params.Kind,
-			}
-		}
-		if params.Deployment != nil {
-			return nil, &ProfileError{
-				Kind:         ProfileErrFieldNotHonoured,
-				Field:        "deployment",
-				ProviderKind: params.Kind,
-			}
-		}
-		if reasoningField != nil {
-			return nil, &ProfileError{
-				Kind:         ProfileErrFieldNotHonoured,
-				Field:        "reasoning_field",
-				ProviderKind: params.Kind,
-			}
-		}
+	if err := refuseCompatibleOnlyProfileFields(params, reasoningField != nil); err != nil {
+		return nil, err
 	}
-
-	var apiVersion, deployment *string
-	switch {
-	case params.APIVersion != nil && params.Deployment != nil:
-		if strings.TrimSpace(*params.APIVersion) == "" || strings.TrimSpace(*params.Deployment) == "" {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidAzureConfig,
-				Detail: "api_version and deployment must be non-empty",
-			}
-		}
-		if dTrim := strings.TrimSpace(*params.Deployment); dTrim == "." || dTrim == ".." {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidAzureConfig,
-				Detail: "deployment must not be '.' or '..'",
-			}
-		}
-		if reasoningField != nil {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidAzureConfig,
-				Detail: "reasoning_field cannot be set with the Azure fields",
-			}
-		}
-		v := *params.APIVersion
-		d := *params.Deployment
-		apiVersion = &v
-		deployment = &d
-	case params.APIVersion == nil && params.Deployment == nil:
-	default:
-		return nil, &ProfileError{
-			Kind:   ProfileErrInvalidAzureConfig,
-			Detail: "api_version and deployment must both be set or both omitted",
-		}
+	apiVersion, deployment, err := profileAzureFields(params, reasoningField != nil)
+	if err != nil {
+		return nil, err
 	}
-
-	var baseURL *string
-	var isLoopback bool
-	if params.BaseURL != nil {
-		norm, loopback, err := validateAndNormalizeBaseURL(*params.BaseURL)
-		if err != nil {
-			return nil, err
-		}
-		baseURL = &norm
-		isLoopback = loopback
-	} else if params.Kind == ProviderKindOpenAICompatible {
-		return nil, &ProfileError{
-			Kind:      ProfileErrMissingBaseURL,
-			ProfileID: params.ID,
-		}
+	baseURL, isLoopback, err := profileBaseURL(params)
+	if err != nil {
+		return nil, err
 	}
 
 	allowsAuthless := params.Kind == ProviderKindOpenAICompatible && isLoopback && apiVersion == nil
@@ -277,6 +215,86 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		defaultReasoning: defReasoning,
 		allowsAuthless:   allowsAuthless,
 	}, nil
+}
+
+// refuseCompatibleOnlyProfileFields refuses api_version, deployment and reasoning_field on any kind but
+// openai_compatible, the only kind that honours them.
+func refuseCompatibleOnlyProfileFields(params ProviderProfileParams, hasReasoningField bool) error {
+	if params.Kind == ProviderKindOpenAICompatible {
+		return nil
+	}
+	for _, field := range []struct {
+		name string
+		set  bool
+	}{
+		{"api_version", params.APIVersion != nil},
+		{"deployment", params.Deployment != nil},
+		{"reasoning_field", hasReasoningField},
+	} {
+		if field.set {
+			return &ProfileError{
+				Kind:         ProfileErrFieldNotHonoured,
+				Field:        field.name,
+				ProviderKind: params.Kind,
+			}
+		}
+	}
+	return nil
+}
+
+// profileAzureFields returns copies of the Azure api_version and deployment, which are set together
+// or not at all, are non-blank, and leave no room for a reasoning_field.
+func profileAzureFields(params ProviderProfileParams, hasReasoningField bool) (apiVersion, deployment *string, err error) {
+	switch {
+	case params.APIVersion != nil && params.Deployment != nil:
+	case params.APIVersion == nil && params.Deployment == nil:
+		return nil, nil, nil
+	default:
+		return nil, nil, &ProfileError{
+			Kind:   ProfileErrInvalidAzureConfig,
+			Detail: "api_version and deployment must both be set or both omitted",
+		}
+	}
+	if strings.TrimSpace(*params.APIVersion) == "" || strings.TrimSpace(*params.Deployment) == "" {
+		return nil, nil, &ProfileError{
+			Kind:   ProfileErrInvalidAzureConfig,
+			Detail: "api_version and deployment must be non-empty",
+		}
+	}
+	if dTrim := strings.TrimSpace(*params.Deployment); dTrim == "." || dTrim == ".." {
+		return nil, nil, &ProfileError{
+			Kind:   ProfileErrInvalidAzureConfig,
+			Detail: "deployment must not be '.' or '..'",
+		}
+	}
+	if hasReasoningField {
+		return nil, nil, &ProfileError{
+			Kind:   ProfileErrInvalidAzureConfig,
+			Detail: "reasoning_field cannot be set with the Azure fields",
+		}
+	}
+	v := *params.APIVersion
+	d := *params.Deployment
+	return &v, &d, nil
+}
+
+// profileBaseURL returns the normalized base_url and whether it is a loopback one; openai_compatible
+// must have one.
+func profileBaseURL(params ProviderProfileParams) (*string, bool, error) {
+	if params.BaseURL == nil {
+		if params.Kind == ProviderKindOpenAICompatible {
+			return nil, false, &ProfileError{
+				Kind:      ProfileErrMissingBaseURL,
+				ProfileID: params.ID,
+			}
+		}
+		return nil, false, nil
+	}
+	norm, loopback, err := validateAndNormalizeBaseURL(*params.BaseURL)
+	if err != nil {
+		return nil, false, err
+	}
+	return &norm, loopback, nil
 }
 
 // ParseProviderProfileJSON strictly decodes a JSON object into a validated ProviderProfile,
@@ -478,6 +496,33 @@ func isLoopbackAuthority(authority string) bool {
 	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
+// checkBaseURLAuthorityAsWritten judges the authority as written, so it must be what the request connects
+// to (spec §2.3): ASCII only, since net/http's IDNA mapping would turn it into another host, and no \ or
+// %, which URL parsers read as a path delimiter or decode into the host.
+func checkBaseURLAuthorityAsWritten(raw string) error {
+	_, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return nil
+	}
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	if strings.ContainsFunc(authority, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return &ProfileError{
+			Kind:   ProfileErrInvalidBaseURL,
+			Detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
+		}
+	}
+	if strings.ContainsAny(authority, `\%`) {
+		return &ProfileError{
+			Kind:   ProfileErrInvalidBaseURL,
+			Detail: `base_url authority must not contain '\' or '%'`,
+		}
+	}
+	return nil
+}
+
 func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", false, &ProfileError{
@@ -492,26 +537,8 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 			Detail: "base_url must not contain whitespace",
 		}
 	}
-	// The authority is judged as written, so it must be what the request connects to (spec §2.3): ASCII only, since
-	// net/http's IDNA mapping would turn it into another host, and no \ or %, which URL parsers read as a path
-	// delimiter or decode into the host.
-	if _, rest, ok := strings.Cut(raw, "://"); ok {
-		authority := rest
-		if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-			authority = rest[:end]
-		}
-		if strings.ContainsFunc(authority, func(r rune) bool { return r > unicode.MaxASCII }) {
-			return "", false, &ProfileError{
-				Kind:   ProfileErrInvalidBaseURL,
-				Detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
-			}
-		}
-		if strings.ContainsAny(authority, `\%`) {
-			return "", false, &ProfileError{
-				Kind:   ProfileErrInvalidBaseURL,
-				Detail: `base_url authority must not contain '\' or '%'`,
-			}
-		}
+	if err := checkBaseURLAuthorityAsWritten(raw); err != nil {
+		return "", false, err
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
