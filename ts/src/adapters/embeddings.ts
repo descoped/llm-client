@@ -8,6 +8,7 @@ import { callUsage } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
 import { isBlank, type Embedder } from "../provider.js";
 import {
+  parseEmbeddingRequest,
   parseWireJson,
   type EmbeddingRequest,
   type EmbeddingResponse,
@@ -44,9 +45,9 @@ export class HttpEmbedder implements Embedder {
     this.#connection = connection;
   }
 
-  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+  async embed(unchecked: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
     const connection = this.#connection;
-    preflight(connection, request, signal);
+    const request = preflight(connection, unchecked, signal);
     const body = jsonBody(connection.body(request));
     const url = connection.url(request.model);
     return connection.egress.unary(
@@ -65,29 +66,29 @@ export class HttpEmbedder implements Embedder {
 /** The checks before any HTTP call, in the spec's order. */
 function preflight(
   connection: EmbeddingConnection,
-  request: EmbeddingRequest,
+  unchecked: EmbeddingRequest,
   signal: AbortSignal | undefined,
-): void {
+): EmbeddingRequest {
   if (signal?.aborted) {
     throw LlmClientError.cancelled();
   }
   if (connection.isClosed()) {
     throw LlmClientError.configuration("provider has been closed");
   }
+  // A caller without types may pass anything.
+  const request = parseEmbeddingRequest(unchecked);
   if (isBlank(request.model)) {
     throw LlmClientError.configuration("request.model must not be empty");
   }
   if (request.inputs.length === 0) {
     throw LlmClientError.configuration("request.inputs must not be empty");
   }
-  if (request.inputs.some((text) => typeof text !== "string")) {
-    throw LlmClientError.configuration("request.inputs must hold only texts");
-  }
   if (request.inputs.some((text) => text === "")) {
     throw LlmClientError.configuration("request.inputs must not hold an empty text");
   }
   const { dimensions, input_type: inputType } = request;
-  if (dimensions !== undefined && !(Number.isInteger(dimensions) && dimensions >= 1)) {
+  // The decoder has made it a non-negative integer; an embedding has at least one dimension.
+  if (dimensions !== undefined && dimensions < 1) {
     throw LlmClientError.configuration("request.dimensions must be an integer of at least 1");
   }
   if (inputType !== undefined && !hasInputType(connection.kind)) {
@@ -96,6 +97,7 @@ function preflight(
   if (inputType === "") {
     throw LlmClientError.configuration("request.input_type must not be empty");
   }
+  return request;
 }
 
 function hasInputType(kind: ProviderKind): boolean {
