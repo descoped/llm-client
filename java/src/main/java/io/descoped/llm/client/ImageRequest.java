@@ -41,11 +41,15 @@ public record ImageRequest(
         @Nullable Integer count,
         @Nullable Long seed,
         JsonValue.JsonObject providerOptions) {
+    private static final String MODEL = "model";
+    private static final String PROMPT = "prompt";
+    private static final String IMAGES = "images";
+
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    "model",
-                    "prompt",
-                    "images",
+                    MODEL,
+                    PROMPT,
+                    IMAGES,
                     "size",
                     "aspect_ratio",
                     "resolution",
@@ -58,9 +62,9 @@ public record ImageRequest(
 
     /** Compact constructor taking an immutable copy of the images. */
     public ImageRequest {
-        Objects.requireNonNull(model, "model");
-        Objects.requireNonNull(prompt, "prompt");
-        images = List.copyOf(Objects.requireNonNull(images, "images"));
+        Objects.requireNonNull(model, MODEL);
+        Objects.requireNonNull(prompt, PROMPT);
+        images = List.copyOf(Objects.requireNonNull(images, IMAGES));
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -260,10 +264,10 @@ public record ImageRequest(
         JsonFields fields = JsonFields.of(value, "ImageRequest", KNOWN_FIELDS);
         JsonValue.JsonObject size = fields.optionalObject("size");
         return new ImageRequest(
-                fields.string("model"),
-                fields.string("prompt"),
+                fields.string(MODEL),
+                fields.string(PROMPT),
                 Objects.requireNonNullElse(
-                        fields.optionalList("images", MediaSource::fromJson), List.of()),
+                        fields.optionalList(IMAGES, MediaSource::fromJson), List.of()),
                 size == null ? null : ImageSize.fromJson(size),
                 fields.optionalString("aspect_ratio"),
                 fields.optionalString("resolution"),

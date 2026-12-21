@@ -67,57 +67,64 @@ public sealed interface StreamingChunk
                 rejectUnknown(obj, Set.of("kind"), kind);
                 yield TEXT_STOP;
             }
-            case "citation" -> {
-                rejectUnknown(obj, Set.of("kind", "citation"), kind);
-                yield new CitationChunk(Citation.fromJson(reqObject(obj, "citation", kind)));
+            case CitationChunk.CITATION -> {
+                // The kind and its one field have the same name.
+                rejectUnknown(obj, Set.of("kind", CitationChunk.CITATION), kind);
+                yield new CitationChunk(
+                        Citation.fromJson(reqObject(obj, CitationChunk.CITATION, kind)));
             }
             case "thinking_delta" -> {
                 rejectUnknown(obj, Set.of("kind", "text"), kind);
                 yield new ThinkingDelta(reqString(obj, "text", kind));
             }
             case "thinking_signature" -> {
-                rejectUnknown(obj, Set.of("kind", "signature"), kind);
-                yield new ThinkingSignature(reqString(obj, "signature", kind));
+                rejectUnknown(obj, Set.of("kind", ThinkingSignature.SIGNATURE), kind);
+                yield new ThinkingSignature(reqString(obj, ThinkingSignature.SIGNATURE, kind));
             }
             case "thinking_encrypted" -> {
-                rejectUnknown(obj, Set.of("kind", "encrypted"), kind);
-                yield new ThinkingEncrypted(reqString(obj, "encrypted", kind));
+                rejectUnknown(obj, Set.of("kind", ThinkingEncrypted.ENCRYPTED), kind);
+                yield new ThinkingEncrypted(reqString(obj, ThinkingEncrypted.ENCRYPTED, kind));
             }
             case "redacted_thinking" -> {
                 rejectUnknown(obj, Set.of("kind", "data"), kind);
                 yield new RedactedThinking(reqString(obj, "data", kind));
             }
             case "provider_tool" -> {
-                rejectUnknown(obj, Set.of("kind", "provider", "data"), kind);
+                rejectUnknown(obj, Set.of("kind", ProviderTool.PROVIDER, "data"), kind);
                 ProviderKind provider;
                 try {
-                    provider = ProviderKind.fromWireValue(reqString(obj, "provider", kind));
+                    provider =
+                            ProviderKind.fromWireValue(
+                                    reqString(obj, ProviderTool.PROVIDER, kind));
                 } catch (IllegalArgumentException ex) {
                     throw new LlmProviderError.Configuration(ex.getMessage()).toException();
                 }
                 yield new ProviderTool(provider, reqObject(obj, "data", kind));
             }
             case "tool_use_start" -> {
-                rejectUnknown(obj, Set.of("kind", "id", "name", "toolset", "namespace"), kind);
-                JsonValue toolset = obj.get("toolset");
-                JsonValue namespace = obj.get("namespace");
+                rejectUnknown(
+                        obj,
+                        Set.of("kind", "id", "name", ToolUseStart.TOOLSET, ToolUseStart.NAMESPACE),
+                        kind);
+                JsonValue toolset = obj.get(ToolUseStart.TOOLSET);
+                JsonValue namespace = obj.get(ToolUseStart.NAMESPACE);
                 yield new ToolUseStart(
                         reqString(obj, "id", kind),
                         reqString(obj, "name", kind),
                         toolset == null || toolset.isNull()
                                 ? null
-                                : reqString(obj, "toolset", kind),
+                                : reqString(obj, ToolUseStart.TOOLSET, kind),
                         namespace == null || namespace.isNull()
                                 ? null
-                                : reqString(obj, "namespace", kind));
+                                : reqString(obj, ToolUseStart.NAMESPACE, kind));
             }
             case "tool_use_delta" -> {
                 rejectUnknown(obj, Set.of("kind", "partial_args"), kind);
                 yield new ToolUseDelta(reqString(obj, "partial_args", kind));
             }
             case "tool_use_signature" -> {
-                rejectUnknown(obj, Set.of("kind", "signature"), kind);
-                yield new ToolUseSignature(reqString(obj, "signature", kind));
+                rejectUnknown(obj, Set.of("kind", ToolUseSignature.SIGNATURE), kind);
+                yield new ToolUseSignature(reqString(obj, ToolUseSignature.SIGNATURE, kind));
             }
             case "tool_use_stop" -> {
                 rejectUnknown(obj, Set.of("kind"), kind);
@@ -138,12 +145,12 @@ public sealed interface StreamingChunk
                 yield new MessageDelta(fr, usage);
             }
             case "model_id" -> {
-                rejectUnknown(obj, Set.of("kind", "model"), kind);
-                yield new ModelId(reqString(obj, "model", kind));
+                rejectUnknown(obj, Set.of("kind", ModelId.MODEL), kind);
+                yield new ModelId(reqString(obj, ModelId.MODEL, kind));
             }
             case "upstream_route" -> {
-                rejectUnknown(obj, Set.of("kind", "route"), kind);
-                JsonValue rVal = obj.get("route");
+                rejectUnknown(obj, Set.of("kind", UpstreamRouteChunk.ROUTE), kind);
+                JsonValue rVal = obj.get(UpstreamRouteChunk.ROUTE);
                 if (rVal == null || rVal.isNull()) {
                     throw new LlmProviderError.Configuration(
                                     "StreamingChunk.upstream_route missing 'route'")
@@ -216,9 +223,11 @@ public sealed interface StreamingChunk
      * @param citation the source
      */
     record CitationChunk(Citation citation) implements StreamingChunk {
+        private static final String CITATION = "citation";
+
         /** Compact constructor checking non-null citation. */
         public CitationChunk {
-            Objects.requireNonNull(citation, "citation");
+            Objects.requireNonNull(citation, CitationChunk.CITATION);
         }
     }
 
@@ -240,9 +249,11 @@ public sealed interface StreamingChunk
      * @param signature opaque signature fragment
      */
     record ThinkingSignature(String signature) implements StreamingChunk {
+        private static final String SIGNATURE = "signature";
+
         /** Compact constructor checking non-null signature. */
         public ThinkingSignature {
-            Objects.requireNonNull(signature, "signature");
+            Objects.requireNonNull(signature, ThinkingSignature.SIGNATURE);
         }
     }
 
@@ -252,9 +263,11 @@ public sealed interface StreamingChunk
      * @param encrypted opaque payload
      */
     record ThinkingEncrypted(String encrypted) implements StreamingChunk {
+        private static final String ENCRYPTED = "encrypted";
+
         /** Compact constructor checking non-null encrypted payload. */
         public ThinkingEncrypted {
-            Objects.requireNonNull(encrypted, "encrypted");
+            Objects.requireNonNull(encrypted, ThinkingEncrypted.ENCRYPTED);
         }
     }
 
@@ -278,9 +291,11 @@ public sealed interface StreamingChunk
      */
     record ProviderTool(ProviderKind provider, JsonValue.JsonObject data)
             implements StreamingChunk {
+        private static final String PROVIDER = "provider";
+
         /** Compact constructor checking required fields. */
         public ProviderTool {
-            Objects.requireNonNull(provider, "provider");
+            Objects.requireNonNull(provider, ProviderTool.PROVIDER);
             Objects.requireNonNull(data, "data");
         }
     }
@@ -297,6 +312,9 @@ public sealed interface StreamingChunk
     record ToolUseStart(
             String id, String name, @Nullable String toolset, @Nullable String namespace)
             implements StreamingChunk {
+        private static final String TOOLSET = "toolset";
+        private static final String NAMESPACE = "namespace";
+
         /** Compact constructor checking non-null fields. */
         public ToolUseStart {
             Objects.requireNonNull(id, "id");
@@ -333,9 +351,11 @@ public sealed interface StreamingChunk
      * @param signature opaque signature fragment
      */
     record ToolUseSignature(String signature) implements StreamingChunk {
+        private static final String SIGNATURE = "signature";
+
         /** Compact constructor checking non-null signature. */
         public ToolUseSignature {
-            Objects.requireNonNull(signature, "signature");
+            Objects.requireNonNull(signature, ToolUseSignature.SIGNATURE);
         }
     }
 
@@ -358,9 +378,11 @@ public sealed interface StreamingChunk
      * @param model model identifier
      */
     record ModelId(String model) implements StreamingChunk {
+        private static final String MODEL = "model";
+
         /** Compact constructor checking non-null model. */
         public ModelId {
-            Objects.requireNonNull(model, "model");
+            Objects.requireNonNull(model, ModelId.MODEL);
         }
     }
 
@@ -370,9 +392,11 @@ public sealed interface StreamingChunk
      * @param route upstream route metadata
      */
     record UpstreamRouteChunk(UpstreamRoute route) implements StreamingChunk {
+        private static final String ROUTE = "route";
+
         /** Compact constructor checking non-null route. */
         public UpstreamRouteChunk {
-            Objects.requireNonNull(route, "route");
+            Objects.requireNonNull(route, UpstreamRouteChunk.ROUTE);
         }
     }
 }

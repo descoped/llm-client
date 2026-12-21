@@ -27,6 +27,10 @@ import org.jspecify.annotations.Nullable;
  * wipes the provider-owned secret memory.
  */
 public final class LlmProviders {
+    private static final String CREDENTIAL_CLOSED = "credential has been closed";
+    private static final String VERTEX_TOKEN_REQUIRED =
+            "geminiVertex requires a non-empty accessToken";
+
     private LlmProviders() {}
 
     /**
@@ -64,7 +68,7 @@ public final class LlmProviders {
         Objects.requireNonNull(profile, "profile");
         ClientOptions opts = options == null ? ClientOptions.DEFAULTS : options;
         if (credential != null && credential.isClosed()) {
-            throw new LlmProviderError.Configuration("credential has been closed").toException();
+            throw new LlmProviderError.Configuration(CREDENTIAL_CLOSED).toException();
         }
 
         LlmProvider provider =
@@ -269,9 +273,7 @@ public final class LlmProviders {
             @Nullable String baseUrl,
             @Nullable ClientOptions options) {
         if (accessToken == null || accessToken.trim().isEmpty()) {
-            throw new LlmProviderError.Configuration(
-                            "geminiVertex requires a non-empty accessToken")
-                    .toException();
+            throw new LlmProviderError.Configuration(VERTEX_TOKEN_REQUIRED).toException();
         }
         ProviderProfile profile =
                 buildDirectProfile(
@@ -304,15 +306,11 @@ public final class LlmProviders {
             @Nullable String baseUrl,
             @Nullable ClientOptions options) {
         if (accessToken == null) {
-            throw new LlmProviderError.Configuration(
-                            "geminiVertex requires a non-empty accessToken")
-                    .toException();
+            throw new LlmProviderError.Configuration(VERTEX_TOKEN_REQUIRED).toException();
         }
         try {
             if (isBlankChars(accessToken)) {
-                throw new LlmProviderError.Configuration(
-                                "geminiVertex requires a non-empty accessToken")
-                        .toException();
+                throw new LlmProviderError.Configuration(VERTEX_TOKEN_REQUIRED).toException();
             }
             ProviderProfile profile =
                     buildDirectProfile(
@@ -714,7 +712,7 @@ public final class LlmProviders {
                     .toException();
         }
         AdapterSupport.AuthHeaderApplier applier =
-                new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "authorization", "Bearer ");
+                OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
         try {
             return new OpenAiResponsesProvider(profile, apiKey.authMode(), applier, opts);
         } catch (RuntimeException ex) {
@@ -751,8 +749,7 @@ public final class LlmProviders {
                     case AZURE ->
                             new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "api-key", "");
                     case GENERIC_COMPAT, OPENROUTER ->
-                            new OwnedSecretHeaderApplier(
-                                    copyOwnedSecret(apiKey), "authorization", "Bearer ");
+                            OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
                 };
         try {
             return new OpenAiChatProvider(profile, apiKey.authMode(), applier, dialect, opts);
@@ -775,7 +772,7 @@ public final class LlmProviders {
                     .toException();
         }
         AdapterSupport.AuthHeaderApplier applier =
-                new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "authorization", "Bearer ");
+                OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
         try {
             return new OpenAiChatProvider(
                     profile,
@@ -809,8 +806,7 @@ public final class LlmProviders {
             }
             case ProviderCredential.OauthBearer oauth -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        new OwnedSecretHeaderApplier(
-                                copyOwnedSecret(oauth), "authorization", "Bearer ");
+                        OwnedSecretHeaderApplier.bearer(copyOwnedSecret(oauth));
                 try {
                     yield new GeminiProvider(profile, oauth.authMode(), applier, null, opts);
                 } catch (RuntimeException ex) {
@@ -825,8 +821,7 @@ public final class LlmProviders {
                             .toException();
                 }
                 AdapterSupport.AuthHeaderApplier applier =
-                        new OwnedSecretHeaderApplier(
-                                copyOwnedSecret(adc), "authorization", "Bearer ");
+                        OwnedSecretHeaderApplier.bearer(copyOwnedSecret(adc));
                 try {
                     yield new GeminiProvider(
                             profile,
@@ -861,8 +856,7 @@ public final class LlmProviders {
             }
             case ProviderCredential.OauthBearer oauth -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        new OwnedSecretHeaderApplier(
-                                copyOwnedSecret(oauth), "authorization", "Bearer ");
+                        OwnedSecretHeaderApplier.bearer(copyOwnedSecret(oauth));
                 try {
                     yield new AnthropicProvider(profile, oauth.authMode(), applier, true, opts);
                 } catch (RuntimeException ex) {
@@ -881,7 +875,7 @@ public final class LlmProviders {
 
     private static SecretBox copyOwnedSecret(ProviderCredential credential) {
         if (credential.isClosed()) {
-            throw new LlmProviderError.Configuration("credential has been closed").toException();
+            throw new LlmProviderError.Configuration(CREDENTIAL_CLOSED).toException();
         }
         SecretStorage storage = credential.secretStorage();
         try {
@@ -894,7 +888,7 @@ public final class LlmProviders {
                         adc.withAccessTokenBytes(bytes -> cloneToOwnedSecret(bytes, storage));
             };
         } catch (IllegalStateException _) {
-            throw new LlmProviderError.Configuration("credential has been closed").toException();
+            throw new LlmProviderError.Configuration(CREDENTIAL_CLOSED).toException();
         }
     }
 
@@ -918,6 +912,11 @@ public final class LlmProviders {
             this.ownedSecret = Objects.requireNonNull(ownedSecret, "ownedSecret");
             this.headerName = Objects.requireNonNull(headerName, "headerName");
             this.valuePrefix = Objects.requireNonNull(valuePrefix, "valuePrefix");
+        }
+
+        /** Sends the secret as {@code Authorization: Bearer <secret>} (RFC 6750). */
+        static OwnedSecretHeaderApplier bearer(SecretBox ownedSecret) {
+            return new OwnedSecretHeaderApplier(ownedSecret, "authorization", "Bearer ");
         }
 
         @Override

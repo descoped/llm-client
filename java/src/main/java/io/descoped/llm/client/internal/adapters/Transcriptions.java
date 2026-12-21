@@ -25,8 +25,10 @@ import org.jspecify.annotations.Nullable;
 
 /** The request bodies and the answers of the transcribers ({@code spec/v0.1.md} §7.3). */
 final class Transcriptions {
+    private static final String MODEL = "model";
+
     private static final Pattern PROTO_DURATION =
-            Pattern.compile("[0-9]+(?:\\.[0-9]{1,9})?s");
+            Pattern.compile("\\d+(?:\\.\\d{1,9})?s");
 
     /** The largest protobuf {@code Duration}, in seconds. */
     private static final double MAX_PROTO_DURATION_SECONDS = 315_576_000_000.0;
@@ -66,7 +68,7 @@ final class Transcriptions {
                     .toException();
         }
         List<CallBody.Field> fields = new ArrayList<>();
-        fields.add(new CallBody.Field("model", request.model()));
+        fields.add(new CallBody.Field(MODEL, request.model()));
         if (request.prompt() != null) {
             fields.add(new CallBody.Field("prompt", request.prompt()));
         }
@@ -99,7 +101,7 @@ final class Transcriptions {
         }
         JsonValue.JsonObject.Builder body =
                 JsonValue.objectBuilder()
-                        .put("model", request.model())
+                        .put(MODEL, request.model())
                         .put("input_audio", input.build());
         if (!request.languages().isEmpty()) {
             body.put("language", request.languages().getFirst());
@@ -223,7 +225,7 @@ final class Transcriptions {
                 languages,
                 segments,
                 words,
-                AdapterSupport.nonEmpty(answer, "model").orElse(null),
+                AdapterSupport.nonEmpty(answer, MODEL).orElse(null),
                 usage(
                         length,
                         AdapterSupport.tokenCount(counts, "input_tokens").orElse(null),

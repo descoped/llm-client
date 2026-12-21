@@ -39,6 +39,8 @@ import org.jspecify.annotations.Nullable;
 public final class OpenTelemetryObserver implements LlmObserver {
 
     private static final String SCOPE = "io.descoped.llm.client.otel";
+    /** The unit of a token count: a UCUM annotation, as the GenAI conventions write it. */
+    private static final String TOKEN_UNIT = "{token}";
     private static final String SCHEMA_URL =
             "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev";
     // The buckets of the GenAI conventions stop at a minute; ours go on to the client's ten.
@@ -156,19 +158,19 @@ public final class OpenTelemetryObserver implements LlmObserver {
                 counter(
                         meter,
                         "gen_ai.client.inference.usage.input_tokens",
-                        "{token}",
+                        TOKEN_UNIT,
                         "Input tokens used, cached tokens included.");
         this.outputTokens =
                 counter(
                         meter,
                         "gen_ai.client.inference.usage.output_tokens",
-                        "{token}",
+                        TOKEN_UNIT,
                         "Output tokens used, reasoning tokens included.");
         this.cachedTokens =
                 counter(
                         meter,
                         "gen_ai.client.inference.usage.cache_read.input_tokens",
-                        "{token}",
+                        TOKEN_UNIT,
                         "Input tokens served from the provider's cache.");
         this.webSearches =
                 counter(
@@ -191,7 +193,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
         this.embeddingsTokens =
                 meter.histogramBuilder("gen_ai.client.embeddings.operation.input_tokens")
                         .ofLongs()
-                        .setUnit("{token}")
+                        .setUnit(TOKEN_UNIT)
                         .setDescription("Input tokens of an embeddings call.")
                         .setExplicitBucketBoundariesAdvice(TOKEN_BUCKETS)
                         .build();
@@ -252,7 +254,9 @@ public final class OpenTelemetryObserver implements LlmObserver {
                     GENERATE_SPEECH_STREAM ->
                     measure(event, attributes);
             case EMBED -> measureEmbeddings(event, attributes);
-            case LIST_MODELS -> {}
+            case LIST_MODELS -> {
+                // Listing models uses no tokens: it has a span and no metric.
+            }
         }
     }
 
@@ -361,17 +365,18 @@ public final class OpenTelemetryObserver implements LlmObserver {
 
     private static String operationName(Operation operation, ProviderKind kind) {
         return switch (operation) {
-            case DISPATCH, DISPATCH_STREAM ->
-                    kind == ProviderKind.GEMINI ? "generate_content" : "chat";
+            case DISPATCH, DISPATCH_STREAM -> generating(kind, "chat");
             case EMBED -> "embeddings";
-            case TRANSCRIBE ->
-                    kind == ProviderKind.GEMINI ? "generate_content" : "transcription";
-            case GENERATE_IMAGE ->
-                    kind == ProviderKind.GEMINI ? "generate_content" : "image_generation";
-            case GENERATE_SPEECH, GENERATE_SPEECH_STREAM ->
-                    kind == ProviderKind.GEMINI ? "generate_content" : "speech_generation";
+            case TRANSCRIBE -> generating(kind, "transcription");
+            case GENERATE_IMAGE -> generating(kind, "image_generation");
+            case GENERATE_SPEECH, GENERATE_SPEECH_STREAM -> generating(kind, "speech_generation");
             case LIST_MODELS -> "list_models";
         };
+    }
+
+    /** Gemini answers every operation that generates through its one generateContent method. */
+    private static String generating(ProviderKind kind, String operationName) {
+        return kind == ProviderKind.GEMINI ? "generate_content" : operationName;
     }
 
     private static String providerName(String profile, ProviderKind kind) {

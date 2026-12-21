@@ -14,7 +14,10 @@ import org.jspecify.annotations.Nullable;
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record UpstreamRoute(@Nullable String settledCostUsd, @Nullable String providerReceipt) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("settled_cost_usd", "provider_receipt");
+    private static final String SETTLED_COST_USD = "settled_cost_usd";
+    private static final String PROVIDER_RECEIPT = "provider_receipt";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(SETTLED_COST_USD, PROVIDER_RECEIPT);
 
     /**
      * Serializes non-null route fields to JSON.
@@ -24,10 +27,10 @@ public record UpstreamRoute(@Nullable String settledCostUsd, @Nullable String pr
     public JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
         if (settledCostUsd != null) {
-            b.put("settled_cost_usd", settledCostUsd);
+            b.put(SETTLED_COST_USD, settledCostUsd);
         }
         if (providerReceipt != null) {
-            b.put("provider_receipt", providerReceipt);
+            b.put(PROVIDER_RECEIPT, providerReceipt);
         }
         return b.build();
     }
@@ -53,8 +56,8 @@ public record UpstreamRoute(@Nullable String settledCostUsd, @Nullable String pr
                         .toException();
             }
         }
-        String cost = optString(obj.get("settled_cost_usd"), "settled_cost_usd");
-        String receipt = optString(obj.get("provider_receipt"), "provider_receipt");
+        String cost = optString(obj.get(SETTLED_COST_USD), SETTLED_COST_USD);
+        String receipt = optString(obj.get(PROVIDER_RECEIPT), PROVIDER_RECEIPT);
         return new UpstreamRoute(cost, receipt);
     }
 

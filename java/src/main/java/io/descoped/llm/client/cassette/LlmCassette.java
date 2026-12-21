@@ -20,11 +20,15 @@ import java.util.Set;
 public record LlmCassette(
         String scenario, Set<ProviderCapability> capabilities, List<CassetteEntry> entries) {
 
-    private static final Set<String> KNOWN_FIELDS = Set.of("scenario", "capabilities", "entries");
+    private static final String SCENARIO = "scenario";
+    private static final String CAPABILITIES = "capabilities";
+    private static final String ENTRIES = "entries";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(SCENARIO, CAPABILITIES, ENTRIES);
 
     /** Compact constructor creating defensive immutable copies. */
     public LlmCassette {
-        Objects.requireNonNull(scenario, "scenario");
+        Objects.requireNonNull(scenario, SCENARIO);
         capabilities =
                 capabilities == null || capabilities.isEmpty()
                         ? Set.of()
@@ -47,9 +51,9 @@ public record LlmCassette(
             entryVals.add(e.toJson());
         }
         return JsonValue.objectBuilder()
-                .put("scenario", scenario)
-                .put("capabilities", JsonValue.array(caps))
-                .put("entries", JsonValue.array(entryVals))
+                .put(SCENARIO, scenario)
+                .put(CAPABILITIES, JsonValue.array(caps))
+                .put(ENTRIES, JsonValue.array(entryVals))
                 .build();
     }
 
@@ -75,14 +79,14 @@ public record LlmCassette(
             }
         }
         String scenario =
-                obj.getString("scenario")
+                obj.getString(SCENARIO)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "LlmCassette missing 'scenario'")
                                                 .toException());
         JsonValue.JsonArray capsArr =
-                obj.getArray("capabilities")
+                obj.getArray(CAPABILITIES)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -104,7 +108,7 @@ public record LlmCassette(
             }
         }
         JsonValue.JsonArray entriesArr =
-                obj.getArray("entries")
+                obj.getArray(ENTRIES)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(

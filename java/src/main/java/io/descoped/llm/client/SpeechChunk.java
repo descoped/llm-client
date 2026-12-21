@@ -25,9 +25,9 @@ public sealed interface SpeechChunk permits SpeechChunk.Audio, SpeechChunk.End {
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Audio that
-                    && Arrays.equals(data, that.data)
-                    && mediaType.equals(that.mediaType);
+            return other instanceof Audio(var otherData, var otherMediaType)
+                    && Arrays.equals(data, otherData)
+                    && mediaType.equals(otherMediaType);
         }
 
         @Override

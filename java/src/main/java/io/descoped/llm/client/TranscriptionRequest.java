@@ -33,12 +33,17 @@ public record TranscriptionRequest(
         boolean wordTimestamps,
         boolean speakers,
         JsonValue.JsonObject providerOptions) {
+    private static final String MODEL = "model";
+    private static final String AUDIO = "audio";
+    private static final String LANGUAGES = "languages";
+    private static final String VOCABULARY = "vocabulary";
+
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    "model",
-                    "audio",
-                    "languages",
-                    "vocabulary",
+                    MODEL,
+                    AUDIO,
+                    LANGUAGES,
+                    VOCABULARY,
                     "prompt",
                     "word_timestamps",
                     "speakers",
@@ -46,10 +51,10 @@ public record TranscriptionRequest(
 
     /** Compact constructor taking immutable copies of the lists. */
     public TranscriptionRequest {
-        Objects.requireNonNull(model, "model");
-        Objects.requireNonNull(audio, "audio");
-        languages = List.copyOf(Objects.requireNonNull(languages, "languages"));
-        vocabulary = List.copyOf(Objects.requireNonNull(vocabulary, "vocabulary"));
+        Objects.requireNonNull(model, MODEL);
+        Objects.requireNonNull(audio, AUDIO);
+        languages = List.copyOf(Objects.requireNonNull(languages, LANGUAGES));
+        vocabulary = List.copyOf(Objects.requireNonNull(vocabulary, VOCABULARY));
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -184,10 +189,10 @@ public record TranscriptionRequest(
     public static TranscriptionRequest fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "TranscriptionRequest", KNOWN_FIELDS);
         return new TranscriptionRequest(
-                fields.string("model"),
-                MediaSource.fromJson(fields.object("audio")),
-                Objects.requireNonNullElse(fields.optionalStrings("languages"), List.of()),
-                Objects.requireNonNullElse(fields.optionalStrings("vocabulary"), List.of()),
+                fields.string(MODEL),
+                MediaSource.fromJson(fields.object(AUDIO)),
+                Objects.requireNonNullElse(fields.optionalStrings(LANGUAGES), List.of()),
+                Objects.requireNonNullElse(fields.optionalStrings(VOCABULARY), List.of()),
                 fields.optionalString("prompt"),
                 Boolean.TRUE.equals(fields.optionalBoolean("word_timestamps")),
                 Boolean.TRUE.equals(fields.optionalBoolean("speakers")),

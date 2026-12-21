@@ -48,7 +48,7 @@ class WellFormedTextTest {
     }
 
     @Test
-    void loneSurrogateInTheBodyIsConfiguration() throws Exception {
+    void loneSurrogateInTheBodyIsConfiguration() {
         try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
             LlmRequest req = request("m", Message.user(LONE));
             assertInstanceOf(
@@ -65,7 +65,7 @@ class WellFormedTextTest {
     }
 
     @Test
-    void loneSurrogateInReplayedToolArgumentsIsConfiguration() throws Exception {
+    void loneSurrogateInReplayedToolArgumentsIsConfiguration() {
         try (LlmProvider provider = LlmProviders.openai("sk-test", CLOSED, null)) {
             ContentBlock.ToolUse call =
                     new ContentBlock.ToolUse(
@@ -85,7 +85,7 @@ class WellFormedTextTest {
     }
 
     @Test
-    void loneSurrogateInThePromptOfARecordingIsConfiguration() throws Exception {
+    void loneSurrogateInThePromptOfARecordingIsConfiguration() {
         try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
             TranscriptionRequest req =
                     new TranscriptionRequest("m", MediaSource.base64("audio/wav", "UklGRg=="))
@@ -97,7 +97,7 @@ class WellFormedTextTest {
     }
 
     @Test
-    void loneSurrogateInThePromptOfAnImageIsConfiguration() throws Exception {
+    void loneSurrogateInThePromptOfAnImageIsConfiguration() {
         try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
             assertInstanceOf(
                     LlmProviderError.Configuration.class,
@@ -110,7 +110,7 @@ class WellFormedTextTest {
     }
 
     @Test
-    void loneSurrogateInTheTextOfSpeechIsConfiguration() throws Exception {
+    void loneSurrogateInTheTextOfSpeechIsConfiguration() {
         try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
             assertInstanceOf(
                     LlmProviderError.Configuration.class,
@@ -125,7 +125,7 @@ class WellFormedTextTest {
     }
 
     @Test
-    void loneSurrogateInAPathSegmentOrQueryValueIsConfiguration() throws Exception {
+    void loneSurrogateInAPathSegmentOrQueryValueIsConfiguration() {
         try (LlmProvider provider = LlmProviders.gemini("key", CLOSED, null)) {
             LlmRequest req = request("g-" + LONE, Message.user("hi"));
             assertInstanceOf(
@@ -145,7 +145,7 @@ class WellFormedTextTest {
      * gets its permit back with the {@code configuration} error, and nothing is sent.
      */
     @Test
-    void textThatIsNotWellFormedFailsAfterAdmissionOnEveryOperation() throws Exception {
+    void textThatIsNotWellFormedFailsAfterAdmissionOnEveryOperation() {
         List<Map.Entry<String, Call>> calls =
                 List.of(
                         Map.entry("dispatch", p -> p.dispatch(request("m", Message.user(LONE)))),
@@ -201,7 +201,7 @@ class WellFormedTextTest {
     }
 
     @Test
-    void wellFormedTextThatLooksLikeAnEscapeIsSent() throws Exception {
+    void wellFormedTextThatLooksLikeAnEscapeIsSent() {
         try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
             for (String text : List.of("back\\ud800slash", "\\\\ud800", "pair 😀")) {
                 LlmRequest req = request("m", Message.user(text));
@@ -275,7 +275,7 @@ class WellFormedTextTest {
                                     try (Socket client = socket.accept()) {
                                         reply(client, answered ? lastData : firstData);
                                         answered = true;
-                                    } catch (IOException closed) {
+                                    } catch (IOException _) {
                                         return;
                                     }
                                 }
