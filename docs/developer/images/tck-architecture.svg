@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img" aria-labelledby="tck-title tck-desc">
   <title id="tck-title">Architecture of the shared conformance suite</title>
-  <desc id="tck-desc">From left to right: tck/manifest.json and spec/schemas define required case IDs and Draft 2020-12 schemas. They feed two shared layers in tck/: Layer 1 pure JSON vectors in tck/vectors/*.json and Layer 2 HTTP and SSE scenarios in tck/wire/*.json served by the loopback llm-client-tck-server. Five language runners (Rust, TypeScript, Python, Java, Go) run both layers and write tck-report-*.json files. tck/verify_parity.py validates schemas, fixtures, and all language reports against the manifest.</desc>
+  <desc id="tck-desc">From left to right: tck/manifest.json and spec/schemas define required case IDs and Draft 2020-12 schemas. They feed two shared layers in tck/: Layer 1 pure JSON vectors in tck/vectors/*.json and Layer 2 HTTP and SSE scenarios in tck/wire/*.json served by the loopback llm-client-tck-server. The language runners (Rust, TypeScript, Python, Java, Go) run both layers and write tck-report-*.json files. tck/verify_parity.py validates schemas, fixtures, and all language reports against the manifest.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -69,9 +69,9 @@
   <path class="edge" d="M356 75 H388" marker-end="url(#tck-arrow)"/>
   <path class="edge" d="M358 213 H388" marker-start="url(#tck-arrow)" marker-end="url(#tck-arrow)"/>
 
-  <!-- Column 3: Five language runners -->
+  <!-- Column 3: the language runners -->
   <rect class="box" x="390" y="46" width="134" height="196" rx="8"/>
-  <text class="title" x="402" y="70">Five runners</text>
+  <text class="title" x="402" y="70">Language runners</text>
   <text x="402" y="96">Rust</text>
   <text x="402" y="116">TypeScript</text>
   <text x="402" y="136">Python</text>

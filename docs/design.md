@@ -9,7 +9,7 @@ order: 2
 ![What llm-client owns and what stays in your application](images/boundary.svg)
 
 `llm-client` implements one wire boundary across six languages: Rust, TypeScript, Python, Java, Kotlin, and Go. Eight
-invariants keep the five implementations (Kotlin uses the Java 25 artifact directly) small, predictable, and
+invariants keep the implementations (Kotlin uses the Java 25 artifact directly) small, predictable, and
 interchangeable.
 
 ## One narrow wire boundary
@@ -115,7 +115,7 @@ stack.
 
 [`spec/v0.1.md`](../spec/v0.1.md) and its Draft 2020-12 JSON schemas define every rule once. The shared suite in
 [`tck/`](../tck/README.md) runs pure rule vectors, loopback HTTP and SSE wire scenarios, and RFC 8785 (JCS) cassette
-digests against all five implementations.
+digests against every implementation.
 
 A parity gate verifies that every language passes the complete manifest, apart from the cases it lists
 as not applicable to a language. See

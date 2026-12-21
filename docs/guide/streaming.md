@@ -77,7 +77,7 @@ flowchart LR
     fin --> resp["LlmResponse"]
 ```
 
-Each vendor adapter maps wire SSE frames into a closed set of fifteen `StreamingChunk` kinds. See
+Each vendor adapter maps wire SSE frames into a closed set of `StreamingChunk` kinds. See
 [Names across languages](names.md) for the exact type and method names in Rust, TypeScript, Java, and Go.
 
 | Chunk kind | Python class | Fields and meaning |
@@ -111,7 +111,7 @@ languages.
   `max_tokens`, `stop_sequence` or `filtered`, and rejected otherwise.
 - **Finish reason parity.** When at least one tool call completes and `finish_reason` is `end_turn`, `finalize`
   normalizes `finish_reason` to `tool_use` to match `dispatch`.
-- **Aggregator errors.** All seven `AggregatorError` variants (`overlapping_tool_use_start`, `unstarted_tool_use_delta`,
+- **Aggregator errors.** The `AggregatorError` variants (`overlapping_tool_use_start`, `unstarted_tool_use_delta`,
   `unstarted_tool_use_signature`, `unstarted_tool_use_stop`, `invalid_tool_args`, `missing_finish_reason`, and
   `unterminated_tool_use`) surface from `collect_stream` as `LlmProviderError` with kind `parse`.
 

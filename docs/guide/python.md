@@ -1,7 +1,8 @@
 ---
 title: Python
 description: >-
-  Python 3.11 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
+  Python 3.11 idioms and runnable examples for providers, requests, tools, reasoning, structured output, streaming,
+  errors, retries, cancellation and observers.
 order: 27
 section: Languages
 ---
@@ -115,8 +116,7 @@ profile: Pong
 
 ## Requests and responses
 
-See [Requests](requests.md), [Responses](responses.md), and [Structured output](structured-output.md) for request
-fields, message helpers, content blocks, and JSON schema rules.
+See [Requests](requests.md) and [Responses](responses.md) for request fields, message helpers, and content blocks.
 
 `dispatch` and `dispatch_stream` accept either a frozen `LlmRequest` dataclass or a plain `Mapping[str, Any]` validated
 by `LlmRequest.from_dict`. Sequence fields on `LlmRequest` and `Message` are copied into tuples on construction.
@@ -216,6 +216,233 @@ This script runs offline through `ReplayProvider` and prints this output.
 text: Hello!
 json: Oslo Norway
 replay: assistant 1
+```
+
+## Tool use
+
+See [Tool use](tool-use.md) for tool choice, the multi-turn loop, results with images and files, and a complete example
+in Python.
+
+`ToolDefinition(name, description, input_schema, strict=None, defer_loading=None)` takes the schema as a plain `dict`.
+Each `ToolChoice` variant is a class of its own: `ToolChoiceAuto()`, `ToolChoiceNone()`, `ToolChoiceRequired()` and
+`ToolChoiceTool(name=...)`. `response.tool_uses` is a tuple of `ToolUseBlock`, whose `input` is a `dict[str, Any]`.
+`Message.tool_result` and `Message.tool_error` take the `ToolUseBlock` itself or its `id`. `ToolResultBlock` takes
+`media` (a tuple of `ImageBlock` and `DocumentBlock`) and `data` (a `dict`) as keyword arguments.
+
+A reply can ask for several calls. These functions run them at once with `asyncio.gather` and answer an unknown tool
+with an error result, which the model reads. In the loop, append `await answer(response.tool_uses)` after
+`response.to_assistant_message()`.
+
+```python
+import asyncio
+
+from descoped_llm_client import Message, ToolResultBlock, ToolUseBlock
+
+
+async def get_weather(city: str) -> str:
+    return f"{city}: 14 C, clear"
+
+
+TOOLS = {"get_weather": get_weather}
+
+
+async def run_call(call: ToolUseBlock) -> ToolResultBlock:
+    tool = TOOLS.get(call.name)
+    if tool is None:
+        return ToolResultBlock(
+            tool_use_id=call.id, output=f"unknown tool {call.name}", is_error=True
+        )
+    return ToolResultBlock(tool_use_id=call.id, output=await tool(**call.input), is_error=False)
+
+
+async def answer(calls: tuple[ToolUseBlock, ...]) -> Message:
+    results = await asyncio.gather(*(run_call(call) for call in calls))
+    return Message.tool_results(results)
+```
+
+## Provider tools
+
+See [Provider tools](provider-tools.md) for what each tool does, the provider kinds that have it, its options, sources,
+and examples in Python.
+
+Each provider tool is a frozen dataclass: `WebSearch`, `WebFetch`, `CodeExecution`, `FileSearch`, `Mcp` with its
+`McpServer` entries, and `ToolSearch`. `ProviderTool` is their union, and `LlmRequest(provider_tools=[...])` takes a
+list of them. Options are keyword arguments, and an option left at `None` is not sent. A list option (`allowed_domains`,
+`blocked_domains`, `stores`, `allowed_tools`) given a bare `str` fails with `configuration`, because Python would read
+it as a list of letters. `FileSearch.filter` is a `dict` on `openai` and a `str` on `gemini`.
+
+What the provider did comes back as `ProviderToolBlock`, with `provider` and `data` (a `dict`). Each `TextBlock` has
+`citations`, a tuple of `Citation`. `response.container_id` is a property; give it to `CodeExecution(container=...)`.
+
+`McpServer.authorization` takes an `OauthBearerCredential`, which stays yours to close. Keep it open with `with` until
+the call has returned:
+
+```python
+import asyncio
+import os
+
+from descoped_llm_client import (
+    LlmRequest,
+    Mcp,
+    McpServer,
+    Message,
+    OauthBearerCredential,
+    anthropic,
+)
+
+
+async def main() -> None:
+    async with anthropic(
+        os.environ["ANTHROPIC_API_KEY"], base_url=os.environ.get("ANTHROPIC_BASE_URL")
+    ) as provider:
+        with OauthBearerCredential(os.environ["MCP_ACCESS_TOKEN"]) as token:
+            tickets = McpServer(
+                name="tickets", url="https://mcp.example.com/mcp", authorization=token
+            )
+            request = LlmRequest(
+                model="claude-haiku-5-5",
+                messages=[Message.user("List my open tickets.")],
+                max_tokens=2048,
+                provider_tools=[Mcp(servers=[tickets])],
+            )
+            reply = await provider.dispatch(request)
+    print(reply.text)
+
+
+asyncio.run(main())
+```
+
+Against the local loopback test server (`tck/server`), with a session that checks the token is sent to the provider as
+the server's authorization and answers with one text block, this script prints this output.
+
+```text
+You have two open tickets.
+```
+
+## Computer use
+
+See [Computer use](computer-use.md) for the environments each provider kind takes, the actions, the answer to an action,
+safety checks, and a complete example in Python.
+
+Set `LlmRequest(computer_use=ComputerUse(environment=ComputerEnvironment.BROWSER))`. `ComputerEnvironment` is a
+`StrEnum` with `BROWSER`, `MOBILE` and `DESKTOP`, and `excluded_actions` takes a sequence of the provider's action
+names. Each action arrives as a `ToolUseBlock` in `response.tool_uses`; `call.toolset` tells it from a call to your own
+tools, and is `None` on `gemini`. Answer with
+`ToolResultBlock(tool_use_id=call.id, output="", is_error=False, media=(screenshot,))`, and put a provider's own fields,
+such as a safety check's consent, in `data` as a `dict`.
+
+## Reasoning
+
+See [Reasoning](reasoning.md) for how each provider kind sends the effort, the thinking blocks, multi-turn replay, and a
+complete example in Python.
+
+`ReasoningEffort` is a `StrEnum` (`NONE`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`, `MAX`), so
+`ReasoningEffort("high")` reads a level from a string. Pass it as `LlmRequest(reasoning=...)`; `None`, the default,
+sends no reasoning field. Reasoning comes back as `ThinkingBlock` (`text`, `signature`, `encrypted`) and
+`RedactedThinkingBlock` (`data`), and `response.thinking` joins the `text` of the thinking blocks.
+
+An `openai_compatible` server takes its thinking text back only when the profile names the field, as a `ReasoningField`.
+The direct factory has no parameter for it, so build the profile:
+
+```python
+import os
+
+from descoped_llm_client import (
+    ApiKeyCredential,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
+    ReasoningField,
+    create_provider,
+)
+
+profile = ProviderProfile.create(
+    ProviderProfileParams(
+        id="cerebras",
+        kind=ProviderKind.OPENAI_COMPATIBLE,
+        base_url=os.environ["LLM_BASE_URL"],
+        reasoning_field=ReasoningField.REASONING,
+    )
+)
+with ApiKeyCredential(os.environ["LLM_API_KEY"]) as cred:
+    provider = create_provider(profile, cred)
+```
+
+Against the local loopback test server (`tck/server`), scenario `wire/openai-chat/reasoning-field-replayed`, this
+provider sends the earlier thinking text back as `reasoning`.
+
+## Structured output
+
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, tool coercion, and a complete
+example in Python.
+
+`ResponseFormatJsonSchema(name=..., schema=...)` takes the schema as a plain `dict`; `ResponseFormatAuto()` is the
+default. `response.parse_json()` returns what the JSON holds (`Any`). `validate_dialect(schema)` returns `None` or
+raises `DialectViolationError`, whose `violation` is a `DialectViolation` with `path` and `reason`. Before a call,
+`dispatch` raises the same violation as an `LlmProviderError` with `kind == "configuration"`.
+
+`coerce_via_tool_use` returns a `(ToolDefinition, ToolChoiceTool)` pair. `extract_coerced_response` returns the call's
+`input` as a `dict`, or raises `CoercionError`, which is not an `LlmProviderError`. Match on its `detail`:
+
+```python
+import asyncio
+import os
+from typing import assert_never
+
+from descoped_llm_client import (
+    CoercionError,
+    LlmRequest,
+    Message,
+    NoToolUseBlockDetail,
+    ToolNameMismatchDetail,
+    coerce_via_tool_use,
+    extract_coerced_response,
+    openai,
+)
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"city": {"type": "string"}, "temp_c": {"type": "integer", "minimum": -90}},
+    "required": ["city", "temp_c"],
+}
+
+
+async def main() -> None:
+    tool, choice = coerce_via_tool_use("report_weather", "Report the weather in a city.", SCHEMA)
+    request = LlmRequest(
+        model="gpt-6-luna",
+        messages=[Message.user("Report the weather in Oslo.")],
+        max_tokens=128,
+        tools=[tool],
+        tool_choice=choice,
+    )
+    async with openai(
+        os.environ["OPENAI_API_KEY"], base_url=os.environ.get("OPENAI_BASE_URL")
+    ) as provider:
+        response = await provider.dispatch(request)
+
+    try:
+        print(extract_coerced_response(response, tool.name))
+    except CoercionError as err:
+        match err.detail:
+            case NoToolUseBlockDetail():
+                print("the model answered without the tool")
+            case ToolNameMismatchDetail(found=found):
+                print(f"the model called {found}")
+            case _:
+                assert_never(err.detail)
+
+
+asyncio.run(main())
+```
+
+The schema holds `minimum`, which the dialect refuses and tool coercion lets through. Against the local loopback test
+server (`tck/server`), a session that answers with a `report_weather` call prints the first line, and one that answers
+with text prints the second.
+
+```text
+{'city': 'Oslo', 'temp_c': 12}
+the model answered without the tool
 ```
 
 ## Embeddings
@@ -410,6 +637,76 @@ Against a loopback `tck/server` session returning HTTP 400 `context_length_excee
 ```text
 error: context exceeded for gpt-6.2-sol
 ```
+
+## Retries and limiters
+
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries,
+the retry budget, the AIMD rules, and an example of a limiter in Python.
+
+`RateLimitRetry` and `ResilientRetry` take keyword-only arguments, with durations in `float` seconds, and `NoRetry()`
+takes none. Pass a policy as `ClientOptions(retry_policy=...)`. `ResilientRetry`'s retry budget belongs to the
+instance, and its `budget_tokens` property reads it. `AimdLimiter` takes an optional `AimdParams`; pass it as
+`ClientOptions(limiter=...)`. One instance of each can serve several providers, on any event loop or thread:
+
+```python
+import asyncio
+import os
+
+from descoped_llm_client import (
+    AimdLimiter,
+    AimdParams,
+    ClientOptions,
+    LlmRequest,
+    Message,
+    ResilientRetry,
+    anthropic,
+    openai,
+)
+
+
+async def main() -> None:
+    options = ClientOptions(
+        retry_policy=ResilientRetry(max_retries=4, max_elapsed=60.0),
+        limiter=AimdLimiter(AimdParams(initial_limit=16, max_limit=16)),
+    )
+    question = [Message.user("Name a prime above 100.")]
+    async with (
+        openai(
+            os.environ["OPENAI_API_KEY"],
+            base_url=os.environ.get("OPENAI_BASE_URL"),
+            options=options,
+        ) as gpt,
+        anthropic(
+            os.environ["ANTHROPIC_API_KEY"],
+            base_url=os.environ.get("ANTHROPIC_BASE_URL"),
+            options=options,
+        ) as claude,
+    ):
+        replies = await asyncio.gather(
+            gpt.dispatch(LlmRequest(model="gpt-6-luna", messages=question, max_tokens=64)),
+            claude.dispatch(LlmRequest(model="claude-haiku-5-5", messages=question, max_tokens=64)),
+        )
+    for reply in replies:
+        print(reply.text)
+
+
+asyncio.run(main())
+```
+
+Against the local loopback test server (`tck/server`), with an `openai` session that answers `503` and then `200`,
+`ResilientRetry` sends the request a second time, and this script prints this output.
+
+```text
+101
+103
+```
+
+`AimdParams(max_limit=16)` alone fails with `configuration`, because `initial_limit` stays at `64`.
+
+`RetryPolicy` and `Limiter` are `Protocol` classes, so your own policy or limiter needs no base class. A policy's
+`decide(context)` is synchronous and returns `RetryDecisionStop()` or `RetryDecisionRetry(delay_ms=..., source=...)`,
+with a `RetrySource`. Add `on_success(info)` only when the policy keeps state across calls. A limiter's
+`acquire(info, cancel)` is a coroutine that returns a `Permit`, whose `release(outcome)` is synchronous.
 
 ## Cancellation
 

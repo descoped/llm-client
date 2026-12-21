@@ -98,7 +98,7 @@ flowchart TD
 first `ambiguous_provider`. Unserved models (`no_configured_provider`) are allowed so one shared catalog can span
 deployments with different active providers.
 
-`ModelRouteError` is a closed error with three kinds (see [Errors](errors.md)):
+`ModelRouteError` is a closed error with these kinds (see [Errors](errors.md)):
 
 - `not_in_catalog` (`model`): no `ModelSpec` matches `model` by `id` or `aliases`.
 - `no_configured_provider` (`model`, `providers`): catalog entries match, but zero configured profiles serve them.

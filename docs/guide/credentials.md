@@ -14,7 +14,7 @@ details, and [Glossary](../glossary.md#credential) for the term definition.
 
 ## Credential variants and input rules
 
-`ProviderCredential` is a closed sum type with three variants. Each language exposes these variants under native
+`ProviderCredential` is a closed sum type. Each language exposes these variants under native
 constructor names listed in [Names across languages](names.md).
 
 - `api_key` holds an API key string (`key`).
@@ -50,7 +50,7 @@ credential's `project` and `location`, and requires a non-empty `access_token` a
 
 ## Auth mode projections
 
-`ProviderAuthMode` is a closed, secret-free enum with four variants: `unspecified`, `api_key`, `oauth_bearer`, and
+`ProviderAuthMode` is a closed, secret-free enum: `unspecified`, `api_key`, `oauth_bearer`, and
 `gcp_adc`. Calling `auth_mode()` on a `ProviderCredential` returns its variant.
 
 Calling `auth_mode()` on an `LlmProvider` returns `unspecified` for a keyless loopback `openai_compatible` provider,

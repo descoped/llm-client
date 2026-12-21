@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img" aria-labelledby="repository-title repository-desc">
   <title id="repository-title">How llm-client is built and tested</title>
-  <desc id="repository-desc">One specification defines the behaviour. One shared test suite, made of pure vectors, HTTP and SSE wire scenarios run against a loopback server, and a parity gate, checks it. Five independent implementations, Rust, TypeScript, Python, Java and Go, each pass every case of the suite.</desc>
+  <desc id="repository-desc">One specification defines the behaviour. One shared test suite, made of pure vectors, HTTP and SSE wire scenarios run against a loopback server, and a parity gate, checks it. The implementations in Rust, TypeScript, Python, Java and Go each pass every case of the suite.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -48,7 +48,7 @@
   <text class="small" x="228" y="180">HTTP and SSE, loopback server</text>
   <rect class="part" x="216" y="202" width="228" height="48" rx="6"/>
   <text class="title" x="228" y="222">Parity gate</text>
-  <text class="small" x="228" y="240">all five pass the whole manifest</text>
+  <text class="small" x="228" y="240">each passes the whole manifest</text>
   <path class="edge" d="M460 154 H490"/>
   <path class="edge" d="M490 42 V266"/>
   <path class="edge" d="M490 42 H518" marker-end="url(#repository-arrow)"/>

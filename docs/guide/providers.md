@@ -1,19 +1,19 @@
 ---
 title: Providers and endpoints
-description: The five provider kinds, profile endpoint rules, direct factories and choosing Responses or Chat Completions.
+description: The provider kinds, profile endpoint rules, direct factories and choosing Responses or Chat Completions.
 order: 2
 section: Core
 ---
 
 # Providers and endpoints
 
-llm-client separates wire protocol selection, endpoint configuration, and secret material into three types.
+llm-client separates wire protocol selection, endpoint configuration, and secret material into separate types.
 `ProviderKind` selects the adapter, `ProviderProfile` holds secret-free endpoint settings, and `ProviderCredential`
 holds the secret. See [Provider kind](../glossary.md#provider-kind) and [Credentials](credentials.md).
 
-![The five provider kinds, their wires and what builds them](images/provider-kinds.svg)
+![The provider kinds, their wires and what builds them](images/provider-kinds.svg)
 
-## The five provider kinds
+## Provider kinds
 
 Each `ProviderKind` binds to one wire adapter, default endpoint, and set of accepted credentials. Passing an
 incompatible credential to `create_provider` fails closed with a configuration error.
@@ -26,7 +26,7 @@ incompatible credential to `create_provider` fails closed with a configuration e
 | `anthropic` | Anthropic Messages (`POST /v1/messages`) | `https://api.anthropic.com` | `api_key` (`x-api-key`) or `oauth_bearer` |
 | `openrouter` | OpenRouter Chat Completions (`POST /chat/completions`) | `https://openrouter.ai/api/v1` (resolves to `/api/v1/chat/completions`) | `api_key` (`Authorization: Bearer`) |
 
-The `openai` adapter enforces `min_output_tokens` of 16, while the other four kinds enforce 1. All five kinds append
+The `openai` adapter enforces `min_output_tokens` of 16, while the other kinds enforce 1. Every kind appends
 their wire paths to `base_url` after stripping trailing slashes.
 
 ## Profiles and endpoint rules
@@ -37,7 +37,7 @@ their wire paths to `base_url` after stripping trailing slashes.
 Validation enforces these rules at construction and refuses violations with `ProfileError`:
 
 - `id` matches `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`.
-- `base_url` is required for `openai_compatible` and optional for the other four kinds.
+- `base_url` is required for `openai_compatible` and optional for the other kinds.
 - `base_url` must use `https://`, or `http://` only on exact loopback hosts (`localhost` case-insensitive, `127.0.0.1`,
   or `[::1]`) judged on the host as written. A plain `http://` request is always sent direct, never through a proxy.
 - `base_url` must be written `scheme://authority` with a non-empty authority, so `http:localhost`, `http:/host`,
@@ -58,7 +58,7 @@ Validation enforces these rules at construction and refuses violations with `Pro
 
 ## Direct factories and create_provider
 
-Direct factories build a single provider with a fixed profile ID and inline credential parameters. The seven factories
+Direct factories build a single provider with a fixed profile ID and inline credential parameters. The factories
 are `openai`, `anthropic`, `gemini`, `gemini_vertex`, `openrouter`, `openai_compatible`, and `azure_openai`.
 
 Use `create_provider(profile, credential, options)` to load profiles from config, set `serves`, run multiple profiles

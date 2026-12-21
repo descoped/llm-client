@@ -9,7 +9,7 @@ order: 6
 
 This page covers the GitHub Actions workflows, dependency update policy, opt-in live vendor smoke tests, and release
 packaging coordinates. For conformance test mechanics, see [Conformance suite](tck.md). For making contract changes
-across all five implementations, see [Changing behaviour](changing-behaviour.md).
+across every implementation, see [Changing behaviour](changing-behaviour.md).
 
 ## Continuous integration
 
@@ -21,7 +21,7 @@ quickstart tests parse those README files directly). Changes limited to other Ma
 
 The `changes` job inspects the diff and enables only affected targets: a single-language code change (or an edit to
 `ts/README.md` or `python/README.md`) runs that language's matrix alone, while changes to `spec/schemas/**`, `tck/**`
-(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. Each
+(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and every implementation. Each
 OpenTelemetry package in `otel/` has a job of its own, which runs when that package, its client, or the shared
 `otel/vectors.json` changes. A pull
 request diffs against its base. A push to `main` diffs from the head commit of the last successful `ci.yml` run on
@@ -31,7 +31,7 @@ enabled, the `tck` job validates Draft 2020-12 JSON schemas, TCK vectors, wire s
 `tck/verify_parity.py --require-jsonschema`, and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 and `cargo test --locked` on `tck/server`.
 
-Five per-language jobs run after `changes` (and `tck` when `tck` is enabled). Each job checks formatting, linting,
+The per-language jobs run after `changes` (and `tck` when `tck` is enabled). Each job checks formatting, linting,
 types, and unit plus conformance tests, and verifies its `tck-report-<lang>.json` against `tck/manifest.json`.
 
 | Language | Toolchain matrix in `ci.yml` | Verification steps |
@@ -81,7 +81,7 @@ taken from the packages' own manifests: `sonar.python.version` lists 3.11 to 3.1
 JDK 25 as `sonar.java.jdkHome`, the TypeScript analysis reads the two packages' `tsconfig.json`, and the Go analysis
 reads the `go` directive of each `go.mod`.
 
-Every language has two jobs, and the five languages run side by side. Its coverage job runs the tests of the library and
+Every language has two jobs, and the languages run side by side. Its coverage job runs the tests of the library and
 its OpenTelemetry package with coverage, on the newest version `ci.yml` runs: `cargo llvm-cov` for Rust (and
 `tck/server`), vitest's v8 coverage for TypeScript, `pytest-cov` for Python, JaCoCo through the Maven profile `coverage`
 for Java, and `go test -coverprofile` for Go. The Rust job also writes clippy's JSON report for each crate, with the
@@ -125,7 +125,7 @@ full analysis of every main and test file.
 for a three-day `minimumReleaseAge` soak. Digest updates, pin updates, and `@krantho/**` site packages are exempt from
 the soak.
 
-Non-major library updates across all five implementations arrive in one grouped pull request
+Non-major library updates across every implementation arrive in one grouped pull request
 (`non-major dependencies`). GitHub Actions stay in a separate pull request (`GitHub Actions`) pinned by full commit SHA.
 
 Renovate does not bump language floor versions (`java-jdk` is disabled, and `typescript` stays on `<7`). Lockfile
@@ -137,7 +137,7 @@ package they pick (the npm preset turns the soak off for it explicitly).
 
 Live vendor smoke tests call real vendor endpoints with your own credentials. `tck/live_smoke.py` runs them on a
 developer machine only and refuses to start when `CI` or `GITHUB_ACTIONS` is set. `just smoke` runs every vendor that
-has credentials in all five languages; name vendors and languages to run fewer, and `--dry-run` shows what would run
+has credentials in every language; name vendors and languages to run fewer, and `--dry-run` shows what would run
 and the most paid calls it can make, without calling anything.
 
 ```sh
@@ -148,7 +148,7 @@ just smoke-go anthropic
 
 `--models` runs one vendor once per model, each with its own cassettes in `target/live-smoke/<model>/` (a model name
 with `/`, as on OpenRouter, makes nested folders), and ends with the list of models that passed; a model that fails does
-not stop the next. The five languages send the same requests, so one language is enough to find out how each of a
+not stop the next. The languages send the same requests, so one language is enough to find out how each of a
 vendor's models behaves:
 
 ```sh
@@ -308,8 +308,8 @@ links.
 ## Releases and packaging
 
 Public releases are triggered manually by the owner from `main` using the release workflows described in
-[`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across the five client packages
-(supporting six languages) and the five OpenTelemetry packages in `otel/`, and bumps all ten to that version, but
+[`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across the client packages
+(supporting six languages) and the OpenTelemetry packages in `otel/`, and bumps every one to that version, but
 publishes only the packages it changes: the `Published:` line of the
 version's `CHANGELOG.md` section names them, and each release workflow refuses any other
 (`.github/scripts/check-release.sh`, `just release-check <version>`). A package that is not published skips that

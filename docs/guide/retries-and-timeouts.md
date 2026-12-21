@@ -1,7 +1,7 @@
 ---
 title: Retries and timeouts
 description: >-
-  Configure the four egress timeouts and the retry policy, and see how attempts are retried, redirects refused and
+  Configure the egress timeouts and the retry policy, and see how attempts are retried, redirects refused and
   response bodies capped.
 order: 18
 section: Reliability and security
@@ -9,10 +9,10 @@ section: Reliability and security
 
 # Retries and timeouts
 
-Every provider shares an [egress](../glossary.md#egress) transport layer configured through `ClientOptions`. It
-enforces four timeouts, runs each attempt through a retry policy and an optional limiter, refuses HTTP redirects, and
-caps buffered response bodies. Invalid options fail closed with `LlmProviderError` (`configuration`) before any
-network call.
+Every provider shares an [egress](../glossary.md#egress) transport layer configured through `ClientOptions`. It enforces
+timeouts on every phase of a call, runs each attempt through a retry policy and an optional limiter, refuses HTTP
+redirects, and caps buffered response bodies. Invalid options fail closed with `LlmProviderError` (`configuration`)
+before any network call.
 
 ## ClientOptions
 

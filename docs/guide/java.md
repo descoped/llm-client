@@ -1,8 +1,8 @@
 ---
 title: Java and Kotlin
 description: >-
-  Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
-  and observers.
+  Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, tools, reasoning, structured
+  output, streaming, errors, retries, limiters, cancellation and observers.
 order: 28
 section: Languages
 ---
@@ -175,6 +175,285 @@ Running against a recorded `ReplayProvider` prints the following output.
 text={"ok":true,"answer":42}
 answer=42
 assistantRole=ASSISTANT blocks=1
+```
+
+## Tool use
+
+See [Tool use](tool-use.md) for tool choice, the tool loop and what preflight refuses.
+
+`ToolDefinition` is a record of `name`, `description` and `inputSchema` (a `JsonValue`); the three-argument
+constructor leaves `strict` and `deferLoading` unset. `ToolChoice` is sealed: `ToolChoice.AUTO`, `NONE`, `REQUIRED` and
+`ToolChoice.tool(name)`. `reply.toolUses()` returns the `ContentBlock.ToolUse` records. Answer each with
+`ContentBlock.toolResult(call, output)` or `ContentBlock.toolError(call, error)` and send them in one
+`Message.toolResults(...)`. `ContentBlock.toolResult(id, output, media)` carries images and documents.
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.json.JsonCodec;
+import java.util.ArrayList;
+import java.util.List;
+
+var weather = new ToolDefinition(
+        "get_weather",
+        "Return current weather for a city.",
+        JsonCodec.parse("""
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["city"],
+                  "properties": { "city": { "type": "string" } }
+                }
+                """));
+
+var messages = new ArrayList<>(List.of(Message.user("What is the weather in Oslo?")));
+try (var provider = LlmProviders.openai(
+        System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"), ClientOptions.DEFAULTS)) {
+    for (int round = 0; round < 5; round++) {
+        var request = LlmRequest.builder("gpt-6-luna", messages, 128)
+                .tools(List.of(weather))
+                .toolChoice(ToolChoice.AUTO)
+                .build();
+        var reply = provider.dispatch(request);
+        if (reply.toolUses().isEmpty()) {
+            System.out.println(reply.text());
+            break;
+        }
+        messages.add(reply.toAssistantMessage());
+        var results = new ArrayList<ContentBlock.ToolResult>();
+        for (var call : reply.toolUses()) {
+            System.out.println("tool_call=" + call.name() + " id=" + call.id()
+                    + " input=" + JsonCodec.stringify(call.input()));
+            String city = call.input().getString("city").orElseThrow();
+            results.add(ContentBlock.toolResult(call, city + ": 14 C, clear"));
+        }
+        messages.add(Message.toolResults(results));
+    }
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`), with `OPENAI_BASE_URL` set to the session URL.
+
+```text
+tool_call=get_weather id=call_oslo_1 input={"city":"Oslo"}
+Oslo is currently 14 C and clear.
+```
+
+## Provider tools
+
+See [Provider tools](provider-tools.md) for what each tool does, which provider kinds have it, and its options.
+
+`ProviderTool` is sealed, with a static factory per kind: `webSearch()`, `webFetch()`, `codeExecution()`,
+`fileSearch(stores)`, `mcp(servers)` and `toolSearch()`. Options are `with*` methods that return a copy, such as
+`withMaxUses`, `withAllowedDomains`, `withUserLocation(new UserLocation(city, region, country, timezone))` and
+`codeExecution().withContainer(reply.containerId())`. `FileSearch.withFilter` takes a `String` for `gemini` and a
+`JsonValue.JsonObject` for `openai`. An MCP server is `new McpServer(name, url)` with `withAllowedTools`,
+`withAuthorization(ProviderCredential.oauthBearer(token))` and `withDeferLoading`; a deferred function tool is
+`tool.withDeferLoading(true)`. Pass the list to `providerTools(...)` on the builder.
+
+```java
+import io.descoped.llm.client.*;
+import java.util.List;
+
+var search = ProviderTool.webSearch()
+        .withMaxUses(2)
+        .withAllowedDomains(List.of("rust-lang.org"))
+        .withUserLocation(new UserLocation("Oslo", null, "NO", null));
+var request = LlmRequest.builder(
+                "claude-haiku-5-5",
+                List.of(Message.user("What is the newest stable version of Rust? One sentence.")),
+                1024)
+        .providerTools(List.of(search))
+        .build();
+
+try (var provider = LlmProviders.anthropic(
+        System.getenv("ANTHROPIC_API_KEY"), System.getenv("ANTHROPIC_BASE_URL"), ClientOptions.DEFAULTS)) {
+    var reply = provider.dispatch(request);
+    System.out.println(reply.text());
+    for (ContentBlock block : reply.content()) {
+        switch (block) {
+            case ContentBlock.Text(var _, var citations) ->
+                    citations.forEach(source -> System.out.println("source: " + source.url()));
+            case ContentBlock.ProviderTool(var _, var data) ->
+                    System.out.println("tool: " + data.getString("type").orElseThrow());
+            case ContentBlock.Media _, ContentBlock.ToolUse _, ContentBlock.ToolResult _,
+                    ContentBlock.Thinking _, ContentBlock.RedactedThinking _ -> {}
+        }
+    }
+    System.out.println("searches=" + reply.usage().webSearchRequests());
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`), with a scripted Anthropic answer.
+
+```text
+The newest stable release is Rust 1.100.1.
+tool: server_tool_use
+tool: web_search_tool_result
+source: https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/
+searches=1
+```
+
+A `FinishReason.Paused` answer is continued by appending `reply.toAssistantMessage()` and sending the request again.
+
+## Computer use
+
+See [Computer use](computer-use.md) for the environments, each provider's actions and the answer it takes.
+
+Set `computerUse(new ComputerUse(ComputerEnvironment.BROWSER))` on the builder, or
+`new ComputerUse(environment, excludedActions)` to leave actions out. The actions arrive in `reply.toolUses()`, and
+`call.toolset()` tells them from calls to your own tools. Answer with
+`ContentBlock.toolResult(call.id(), "", List.of(screenshot))`; the overload with a fourth `JsonValue.JsonObject`
+argument carries the provider's own fields, such as a safety acknowledgement.
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.json.JsonCodec;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+
+/** Carry out the call on your screen here, then return a new screenshot. */
+static ContentBlock.Image perform(ContentBlock.ToolUse call) throws IOException {
+    System.out.println(call.toolset() + " " + call.name() + ": " + JsonCodec.stringify(call.input()));
+    String png = Base64.getEncoder().encodeToString(Files.readAllBytes(Path.of("screen.png")));
+    return ContentBlock.image(MediaSource.base64("image/png", png));
+}
+
+void main() throws IOException {
+    var messages = new ArrayList<>(List.of(Message.user("Take a screenshot and name the color of the button.")));
+    try (var provider = LlmProviders.anthropic(
+            System.getenv("ANTHROPIC_API_KEY"), System.getenv("ANTHROPIC_BASE_URL"), ClientOptions.DEFAULTS)) {
+        for (int round = 0; round < 10; round++) {
+            var request = LlmRequest.builder("claude-haiku-5-5", messages, 2048)
+                    .computerUse(new ComputerUse(ComputerEnvironment.DESKTOP))
+                    .build();
+            var reply = provider.dispatch(request);
+            if (reply.toolUses().isEmpty()) {
+                System.out.println(reply.text());
+                break;
+            }
+            messages.add(reply.toAssistantMessage());
+            var results = new ArrayList<ContentBlock.ToolResult>();
+            for (var call : reply.toolUses()) {
+                results.add(ContentBlock.toolResult(call.id(), "", List.of(perform(call))));
+            }
+            messages.add(Message.toolResults(results));
+        }
+    }
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`), with scripted Anthropic answers.
+
+```text
+computer screenshot: {}
+The button is green.
+```
+
+## Reasoning
+
+See [Reasoning](reasoning.md) for how each provider kind takes the effort and replays thinking.
+
+`reasoning(ReasoningEffort.MEDIUM)` on the builder sets the effort; the enum runs from `NONE` to `MAX`. The answer holds
+`ContentBlock.Thinking(text, signature, encrypted)` and `ContentBlock.RedactedThinking(data)` blocks, and
+`reply.thinking()` joins the thinking text. Send `reply.toAssistantMessage()` back to keep the signatures. For an
+`openai_compatible` server that takes thinking text back, set `reasoningField(ReasoningField.REASONING_CONTENT)` or
+`REASONING` on `ProviderProfileParams.builder(...)` and build the provider with `LlmProviders.create`.
+
+```java
+import io.descoped.llm.client.*;
+import java.util.ArrayList;
+import java.util.List;
+
+var messages = new ArrayList<>(List.of(Message.user("Which prime follows 17?")));
+try (var provider = LlmProviders.anthropic(
+        System.getenv("ANTHROPIC_API_KEY"), System.getenv("ANTHROPIC_BASE_URL"), ClientOptions.DEFAULTS)) {
+    var first = provider.dispatch(LlmRequest.builder("claude-opus-4-8", messages, 1024)
+            .reasoning(ReasoningEffort.MEDIUM)
+            .build());
+    for (ContentBlock block : first.content()) {
+        switch (block) {
+            case ContentBlock.Thinking(var text, var signature, var _) ->
+                    System.out.println("thinking: " + text + " (signed: " + (signature != null) + ")");
+            case ContentBlock.RedactedThinking _ -> System.out.println("thinking: redacted");
+            case ContentBlock.Text(var text, var _) -> System.out.println("answer: " + text);
+            case ContentBlock.Media _, ContentBlock.ToolUse _, ContentBlock.ToolResult _,
+                    ContentBlock.ProviderTool _ -> {}
+        }
+    }
+
+    messages.add(first.toAssistantMessage());
+    messages.add(Message.user("And the next one?"));
+    var second = provider.dispatch(LlmRequest.builder("claude-opus-4-8", messages, 1024)
+            .reasoning(ReasoningEffort.MEDIUM)
+            .build());
+    System.out.println("follow-up: " + second.text());
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`), with scripted Anthropic answers.
+
+```text
+thinking: Check 18 (even), then 19 (prime). (signed: true)
+answer: 19
+follow-up: 23
+```
+
+## Structured output
+
+See [Structured output](structured-output.md) for the schema dialect, strict parsing and tool coercion.
+
+[Requests and responses](#requests-and-responses) shows `ResponseFormat.jsonSchema(name, schema)` and
+`reply.parseJson()`. The helpers live in `io.descoped.llm.client.schema`. `SchemaValidator.validateDialect(schema)`
+returns an `Optional<DialectViolation>` with `path()` and `reason()`, empty when the schema is in the dialect; it
+throws nothing. `ToolCoercion.coerceViaToolUse(name, description, schema)` returns a `CoercedTool` with `tool()` and
+`toolChoice()`. `ToolCoercion.extractCoercedResponse(reply, name)` returns the tool's input as a
+`JsonValue.JsonObject` or throws `CoercionException`, whose sealed `error()` is `NoToolUseBlock` or
+`ToolNameMismatch(expected, found)`.
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.error.*;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.schema.*;
+import java.util.List;
+
+var schema = JsonCodec.parse("""
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["city", "temp_c"],
+          "properties": {
+            "city": { "type": "string" },
+            "temp_c": { "type": "integer", "minimum": -90 }
+          }
+        }
+        """);
+SchemaValidator.validateDialect(schema)
+        .ifPresent(v -> System.out.println("outside the dialect: " + v.path() + " " + v.reason()));
+
+var coerced = ToolCoercion.coerceViaToolUse("weather", "Report the weather.", schema);
+var request = LlmRequest.builder("gpt-6-luna", List.of(Message.user("Report the Oslo temperature.")), 128)
+        .tools(List.of(coerced.tool()))
+        .toolChoice(coerced.toolChoice())
+        .build();
+try (var provider = LlmProviders.openai(
+        System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"), ClientOptions.DEFAULTS)) {
+    var data = ToolCoercion.extractCoercedResponse(provider.dispatch(request), "weather");
+    System.out.println(JsonCodec.stringify(data));
+} catch (CoercionException e) {
+    System.out.println(switch (e.error()) {
+        case CoercionError.NoToolUseBlock _ -> "no tool call in the answer";
+        case CoercionError.ToolNameMismatch(var expected, var found) -> found + " called, not " + expected;
+    });
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`), with a scripted OpenAI answer.
+
+```text
+outside the dialect: /properties/temp_c keyword 'minimum' is not allowed in cross-provider dialect
+{"city":"Oslo","temp_c":12}
 ```
 
 ## Embeddings
@@ -386,6 +665,55 @@ try {
 }
 ```
 
+## Retries and limiters
+
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries
+and how the limiter admits attempts.
+
+Policies live in `io.descoped.llm.client.egress` and limiters in `io.descoped.llm.client.limiter`. Set them with
+`retryPolicy(...)` and `limiter(...)` on `ClientOptions.builder()`. The default is `new RateLimitRetry()`;
+`new RateLimitRetry(params)` and `new ResilientRetry(params, maxElapsed, budget)` take a `RetryParams` from
+`RetryParams.builder()` or `RetryParams.DEFAULTS`, and `NoRetry.INSTANCE` never retries. Durations are
+`java.time.Duration`. `new AimdLimiter()`, or `new AimdLimiter(params)` with an `AimdParams` from
+`AimdParams.builder()`, is safe to share between providers; its `acquire` blocks the calling thread while an attempt
+waits. A policy of your own implements
+`RetryPolicy.decide` (and `onSuccess`, a default no-op); a limiter of your own implements `Limiter` and `Permit`.
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.egress.*;
+import io.descoped.llm.client.limiter.*;
+import io.descoped.llm.client.observer.Operation;
+import java.time.Duration;
+import java.util.List;
+
+var aimd = new AimdLimiter();
+var options = ClientOptions.builder()
+        .retryPolicy(new ResilientRetry(
+                RetryParams.builder().maxRetries(3).backoffBase(Duration.ofMillis(250)).build(),
+                Duration.ofSeconds(20),
+                RetryBudgetParams.DEFAULTS))
+        .limiter(aimd)
+        .build();
+
+var request = LlmRequest.builder("gpt-6.2-sol", List.of(Message.user("Ping")), 32).build();
+try (var provider = LlmProviders.openai(
+        System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"), options)) {
+    System.out.println("text=" + provider.dispatch(request).text());
+}
+var key = new CallInfo(Operation.DISPATCH, "openai", ProviderKind.OPENAI, "gpt-6.2-sol");
+System.out.println(aimd.snapshot(key));
+```
+
+Running it against the local loopback test server (`tck/server`) with scenario
+`wire/openai-responses/retry-429-then-ok` (`429` with `Retry-After: 0`, then `200`) prints this output.
+`ResilientRetry` retried the `429`, and the limiter cut the key's limit from `64` to `32`.
+
+```text
+text=Pong
+AimdSnapshot[limit=32.0, inFlight=0, waiting=0, pausedUntilMs=null]
+```
+
 ## Cancellation
 
 See [Cancellation](cancellation.md) for cancellation semantics across connect, stream, and retry sleep phases.
@@ -475,6 +803,33 @@ call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"op
 replayed=PONG
 ```
 
+## OpenTelemetry
+
+`io.descoped.llm:llm-client-otel` is an optional artifact with one observer, `OpenTelemetryObserver`. It reports every
+call as an OpenTelemetry span and as metrics; see [Observer](observer.md#opentelemetry) for what that means. It depends
+on the OpenTelemetry API only, so your application chooses the SDK and where the data goes. Without an SDK the
+observer does nothing.
+
+```xml
+<dependency>
+    <groupId>io.descoped.llm</groupId>
+    <artifactId>llm-client-otel</artifactId>
+    <version>LATEST_VERSION</version>
+</dependency>
+```
+
+Require its module, `io.descoped.llm.client.otel`, in `module-info.java`. It brings `io.descoped.llm.client` and
+`io.opentelemetry.api` with it. Make one observer from your application's `OpenTelemetry` instance and pass it to every
+provider you build:
+
+```java
+var observer = new OpenTelemetryObserver(openTelemetry);
+var options = ClientOptions.builder().observer(observer).build();
+```
+
+The [artifact's README](../../otel/java/README.md) has a complete program with the SDK set up from the environment, and
+the [contract for all languages](../../otel/README.md) names every span, metric and attribute.
+
 ## Kotlin compatibility
 
 Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-target 25`) can use
@@ -557,6 +912,6 @@ assembled=Alive route=direct
 
 ## Next
 
-- [Names across languages](names.md) maps the main Java types, packages, and methods across all five implementations.
+- [Names across languages](names.md) maps the main Java types, packages, and methods across the languages.
 - [Getting started](getting-started.md) lists installation commands for every language.
 - [Secrets](secrets.md#java-optional-off-heap-storage) covers opt-in `SecretStorage.SAFE_BUFFERS` setup on JDK 25+.

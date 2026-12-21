@@ -9,7 +9,7 @@ order: 2
 [`spec/v0.1.md`](../../spec/v0.1.md) is the single normative contract shared by the Rust, TypeScript, Python, Java,
 and Go implementations of `llm-client`. Every behavioural rule lives there before any language implements it.
 
-Keeping one language-agnostic contract prevents the five implementations from diverging on wire payloads, pre-flight
+Keeping one language-agnostic contract prevents the implementations from diverging on wire payloads, pre-flight
 checks, or error mapping. When an implementation disagrees with `spec/v0.1.md`, the implementation is fixed unless the
 specification is updated first.
 

@@ -1,6 +1,8 @@
 ---
 title: TypeScript
-description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
+description: >-
+  TypeScript and Node 24 idioms and runnable examples for providers, requests, tools, reasoning, structured output,
+  streaming, errors, retries, cancellation and observers.
 order: 26
 section: Languages
 ---
@@ -87,8 +89,7 @@ openai-main 16
 
 ## Requests and responses
 
-See [Requests](requests.md), [Responses](responses.md), and [Structured output](structured-output.md) for request
-fields, content blocks, and strict schema validation.
+See [Requests](requests.md) and [Responses](responses.md) for request fields and content blocks.
 
 `createRequest` accepts `LlmRequestInput` and supplies empty defaults for `tools`, `response_format`, and `sampling`.
 Build messages with `systemMessage`, `userMessage`, `assistantMessage`, `toolResultMessage`, `toolErrorMessage`, or
@@ -137,8 +138,240 @@ tools: 0
 replay blocks: 2
 ```
 
-When a request sets `response_format` with `kind: "json_schema"`, parse the returned text strictly with
-`responseParseJson`.
+## Tool use
+
+See [Tool use](tool-use.md) for tool choice, the loop, and what preflight refuses.
+
+A `ToolDefinition` is a plain object with `name`, `description`, and `input_schema`. `tool_choice` is a `ToolChoice`
+object: `{ kind: "auto" }`, `{ kind: "none" }`, `{ kind: "required" }`, or `{ kind: "tool", name }`.
+`responseToolUses(response)` returns the `tool_use` blocks. Their `input` is a `JsonObject`, so narrow a value before
+using it. `toolResultBlock(call, output, isError, media, data)` takes the call block or its id, and only the first two
+arguments are required. `toolResultsMessage` puts the results in one `user` message and throws `LlmClientError` kind
+`configuration` for an empty list.
+
+```ts
+import {
+  createRequest,
+  openai,
+  responseText,
+  responseToolUses,
+  toAssistantMessage,
+  toolResultBlock,
+  toolResultsMessage,
+  userMessage,
+  type Message,
+  type ToolDefinition,
+} from "@descoped/llm-client";
+
+const weather: ToolDefinition = {
+  name: "get_weather",
+  description: "Return current weather for a city.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["city"],
+    properties: { city: { type: "string" } },
+  },
+};
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+using provider = openai(apiKey, { base_url: baseUrl });
+const messages: Message[] = [userMessage("What is the weather in Oslo?")];
+for (let round = 0; round < 5; round++) {
+  const response = await provider.dispatch(
+    createRequest({
+      model: "gpt-6-luna",
+      max_tokens: 128,
+      messages,
+      tools: [weather],
+      tool_choice: { kind: "auto" },
+    }),
+  );
+  const calls = responseToolUses(response);
+  if (calls.length === 0) {
+    console.log(responseText(response), response.finish_reason.kind);
+    break;
+  }
+  messages.push(toAssistantMessage(response));
+  messages.push(
+    toolResultsMessage(
+      calls.map((call) => {
+        console.log("tool call:", call.name, call.id, call.input);
+        return toolResultBlock(call, `${String(call.input["city"])}: 14 C, clear`);
+      }),
+    ),
+  );
+}
+```
+
+## Provider tools
+
+See [Provider tools](provider-tools.md) for each tool, its options, and the provider kinds that have it.
+
+A `ProviderTool` in `provider_tools` is a plain object tagged by `kind`: `web_search`, `web_fetch`, `code_execution`,
+`file_search`, `mcp`, or `tool_search`. Its options are the concept page's names, such as `max_uses` and
+`allowed_domains`. An `McpServer` takes its token as `authorization: ProviderCredential.oauthBearer(token)`, and the
+credential stays yours to close. `responseContainerId(response)` returns the container to pass as `container` in the
+next `code_execution` call. What the provider did comes back as `provider_tool` blocks, with its own JSON in `data`.
+
+A citation's `start` and `end` count Unicode code points, while a TypeScript string indexes UTF-16 code units. Slice
+the spread string `[...block.text]`, as the example does.
+
+```ts
+import { createRequest, openai, userMessage } from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+using provider = openai(apiKey, { base_url: baseUrl });
+const response = await provider.dispatch(
+  createRequest({
+    model: "gpt-6-luna",
+    max_tokens: 1024,
+    messages: [userMessage("What is the newest stable Rust?")],
+    provider_tools: [
+      {
+        kind: "web_search",
+        max_uses: 3,
+        blocked_domains: ["example.com"],
+        user_location: { country: "NO" },
+      },
+    ],
+  }),
+);
+
+for (const block of response.content) {
+  if (block.kind === "provider_tool") {
+    console.log("tool:", block.data["type"]);
+  } else if (block.kind === "text") {
+    for (const source of block.citations ?? []) {
+      const cited = [...block.text].slice(source.start, source.end).join("");
+      console.log("source:", source.url, cited);
+    }
+  }
+}
+```
+
+Observed output against `tck/server` (scenario `wire/openai-responses/web-search-unary`). The block's text starts with
+an emoji, which is one code point and two UTF-16 code units, so `block.text.slice(start, end)` would be off by one.
+
+```text
+tool: web_search_call
+source: https://blog.rust-lang.org/ ([blog](https://blog.rust-lang.org/))
+```
+
+## Computer use
+
+See [Computer use](computer-use.md) for the environments, each provider's actions, and safety checks.
+
+Set `computer_use` to a `ComputerUse` object: `environment` is `"browser"`, `"mobile"`, or `"desktop"`, and
+`excluded_actions` is optional. Each action arrives as a `tool_use` block. On `openai` and `anthropic` its `toolset`
+is set, which tells it from a call to your own tools. Answer with `toolResultBlock(call, "", false, [screenshot],
+data)`: the fourth argument holds the `imageBlock`, and the fifth is a `JsonObject` with the provider's own fields,
+such as `acknowledged_safety_checks`. The example is one round of the loop.
+
+```ts
+import { readFile } from "node:fs/promises";
+import {
+  createRequest,
+  imageBlock,
+  openai,
+  responseToolUses,
+  toAssistantMessage,
+  toolResultBlock,
+  toolResultsMessage,
+  userMessage,
+  type Message,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+using provider = openai(apiKey, { base_url: baseUrl });
+const messages: Message[] = [userMessage("Click the green button.")];
+const reply = await provider.dispatch(
+  createRequest({
+    model: "gpt-6-luna",
+    max_tokens: 1024,
+    messages,
+    computer_use: { environment: "browser" },
+  }),
+);
+
+const results = [];
+for (const call of responseToolUses(reply)) {
+  console.log(call.toolset, call.name, JSON.stringify(call.input));
+  // Carry out the actions in your browser here, then take the screenshot.
+  const png = await readFile("screen.png", "base64");
+  const screenshot = imageBlock({ kind: "base64", media_type: "image/png", data: png });
+  results.push(toolResultBlock(call, "", false, [screenshot]));
+}
+messages.push(toAssistantMessage(reply), toolResultsMessage(results));
+```
+
+Observed output against `tck/server` (scenario `wire/openai-responses/computer-use-no-actions-unary`, a call whose list
+of actions is empty).
+
+```text
+computer_call computer {"actions":[]}
+```
+
+## Reasoning
+
+See [Reasoning](reasoning.md) for how each provider kind sends the level and replays thinking.
+
+`reasoning` takes a `ReasoningEffort` string: `"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or
+`"max"`. `isReasoningEffort(value)` narrows a string read from configuration, and `ALL_REASONING_EFFORTS` lists the
+levels. Reasoning comes back as `thinking` blocks, with `text` and the optional `signature` and `encrypted`, and as
+`redacted_thinking` blocks with `data`. `responseThinking(response)` joins the thinking text, and
+`toAssistantMessage(response)` keeps every block for the next turn. For `openai_compatible`, set `reasoning_field` in
+`ProviderProfile.create` and build the provider with `createProvider`.
+
+```ts
+import { createRequest, gemini, systemMessage, userMessage } from "@descoped/llm-client";
+
+const apiKey = process.env["GEMINI_API_KEY"]!;
+const baseUrl = process.env["GEMINI_BASE_URL"] ?? "https://generativelanguage.googleapis.com";
+
+using provider = gemini(apiKey, { base_url: baseUrl });
+const response = await provider.dispatch(
+  createRequest({
+    model: "gemini-3.8-flash",
+    max_tokens: 128,
+    reasoning: "low",
+    sampling: { temperature: 0.1, top_k: 40 },
+    messages: [systemMessage("Answer in one word."), userMessage("Capital of Norway?")],
+  }),
+);
+
+for (const block of response.content) {
+  if (block.kind === "thinking") {
+    console.log("thinking:", block.text, "signed:", block.signature !== undefined);
+  } else if (block.kind === "text") {
+    console.log("text:", block.text);
+  }
+}
+```
+
+Observed output against `tck/server` (scenario `wire/gemini/unary-thinking-and-usage-rollout`).
+
+```text
+thinking: Norway capital is Oslo. signed: true
+text: Oslo
+```
+
+## Structured output
+
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, and tool coercion.
+
+Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` checks a schema without a
+call and throws `SchemaDialectError`, whose `violation` holds `path` and `reason`; preflight turns the same violation
+into `LlmClientError` kind `configuration`. `responseParseJson(response)` returns a `JsonValue` or throws
+`LlmClientError` kind `parse`. For tool coercion, `coerceViaToolUse(name, description, schema)` returns a
+`[ToolDefinition, ToolChoice]` tuple, and `extractCoercedResponse(response, name)` returns the `JsonObject` or throws
+`ToolCoercionError`, whose `kind` is `no_tool_use_block` or `tool_name_mismatch`.
 
 ```ts
 import {
@@ -146,7 +379,16 @@ import {
   createRequest,
   responseParseJson,
   userMessage,
+  validateDialect,
 } from "@descoped/llm-client";
+
+const schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["ok"],
+  properties: { ok: { type: "boolean" } },
+};
+validateDialect(schema);
 
 const apiKey = process.env["ANTHROPIC_API_KEY"]!;
 const baseUrl = process.env["ANTHROPIC_BASE_URL"] ?? "https://api.anthropic.com";
@@ -158,16 +400,7 @@ const response = await provider.dispatch(
     max_tokens: 4096,
     reasoning: "medium",
     messages: [userMessage("Think about it")],
-    response_format: {
-      kind: "json_schema",
-      name: "Ok",
-      schema: {
-        type: "object",
-        additionalProperties: false,
-        required: ["ok"],
-        properties: { ok: { type: "boolean" } },
-      },
-    },
+    response_format: { kind: "json_schema", name: "Ok", schema },
   }),
 );
 
@@ -436,6 +669,64 @@ Observed output against `tck/server` (scenario `wire/openai-responses/err-contex
 
 ```text
 context_exceeded: gpt-6.2-sol
+```
+
+## Retries and limiters
+
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries
+and how the limiter admits attempts.
+
+Set `retryPolicy` in `ClientOptions` or `DirectFactoryOptions` to `new RateLimitRetry(params)` (the default),
+`new ResilientRetry(params)`, or `new NoRetry()`. The parameters are camelCase and give times in milliseconds:
+`maxRetries`, `backoffBaseMs`, `backoffCeilingMs`, `maxRetryAfterMs`, and `random`, and for `ResilientRetry` also
+`maxElapsedMs`, `budgetCapacity`, `budgetRetryCost`, and `budgetSuccessCredit`. An unknown key throws `LlmClientError`
+kind `configuration`. Your own policy is an object with a synchronous `decide(context)` that returns `{ kind: "stop" }`
+or `{ kind: "retry", delay_ms, source }`, and an optional `onSuccess(info)`.
+
+Set `limiter` to `new AimdLimiter(params)`, with `key`, `initialLimit`, `minLimit`, `maxLimit`, `decreaseFactor`,
+`hintedDecreaseFactor`, `maxPauseMs`, and `maxQueueWaitMs`; `snapshot(info)` reads a key's state. Your own `Limiter`
+has `acquire(info, signal)`, which resolves to a `Permit` with `release(outcome)`. Pass the same policy or limiter
+instance to several providers to share its budget or limits.
+
+```ts
+import {
+  AimdLimiter,
+  createRequest,
+  openai,
+  ResilientRetry,
+  responseText,
+  userMessage,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+const retryPolicy = new ResilientRetry({ maxRetries: 3, maxElapsedMs: 30_000 });
+const limiter = new AimdLimiter({ initialLimit: 16, maxLimit: 16 });
+
+using provider = openai(apiKey, { base_url: baseUrl, retryPolicy, limiter });
+const response = await provider.dispatch(
+  createRequest({ model: "gpt-6.2-sol", max_tokens: 32, messages: [userMessage("Ping")] }),
+);
+
+console.log(responseText(response));
+console.log(
+  limiter.snapshot({
+    operation: "dispatch",
+    provider: "openai",
+    provider_kind: "openai",
+    model: "gpt-6.2-sol",
+  }),
+);
+```
+
+Observed output against `tck/server` (scenario `wire/openai-responses/retry-429-then-ok`: a `429` with
+`Retry-After: 0`, then a `200`). The `429` carried a delay hint, so `hintedDecreaseFactor` cut the limit from `16` to
+`8`.
+
+```text
+Pong
+{ limit: 8, in_flight: 0, waiting: 0 }
 ```
 
 ## Cancellation

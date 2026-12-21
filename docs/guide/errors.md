@@ -8,13 +8,13 @@ section: Reliability and security
 
 # Errors
 
-Every provider call reports failure through a closed `LlmProviderError` sum type with twelve variants. Matching on the
+Every provider call reports failure through a closed `LlmProviderError` sum type. Matching on the
 closed error kind separates caller mistakes, vendor refusals, transient upstream conditions, and cancellation without
 parsing message text.
 
 ## Provider error variants
 
-All six languages expose the same twelve `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
+All six languages expose the same `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
 `UpstreamTimeoutPhase` value (`request_deadline`, `awaiting_response`, or `stream_idle`).
 
 | Kind | Fields | Category | Retryable | When it occurs |

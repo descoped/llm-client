@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 340" width="720" height="340" role="img" aria-labelledby="layers-title layers-desc">
   <title id="layers-title">Internal layers inside each language implementation</title>
-  <desc id="layers-desc">Six vertical layers inside each language implementation: facade and factories flow down through profile, credential and routing, preflight and schema validation, wire adapters for the five provider kinds, shared egress with SSE parsing and StreamAggregator, and the native HTTP stack. On the right, cassettes wrap the LlmProvider boundary and an observer receives call-end events from the facade and attempt-end events from shared egress.</desc>
+  <desc id="layers-desc">Vertical layers inside each language implementation: facade and factories flow down through profile, credential and routing, preflight and schema validation, wire adapters for the provider kinds, shared egress with SSE parsing and StreamAggregator, and the native HTTP stack. On the right, cassettes wrap the LlmProvider boundary and an observer receives call-end events from the facade and attempt-end events from shared egress.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }

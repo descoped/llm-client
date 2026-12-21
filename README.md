@@ -6,28 +6,28 @@ Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible endpoint (Azure 
 as Ollama) are supported.
 
 llm-client stops at that boundary. It has no chains, prompt templates, memory stores, retrieval pipelines,
-configuration-file loaders or proxy servers, and it adds no framework dependency. Five independent implementations
-(Kotlin uses the Java 25 artifact directly with optional JSpecify nullability annotations) follow one normative
-specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared executable test suite ([`tck/`](tck/README.md)), so a
-program behaves the same in every language.
+configuration-file loaders or proxy servers, and it adds no framework dependency. The implementations in Rust,
+TypeScript, Python, Java and Go (Kotlin uses the Java 25 artifact directly with optional JSpecify nullability
+annotations) follow one normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared executable test
+suite ([`tck/`](tck/README.md)), so a program behaves the same in every language.
 
 ![How a call travels from your code to the vendor and back](docs/images/topology.svg)
 
-[How it works](docs/how-it-works.md) goes through each part, and how the repository keeps the five implementations
+[How it works](docs/how-it-works.md) goes through each part, and how the repository keeps the implementations
 alike.
 
 > **Packages:** published on [crates.io](https://crates.io/crates/descoped-llm-client),
 > [npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
 > [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and the Go module proxy
-> ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go), tags `go/v<version>`). The five share one version
+> ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go), tags `go/v<version>`). They share one version
 > number, and a release publishes only the packages it changes, so a package can skip a version; each `CHANGELOG.md`
 > section says which packages it published. Java development `SNAPSHOT` builds are published from `main` to
 > `https://maven.descoped.io/`.
 
 ## What it does
 
-- **One call, five vendors.** `dispatch` returns an `LlmResponse`; `dispatch_stream` returns chunks that fold into the
-  same `LlmResponse`. The caller always sets `model` and `max_tokens`.
+- **One call for every vendor.** `dispatch` returns an `LlmResponse`; `dispatch_stream` returns chunks that fold into
+  the same `LlmResponse`. The caller always sets `model` and `max_tokens`.
 - **Images and PDFs.** A user message carries them beside its text, as data or by URL.
 - **The provider's own tools.** Web search and fetch, code execution and file search run on the provider's servers
   inside the call, and the answer comes with its sources.
@@ -105,7 +105,7 @@ Every language builds on its own. Each language's tests also build `tck/server` 
 [`just`](https://just.systems) runs everything:
 
 ```sh
-just check       # JSON schemas, the test suite's vectors and scenarios, and all five implementations at 100% parity
+just check       # JSON schemas, the test suite's vectors and scenarios, and every implementation at 100% parity
 just tck-rust    # fmt, clippy, tests and the parity gate for rust/
 just tck-ts      # typecheck, build, tests and the parity gate for ts/
 just tck-python  # ruff, ty, tests and the parity gate for python/
@@ -125,7 +125,7 @@ go -C go test -run TestTCKConformance100Percent ./...
 ```
 
 Live vendor smoke tests run only on a developer machine, never in CI: `just smoke` runs every vendor whose credentials
-are in the environment or in `~/.config/llm-client/secrets`, in all five languages
+are in the environment or in `~/.config/llm-client/secrets`, in every language
 ([CI, smoke tests and releases](docs/developer/ci-and-releases.md#live-vendor-smoke-tests)).
 
 ## Working with llm-client
@@ -158,7 +158,7 @@ that write code against the library. The index lists every page.
 | [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |
 | Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java / Kotlin](java/README.md), [Go](go/README.md) |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, and which packages it published |
-| [`RELEASING.md`](RELEASING.md) | How a release is made: one version for all five packages, published only where it changed |
+| [`RELEASING.md`](RELEASING.md) | How a release is made: one version for all packages, published only where it changed |
 
 ## Contributing
 

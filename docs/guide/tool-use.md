@@ -7,7 +7,7 @@ section: Core
 
 # Tool use
 
-llm-client models function calling with one typed contract across all five wire adapters. Requests carry declared tool
+llm-client models function calling with one typed contract across every wire adapter. Requests carry declared tool
 schemas and an optional selection policy, while responses expose typed tool-use blocks for your application loop. For
 request fields and language-specific type names, see [Requests](requests.md) and [Names across languages](names.md).
 

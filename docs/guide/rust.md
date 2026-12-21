@@ -1,8 +1,8 @@
 ---
 title: Rust
 description: >-
-  Rust 2024 idioms and runnable examples for building providers, calling models, streaming, errors, cancellation and
-  observers.
+  Rust 2024 idioms and runnable examples for building providers, calling models, tools, provider tools, computer use,
+  reasoning, structured output, streaming, errors, retries, limiters, cancellation and observers.
 order: 25
 section: Languages
 ---
@@ -78,24 +78,19 @@ credential: <redacted:api_key>
 
 ## Requests and responses
 
-See [Requests](requests.md), [Responses](responses.md), and [Tool use](tool-use.md) for message roles, preflight rules,
-and multi-turn tool replay.
+See [Requests](requests.md) and [Responses](responses.md) for message roles, preflight rules and the response layout.
 
 Construct requests with `LlmRequest::new(model, messages, max_tokens)` and chain consuming `.with_*` methods
-(`with_tools`, `with_tool_choice`, `with_response_format`, `with_sampling`, `with_reasoning`,
-`with_prompt_caching`). `Message` offers `system`, `user`, `assistant`, `tool_result`, `tool_error`, and fallible
-`tool_results`.
+(`with_tools`, `with_tool_choice`, `with_provider_tools`, `with_computer_use`, `with_response_format`,
+`with_sampling`, `with_reasoning`, `with_prompt_caching`, `with_provider_options`). `Message` offers `system`, `user`,
+`assistant`, `tool_result`, `tool_error`, and fallible `tool_results`.
 
 On `LlmResponse`, `text()` and `thinking()` concatenate matching blocks into owned `String` values, `parse_json()`
 parses `text()` strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
 `to_assistant_message()` wraps the response content verbatim for replay.
 
 ```rust
-use descoped_llm_client::{
-    CancellationToken, ContentBlock, LlmProvider, LlmRequest, Message, ResponseFormat, ToolChoice,
-    ToolDefinition,
-};
-use serde_json::{Map, Value, json};
+use descoped_llm_client::{CancellationToken, LlmProvider, LlmRequest, Message};
 
 async fn unary_example(
     provider: &dyn LlmProvider,
@@ -107,7 +102,7 @@ async fn unary_example(
             Message::system("You are a concise test assistant."),
             Message::user("Reply with PONG."),
         ],
-        64,
+        1024,
     );
     let reply = provider.dispatch(req, cancel).await?;
     println!(
@@ -118,12 +113,38 @@ async fn unary_example(
     );
     Ok(())
 }
+```
 
-async fn tool_and_json_examples(
+The `smoke/openai` scenario on `tck/server` answers this page's calls in order: `unary_example`, then
+`streaming_example`, `tool_loop_example` and `structured_output_example` below. Run that way, this one prints:
+
+```text
+unary: PONG (in=12, out=2)
+```
+
+## Tool use
+
+See [Tool use](tool-use.md) for tool choice, preflight rules and replay.
+
+`ToolDefinition::new(name, description, input_schema)` leaves `strict` to the adapter; `.with_strict(bool)` sets it,
+and `defer_loading` is a public `Option<bool>` field. `ToolChoice` is the enum `Auto`, `None`, `Required` and
+`Tool { name }`. `ToolUseRef` converts into its call id, so `ContentBlock::tool_result(call, output)` and
+`ContentBlock::tool_error(call, error)` take the call itself. `ContentBlock::tool_result_with_media` adds images or
+PDFs. `Message::tool_results` puts the blocks in one message and returns `Err` (`configuration`) for an empty list.
+
+`tool_uses()` borrows from the response, so build the results before the response is dropped.
+
+```rust
+use descoped_llm_client::{
+    CancellationToken, ContentBlock, LlmProvider, LlmRequest, Message, ToolChoice, ToolDefinition,
+};
+use serde_json::{Map, Value, json};
+
+async fn tool_loop_example(
     provider: &dyn LlmProvider,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let weather_tool = ToolDefinition::new(
+    let weather = ToolDefinition::new(
         "get_weather",
         "Return weather for a city.",
         json!({
@@ -133,65 +154,289 @@ async fn tool_and_json_examples(
             "properties": { "city": { "type": "string" } }
         }),
     );
-    let req1 = LlmRequest::new("gpt-6-luna", vec![Message::user("Weather in Oslo?")], 256)
-        .with_tools(vec![weather_tool.clone()])
-        .with_tool_choice(ToolChoice::Tool {
-            name: "get_weather".into(),
-        });
+    let first = LlmRequest::new("gpt-6-luna", vec![Message::user("Weather in Oslo?")], 1024)
+        .with_tools(vec![weather.clone()])
+        .with_tool_choice(ToolChoice::Auto);
+    let turn1 = provider.dispatch(first.clone(), cancel).await?;
 
-    let turn1 = provider.dispatch(req1.clone(), cancel).await?;
     let results: Vec<ContentBlock> = turn1
         .tool_uses()
         .iter()
-        .map(|call| ContentBlock::tool_result(call.id, run_weather(call.name, call.input)))
+        .map(|call| match run_tool(call.name, call.input) {
+            Ok(output) => ContentBlock::tool_result(call, output),
+            Err(error) => ContentBlock::tool_error(call, error),
+        })
         .collect();
 
-    let mut messages = req1.messages;
+    let mut messages = first.messages;
     messages.push(turn1.to_assistant_message());
     messages.push(Message::tool_results(results)?);
-
-    let turn2 = provider
-        .dispatch(
-            LlmRequest::new("gpt-6-luna", messages, 128)
-                .with_tools(vec![weather_tool])
-                .with_tool_choice(ToolChoice::None),
-            cancel,
-        )
-        .await?;
-    println!("tool turn2: {}", turn2.text());
-
-    let json_req = LlmRequest::new("gpt-6-luna", vec![Message::user("Return JSON.")], 128)
-        .with_response_format(ResponseFormat::JsonSchema {
-            name: "smoke_answer".into(),
-            schema: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["ok", "answer"],
-                "properties": {
-                    "ok": { "type": "boolean" },
-                    "answer": { "type": "integer" }
-                }
-            }),
-        });
-    let json_reply = provider.dispatch(json_req, cancel).await?;
-    let parsed: Value = json_reply.parse_json()?;
-    println!("parsed: {parsed}");
+    let second = LlmRequest::new("gpt-6-luna", messages, 1024)
+        .with_tools(vec![weather])
+        .with_tool_choice(ToolChoice::None);
+    let turn2 = provider.dispatch(second, cancel).await?;
+    println!("{} finish={:?}", turn2.text(), turn2.finish_reason);
     Ok(())
 }
 
-fn run_weather(_name: &str, input: &Map<String, Value>) -> String {
-    let city = input.get("city").and_then(Value::as_str).unwrap_or("unknown");
-    json!({ "city": city, "temp_c": 2, "condition": "clear" }).to_string()
+fn run_tool(name: &str, input: &Map<String, Value>) -> Result<String, String> {
+    match name {
+        "get_weather" => {
+            let city = input.get("city").and_then(Value::as_str).unwrap_or("unknown");
+            Ok(format!(r#"{{"city":"{city}","temp_c":2,"condition":"clear"}}"#))
+        }
+        other => Err(format!("unknown tool: {other}")),
+    }
 }
 ```
 
-Running `unary_example`, `streaming_example` below, and `tool_and_json_examples` against `tck/server` with the
-`smoke/openai` scenario produces the output below for the unary, tool, and JSON calls.
+Run in the `smoke/openai` scenario, after the calls of [Requests and responses](#requests-and-responses) and
+[Streaming](#streaming), it prints:
 
 ```text
-unary: PONG (in=12, out=2)
-tool turn2: Weather in Oslo is 2C and clear.
-parsed: {"answer":42,"ok":true}
+Weather in Oslo is 2C and clear. finish=EndTurn
+```
+
+## Provider tools
+
+See [Provider tools](provider-tools.md) for what each tool does, which provider kinds have it, and its options.
+
+`with_provider_tools` takes a `Vec<ProviderTool>`, an enum with one variant per tool: `WebSearch(WebSearch)`,
+`WebFetch(WebFetch)`, `CodeExecution(CodeExecution)`, `FileSearch(FileSearch)`, `Mcp(Mcp)` and
+`ToolSearch(ToolSearch)`. `ProviderTool::web_search()`, `web_fetch()`, `code_execution()`, `file_search(stores)`,
+`mcp(servers)` and `tool_search()` build one without options. The option structs of web search, web fetch and code
+execution derive `Default`, so name the options you set and end with `..Default::default()`.
+
+| Rust | For |
+|---|---|
+| `FileFilter::Object(Map)`, `FileFilter::Expression(String)` | `FileSearch.filter` on `openai` and on `gemini` |
+| `McpServer::new(name, url)` | An MCP server; `authorization` takes a `ProviderCredential::oauth_bearer` |
+| `reply.container_id()` | `Option<&str>` for `CodeExecution { container }` in the next call |
+| `ContentBlock::ProviderTool { provider, data }` | What the provider did, as its own JSON object |
+| `ContentBlock::Text { citations, .. }` | The sources of a text, a `Vec<Citation>` |
+| `reply.usage.web_search_requests` | `Option<u64>` |
+| `FinishReason::Paused` | A paused answer to send back |
+
+`Citation::start` and `end` count `char`s, so take the cited part with `text.chars()`, never by slicing the `String`.
+
+```rust
+use descoped_llm_client::{
+    CancellationToken, ContentBlock, LlmProvider, LlmRequest, Message, ProviderTool, UserLocation,
+    WebSearch,
+};
+use serde_json::Value;
+
+async fn web_search_example(
+    provider: &dyn LlmProvider,
+    cancel: &CancellationToken,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let search = WebSearch {
+        max_uses: Some(3),
+        blocked_domains: Some(vec!["example.com".into()]),
+        user_location: Some(UserLocation {
+            country: Some("NO".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let question = Message::user("What is the newest stable Rust?");
+    let request = LlmRequest::new("gpt-6-luna", vec![question], 1024)
+        .with_provider_tools(vec![ProviderTool::WebSearch(search)]);
+    let reply = provider.dispatch(request, cancel).await?;
+
+    for block in &reply.content {
+        match block {
+            ContentBlock::ProviderTool { data, .. } => {
+                println!("tool: {}", data.get("type").and_then(Value::as_str).unwrap_or("?"));
+            }
+            ContentBlock::Text { text, citations } => {
+                for source in citations {
+                    let (Some(start), Some(end)) = (source.start, source.end) else {
+                        continue;
+                    };
+                    let cited: String =
+                        text.chars().skip(start as usize).take((end - start) as usize).collect();
+                    println!("source: {} for {cited:?}", source.url.as_deref().unwrap_or("-"));
+                }
+            }
+            _ => {}
+        }
+    }
+    println!("{}", reply.text());
+    Ok(())
+}
+```
+
+Running it against the `wire/openai-responses/web-search-unary` scenario on `tck/server` prints:
+
+```text
+tool: web_search_call
+source: https://blog.rust-lang.org/ for "([blog](https://blog.rust-lang.org/))"
+🦀 Searching done.🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))
+```
+
+## Computer use
+
+See [Computer use](computer-use.md) for the environments, the actions of each provider and the answer each takes.
+
+`with_computer_use(ComputerUse::new(ComputerEnvironment::Browser))` turns it on; `excluded_actions` is a public
+`Vec<String>` field. An action is a `ToolUseRef` whose `toolset` is `Some` (on `gemini`, tell it by its name). Answer
+with `ContentBlock::tool_result_with_media`, or with `ContentBlock::tool_result_with_data` when the provider's own
+fields go along, such as the safety checks the person confirmed.
+
+```rust
+use descoped_llm_client::{
+    CancellationToken, ComputerEnvironment, ComputerUse, ContentBlock, LlmProvider, LlmRequest,
+    MediaSource, Message, ToolUseRef,
+};
+use serde_json::{Map, Value};
+
+async fn computer_use_example(
+    provider: &dyn LlmProvider,
+    cancel: &CancellationToken,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut messages = vec![Message::user("Click the green button.")];
+    for _ in 0..10 {
+        let request = LlmRequest::new("gpt-6-luna", messages.clone(), 1024)
+            .with_computer_use(ComputerUse::new(ComputerEnvironment::Browser));
+        let reply = provider.dispatch(request, cancel).await?;
+        let calls = reply.tool_uses();
+        if calls.is_empty() {
+            println!("{}", reply.text());
+            return Ok(());
+        }
+        let results = calls.iter().map(|call| perform(*call)).collect();
+        messages.push(reply.to_assistant_message());
+        messages.push(Message::tool_results(results)?);
+    }
+    Err("no answer after 10 rounds".into())
+}
+
+/// Carry out `call.input` in your browser here, then answer with a new screenshot.
+fn perform(call: ToolUseRef<'_>) -> ContentBlock {
+    println!("{} {:?}: {}", call.name, call.toolset, Value::Object(call.input.clone()));
+    let png = take_screenshot();
+    let media = vec![ContentBlock::image(MediaSource::base64("image/png", png))];
+    match call.input.get("pending_safety_checks") {
+        Some(checks) if person_confirms(checks) => {
+            let data = Map::from_iter([("acknowledged_safety_checks".to_owned(), checks.clone())]);
+            ContentBlock::tool_result_with_data(call, "", media, data)
+        }
+        _ => ContentBlock::tool_result_with_media(call, "", media),
+    }
+}
+
+fn take_screenshot() -> String {
+    todo!("a PNG of the screen, in base64")
+}
+
+fn person_confirms(checks: &Value) -> bool {
+    todo!("show {checks} to the person and return their answer")
+}
+```
+
+## Reasoning
+
+See [Reasoning](reasoning.md) for how each provider kind sends the effort and replays thinking.
+
+`with_reasoning` takes a `ReasoningEffort`: `None`, `Minimal`, `Low`, `Medium`, `High`, `Xhigh` or `Max`. Thinking
+comes back as `ContentBlock::Thinking { text, signature, encrypted }` and `ContentBlock::RedactedThinking { data }`,
+and `reply.thinking()` joins the `text` of the `Thinking` blocks. For `openai_compatible`, set
+`ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or `Reasoning`) and build the
+provider with `create_provider` to send thinking text back.
+
+```rust
+use descoped_llm_client::{
+    CancellationToken, ContentBlock, LlmProvider, LlmRequest, Message, ReasoningEffort,
+};
+
+async fn reasoning_example(
+    provider: &dyn LlmProvider,
+    cancel: &CancellationToken,
+) -> Result<Vec<Message>, Box<dyn std::error::Error>> {
+    let mut messages = vec![Message::system("Be concise."), Message::user("Hi")];
+    let request = LlmRequest::new("gpt-6.2-sol", messages.clone(), 64)
+        .with_reasoning(ReasoningEffort::Max);
+    let reply = provider.dispatch(request, cancel).await?;
+    for block in &reply.content {
+        if let ContentBlock::Thinking { text, signature, encrypted } = block {
+            println!(
+                "thinking: {text:?} signature={} encrypted={}",
+                signature.is_some(),
+                encrypted.is_some()
+            );
+        }
+    }
+    println!("answer: {} (out={})", reply.text(), reply.usage.output_tokens);
+    messages.push(reply.to_assistant_message());
+    Ok(messages)
+}
+```
+
+Running it against the `wire/openai-responses/reasoning-max` scenario on `tck/server` prints:
+
+```text
+thinking: "Short greeting." signature=false encrypted=true
+answer: Hello! (out=42)
+```
+
+## Structured output
+
+See [Structured output](structured-output.md) for the schema dialect, strict parsing and tool coercion.
+
+`ResponseFormat` is the enum `Auto` (the default) and `JsonSchema { name, schema }`. `validate_dialect(&schema)`
+returns `Result<(), DialectViolation>`; `DialectViolation` has `path` and `reason` and does not implement
+`std::error::Error`, so map it before `?`. `parse_json()` returns a `serde_json::Value`, which `serde_json::from_value`
+turns into your own type (with `serde`'s `derive` feature).
+
+For tool coercion, `coerce_via_tool_use(name, description, schema)` returns `(ToolDefinition, ToolChoice)`, and
+`extract_coerced_response(&reply, name)` returns `Result<&Map<String, Value>, CoercionError>`, borrowed from the
+response. `CoercionError` is the enum `NoToolUseBlock` and `ToolNameMismatch { expected, found }`.
+
+```rust
+use descoped_llm_client::{
+    CancellationToken, LlmProvider, LlmRequest, Message, ResponseFormat, validate_dialect,
+};
+use serde::Deserialize;
+use serde_json::json;
+
+#[derive(Debug, Deserialize)]
+struct Answer {
+    ok: bool,
+    answer: i64,
+}
+
+async fn structured_output_example(
+    provider: &dyn LlmProvider,
+    cancel: &CancellationToken,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "answer"],
+        "properties": {
+            "ok": { "type": "boolean" },
+            "answer": { "type": "integer" }
+        }
+    });
+    validate_dialect(&schema).map_err(|v| format!("schema {:?}: {}", v.path, v.reason))?;
+
+    let request = LlmRequest::new("gpt-6-luna", vec![Message::user("Return JSON.")], 1024)
+        .with_response_format(ResponseFormat::JsonSchema {
+            name: "smoke_answer".into(),
+            schema,
+        });
+    let reply = provider.dispatch(request, cancel).await?;
+    let answer: Answer = serde_json::from_value(reply.parse_json()?)?;
+    println!("{answer:?}");
+    Ok(())
+}
+```
+
+Run in the `smoke/openai` scenario, after the calls of [Tool use](#tool-use), it prints:
+
+```text
+Answer { ok: true, answer: 42 }
 ```
 
 ## Embeddings
@@ -340,7 +585,7 @@ async fn streaming_example(
     provider: &dyn LlmProvider,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let req = LlmRequest::new("gpt-6-luna", vec![Message::user("Stream PONG.")], 64);
+    let req = LlmRequest::new("gpt-6-luna", vec![Message::user("Stream PONG.")], 1024);
     let stream = provider.dispatch_stream(req, cancel).await?;
     let mut deltas = Vec::new();
     let final_reply = collect_stream(stream, |chunk| {
@@ -390,6 +635,66 @@ fn classify_error(err: &LlmProviderError) -> &'static str {
         LlmProviderError::Internal { .. } => "internal client invariant error",
     }
 }
+```
+
+## Retries and limiters
+
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries
+and how `AimdLimiter` admits attempts.
+
+`ClientOptions.retry_policy` is an `Arc<dyn RetryPolicy>`, `RateLimitRetry::default()` unless you set it, and
+`ClientOptions.limiter` an `Option<Arc<dyn Limiter>>`. `RateLimitRetry::new(RetryParams)` and
+`ResilientRetry::new(RetryParams, max_elapsed, RetryBudgetParams)` check their parameters and return a `Result`;
+`NoRetry` is a unit struct. The durations in `RetryParams` are `std::time::Duration`s. Clones of a `ResilientRetry`
+share one retry budget and clones of an `AimdLimiter` share one state, so keep a clone to read `budget_tokens()` or
+`snapshot(&CallInfo)`, and pass the same `Arc` to several providers to share it.
+
+Your own policy implements `RetryPolicy` (`decide`, and `on_success` if it keeps state). Your own limiter implements
+the async `Limiter` trait with `#[async_trait::async_trait]` and returns a `Box<dyn Permit>`.
+
+```rust
+use descoped_llm_client::{
+    AimdLimiter, CallInfo, CancellationToken, ClientOptions, LlmRequest, Message, Operation,
+    ProviderKind, ResilientRetry, RetryBudgetParams, RetryParams, openai_with,
+};
+use std::sync::Arc;
+use std::time::Duration;
+
+async fn retry_and_limiter_example(base_url: String) -> Result<(), Box<dyn std::error::Error>> {
+    let params = RetryParams {
+        max_retries: 3,
+        ..Default::default()
+    };
+    let policy = ResilientRetry::new(params, Duration::from_secs(60), RetryBudgetParams::default())?;
+    let limiter = AimdLimiter::default();
+    let options = ClientOptions {
+        retry_policy: Arc::new(policy.clone()),
+        limiter: Some(Arc::new(limiter.clone())),
+        ..Default::default()
+    };
+    let provider = openai_with("sk-tck-openai", Some(base_url), options)?;
+
+    let request = LlmRequest::new("gpt-6.2-sol", vec![Message::user("Ping")], 32);
+    let reply = provider.dispatch(request, &CancellationToken::new()).await?;
+    let key = CallInfo {
+        operation: Operation::Dispatch,
+        provider: "openai".into(),
+        provider_kind: ProviderKind::Openai,
+        model: Some("gpt-6.2-sol".into()),
+    };
+    println!("text={} budget={}", reply.text(), policy.budget_tokens());
+    println!("{:?}", limiter.snapshot(&key));
+    Ok(())
+}
+```
+
+Running it against the `wire/openai-responses/resilient-retries-503-with-retry-after` scenario on `tck/server`
+(`503` with `Retry-After: 0`, then `200`) prints the output below. The retry took `5` tokens from the budget of `500`
+and the success gave one back. A `503` does not cut the limiter's limit.
+
+```text
+text=Pong budget=496
+AimdSnapshot { limit: 64.0, in_flight: 0, waiting: 0, paused_until_ms: None }
 ```
 
 ## Cancellation

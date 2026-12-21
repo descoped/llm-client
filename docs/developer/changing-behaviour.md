@@ -1,14 +1,14 @@
 ---
 title: Changing behaviour
 description: >-
-  The strict order for any behaviour change across the specification, conformance suite and all five implementations.
+  The strict order for any behaviour change across the specification, conformance suite and every implementation.
 order: 5
 ---
 
 # Changing behaviour
 
 Every change to public behaviour, validation rules, or wire translation follows one fixed sequence across the
-repository. All five implementations stay aligned because the contract and conformance fixtures change before any
+repository. The implementations stay aligned because the contract and conformance fixtures change before any
 implementation code.
 
 ```mermaid
@@ -29,25 +29,25 @@ flowchart LR
 3. Implement the change in `rust/` first until `just tck-rust` passes at full manifest parity.
 4. Port the change to `ts/`, `python/`, `java/`, and `go/` until every language passes its TCK target. See
    [Wire adapters](wire-adapters.md) when modifying vendor request or response mappings.
-5. Run `just check` from the repository root to verify schemas, `tck/server`, and all five implementations together.
+5. Run `just check` from the repository root to verify schemas, `tck/server`, and every implementation together.
 6. Update `docs/`, affected READMEs, and [`CHANGELOG.md`](../../CHANGELOG.md) before opening a pull request.
 
 ## Why Rust is the North Star
 
 The Rust crate (`rust/`) serves as the [North Star](../glossary.md#north-star) implementation. Implementing each
-change in Rust first settles exact enum variants, error mappings, and ownership boundaries before porting to four other
+change in Rust first settles exact enum variants, error mappings, and ownership boundaries before porting to the other
 languages. Rust enforces exhaustive `match` checks and explicit secret zeroing at compile time, which catches missing
 branches early.
 
 Conformance fixtures are never weakened or skipped to make one language pass. When an implementation disagrees with a
-vector or wire scenario, fix the implementation. A fixture changes only after the specification changes first, and all
-five implementations move to the new rule in the same pull request.
+vector or wire scenario, fix the implementation. A fixture changes only after the specification changes first, and every
+implementation moves to the new rule in the same pull request.
 
 ## Verification gate before opening a pull request
 
 Run `just check` before opening any pull request that changes the specification, TCK, or an implementation. It
-validates schemas, pure vectors, wire scenarios, and `tck/server`. It then runs every language suite and checks all
-five parity reports against `tck/manifest.json`.
+validates schemas, pure vectors, wire scenarios, and `tck/server`. It then runs every language suite and checks every
+language's parity report against `tck/manifest.json`.
 
 | Target | Checks run |
 | --- | --- |

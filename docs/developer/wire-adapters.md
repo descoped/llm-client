@@ -6,8 +6,8 @@ order: 4
 
 # Wire adapters
 
-Wire adapters sit behind `LlmProvider` and translate between the typed client contract and vendor HTTP APIs. Four
-concrete adapters cover all five `ProviderKind` values. `OpenAiResponsesProvider` serves `openai`, `OpenAiChatProvider`
+Wire adapters sit behind `LlmProvider` and translate between the typed client contract and vendor HTTP APIs. The
+concrete adapters cover every `ProviderKind` value. `OpenAiResponsesProvider` serves `openai`, `OpenAiChatProvider`
 serves `openai_compatible` and `openrouter`, `GeminiProvider` serves `gemini`, and `AnthropicProvider` serves
 `anthropic`.
 
@@ -29,7 +29,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 | Images | Gives out an `ImageGenerator` at the same providers: the JSON body, the fields the provider has none for, reading the images, their types and usage, and telling a refused prompt apart. |
 | Model listing | Implements `list_models` and fills each `ModelInfo` entry from the facts the vendor publishes, and from nothing else. |
 
-Error translation covers four vendor-specific failure classes across unary and streaming paths.
+Error translation covers the vendor-specific failure classes across unary and streaming paths.
 
 - Context overflow maps HTTP `400` vendor codes and phrases to `ContextExceeded`. This applies to OpenAI-family, Gemini
   (`INVALID_ARGUMENT`), and Anthropic (`invalid_request_error`) responses.
@@ -54,7 +54,7 @@ cursor pagination up to `MAX_MODEL_LIST_PAGES` (20 pages). Both fail with `Parse
 
 ## Shared adapter invariants
 
-All four concrete adapters enforce the same safety, capability, and transport invariants across all five
+Every concrete adapter enforces the same safety, capability, and transport invariants across all
 implementations.
 
 - **Path-segment encoding**: `encode_path_segment` percent-encodes `model` in Gemini URLs and `deployment` in Azure
@@ -72,7 +72,7 @@ implementations.
   without a form on the kind's wire stays refused.
 - **Capabilities are the adapter's, not a model's**: `capabilities()` says what the adapter can send, and
   `preflight_check` reads it. Facts about a model come only from the vendor's list, through `list_models`.
-- **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, all four timeouts, and
+- **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, every timeout, and
   the attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps (32
   MiB unary response, 256 MiB for `embed`, `generate_image` and `generate_speech`, 1 MiB error body), streaming
   `Accept-Encoding: identity`, safe diagnostic header capture, and attempt-level observer hooks.
@@ -93,17 +93,17 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    routing, and reconciliation vectors under `tck/vectors/`. Register new cases in `tck/manifest.json` and add the kind
    to `VALID_PROVIDER_KINDS` in `tck/verify_parity.py`. Add a selftest scenario in
    `tck/smoke-selftest/smoke-scenarios.json` and update `tck/server/src/main.rs`.
-3. **Closed `ProviderKind` types in all five implementations**: add the variant to `ProviderKind`, its `ALL` list, and
+3. **Closed `ProviderKind` types in every implementation**: add the variant to `ProviderKind`, its `ALL` list, and
    its wire and JSON parser (`isProviderKind`, `fromWireValue`, `IsValid`). Add its `catalog_provider` branch used by
    `resolve_model_route` and `reconcile_catalog`.
-4. **Profile validation and pre-flight matches in all five implementations**: update `ProviderProfile` rules for base
+4. **Profile validation and pre-flight matches in every implementation**: update `ProviderProfile` rules for base
    URL requirements, kind-specific fields, and authless eligibility. Update the exhaustive `ProviderKind` matches of
    `preflight_check` (Java `Preflight.check`), which gate `sampling.top_k`, reasoning `none`, media, provider tools,
    `strict` and computer use, and those that read a `429`: the rate limit reason and the delay hint in the body.
-5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter
+5. **Adapter, factory dispatch, and direct factory in every implementation**: implement the concrete adapter
    (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities,
    `min_output_tokens`, and `embedder`, `transcriber`, `image_generator` and `speech_generator`, or none). Wire it into
    `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and export public symbols.
-6. **Test and smoke harnesses in all five implementations**: update explicit kind switches in TCK runners, such as Go
+6. **Test and smoke harnesses in every implementation**: update explicit kind switches in TCK runners, such as Go
    `tck_test.go`. Add the new target to the loopback selftest and live smoke harnesses (`live_smoke` /
    `LiveSmokeTest`).

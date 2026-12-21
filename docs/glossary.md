@@ -117,7 +117,7 @@ without affecting the call. See [Observer](guide/observer.md).
 
 ## Parity
 
-The requirement that all five implementations (Rust, TypeScript, Python, Java, and Go) pass every scenario in
+The requirement that every implementation (Rust, TypeScript, Python, Java, and Go) pass every scenario in
 `tck/manifest.json` without a failure, apart from the cases the manifest lists as not applicable to a language.
 `tck/verify_parity.py` checks each language's report file against the manifest in CI. See [TCK](developer/tck.md).
 

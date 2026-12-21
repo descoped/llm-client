@@ -1,6 +1,8 @@
 ---
 title: Go
-description: Go 1.26 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
+description: >-
+  Go 1.26 idioms and runnable examples for providers, requests, tools, reasoning, structured output, streaming,
+  errors, retries, cancellation and observers.
 order: 29
 section: Languages
 ---
@@ -83,30 +85,7 @@ See [Retries and timeouts](retries-and-timeouts.md) for default durations and re
 `ClientOptions` represents timeouts as `time.Duration` fields (`ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`
 and `StreamIdle`). Because Go struct literals leave omitted fields at zero, a zero duration falls back to its normative
 default, and a negative one fails with `ErrKindConfiguration`. A nil `RetryPolicy` selects `RateLimitRetry` with its
-defaults, and a nil `Limiter` means no admission step.
-
-`RetryParams` and `AimdParams` work the other way: their fields are used as given, so start from
-`DefaultRetryParams()` or `DefaultAimdParams()` and change what you need. A zero `MaxRetries` means one attempt.
-`NewRateLimitRetry`, `NewResilientRetry`, `NewAimdLimiter` and `NewAimdCore` refuse bad parameters with
-`ErrKindConfiguration`.
-
-```go
-params := llmclient.DefaultRetryParams()
-params.MaxRetries = 3
-policy, err := llmclient.NewResilientRetry(params, 30*time.Second, llmclient.DefaultRetryBudgetParams())
-if err != nil {
-    return err
-}
-limiter, err := llmclient.NewAimdLimiter(llmclient.DefaultAimdParams())
-if err != nil {
-    return err
-}
-opts := llmclient.ClientOptions{
-    UnaryDeadline: 30 * time.Second,
-    RetryPolicy:   policy,
-    Limiter:       limiter,
-}
-```
+defaults, and a nil `Limiter` means no admission step; see [Retries and limiters](#retries-and-limiters).
 
 ## Requests and responses
 
@@ -169,6 +148,282 @@ Running this code against a `ReplayProvider` seeded with `{"ok":true,"answer":42
 
 ```text
 text={"ok":true,"answer":42} ok=true answer=42 turns=3
+```
+
+## Tool use
+
+See [Tool use](tool-use.md) for tool choice, the tool loop and what preflight refuses.
+
+A `ToolDefinition` has `Name`, `Description` and `InputSchema`; `Strict` and `DeferLoading` are `*bool`, unset when
+nil. `ToolChoice` takes `ToolChoiceAuto{}`, `ToolChoiceNone{}`, `ToolChoiceRequired{}` or `ToolChoiceTool{Name: ...}`.
+`reply.ToolUses()` returns `[]ToolUseBlock`, and each call's `Input` is a `map[string]any`.
+
+`ToolResultsMessage(results...)` takes `ToolResultBlock` values and returns `(Message, error)`; called with none, it
+fails with `ErrKindConfiguration`. A result's `Media` holds `ImageBlock` and `DocumentBlock` values, and `Data` a
+provider's own fields as a `map[string]any`. A type switch on `reply.FinishReason` finds a reply cut short
+(`FinishReasonMaxTokens`, `FinishReasonFiltered`), which can miss a later call; see
+[truncated tool calls](tool-use.md#wire-and-replay-guarantees).
+
+```go
+weather := llmclient.ToolDefinition{
+    Name:        "get_weather",
+    Description: "Return current weather for a city.",
+    InputSchema: map[string]any{
+        "type":                 "object",
+        "additionalProperties": false,
+        "required":             []string{"city"},
+        "properties":           map[string]any{"city": map[string]any{"type": "string"}},
+    },
+}
+messages := []llmclient.Message{llmclient.UserMessage("What is the weather in Oslo?")}
+for range 5 {
+    reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+        Model:      "gpt-6-luna",
+        Messages:   messages,
+        MaxTokens:  128,
+        Tools:      []llmclient.ToolDefinition{weather},
+        ToolChoice: llmclient.ToolChoiceAuto{},
+    })
+    if err != nil {
+        return err
+    }
+    calls := reply.ToolUses()
+    if len(calls) == 0 {
+        fmt.Printf("%s\nfinish=%s\n", reply.Text(), reply.FinishReason.FinishReasonKind())
+        return nil
+    }
+    switch reply.FinishReason.(type) {
+    case llmclient.FinishReasonMaxTokens, llmclient.FinishReasonFiltered:
+        return fmt.Errorf("reply cut short (%s): a call may be missing", reply.FinishReason.FinishReasonKind())
+    }
+    results := make([]llmclient.ToolResultBlock, 0, len(calls))
+    for _, call := range calls {
+        fmt.Printf("tool_call=%s id=%s input=%v\n", call.Name, call.ID, call.Input)
+        result := llmclient.ToolResultBlock{ToolUseID: call.ID}
+        switch call.Name {
+        case "get_weather":
+            result.Output = fmt.Sprintf("%v: 14 C, clear", call.Input["city"])
+        default:
+            result.Output, result.IsError = "unknown tool: "+call.Name, true
+        }
+        results = append(results, result)
+    }
+    toolResults, err := llmclient.ToolResultsMessage(results...)
+    if err != nil {
+        return err
+    }
+    messages = append(messages, reply.ToAssistantMessage(), toolResults)
+}
+return errors.New("no answer after 5 rounds")
+```
+
+Running it against `tck/server`, with a scenario written for this example that answers one `get_weather` call and then
+text, prints:
+
+```text
+tool_call=get_weather id=call_oslo_1 input=map[city:Oslo]
+Oslo is currently 14 C and clear.
+finish=end_turn
+```
+
+## Provider tools
+
+See [Provider tools](provider-tools.md) for which provider runs which tool, the options, and what preflight refuses.
+
+`LlmRequest.ProviderTools` is a `[]ProviderTool` of `WebSearchTool`, `WebFetchTool`, `CodeExecutionTool`,
+`FileSearchTool`, `MCPTool` and `ToolSearchTool` values, never pointers. An option left nil is not sent; Go's
+`new(expr)` fills a pointer field, as in `MaxUses: new(uint32(2))`. A domain list that is not nil but empty is refused.
+`FileSearchTool.Filter` is a `FileFilterObject` on `openai` and a `FileFilterExpression` on `gemini`.
+`MCPServer.Authorization` is a `*ProviderCredential` of kind `oauth_bearer` that stays yours to close after the call.
+
+The reply holds `ProviderToolBlock` values (`Provider` and `Data`) and the `Citations` of each `TextBlock`, whose
+fields are nil when not given. `Citation.Start` and `End` count runes, so slice `[]rune(block.Text)`, not the string.
+`reply.ContainerID()` returns a `*string` to set as `CodeExecutionTool.Container` in the next request, and
+`reply.Usage.WebSearchRequests` is a `*uint64`. On `FinishReasonPaused`, append `reply.ToAssistantMessage()` and send
+the request again.
+
+```go
+reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+    Model:     "claude-haiku-5-5",
+    Messages:  []llmclient.Message{llmclient.UserMessage("What is the newest stable Rust?")},
+    MaxTokens: 1024,
+    ProviderTools: []llmclient.ProviderTool{
+        llmclient.WebSearchTool{
+            MaxUses:        new(uint32(2)),
+            AllowedDomains: []string{"blog.rust-lang.org"},
+            UserLocation:   &llmclient.UserLocation{City: new("Oslo"), Country: new("NO")},
+        },
+    },
+})
+if err != nil {
+    return err
+}
+fmt.Println(reply.Text())
+for _, block := range reply.Content {
+    switch b := block.(type) {
+    case llmclient.TextBlock:
+        for _, source := range b.Citations {
+            if source.URL != nil {
+                fmt.Printf("source: %s\n", *source.URL)
+            }
+        }
+    case llmclient.ProviderToolBlock:
+        fmt.Printf("tool: %v\n", b.Data["type"])
+    }
+}
+if n := reply.Usage.WebSearchRequests; n != nil {
+    fmt.Printf("searches=%d\n", *n)
+}
+```
+
+Running it against `tck/server`, with a scenario that answers as the `wire/anthropic/web-search-unary` scenario does,
+prints:
+
+```text
+The newest stable Rust is 1.100.1, from November 27.
+tool: server_tool_use
+tool: web_search_tool_result
+source: https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/
+searches=1
+```
+
+## Computer use
+
+See [Computer use](computer-use.md) for the environments, the actions of each provider and the safety checks.
+
+Set `LlmRequest.ComputerUse` to `&llmclient.ComputerUse{Environment: llmclient.ComputerEnvironmentBrowser}`
+(`ComputerEnvironmentMobile` and `ComputerEnvironmentDesktop` are the others), with `ExcludedActions` where the provider
+takes them. Each action is a `ToolUseBlock` in `reply.ToolUses()`; on `openai` and `anthropic` its `Toolset` is set,
+while your own tools leave it nil. Answer each call in the loop of [Tool use](#tool-use) with a `ToolResultBlock` that
+carries the screenshot in `Media`, and a consent the person gave in `Data`.
+
+```go
+// answer carries out a computer action in your browser and returns the new screenshot.
+func answer(call llmclient.ToolUseBlock) (llmclient.ToolResultBlock, error) {
+    fmt.Printf("%s: %v\n", call.Name, call.Input)
+    png, err := os.ReadFile("screen.png") // the screenshot taken after the action
+    if err != nil {
+        return llmclient.ToolResultBlock{}, err
+    }
+    image := llmclient.ImageBlock{Source: llmclient.Base64Source{
+        MediaType: "image/png",
+        Data:      base64.StdEncoding.EncodeToString(png),
+    }}
+    return llmclient.ToolResultBlock{ToolUseID: call.ID, Media: []llmclient.MediaBlock{image}}, nil
+}
+```
+
+Running the tool use loop with `answer` against `tck/server`, with a scenario written for this example where `openai`
+asks for one screenshot, prints:
+
+```text
+computer: map[actions:[map[type:screenshot]]]
+The button is green.
+```
+
+## Reasoning
+
+See [Reasoning](reasoning.md) for how each provider takes the effort and replays thinking.
+
+`LlmRequest.Reasoning` is a `*ReasoningEffort`: nil sends no reasoning fields, and `new(llmclient.ReasoningMedium)`
+sets one of `ReasoningNone`, `ReasoningMinimal`, `ReasoningLow`, `ReasoningMedium`, `ReasoningHigh`, `ReasoningXhigh`
+and `ReasoningMax`. Thinking comes back as `ThinkingBlock` (`Text`, and `Signature` and `Encrypted` as `*string`) and
+`RedactedThinkingBlock` (`Data`); `reply.Thinking()` joins the thinking text. For an `openai_compatible` server that
+takes thinking back, set `ProviderProfileParams.ReasoningField` to `ReasoningFieldReasoningContent` or
+`ReasoningFieldReasoning` and build the provider with `CreateProvider`; `OpenAICompatible` has no option for it.
+
+```go
+req := llmclient.LlmRequest{
+    Model:     "claude-opus-4-8",
+    Messages:  []llmclient.Message{llmclient.UserMessage("Which prime follows 17?")},
+    MaxTokens: 1024,
+    Reasoning: new(llmclient.ReasoningMedium),
+}
+first, err := prov.Dispatch(ctx, req)
+if err != nil {
+    return err
+}
+for _, block := range first.Content {
+    switch b := block.(type) {
+    case llmclient.ThinkingBlock:
+        fmt.Printf("thinking: %s (signed: %t)\n", b.Text, b.Signature != nil)
+    case llmclient.RedactedThinkingBlock:
+        fmt.Println("thinking: redacted")
+    case llmclient.TextBlock:
+        fmt.Printf("answer: %s\n", b.Text)
+    }
+}
+
+req.Messages = append(req.Messages, first.ToAssistantMessage(), llmclient.UserMessage("And the next one?"))
+second, err := prov.Dispatch(ctx, req)
+if err != nil {
+    return err
+}
+fmt.Printf("follow-up: %s\n", second.Text())
+```
+
+Running it against `tck/server`, with a scenario written for this example that also checks the signed thinking block
+in the second request, prints:
+
+```text
+thinking: Check 18 (even), then 19 (prime). (signed: true)
+answer: 19
+follow-up: 23
+```
+
+## Structured output
+
+See [Structured output](structured-output.md) for the schema dialect and tool coercion.
+
+The example in [Requests and responses](#requests-and-responses) sends a `ResponseFormatJSONSchema` and decodes the
+reply with `DecodeJSON`. `ValidateDialect(schema)` checks a schema yourself and returns a `*DialectViolation` (`Path`,
+`Reason`), nil when the schema passes. Compare it with nil before you store it in an `error` variable, which would
+otherwise hold a typed nil that is not `nil`. Preflight runs the same check and returns `ErrKindConfiguration`.
+
+For a provider without structured output, or a schema outside the dialect, opt into tool coercion.
+`CoerceViaToolUse(name, description, schema)` returns a `ToolDefinition` and a forced `ToolChoice` without checking
+the dialect, and `ExtractCoercedResponse(reply, name)` returns the input of the call. It fails with a `*CoercionError`
+whose `Kind` is `CoercionErrNoToolUseBlock` or `CoercionErrToolNameMismatch`, the second with `Expected` and `Found`.
+
+```go
+schema := map[string]any{
+    "type":     "object",
+    "required": []string{"city", "temp_c"},
+    "properties": map[string]any{
+        "city":   map[string]any{"type": "string"},
+        "temp_c": map[string]any{"type": "integer", "minimum": -90},
+    },
+}
+tool, choice := llmclient.CoerceViaToolUse("report_weather", "Report the weather.", schema)
+reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+    Model:      "gpt-6-luna",
+    Messages:   []llmclient.Message{llmclient.UserMessage("Report the Oslo temperature.")},
+    MaxTokens:  256,
+    Tools:      []llmclient.ToolDefinition{tool},
+    ToolChoice: choice,
+})
+if err != nil {
+    return err
+}
+data, err := llmclient.ExtractCoercedResponse(reply, "report_weather")
+var ce *llmclient.CoercionError
+if errors.As(err, &ce) {
+    switch ce.Kind {
+    case llmclient.CoercionErrNoToolUseBlock:
+        fmt.Println("the model answered without the tool")
+    case llmclient.CoercionErrToolNameMismatch:
+        fmt.Printf("the model called %s\n", ce.Found)
+    }
+    return err
+}
+fmt.Println(data)
+```
+
+Running it against `tck/server`, with a scenario written for this example that answers with one `report_weather`
+call, prints:
+
+```text
+map[city:Oslo temp_c:12]
 ```
 
 ## Embeddings
@@ -512,6 +767,75 @@ if errors.As(err, &pe) {
 }
 ```
 
+## Retries and limiters
+
+See [Retry policies](retries-and-timeouts.md#retry-policies) for what each policy retries, and [Limiters](limiters.md)
+for how `AimdLimiter` admits attempts.
+
+`ClientOptions.RetryPolicy` takes `NewRateLimitRetry(params)`, `NewResilientRetry(params, maxElapsed, budget)` or
+`NoRetry{}`, and `ClientOptions.Limiter` takes `NewAimdLimiter(params)`. `RetryParams`, `RetryBudgetParams` and
+`AimdParams` use their fields as given, unlike `ClientOptions`, so start from `DefaultRetryParams()`,
+`DefaultRetryBudgetParams()` or `DefaultAimdParams()` and change what you need; a zero `MaxRetries` means one attempt.
+The constructors refuse bad parameters with `ErrKindConfiguration`. One `*ResilientRetry` or `*AimdLimiter` passed
+to several providers shares its retry budget or its limits, and `limiter.Snapshot(info)` reads a key's state.
+
+```go
+params := llmclient.DefaultRetryParams()
+params.MaxRetries = 3
+policy, err := llmclient.NewResilientRetry(params, 30*time.Second, llmclient.DefaultRetryBudgetParams())
+if err != nil {
+    return err
+}
+limiter, err := llmclient.NewAimdLimiter(llmclient.DefaultAimdParams())
+if err != nil {
+    return err
+}
+prov, err := llmclient.OpenAI(
+    os.Getenv("OPENAI_API_KEY"),
+    llmclient.WithBaseURL(baseURL),
+    llmclient.WithClientOptions(llmclient.ClientOptions{
+        UnaryDeadline: 30 * time.Second,
+        RetryPolicy:   policy,
+        Limiter:       limiter,
+    }),
+)
+if err != nil {
+    return err
+}
+defer prov.Close()
+
+reply, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+    Model:     "gpt-6.2-sol",
+    Messages:  []llmclient.Message{llmclient.UserMessage("Ping")},
+    MaxTokens: 32,
+})
+if err != nil {
+    return err
+}
+key := llmclient.CallInfo{
+    Operation:    llmclient.OperationDispatch,
+    Provider:     "openai", // the profile id that OpenAI() gives its provider
+    ProviderKind: llmclient.ProviderKindOpenAI,
+    Model:        "gpt-6.2-sol",
+}
+snap := limiter.Snapshot(key)
+fmt.Printf("text=%s limit=%g in_flight=%d\n", reply.Text(), snap.Limit, snap.InFlight)
+```
+
+Running it against `tck/server` (scenario `wire/openai-responses/retry-429-then-ok`, a `429` with `Retry-After: 0` and
+then a `200`) prints the line below. The `429` had a delay hint, so the key's limit was cut from `64` to `32`.
+
+```text
+text=Pong limit=32 in_flight=0
+```
+
+A policy of your own implements `Decide(RetryContext) RetryDecision` and returns `RetryDecisionStop{}` or
+`RetryDecisionRetry{Delay: ..., Source: ...}` with a `Delay` in whole milliseconds; it adds `OnSuccess(CallInfo)`
+(`SuccessRecorder`) when it keeps state across calls. A limiter of your own implements
+`Acquire(ctx, CallInfo) (Permit, error)` and `Permit.Release(AttemptOutcome)`. `Acquire` returns
+`NewCancelledError()` at once when `ctx` is done, and refuses an attempt with
+`NewRateLimitedErrorWithReason(llmclient.RateLimitReasonLimiter, nil)`.
+
 ## Cancellation
 
 See [Cancellation](cancellation.md) for cancellation checkpoints across unary calls, streams, and retry waits.
@@ -609,6 +933,30 @@ attempt=1 op=dispatch status=200 request_id=req_tck_1
 call=1 op=dispatch provider=openai outcome=ok attempts=1
 live="Hello!" replayed="Hello!" entries=1
 ```
+
+## OpenTelemetry
+
+`github.com/descoped/llm-client/otel/go` is an optional module with one observer. It reports every call as an
+OpenTelemetry span and as metrics; see [Observer](observer.md#opentelemetry) for what that means. It is a module of its
+own, so the client module keeps its zero dependencies. Your application chooses the SDK and where the data goes.
+
+```sh
+go get github.com/descoped/llm-client/otel/go
+```
+
+`NewObserver` takes `Options`. Its zero value uses the global tracer and meter providers of your application:
+
+```go
+observer, err := llmclientotel.NewObserver(llmclientotel.Options{})
+if err != nil {
+	return err
+}
+provider, err := llmclient.OpenAI(apiKey,
+	llmclient.WithClientOptions(llmclient.ClientOptions{Observer: observer}))
+```
+
+The [module's README](../../otel/go/README.md) has a complete program that sends to an OTLP collector, and the
+[contract for all languages](../../otel/README.md) names every span, metric and attribute.
 
 ## Next
 

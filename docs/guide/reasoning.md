@@ -34,8 +34,8 @@ reasoning off. A level the model does not accept returns HTTP `400`, which surfa
 
 ## Thinking blocks in responses
 
-Responses represent reasoning output with two `ContentBlock` variants alongside `text` and `tool_use` blocks. See
-[Responses](responses.md) for the full `LlmResponse` layout.
+Responses represent reasoning output with `ContentBlock` variants of their own, alongside `text` and `tool_use`
+blocks. See [Responses](responses.md) for the full `LlmResponse` layout.
 
 - `thinking` carries `text` plus optional opaque `signature` and `encrypted` strings. Anthropic populates `signature`,
   Gemini populates `signature` from `thoughtSignature`, OpenAI Responses populates `encrypted` from `encrypted_content`,
@@ -127,5 +127,5 @@ follow-up: 23
 
 - [Responses](responses.md) covers `ContentBlock`, `FinishReason`, and `TokenUsage`.
 - [Tool use](tool-use.md) covers multi-turn tool loops and `tool_use.signature` preservation.
-- [Providers](providers.md) lists all five provider kinds and their endpoints.
+- [Providers](providers.md) lists the provider kinds and their endpoints.
 - [Glossary](../glossary.md#reasoning-signature) defines reasoning signatures and related terms.
