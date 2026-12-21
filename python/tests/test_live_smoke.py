@@ -479,9 +479,9 @@ async def run_smoke_target(
     unary_text = _concat_text(unary_resp.content)
     assert unary_resp.model_id.strip(), f"{target_name}: unary_text returned empty model_id"
     assert unary_text.strip(), f"{target_name}: unary_text returned empty text"
-    assert unary_resp.usage.input_tokens > 0 and unary_resp.usage.output_tokens > 0, (
-        f"{target_name}: unary_text expected positive token usage, got {unary_resp.usage!r}"
-    )
+    no_usage = f"{target_name}: unary_text expected positive token usage, got {unary_resp.usage!r}"
+    assert unary_resp.usage.input_tokens > 0, no_usage
+    assert unary_resp.usage.output_tokens > 0, no_usage
     assert unary_resp.finish_reason.kind in _ALLOWED_TEXT_FINISH_REASONS, (
         f"{target_name}: unary_text unexpected finish_reason {unary_resp.finish_reason!r}"
     )
@@ -587,14 +587,7 @@ async def run_smoke_target(
         response_format=_STRUCTURED_FORMAT,
     )
     structured_resp = await provider.dispatch(structured_req)
-    structured_text = _concat_text(structured_resp.content)
-    try:
-        parsed = json.loads(structured_text)
-    except json.JSONDecodeError as exc:
-        pytest.fail(
-            f"{target_name}: structured_output response was not valid JSON "
-            f"({exc}): {structured_text!r}"
-        )
+    parsed = structured_resp.parse_json()
     assert isinstance(parsed, dict), (
         f"{target_name}: structured_output expected JSON object, got {type(parsed).__name__}"
     )
@@ -621,9 +614,13 @@ async def run_smoke_target(
         second = await provider.dispatch(cache_req)
         cached = second.usage.cached_tokens
         guaranteed = prompt_cache.cache_guaranteed
-        assert (cached > 0 or not guaranteed) and cached <= second.usage.input_tokens, (
-            f"{target_name}: prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, "
-            f"got cached={cached} input={second.usage.input_tokens}"
+        cache_counts = f"got cached={cached} input={second.usage.input_tokens}"
+        assert cached > 0 or not guaranteed, (
+            f"{target_name}: prompt_cache expected cached_tokens > 0 on call 2, {cache_counts}"
+        )
+        assert cached <= second.usage.input_tokens, (
+            f"{target_name}: prompt_cache expected cached_tokens <= input_tokens on call 2, "
+            f"{cache_counts}"
         )
         print(
             f"[smoke] target={target_name} model={model} check=prompt_cache ok "
@@ -2034,9 +2031,9 @@ async def test_smoke_harness_loopback_selftest() -> None:
                 )
                 verify_resp.raise_for_status()
                 verify = verify_resp.json()
-                assert verify.get("ok") is True and not verify.get("errors"), (
-                    f"{spec.scenario_id}: tck/server wire verification failed: {verify}"
-                )
+                failure = f"{spec.scenario_id}: tck/server wire verification failed: {verify}"
+                assert verify.get("ok") is True, failure
+                assert not verify.get("errors"), failure
 
 
 @pytest.mark.skipif(

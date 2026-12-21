@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import gc
 import time
 from typing import Any, cast
 
@@ -147,7 +146,8 @@ class _Returns:
 
 async def test_a_raising_policy_stops_with_the_attempts_error() -> None:
     err, attempts = await _dispatch_observed(retry_policy=_Raising())
-    assert err is not None and err.kind == "http", err
+    assert err is not None
+    assert err.kind == "http", err
     assert len(attempts) == 1
     assert attempts[0].retry is None
 
@@ -158,11 +158,13 @@ class _Async:
 
 
 async def test_an_async_policy_ends_as_internal() -> None:
-    # Python's own warning names the mistake, so the client does not silence it.
+    # Python's own warning names the mistake, so the client does not silence it. The coroutine
+    # `decide` returned is dropped, and so warns, before the call returns.
+    policy = cast("Any", _Async())
     with pytest.warns(RuntimeWarning, match="never awaited"):
-        err, attempts = await _dispatch_observed(retry_policy=cast("Any", _Async()))
-        gc.collect()
-    assert err is not None and err.kind == "internal", err
+        err, attempts = await _dispatch_observed(retry_policy=policy)
+    assert err is not None
+    assert err.kind == "internal", err
     assert len(attempts) == 1
 
 
@@ -179,7 +181,8 @@ async def test_an_async_policy_ends_as_internal() -> None:
 )
 async def test_an_invalid_decision_ends_as_internal(decision: Any) -> None:
     err, attempts = await _dispatch_observed(retry_policy=_Returns(decision))
-    assert err is not None and err.kind == "internal", err
+    assert err is not None
+    assert err.kind == "internal", err
     assert len(attempts) == 1
     assert attempts[0].retry is None
 
@@ -187,7 +190,8 @@ async def test_an_invalid_decision_ends_as_internal(decision: Any) -> None:
 async def test_resilient_retry_retries_a_transport_error_before_any_head() -> None:
     policy = ResilientRetry(max_retries=2, backoff_base=0, backoff_ceiling=0)
     err, attempts = await _dispatch_observed(retry_policy=policy)
-    assert err is not None and err.kind == "http", err
+    assert err is not None
+    assert err.kind == "http", err
     assert len(attempts) == 3
     assert all(a.retry is not None for a in attempts[:2])
     assert attempts[2].retry is None
@@ -214,7 +218,8 @@ async def test_a_limiter_refusal_ends_the_call_without_an_attempt() -> None:
 
 async def test_a_raising_limiter_ends_the_call_as_internal() -> None:
     err, attempts = await _dispatch_observed(limiter=_RaisingLimiter())
-    assert err is not None and err.kind == "internal", err
+    assert err is not None
+    assert err.kind == "internal", err
     assert attempts == []
 
 
@@ -236,7 +241,8 @@ def _loopback_call() -> CallInfo:
 async def test_an_admitted_attempt_reports_its_queue_time_and_releases_its_place() -> None:
     limiter = AimdLimiter()
     err, attempts = await _dispatch_observed(limiter=limiter)
-    assert err is not None and err.kind == "http", err
+    assert err is not None
+    assert err.kind == "http", err
     assert len(attempts) == 1
     assert attempts[0].queued_ms is not None
     assert limiter.snapshot(_loopback_call()).in_flight == 0
@@ -262,8 +268,9 @@ async def test_a_waiting_attempt_is_admitted_when_a_place_is_released() -> None:
 async def test_a_waiting_attempt_is_refused_after_max_queue_wait() -> None:
     limiter = _one_place(0.05)
     held = await limiter.acquire(_call(), None)
+    call = _call()
     with pytest.raises(LlmProviderError) as info:
-        await limiter.acquire(_call(), None)
+        await limiter.acquire(call, None)
     assert info.value.detail == RateLimitedErrorDetail(
         reason=RateLimitReason.LIMITER, retry_after_seconds=None
     )
@@ -285,9 +292,9 @@ async def test_a_cancelled_or_dropped_waiter_leaves_the_queue() -> None:
     assert limiter.snapshot(_call()).waiting == 0
 
     # Native task cancellation withdraws it too, and propagates as asyncio cancellation.
+    acquiring = limiter.acquire(_call(), None)
     with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.02):
-            await limiter.acquire(_call(), None)
+        await asyncio.wait_for(acquiring, 0.02)
     assert limiter.snapshot(_call()).waiting == 0
 
     held.release(AttemptOutcome(http_status=200))
@@ -311,9 +318,9 @@ async def test_native_cancellation_while_waiting_for_admission_withdraws() -> No
     held = await limiter.acquire(_loopback_call(), None)
     provider = _unreachable_provider(ClientOptions(limiter=limiter))
     try:
+        dispatching = provider.dispatch(_request())
         with pytest.raises(TimeoutError):
-            async with asyncio.timeout(0.05):
-                await provider.dispatch(_request())
+            await asyncio.wait_for(dispatching, 0.05)
     finally:
         await provider.aclose()
     assert limiter.snapshot(_loopback_call()).waiting == 0
@@ -344,7 +351,8 @@ async def test_a_stream_closed_before_it_ended_releases_as_cancelled_with_its_st
     assert len(permit.outcomes) == 1
     outcome = permit.outcomes[0]
     assert outcome.http_status == 200
-    assert outcome.error is not None and outcome.error.kind == "cancelled"
+    assert outcome.error is not None
+    assert outcome.error.kind == "cancelled"
     assert outcome.safe_headers == {"x-request-id": "r-1"}
     assert outcome.usage is None
 
@@ -356,7 +364,8 @@ async def test_a_permit_guard_dropped_unreleased_releases_as_cancelled() -> None
     await asyncio.sleep(0)
     assert len(permit.outcomes) == 1
     error = permit.outcomes[0].error
-    assert error is not None and error.kind == "cancelled"
+    assert error is not None
+    assert error.kind == "cancelled"
 
 
 async def test_a_raising_permit_release_is_contained() -> None:
@@ -466,8 +475,9 @@ async def test_a_cancellation_in_on_success_closes_the_response(
 
     monkeypatch.setattr(httpx.Response, "aclose", recording)
     observer = _Attempts()
+    policy = _CancelledOnSuccess()
     with pytest.raises(asyncio.CancelledError):
-        await _dispatch_to_a_2xx_server(_CancelledOnSuccess(), observer)
+        await _dispatch_to_a_2xx_server(policy, observer)
     assert closed == [200]
     assert [event.http_status for event in observer.events] == [200]
 

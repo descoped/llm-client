@@ -108,12 +108,10 @@ def test_concrete_adapter_refuses_an_observer_instead_of_dropping_it() -> None:
     from descoped_llm_client.profile import ProviderProfileParams
 
     profile = ProviderProfile.create(ProviderProfileParams(id="p", kind=ProviderKind.OPENAI))
+    credential = ApiKeyCredential("sk-test")
+    options = ClientOptions(observer=_NoopObserver())
     with pytest.raises(LlmProviderError) as info:
-        OpenAiResponsesProvider(
-            profile=profile,
-            credential=ApiKeyCredential("sk-test"),
-            options=ClientOptions(observer=_NoopObserver()),
-        )
+        OpenAiResponsesProvider(profile=profile, credential=credential, options=options)
     assert isinstance(info.value.detail, ConfigurationErrorDetail)
 
 
@@ -159,12 +157,10 @@ def test_adapter_refusing_an_observer_leaves_no_unwiped_secret(
     profile = ProviderProfile.create(ProviderProfileParams(**params))
     provider_cls = getattr(adapter_module, cls)
 
+    credential = ApiKeyCredential("sk-test")
+    options = ClientOptions(observer=_NoopObserver())
     with pytest.raises(LlmProviderError) as info:
-        provider_cls(
-            profile=profile,
-            credential=ApiKeyCredential("sk-test"),
-            options=ClientOptions(observer=_NoopObserver()),
-        )
+        provider_cls(profile=profile, credential=credential, options=options)
     assert isinstance(info.value.detail, ConfigurationErrorDetail)
     assert clones, "the recording hook saw no copy"
     assert all(c.is_closed for c in clones)

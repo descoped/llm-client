@@ -699,14 +699,15 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
         count_before_closed_calls = state.count()
 
         # Subsequent dispatch, dispatch_stream, and list_models all fail closed with configuration.
+        request = _sample_request()
         with pytest.raises(LlmProviderError) as exc_unary:
-            await provider.dispatch(_sample_request())
+            await provider.dispatch(request)
         assert isinstance(exc_unary.value.detail, ConfigurationErrorDetail)
         assert "closed" in exc_unary.value.detail.message
         _assert_no_secret_leak(exc_unary.value, _SECRET_MARKER)
 
         with pytest.raises(LlmProviderError) as exc_stream:
-            await provider.dispatch_stream(_sample_request())
+            await provider.dispatch_stream(request)
         assert isinstance(exc_stream.value.detail, ConfigurationErrorDetail)
         assert "closed" in exc_stream.value.detail.message
         _assert_no_secret_leak(exc_stream.value, _SECRET_MARKER)
@@ -721,11 +722,11 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
         cancelled = CancellationToken()
         cancelled.cancel()
         with pytest.raises(LlmProviderError) as exc_c1:
-            await provider.dispatch(_sample_request(), cancel=cancelled)
+            await provider.dispatch(request, cancel=cancelled)
         assert isinstance(exc_c1.value.detail, CancelledErrorDetail)
 
         with pytest.raises(LlmProviderError) as exc_c2:
-            await provider.dispatch_stream(_sample_request(), cancel=cancelled)
+            await provider.dispatch_stream(request, cancel=cancelled)
         assert isinstance(exc_c2.value.detail, CancelledErrorDetail)
 
         with pytest.raises(LlmProviderError) as exc_c3:

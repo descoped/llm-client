@@ -259,13 +259,14 @@ async def test_unencodable_request_is_refused_as_configuration(request_: LlmRequ
 @pytest.mark.parametrize("base_url", ["https://[v1.x]", "https://xn--a.com"])
 async def test_unusable_request_url_is_refused_as_configuration(base_url: str) -> None:
     provider = openai_compatible(base_url, api_key="sk-local")
+    request = _request()
     async with provider:
         with pytest.raises(LlmProviderError) as info:
-            await provider.dispatch(_request())
+            await provider.dispatch(request)
         assert isinstance(info.value.detail, ConfigurationErrorDetail)
         assert "example" not in str(info.value)
         with pytest.raises(LlmProviderError) as info:
-            await provider.dispatch_stream(_request())
+            await provider.dispatch_stream(request)
         assert isinstance(info.value.detail, ConfigurationErrorDetail)
 
 
@@ -278,14 +279,16 @@ async def test_an_adapter_fault_while_building_the_request_is_not_configuration(
         raise TypeError("adapter bug")
 
     monkeypatch.setattr(provider, "_headers", broken_headers)
+    request = _request()
     async with provider:
         with pytest.raises(TypeError, match="adapter bug"):
-            await provider.dispatch(_request())
+            await provider.dispatch(request)
 
 
 def test_request_digest_refuses_a_lone_surrogate_as_internal() -> None:
+    request = _request(_LONE_SURROGATE)
     with pytest.raises(LlmProviderError) as info:
-        request_digest(_request(_LONE_SURROGATE))
+        request_digest(request)
     assert info.value.kind == "internal"
 
 
