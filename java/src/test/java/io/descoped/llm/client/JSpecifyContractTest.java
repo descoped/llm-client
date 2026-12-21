@@ -40,7 +40,7 @@ final class JSpecifyContractTest {
     void everyExportedPackageIsNullMarked() {
         List<Class<?>> anchors =
                 List.of(
-                        LlmProvider.class,
+                        Provider.class,
                         JsonValue.class,
                         LlmProviderError.class,
                         ChunkStream.class,
@@ -54,7 +54,7 @@ final class JSpecifyContractTest {
         Set<String> anchoredPackages =
                 anchors.stream().map(Class::getPackageName).collect(Collectors.toSet());
         Set<String> exportedPackages =
-                LlmProvider.class.getModule().getDescriptor().exports().stream()
+                Provider.class.getModule().getDescriptor().exports().stream()
                         .map(ModuleDescriptor.Exports::source)
                         .collect(Collectors.toSet());
 
@@ -75,7 +75,7 @@ final class JSpecifyContractTest {
     @Test
     void jspecifyRequirementIsStaticAndNonTransitive() {
         ModuleDescriptor.Requires req =
-                LlmProvider.class.getModule().getDescriptor().requires().stream()
+                Provider.class.getModule().getDescriptor().requires().stream()
                         .filter(r -> r.name().equals("org.jspecify"))
                         .findFirst()
                         .orElseThrow(

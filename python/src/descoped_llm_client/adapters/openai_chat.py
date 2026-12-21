@@ -11,6 +11,7 @@ from typing import Any, ClassVar, assert_never
 from urllib.parse import quote, quote_plus
 
 from descoped_llm_client.adapters._call_body import CallBody
+from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     as_nonneg_int,
@@ -80,18 +81,18 @@ from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLi
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
+    Chat,
     ClientOptions,
     Embedder,
     ImageGenerator,
-    LlmProvider,
+    Provider,
     SpeechGenerator,
     Transcriber,
-    coerce_request,
-    preflight_check,
 )
 from descoped_llm_client.schema import is_strict_conformant
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
+    ChatCapability,
     Citation,
     CitationChunk,
     CodeExecution,
@@ -116,7 +117,6 @@ from descoped_llm_client.types import (
     ModelIdChunk,
     ModelInfo,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     ProviderTool,
     ProviderToolBlock,
@@ -158,18 +158,17 @@ from descoped_llm_client.types import (
 
 OPENROUTER_DEFAULT_BASE_URL: str = "https://openrouter.ai/api/v1"
 
-_DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
+_DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
     {
-        ProviderCapability.BASIC_COMPLETION,
-        ProviderCapability.STREAMING,
-        ProviderCapability.TOOL_USE,
-        ProviderCapability.STRUCTURED_OUTPUTS,
-        ProviderCapability.MULTI_TURN_REASONING,
+        ChatCapability.STREAMING,
+        ChatCapability.TOOL_USE,
+        ChatCapability.STRUCTURED_OUTPUTS,
+        ChatCapability.MULTI_TURN_REASONING,
     }
 )
 _OPENROUTER_CAPABILITIES = _DEFAULT_CAPABILITIES | {
-    ProviderCapability.WEB_SEARCH,
-    ProviderCapability.WEB_FETCH,
+    ChatCapability.WEB_SEARCH,
+    ChatCapability.WEB_FETCH,
 }
 
 
@@ -209,7 +208,7 @@ def _own_api_key(kind: ProviderKind, credential: ProviderCredential) -> ApiKeyCr
             assert_never(credential)
 
 
-class OpenAiChatProvider(LlmProvider):
+class OpenAiChatProvider(Provider):
     """Chat Completions adapter for openai_compatible (generic, loopback, Azure) and openrouter."""
 
     def __init__(
@@ -228,14 +227,13 @@ class OpenAiChatProvider(LlmProvider):
             api_key_cred.auth_mode() if api_key_cred is not None else ProviderAuthMode.UNSPECIFIED
         )
         self._dialect = dialect
-        capabilities = opts.capabilities_override
+        capabilities = opts.chat_capabilities_override
         if capabilities is None:
             capabilities = (
                 _OPENROUTER_CAPABILITIES
                 if dialect is _ChatDialect.OPENROUTER
                 else _DEFAULT_CAPABILITIES
             )
-        self._capabilities = capabilities
         try:
             self._egress = HttpEgress(opts, profile)
         except BaseException:
@@ -244,6 +242,17 @@ class OpenAiChatProvider(LlmProvider):
                 api_key_cred.close()
             raise
         self._closed: bool = False
+        self._chat = HttpChat(
+            ChatConnection(
+                kind=profile.kind,
+                auth_mode=self._auth_mode,
+                capabilities=capabilities,
+                min_output_tokens=1,
+                is_closed=lambda: self._closed,
+                send=self._send,
+                open_stream=self._open_stream,
+            )
+        )
 
     @classmethod
     def new_compatible(
@@ -398,8 +407,8 @@ class OpenAiChatProvider(LlmProvider):
     def auth_mode(self) -> ProviderAuthMode:
         return self._auth_mode
 
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return self._capabilities
+    def chat(self) -> Chat:
+        return self._chat
 
     def embedder(self) -> Embedder:
         return HttpEmbedder(
@@ -489,20 +498,7 @@ class OpenAiChatProvider(LlmProvider):
             )
         )
 
-    def min_output_tokens(self) -> int:
-        return 1
-
-    async def dispatch(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> LlmResponse:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, False, cancel)
+    async def _send(self, req: LlmRequest, cancel: CancellationToken | None) -> LlmResponse:
         body = _build_chat_body(
             req,
             stream=False,
@@ -528,17 +524,7 @@ class OpenAiChatProvider(LlmProvider):
             lambda response: response.usage,
         )
 
-    async def dispatch_stream(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> ChunkStream:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, True, cancel)
+    async def _open_stream(self, req: LlmRequest, cancel: CancellationToken | None) -> ChunkStream:
         body = _build_chat_body(
             req,
             stream=True,
@@ -715,13 +701,13 @@ def _openrouter_tool(tool: ProviderTool) -> dict[str, Any]:
             )
         # Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
         case CodeExecution():
-            raise LlmProviderError.capability_unsupported(ProviderCapability.CODE_EXECUTION)
+            raise LlmProviderError.capability_unsupported(ChatCapability.CODE_EXECUTION)
         case FileSearch():
-            raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
+            raise LlmProviderError.capability_unsupported(ChatCapability.FILE_SEARCH)
         case Mcp():
-            raise LlmProviderError.capability_unsupported(ProviderCapability.MCP)
+            raise LlmProviderError.capability_unsupported(ChatCapability.MCP)
         case ToolSearch():
-            raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_SEARCH)
+            raise LlmProviderError.capability_unsupported(ChatCapability.TOOL_SEARCH)
         case _:
             assert_never(tool)
     return set_options(type=f"openrouter:{tool.kind}", parameters=parameters or None)

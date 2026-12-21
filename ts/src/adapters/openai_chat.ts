@@ -11,7 +11,6 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
-  preflightCheck,
   refuseCancelledOrClosed,
   resolveClientOptions,
   type ChunkStream,
@@ -20,7 +19,8 @@ import {
   type ImageGenerator,
   type SpeechGenerator,
   type Transcriber,
-  type LlmProvider,
+  type Chat,
+  type Provider,
   type ResolvedClientOptions,
 } from "../provider.js";
 import { isStrictConformant } from "../schema.js";
@@ -43,7 +43,7 @@ import {
   type LlmResponse,
   type Message,
   type ModelInfo,
-  type ProviderCapability,
+  type ChatCapability,
   type ProviderTool,
   type StreamingChunk,
   type TokenUsage,
@@ -77,6 +77,7 @@ import {
   wireLocation,
   jsonAnswer,
 } from "./shared.js";
+import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
 import {
   embeddingUsage,
@@ -113,27 +114,26 @@ export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 
 type ChatDialect = "generic_compat" | "azure" | "openrouter";
 
-const DEFAULT_CHAT_CAPABILITIES: readonly ProviderCapability[] = [
-  "basic_completion",
+const DEFAULT_CHAT_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
   "multi_turn_reasoning",
 ];
 
-const OPENROUTER_CAPABILITIES: readonly ProviderCapability[] = [
+const OPENROUTER_CAPABILITIES: readonly ChatCapability[] = [
   ...DEFAULT_CHAT_CAPABILITIES,
   "web_search",
   "web_fetch",
 ];
 
-export class OpenAiChatProvider implements LlmProvider {
+export class OpenAiChatProvider implements Provider {
   readonly #profile: ProviderProfile;
   readonly #credential: ProviderCredential | undefined;
   readonly #authMode: ProviderAuthMode;
   readonly #dialect: ChatDialect;
   readonly #egress: HttpEgress;
-  readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly chat: Chat;
   readonly embedder: Embedder;
   readonly transcriber: Transcriber;
   readonly imageGenerator: ImageGenerator;
@@ -153,9 +153,18 @@ export class OpenAiChatProvider implements LlmProvider {
     this.#credential = credential === undefined ? undefined : cloneCredential(credential);
     this.#authMode = authMode;
     this.#dialect = dialect;
-    const dialectCapabilities =
-      dialect === "openrouter" ? OPENROUTER_CAPABILITIES : DEFAULT_CHAT_CAPABILITIES;
-    this.#capabilities = new Set(options.capabilitiesOverride ?? dialectCapabilities);
+    this.chat = new HttpChat({
+      kind: profile.kind,
+      authMode,
+      capabilities: chatCapabilities(
+        options,
+        dialect === "openrouter" ? OPENROUTER_CAPABILITIES : DEFAULT_CHAT_CAPABILITIES,
+      ),
+      minOutputTokens: 1,
+      isClosed: () => this.#closed,
+      send: (request, signal) => this.#send(request, signal),
+      sendStream: (request, signal) => this.#sendStream(request, signal),
+    });
     this.embedder = new HttpEmbedder({
       kind: profile.kind,
       egress: this.#egress,
@@ -281,17 +290,8 @@ export class OpenAiChatProvider implements LlmProvider {
     return this.#authMode;
   }
 
-  capabilities(): ReadonlySet<ProviderCapability> {
-    return new Set(this.#capabilities);
-  }
-
-  minOutputTokens(): number {
-    return 1;
-  }
-
-  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    preflightCheck(this, request, false, signal);
+  /** One unary chat request, after the chat's pre-flight. */
+  async #send(request: LlmRequest, signal: AbortSignal | undefined): Promise<LlmResponse> {
     const body = buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options);
 
     const isOpenRouter = this.#dialect === "openrouter";
@@ -328,9 +328,8 @@ export class OpenAiChatProvider implements LlmProvider {
     );
   }
 
-  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    preflightCheck(this, request, true, signal);
+  /** One streaming chat request, after the chat's pre-flight. */
+  async #sendStream(request: LlmRequest, signal: AbortSignal | undefined): Promise<ChunkStream> {
     const body = buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options);
 
     const head = await this.#egress.stream(

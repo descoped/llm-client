@@ -11,14 +11,16 @@ from typing import Any, Generic, Self, TypeVar, assert_never
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
 from descoped_llm_client.provider import (
     CancellationToken,
+    Chat,
     Embedder,
     ImageGenerator,
-    LlmProvider,
+    Provider,
     SpeechGenerator,
     SpeechStream,
     Transcriber,
 )
 from descoped_llm_client.types import (
+    ChatCapability,
     CitationChunk,
     EmbeddingRequest,
     EmbeddingResponse,
@@ -30,7 +32,6 @@ from descoped_llm_client.types import (
     ModelIdChunk,
     ModelInfo,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     ProviderToolChunk,
     RedactedThinkingChunk,
@@ -215,10 +216,11 @@ class _ObservedSpeechStream(ObservedStream[SpeechChunk], SpeechStream):
     """An observed `SpeechStream`."""
 
 
-class ObservedProvider(LlmProvider):
-    """Delegates to ``inner`` and reports every call."""
+class ObservedProvider(Provider):
+    """Delegates to ``inner`` and reports every call, and every call of the call interfaces it
+    gives out."""
 
-    def __init__(self, inner: LlmProvider, observer: LlmObserver) -> None:
+    def __init__(self, inner: Provider, observer: LlmObserver) -> None:
         self._inner = inner
         self._observer = observer
         self._calls = 0
@@ -232,17 +234,61 @@ class ObservedProvider(LlmProvider):
     def auth_mode(self) -> ProviderAuthMode:
         return self._inner.auth_mode()
 
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return self._inner.capabilities()
-
-    def min_output_tokens(self) -> int:
-        return self._inner.min_output_tokens()
-
     def _begin(self, operation: Operation, model: str | None) -> Call:
         self._calls += 1
         return Call(
             self._observer, self._calls, operation, self._inner.name(), self._inner.kind(), model
         )
+
+    async def list_models(self, cancel: CancellationToken | None = None) -> list[ModelInfo]:
+        call = self._begin(Operation.LIST_MODELS, None)
+        token = call.enter()
+        try:
+            models = await self._inner.list_models(cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(CallOutcome.OK)
+        return models
+
+    def chat(self) -> Chat | None:
+        inner = self._inner.chat()
+        return None if inner is None else _ObservedChat(inner, self._begin)
+
+    def embedder(self) -> Embedder | None:
+        inner = self._inner.embedder()
+        return None if inner is None else _ObservedEmbedder(inner, self._begin)
+
+    def transcriber(self) -> Transcriber | None:
+        inner = self._inner.transcriber()
+        return None if inner is None else _ObservedTranscriber(inner, self._begin)
+
+    def image_generator(self) -> ImageGenerator | None:
+        inner = self._inner.image_generator()
+        return None if inner is None else _ObservedImageGenerator(inner, self._begin)
+
+    def speech_generator(self) -> SpeechGenerator | None:
+        inner = self._inner.speech_generator()
+        return None if inner is None else _ObservedSpeechGenerator(inner, self._begin)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class _ObservedChat(Chat):
+    """Delegates to ``inner`` and reports every call with the ids of its provider."""
+
+    def __init__(self, inner: Chat, begin: Callable[[Operation, str | None], Call]) -> None:
+        self._inner = inner
+        self._begin = begin
+
+    def capabilities(self) -> frozenset[ChatCapability]:
+        return self._inner.capabilities()
+
+    def min_output_tokens(self) -> int:
+        return self._inner.min_output_tokens()
 
     async def dispatch(
         self,
@@ -276,38 +322,6 @@ class ObservedProvider(LlmProvider):
             raise
         call.leave(token)
         return ObservedStream(stream, call, CHAT_CHUNKS)
-
-    async def list_models(self, cancel: CancellationToken | None = None) -> list[ModelInfo]:
-        call = self._begin(Operation.LIST_MODELS, None)
-        token = call.enter()
-        try:
-            models = await self._inner.list_models(cancel)
-        except BaseException as exc:
-            call.leave(token)
-            call.finish(CallOutcome.ERROR, exc)
-            raise
-        call.leave(token)
-        call.finish(CallOutcome.OK)
-        return models
-
-    def embedder(self) -> Embedder | None:
-        inner = self._inner.embedder()
-        return None if inner is None else _ObservedEmbedder(inner, self._begin)
-
-    def transcriber(self) -> Transcriber | None:
-        inner = self._inner.transcriber()
-        return None if inner is None else _ObservedTranscriber(inner, self._begin)
-
-    def image_generator(self) -> ImageGenerator | None:
-        inner = self._inner.image_generator()
-        return None if inner is None else _ObservedImageGenerator(inner, self._begin)
-
-    def speech_generator(self) -> SpeechGenerator | None:
-        inner = self._inner.speech_generator()
-        return None if inner is None else _ObservedSpeechGenerator(inner, self._begin)
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()
 
 
 class _ObservedEmbedder(Embedder):

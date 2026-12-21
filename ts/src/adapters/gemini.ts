@@ -13,7 +13,6 @@ import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   MAX_MODEL_LIST_PAGES,
-  preflightCheck,
   refuseCancelledOrClosed,
   resolveClientOptions,
   type ChunkStream,
@@ -22,7 +21,8 @@ import {
   type ImageGenerator,
   type SpeechGenerator,
   type Transcriber,
-  type LlmProvider,
+  type Chat,
+  type Provider,
 } from "../provider.js";
 import type { SseEvent } from "../sse.js";
 import {
@@ -38,7 +38,7 @@ import {
   type McpServer,
   type Message,
   type ModelInfo,
-  type ProviderCapability,
+  type ChatCapability,
   type ProviderTool,
   type ReasoningEffort,
   type ResponseFormat,
@@ -72,6 +72,7 @@ import {
   providerToolBlock,
   jsonAnswer,
 } from "./shared.js";
+import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
 import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
 import { geminiImageBody, HttpImageGenerator, readGeminiImages } from "./images.js";
@@ -87,8 +88,7 @@ const utf8Encoder = new TextEncoder();
 
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
 
-const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
-  "basic_completion",
+const DEFAULT_GEMINI_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
@@ -104,11 +104,11 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export class GeminiProvider implements LlmProvider {
+export class GeminiProvider implements Provider {
   readonly #profile: ProviderProfile;
   readonly #credential: ProviderCredential;
   readonly #egress: HttpEgress;
-  readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly chat: Chat;
   /** Absent when the credential is `gcp_adc` (spec §7.2). */
   readonly embedder?: Embedder;
   /** Absent when the credential is `gcp_adc` (spec §7.3). */
@@ -152,10 +152,15 @@ export class GeminiProvider implements LlmProvider {
     this.#egress = new HttpEgress(resolved, profile);
     this.#profile = profile;
     this.#credential = cloneCredential(credential);
-    this.#capabilities =
-      resolved.capabilitiesOverride !== undefined
-        ? new Set(resolved.capabilitiesOverride)
-        : new Set(DEFAULT_GEMINI_CAPABILITIES);
+    this.chat = new HttpChat({
+      kind: "gemini",
+      authMode: credential.authMode(),
+      capabilities: chatCapabilities(resolved, DEFAULT_GEMINI_CAPABILITIES),
+      minOutputTokens: 1,
+      isClosed: () => this.#closed,
+      send: (request, signal) => this.#send(request, signal),
+      sendStream: (request, signal) => this.#sendStream(request, signal),
+    });
     if (credKind !== "gcp_adc") {
       this.embedder = new HttpEmbedder({
         kind: profile.kind,
@@ -217,17 +222,8 @@ export class GeminiProvider implements LlmProvider {
     return this.#credential.authMode();
   }
 
-  capabilities(): ReadonlySet<ProviderCapability> {
-    return new Set(this.#capabilities);
-  }
-
-  minOutputTokens(): number {
-    return 1;
-  }
-
-  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    preflightCheck(this, request, false, signal);
+  /** One unary chat request, after the chat's pre-flight. */
+  async #send(request: LlmRequest, signal: AbortSignal | undefined): Promise<LlmResponse> {
     const body = buildGeminiBody(request);
 
     return this.#egress.unary(
@@ -249,9 +245,8 @@ export class GeminiProvider implements LlmProvider {
     );
   }
 
-  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    preflightCheck(this, request, true, signal);
+  /** One streaming chat request, after the chat's pre-flight. */
+  async #sendStream(request: LlmRequest, signal: AbortSignal | undefined): Promise<ChunkStream> {
     const body = buildGeminiBody(request);
 
     const head = await this.#egress.stream(

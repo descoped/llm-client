@@ -130,7 +130,9 @@ async def main() -> None:
         base_url=os.environ.get("OPENAI_BASE_URL"),
         options=options,
     ) as provider:
-        response = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        response = await chat.dispatch(request)
     key = CallInfo(Operation.DISPATCH, "openai", ProviderKind.OPENAI, "gpt-6.2-sol")
     print(f"text={response.text} {aimd.snapshot(key)}")
 

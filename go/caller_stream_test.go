@@ -12,24 +12,32 @@ import (
 	llmclient "github.com/descoped/llm-client/go"
 )
 
-// A provider of your own (spec §2.5): a test double whose DispatchStream and GenerateSpeechStream are made with
-// NewChunkStream and NewSpeechStream.
+// A provider of your own (spec §2.5): a test double that is its own Chat and SpeechGenerator, whose DispatchStream
+// and GenerateSpeechStream are made with NewChunkStream and NewSpeechStream. NoCalls stands for the call interfaces
+// it does not have.
 type doubleProvider struct {
+	llmclient.NoCalls
 	chunks iter.Seq2[llmclient.StreamingChunk, error]
 	speech iter.Seq2[llmclient.SpeechChunk, error]
 }
 
 var (
-	_ llmclient.LlmProvider     = (*doubleProvider)(nil)
+	_ llmclient.Provider        = (*doubleProvider)(nil)
+	_ llmclient.Chat            = (*doubleProvider)(nil)
 	_ llmclient.SpeechGenerator = (*doubleProvider)(nil)
 )
 
-func (p *doubleProvider) Close() error                          { return nil }
-func (p *doubleProvider) Name() string                          { return "double" }
-func (p *doubleProvider) Kind() llmclient.ProviderKind          { return llmclient.ProviderKindOpenAICompatible }
-func (p *doubleProvider) AuthMode() llmclient.ProviderAuthMode  { return llmclient.AuthModeUnspecified }
-func (p *doubleProvider) Capabilities() llmclient.CapabilitySet { return llmclient.NewCapabilitySet() }
-func (p *doubleProvider) MinOutputTokens() uint32               { return 1 }
+func (p *doubleProvider) Close() error                         { return nil }
+func (p *doubleProvider) Name() string                         { return "double" }
+func (p *doubleProvider) Kind() llmclient.ProviderKind         { return llmclient.ProviderKindOpenAICompatible }
+func (p *doubleProvider) AuthMode() llmclient.ProviderAuthMode { return llmclient.AuthModeUnspecified }
+
+func (p *doubleProvider) Chat() (llmclient.Chat, bool) { return p, p.chunks != nil }
+
+func (p *doubleProvider) Capabilities() llmclient.ChatCapabilitySet {
+	return llmclient.NewChatCapabilitySet(llmclient.CapabilityStreaming)
+}
+func (p *doubleProvider) MinOutputTokens() uint32 { return 1 }
 
 func (p *doubleProvider) Dispatch(context.Context, llmclient.LlmRequest) (*llmclient.LlmResponse, error) {
 	return nil, errors.New("not used")
@@ -43,9 +51,6 @@ func (p *doubleProvider) ListModels(context.Context) ([]llmclient.ModelInfo, err
 	return nil, errors.New("not used")
 }
 
-func (p *doubleProvider) Embedder() (llmclient.Embedder, bool)             { return nil, false }
-func (p *doubleProvider) Transcriber() (llmclient.Transcriber, bool)       { return nil, false }
-func (p *doubleProvider) ImageGenerator() (llmclient.ImageGenerator, bool) { return nil, false }
 func (p *doubleProvider) SpeechGenerator() (llmclient.SpeechGenerator, bool) {
 	return p, p.speech != nil
 }
@@ -103,14 +108,18 @@ func TestCallerChunkStreamCollects(t *testing.T) {
 			Usage:        &llmclient.TokenUsage{InputTokens: 3, OutputTokens: 1},
 		},
 	}
-	var provider llmclient.LlmProvider = &doubleProvider{chunks: func(yield func(llmclient.StreamingChunk, error) bool) {
+	var provider llmclient.Provider = &doubleProvider{chunks: func(yield func(llmclient.StreamingChunk, error) bool) {
 		for _, chunk := range chunks {
 			if !yield(chunk, nil) {
 				return
 			}
 		}
 	}}
-	stream, err := provider.DispatchStream(ctx, llmclient.LlmRequest{Model: model, MaxTokens: 16})
+	chat, ok := provider.Chat()
+	if !ok {
+		t.Fatal("the double gives out no chat")
+	}
+	stream, err := chat.DispatchStream(ctx, llmclient.LlmRequest{Model: model, MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("DispatchStream: %v", err)
 	}
@@ -377,15 +386,37 @@ func TestZeroValueSpeechStreamsFailClosed(t *testing.T) {
 	}
 }
 
-// The example of docs/guide/go.md ("A provider you write yourself"), run.
+// The example of docs/guide/go.md ("A provider you write yourself"), run: it embeds NoCalls and defines beside it
+// the one call interface it has, its Chat.
 type scripted struct {
-	llmclient.ChatOnly
+	llmclient.NoCalls
 	chunks []llmclient.StreamingChunk
 }
 
-func (p *scripted) DispatchStream(ctx context.Context, _ llmclient.LlmRequest) (*llmclient.ChunkStream, error) {
+func (p *scripted) Close() error                         { return nil }
+func (p *scripted) Name() string                         { return "scripted" }
+func (p *scripted) Kind() llmclient.ProviderKind         { return llmclient.ProviderKindOpenAICompatible }
+func (p *scripted) AuthMode() llmclient.ProviderAuthMode { return llmclient.AuthModeUnspecified }
+func (p *scripted) ListModels(context.Context) ([]llmclient.ModelInfo, error) {
+	return nil, errors.New("not used")
+}
+func (p *scripted) Chat() (llmclient.Chat, bool) { return scriptedChat{p.chunks}, true }
+
+// scriptedChat streams its chunks to every request.
+type scriptedChat struct {
+	chunks []llmclient.StreamingChunk
+}
+
+func (c scriptedChat) Capabilities() llmclient.ChatCapabilitySet {
+	return llmclient.NewChatCapabilitySet(llmclient.CapabilityStreaming)
+}
+func (c scriptedChat) MinOutputTokens() uint32 { return 1 }
+func (c scriptedChat) Dispatch(context.Context, llmclient.LlmRequest) (*llmclient.LlmResponse, error) {
+	return nil, errors.New("not used")
+}
+func (c scriptedChat) DispatchStream(ctx context.Context, _ llmclient.LlmRequest) (*llmclient.ChunkStream, error) {
 	return llmclient.NewChunkStream(ctx, func(yield func(llmclient.StreamingChunk, error) bool) {
-		for _, chunk := range p.chunks {
+		for _, chunk := range c.chunks {
 			if !yield(chunk, nil) {
 				return
 			}
@@ -393,26 +424,18 @@ func (p *scripted) DispatchStream(ctx context.Context, _ llmclient.LlmRequest) (
 	}), nil
 }
 
-func (p *scripted) Close() error                          { return nil }
-func (p *scripted) Name() string                          { return "scripted" }
-func (p *scripted) Kind() llmclient.ProviderKind          { return llmclient.ProviderKindOpenAICompatible }
-func (p *scripted) AuthMode() llmclient.ProviderAuthMode  { return llmclient.AuthModeUnspecified }
-func (p *scripted) Capabilities() llmclient.CapabilitySet { return llmclient.NewCapabilitySet() }
-func (p *scripted) MinOutputTokens() uint32               { return 1 }
-func (p *scripted) Dispatch(context.Context, llmclient.LlmRequest) (*llmclient.LlmResponse, error) {
-	return nil, errors.New("not used")
-}
-func (p *scripted) ListModels(context.Context) ([]llmclient.ModelInfo, error) {
-	return nil, errors.New("not used")
-}
-
 func ExampleNewChunkStream() {
 	ctx := context.Background()
-	var provider llmclient.LlmProvider = &scripted{chunks: []llmclient.StreamingChunk{
+	var provider llmclient.Provider = &scripted{chunks: []llmclient.StreamingChunk{
 		llmclient.TextDeltaChunk{Text: "PONG"},
 		llmclient.MessageDeltaChunk{FinishReason: llmclient.FinishReasonEndTurn{}},
 	}}
-	stream, err := provider.DispatchStream(ctx, llmclient.LlmRequest{Model: "m", MaxTokens: 16})
+	chat, ok := provider.Chat()
+	if !ok {
+		fmt.Println("no chat")
+		return
+	}
+	stream, err := chat.DispatchStream(ctx, llmclient.LlmRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		fmt.Println(err)
 		return

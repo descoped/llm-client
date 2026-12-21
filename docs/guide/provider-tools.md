@@ -60,7 +60,9 @@ async def main() -> None:
         ],
     )
     async with anthropic(os.environ["ANTHROPIC_API_KEY"]) as provider:
-        reply = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        reply = await chat.dispatch(request)
 
     print(reply.text)
     for block in reply.content:
@@ -110,7 +112,9 @@ async def main() -> None:
         provider_tools=[CodeExecution()],
     )
     async with openai(os.environ["OPENAI_API_KEY"]) as provider:
-        first = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        first = await chat.dispatch(request)
         print(first.text)
 
         request = LlmRequest(
@@ -123,7 +127,7 @@ async def main() -> None:
             max_tokens=2048,
             provider_tools=[CodeExecution(container=first.container_id)],
         )
-        second = await provider.dispatch(request)
+        second = await chat.dispatch(request)
         print(second.text)
 
 
@@ -193,7 +197,9 @@ async def main() -> None:
         provider_tools=[Mcp(servers=[docs])],
     )
     async with anthropic(os.environ["ANTHROPIC_API_KEY"]) as provider:
-        reply = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        reply = await chat.dispatch(request)
 
     for block in reply.content:
         if isinstance(block, ProviderToolBlock):
@@ -248,7 +254,9 @@ TOOLS = [
 async def main() -> None:
     messages = [Message.user("What is the weather in Oslo? Use your tools.")]
     async with openai(os.environ["OPENAI_API_KEY"]) as provider:
-        first = await provider.dispatch(
+        chat = provider.chat()
+        assert chat is not None
+        first = await chat.dispatch(
             LlmRequest(model="gpt-6-luna", messages=messages, max_tokens=1024,
                        tools=TOOLS, provider_tools=[ToolSearch()])
         )
@@ -259,7 +267,7 @@ async def main() -> None:
         print(f"call: {call.name} {call.input} namespace={call.namespace}")
 
         messages += [first.to_assistant_message(), Message.tool_result(call, "Sunny, 3 C")]
-        second = await provider.dispatch(
+        second = await chat.dispatch(
             LlmRequest(model="gpt-6-luna", messages=messages, max_tokens=1024,
                        tools=TOOLS, provider_tools=[ToolSearch()])
         )
@@ -359,7 +367,7 @@ execution. For code execution turns, pass `container=response.container_id` so e
 ```python
 while response.finish_reason.kind == "paused":
     messages.append(response.to_assistant_message())
-    response = await provider.dispatch(replace(request, messages=messages))
+    response = await chat.dispatch(replace(request, messages=messages))
 ```
 
-`replace` is `dataclasses.replace`.
+`replace` is `dataclasses.replace`, and `chat` is `provider.chat()`.

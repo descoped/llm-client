@@ -34,7 +34,7 @@ describe("loopback http:// and proxies", () => {
       });
       const provider = openaiCompatible(`http://127.0.0.1:${serverPort}`, "sk-canary-proxy");
       await expect(
-        provider.dispatch(
+        provider.chat!.dispatch(
           createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16 }),
         ),
       ).rejects.toThrow();

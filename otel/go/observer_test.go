@@ -226,7 +226,11 @@ func streamAfterA429(t *testing.T, ctx context.Context, observer llmclient.LlmOb
 		t.Fatal(err)
 	}
 	defer provider.Close()
-	stream, err := provider.DispatchStream(ctx, llmclient.LlmRequest{
+	chat, ok := provider.Chat()
+	if !ok {
+		t.Fatal("the provider has no chat")
+	}
+	stream, err := chat.DispatchStream(ctx, llmclient.LlmRequest{
 		Model: "m", Messages: []llmclient.Message{llmclient.UserMessage("a secret prompt")}, MaxTokens: 16,
 	})
 	if err != nil {

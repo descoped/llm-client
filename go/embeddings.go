@@ -13,17 +13,11 @@ import (
 )
 
 // Embedder turns texts into vectors, with the provider's credential, limiter, retry policy and observer
-// (spec §7.2). LlmProvider.Embedder gives it out; closing the provider ends it.
+// (spec §7.2). Provider.Embedder gives it out; closing the provider ends it.
 type Embedder interface {
 	// Embed returns one vector per text, in the order of req.Inputs.
 	Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingResponse, error)
 }
-
-// ChatOnly is embedded in a caller's own LlmProvider that has no other kind of call than chat.
-type ChatOnly struct{}
-
-// Embedder reports that the provider has none.
-func (ChatOnly) Embedder() (Embedder, bool) { return nil, false }
 
 // EmbeddingRequest holds texts to turn into vectors with Embedder.Embed (spec §7.2).
 type EmbeddingRequest struct {

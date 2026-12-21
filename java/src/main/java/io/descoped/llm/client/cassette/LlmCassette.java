@@ -1,6 +1,6 @@
 package io.descoped.llm.client.cassette;
 
-import io.descoped.llm.client.ProviderCapability;
+import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
@@ -14,11 +14,11 @@ import java.util.Set;
  * Cross-language deterministic VCR cassette ({@code spec/v0.1.md} §6.4).
  *
  * @param scenario human-readable scenario identifier
- * @param capabilities advertised capabilities of the recorded provider
+ * @param capabilities the capabilities the recorded chat advertised
  * @param entries ordered recorded exchanges
  */
 public record LlmCassette(
-        String scenario, Set<ProviderCapability> capabilities, List<CassetteEntry> entries) {
+        String scenario, Set<ChatCapability> capabilities, List<CassetteEntry> entries) {
 
     private static final String SCENARIO_KEY = "scenario";
     private static final String CAPABILITIES_KEY = "capabilities";
@@ -44,7 +44,7 @@ public record LlmCassette(
      */
     public JsonValue.JsonObject toJson() {
         List<JsonValue> caps = new ArrayList<>(capabilities.size());
-        for (ProviderCapability c : capabilities) {
+        for (ChatCapability c : capabilities) {
             caps.add(JsonValue.of(c.wireValue()));
         }
         List<JsonValue> entryVals = new ArrayList<>(entries.size());
@@ -93,7 +93,7 @@ public record LlmCassette(
                                         new LlmProviderError.Configuration(
                                                         "LlmCassette missing 'capabilities'")
                                                 .toException());
-        EnumSet<ProviderCapability> caps = EnumSet.noneOf(ProviderCapability.class);
+        EnumSet<ChatCapability> caps = EnumSet.noneOf(ChatCapability.class);
         for (JsonValue item : capsArr.elements()) {
             String s =
                     item.asString()
@@ -103,7 +103,7 @@ public record LlmCassette(
                                                             "LlmCassette.capabilities entries must be strings")
                                                     .toException());
             try {
-                caps.add(ProviderCapability.fromWireValue(s));
+                caps.add(ChatCapability.fromWireValue(s));
             } catch (IllegalArgumentException ex) {
                 throw new LlmProviderError.Configuration(ex.getMessage()).toException();
             }

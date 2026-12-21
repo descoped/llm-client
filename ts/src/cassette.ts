@@ -6,10 +6,11 @@ import type { ProviderKind } from "./profile.js";
 import { compareCodePoints, compareCodeUnits } from "./routing.js";
 import {
   refuseCancelledOrClosed,
+  type Chat,
   type ChunkStream,
   type Embedder,
   type ImageGenerator,
-  type LlmProvider,
+  type Provider,
   type SpeechGenerator,
   type Transcriber,
 } from "./provider.js";
@@ -24,9 +25,9 @@ import {
   type LlmResponse,
   type ModelInfo,
   parseLlmResponse,
-  parseProviderCapability,
+  parseChatCapability,
   defined,
-  type ProviderCapability,
+  type ChatCapability,
   type ProviderTool,
   type ResponseFormat,
   rejectUnknownKeys,
@@ -309,13 +310,19 @@ export interface CassetteEntry {
 
 export interface LlmCassette {
   readonly scenario: string;
-  readonly capabilities: readonly ProviderCapability[];
+  readonly capabilities: readonly ChatCapability[];
   readonly entries: readonly CassetteEntry[];
 }
 
-export class RecordingProvider implements LlmProvider {
-  readonly #inner: LlmProvider;
+/**
+ * Wraps a provider and records the successful unary `dispatch` responses of its chat as cassette entries
+ * (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
+ */
+export class RecordingProvider implements Provider {
+  readonly #inner: Provider;
   readonly #entries: CassetteEntry[] = [];
+  /** The inner provider's chat, whose unary responses are recorded. */
+  readonly chat?: Chat;
   /** The inner provider's; its calls are not recorded. */
   readonly embedder?: Embedder;
   /** The inner provider's; its calls are not recorded. */
@@ -325,8 +332,11 @@ export class RecordingProvider implements LlmProvider {
   /** The inner provider's; its calls are not recorded. */
   readonly speechGenerator?: SpeechGenerator;
 
-  constructor(inner: LlmProvider) {
+  constructor(inner: Provider) {
     this.#inner = inner;
+    if (inner.chat !== undefined) {
+      this.chat = new RecordingChat(inner.chat, this.#entries);
+    }
     if (inner.embedder !== undefined) {
       this.embedder = inner.embedder;
     }
@@ -353,7 +363,41 @@ export class RecordingProvider implements LlmProvider {
     return this.#inner.authMode();
   }
 
-  capabilities(): ReadonlySet<ProviderCapability> {
+  listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    return this.#inner.listModels(signal);
+  }
+
+  close(): void {
+    this.#inner.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+
+  /** The entries recorded so far, with the inner chat's capabilities; none without a chat. */
+  toCassette(scenario: string): LlmCassette {
+    return {
+      scenario,
+      capabilities: [...(this.chat?.capabilities() ?? [])].sort(compareCodePoints),
+      entries: this.#entries.map((e) => ({
+        request_digest: e.request_digest,
+        response: structuredClone(e.response),
+      })),
+    };
+  }
+}
+
+class RecordingChat implements Chat {
+  readonly #inner: Chat;
+  readonly #entries: CassetteEntry[];
+
+  constructor(inner: Chat, entries: CassetteEntry[]) {
+    this.#inner = inner;
+    this.#entries = entries;
+  }
+
+  capabilities(): ReadonlySet<ChatCapability> {
     return this.#inner.capabilities();
   }
 
@@ -374,48 +418,28 @@ export class RecordingProvider implements LlmProvider {
   dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
     return this.#inner.dispatchStream(request, signal);
   }
-
-  listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
-    return this.#inner.listModels(signal);
-  }
-
-  close(): void {
-    this.#inner.close();
-  }
-
-  [Symbol.dispose](): void {
-    this.close();
-  }
-
-  toCassette(scenario: string): LlmCassette {
-    return {
-      scenario,
-      capabilities: [...this.#inner.capabilities()].sort(compareCodePoints),
-      entries: this.#entries.map((e) => ({
-        request_digest: e.request_digest,
-        response: structuredClone(e.response),
-      })),
-    };
-  }
 }
 
 const CASSETTE_KEYS: ReadonlySet<string> = new Set(["scenario", "capabilities", "entries"]);
 const CASSETTE_ENTRY_KEYS: ReadonlySet<string> = new Set(["request_digest", "response"]);
 
-export class ReplayProvider implements LlmProvider {
+/**
+ * Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays them; it gives out
+ * no other call interface.
+ */
+export class ReplayProvider implements Provider {
   readonly #kind: ProviderKind;
-  readonly #capabilities: ReadonlySet<ProviderCapability>;
-  readonly #queues: Map<string, LlmResponse[]>;
+  /** Replays the cassette's entries and advertises its capabilities. */
+  readonly chat: Chat;
   #closed = false;
 
   private constructor(
     kind: ProviderKind,
-    capabilities: ReadonlySet<ProviderCapability>,
+    capabilities: ReadonlySet<ChatCapability>,
     queues: Map<string, LlmResponse[]>,
   ) {
     this.#kind = kind;
-    this.#capabilities = capabilities;
-    this.#queues = queues;
+    this.chat = new ReplayChat(capabilities, queues, () => this.#closed);
   }
 
   /**
@@ -436,7 +460,7 @@ export class ReplayProvider implements LlmProvider {
     if (!Array.isArray(rawCaps)) {
       throw LlmClientError.configuration("LlmCassette.capabilities must be an array");
     }
-    const capabilities = new Set<ProviderCapability>(rawCaps.map(parseProviderCapability));
+    const capabilities = new Set<ChatCapability>(rawCaps.map(parseChatCapability));
     const rawEntries = value["entries"];
     if (!Array.isArray(rawEntries)) {
       throw LlmClientError.configuration("LlmCassette.entries must be an array");
@@ -475,29 +499,6 @@ export class ReplayProvider implements LlmProvider {
     return "unspecified";
   }
 
-  capabilities(): ReadonlySet<ProviderCapability> {
-    return new Set(this.#capabilities);
-  }
-
-  minOutputTokens(): number {
-    return 1;
-  }
-
-  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    const digest = requestDigest(request);
-    const queue = this.#queues.get(digest);
-    if (queue !== undefined && queue.length > 0) {
-      return structuredClone(queue.shift()!);
-    }
-    throw LlmClientError.internal(`cassette miss for request digest ${digest}`);
-  }
-
-  async dispatchStream(_request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    throw LlmClientError.capabilityUnsupported("streaming");
-  }
-
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
     refuseCancelledOrClosed(signal, this.#closed);
     throw LlmClientError.configuration("ReplayProvider does not support listModels");
@@ -509,5 +510,44 @@ export class ReplayProvider implements LlmProvider {
 
   [Symbol.dispose](): void {
     this.close();
+  }
+}
+
+class ReplayChat implements Chat {
+  readonly #capabilities: ReadonlySet<ChatCapability>;
+  readonly #queues: Map<string, LlmResponse[]>;
+  readonly #isClosed: () => boolean;
+
+  constructor(
+    capabilities: ReadonlySet<ChatCapability>,
+    queues: Map<string, LlmResponse[]>,
+    isClosed: () => boolean,
+  ) {
+    this.#capabilities = capabilities;
+    this.#queues = queues;
+    this.#isClosed = isClosed;
+  }
+
+  capabilities(): ReadonlySet<ChatCapability> {
+    return new Set(this.#capabilities);
+  }
+
+  minOutputTokens(): number {
+    return 1;
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    refuseCancelledOrClosed(signal, this.#isClosed());
+    const digest = requestDigest(request);
+    const queue = this.#queues.get(digest);
+    if (queue !== undefined && queue.length > 0) {
+      return structuredClone(queue.shift()!);
+    }
+    throw LlmClientError.internal(`cassette miss for request digest ${digest}`);
+  }
+
+  async dispatchStream(_request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    refuseCancelledOrClosed(signal, this.#isClosed());
+    throw LlmClientError.capabilityUnsupported("streaming");
   }
 }

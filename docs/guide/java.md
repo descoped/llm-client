@@ -76,10 +76,12 @@ org.jspecify;`, zero runtime dependency) for static null checkers and Kotlin JVM
 See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire kinds, credential
 compatibility, and secret handling rules.
 
-`LlmProvider` and `ProviderCredential` implement `AutoCloseable`. Static factories on `LlmProviders` (`openai`,
+`Provider` and `ProviderCredential` implement `AutoCloseable`. Static factories on `LlmProviders` (`openai`,
 `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, and `azureOpenai`) accept either `String` or
 `char[]` secrets. Every `char[]` overload wipes the caller array in place with `'\0'` before returning, including on
-error.
+error. Chat is a call interface the provider gives out ([Providers](providers.md)): `provider.chat()` returns an
+`Optional<Chat>`, present for every built-in adapter, and the `Chat` holds `dispatch`, `dispatchStream`,
+`capabilities()` and `minOutputTokens()`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -92,7 +94,8 @@ try (var provider = LlmProviders.openai(key)) {
                     List.of(Message.user("Reply with PONG.")),
                     64)
             .build();
-    var reply = provider.dispatch(request);
+    Chat chat = provider.chat().orElseThrow();
+    var reply = chat.dispatch(request);
     System.out.println(reply.text());
 }
 ```
@@ -113,7 +116,7 @@ var options = ClientOptions.builder()
         .unaryDeadline(Duration.ofSeconds(60))
         .build();
 
-LlmProvider provider;
+Provider provider;
 try (var cred = ProviderCredential.apiKey(keyChars)) {
     provider = LlmProviders.create(profile, cred, options);
 }
@@ -128,10 +131,10 @@ try (provider) {
 See [Requests](requests.md), [Responses](responses.md), and [Structured output](structured-output.md) for request
 fields, response projections, and strict JSON rules.
 
-Build immutable `LlmRequest` records with `LlmRequest.builder(model, messages, maxTokens)`. Every `LlmProvider`
-operation has an overload without a token, which uses `CancellationToken.none()`, and one that takes a
-`CancellationToken` as its last argument. `LlmResponse` exposes `text()`, `thinking()`, `toolUses()`, `parseJson()`, and
-`toAssistantMessage()`.
+Build immutable `LlmRequest` records with `LlmRequest.builder(model, messages, maxTokens)`. Every operation of a
+provider and of the call interfaces it gives out has an overload without a token, which uses
+`CancellationToken.none()`, and one that takes a `CancellationToken` as its last argument. `LlmResponse` exposes
+`text()`, `thinking()`, `toolUses()`, `parseJson()`, and `toAssistantMessage()`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -159,7 +162,7 @@ var request = LlmRequest.builder(
         .responseFormat(ResponseFormat.jsonSchema("smoke_answer", schema))
         .build();
 
-var reply = provider.dispatch(request);
+var reply = chat.dispatch(request);
 var parsed = reply.parseJson().asObject().orElseThrow();
 System.out.println("text=" + reply.text());
 System.out.println("answer=" + parsed.getLong("answer").orElseThrow());
@@ -208,12 +211,13 @@ var weather = new ToolDefinition(
 var messages = new ArrayList<>(List.of(Message.user("What is the weather in Oslo?")));
 try (var provider = LlmProviders.openai(
         System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"), ClientOptions.DEFAULTS)) {
+    var chat = provider.chat().orElseThrow();
     for (int round = 0; round < 5; round++) {
         var request = LlmRequest.builder("gpt-6-luna", messages, 128)
                 .tools(List.of(weather))
                 .toolChoice(ToolChoice.AUTO)
                 .build();
-        var reply = provider.dispatch(request);
+        var reply = chat.dispatch(request);
         if (reply.toolUses().isEmpty()) {
             System.out.println(reply.text());
             break;
@@ -267,7 +271,7 @@ var request = LlmRequest.builder(
 
 try (var provider = LlmProviders.anthropic(
         System.getenv("ANTHROPIC_API_KEY"), System.getenv("ANTHROPIC_BASE_URL"), ClientOptions.DEFAULTS)) {
-    var reply = provider.dispatch(request);
+    var reply = provider.chat().orElseThrow().dispatch(request);
     System.out.println(reply.text());
     for (ContentBlock block : reply.content()) {
         switch (block) {
@@ -323,11 +327,12 @@ void main() throws IOException {
     var messages = new ArrayList<>(List.of(Message.user("Take a screenshot and name the color of the button.")));
     try (var provider = LlmProviders.anthropic(
             System.getenv("ANTHROPIC_API_KEY"), System.getenv("ANTHROPIC_BASE_URL"), ClientOptions.DEFAULTS)) {
+        var chat = provider.chat().orElseThrow();
         for (int round = 0; round < 10; round++) {
             var request = LlmRequest.builder("claude-haiku-5-5", messages, 2048)
                     .computerUse(new ComputerUse(ComputerEnvironment.DESKTOP))
                     .build();
-            var reply = provider.dispatch(request);
+            var reply = chat.dispatch(request);
             if (reply.toolUses().isEmpty()) {
                 System.out.println(reply.text());
                 break;
@@ -369,7 +374,8 @@ import java.util.List;
 var messages = new ArrayList<>(List.of(Message.user("Which prime follows 17?")));
 try (var provider = LlmProviders.anthropic(
         System.getenv("ANTHROPIC_API_KEY"), System.getenv("ANTHROPIC_BASE_URL"), ClientOptions.DEFAULTS)) {
-    var first = provider.dispatch(LlmRequest.builder("claude-opus-4-8", messages, 1024)
+    var chat = provider.chat().orElseThrow();
+    var first = chat.dispatch(LlmRequest.builder("claude-opus-4-8", messages, 1024)
             .reasoning(ReasoningEffort.MEDIUM)
             .build());
     for (ContentBlock block : first.content()) {
@@ -385,7 +391,7 @@ try (var provider = LlmProviders.anthropic(
 
     messages.add(first.toAssistantMessage());
     messages.add(Message.user("And the next one?"));
-    var second = provider.dispatch(LlmRequest.builder("claude-opus-4-8", messages, 1024)
+    var second = chat.dispatch(LlmRequest.builder("claude-opus-4-8", messages, 1024)
             .reasoning(ReasoningEffort.MEDIUM)
             .build());
     System.out.println("follow-up: " + second.text());
@@ -439,7 +445,7 @@ var request = LlmRequest.builder("gpt-6-luna", List.of(Message.user("Report the 
         .build();
 try (var provider = LlmProviders.openai(
         System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"), ClientOptions.DEFAULTS)) {
-    var data = ToolCoercion.extractCoercedResponse(provider.dispatch(request), "weather");
+    var data = ToolCoercion.extractCoercedResponse(provider.chat().orElseThrow().dispatch(request), "weather");
     System.out.println(JsonCodec.stringify(data));
 } catch (CoercionException e) {
     System.out.println(switch (e.error()) {
@@ -467,7 +473,7 @@ See [Embeddings](embeddings.md) for request fields, long inputs, and vector comp
 import io.descoped.llm.client.*;
 import java.util.List;
 
-try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+try (Provider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
     Embedder embedder = provider.embedder().orElseThrow();
     EmbeddingRequest request =
             new EmbeddingRequest("text-embedding-3-small", List.of("red", "crimson", "a lake"));
@@ -491,7 +497,7 @@ import io.descoped.llm.client.*;
 import java.nio.file.*;
 import java.util.*;
 
-try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+try (Provider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
     Transcriber transcriber = provider.transcriber().orElseThrow();
     String data = Base64.getEncoder().encodeToString(Files.readAllBytes(Path.of("fox.wav")));
     TranscriptionRequest request =
@@ -515,7 +521,7 @@ See [Images](images.md) for request parameters, provider options, image editing,
 import io.descoped.llm.client.*;
 import java.nio.file.*;
 
-try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+try (Provider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
     ImageGenerator generator = provider.imageGenerator().orElseThrow();
     ImageRequest request =
             ImageRequest.builder("gpt-image-2.5-flare", "A red bicycle against a white wall")
@@ -542,7 +548,7 @@ See [Text-to-speech](speech.md) for request fields, provider options, and audio 
 import io.descoped.llm.client.*;
 import java.nio.file.*;
 
-try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
+try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
     SpeechGenerator generator = provider.speechGenerator().orElseThrow();
     SpeechRequest request =
             SpeechRequest.builder("gemini-3.8-flash-lite-tts", "Your order has shipped.", SpeechFormat.WAV)
@@ -566,7 +572,7 @@ import io.descoped.llm.client.*;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.*;
 
-try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
+try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
     SpeechGenerator generator = provider.speechGenerator().orElseThrow();
     SpeechRequest request =
             SpeechRequest.builder("gemini-3.8-flash-lite-tts", "Your order has shipped.", SpeechFormat.PCM)
@@ -598,7 +604,7 @@ Streaming types live in `io.descoped.llm.client.streaming`. Wrap `dispatchStream
 ```java
 import io.descoped.llm.client.streaming.*;
 
-try (var stream = provider.dispatchStream(request)) {
+try (var stream = chat.dispatchStream(request)) {
     var reply = stream.collect(chunk -> {
         if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
             System.out.print(delta);
@@ -624,7 +630,7 @@ When pulling frames manually with `stream.next()`, feed each frame into `StreamA
 import java.util.Optional;
 
 var aggregator = new StreamAggregator();
-try (var stream = provider.dispatchStream(request)) {
+try (var stream = chat.dispatchStream(request)) {
     Optional<StreamingChunk> next;
     while ((next = stream.next()).isPresent()) {
         aggregator.push(next.get());
@@ -645,7 +651,7 @@ every variant.
 import io.descoped.llm.client.error.*;
 
 try {
-    provider.dispatch(request);
+    chat.dispatch(request);
 } catch (LlmProviderException e) {
     String summary = switch (e.error()) {
         case LlmProviderError.Cancelled _ -> "cancelled";
@@ -700,7 +706,7 @@ var options = ClientOptions.builder()
 var request = LlmRequest.builder("gpt-6.2-sol", List.of(Message.user("Ping")), 32).build();
 try (var provider = LlmProviders.openai(
         System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"), options)) {
-    System.out.println("text=" + provider.dispatch(request).text());
+    System.out.println("text=" + provider.chat().orElseThrow().dispatch(request).text());
 }
 var key = new CallInfo(Operation.DISPATCH, "openai", ProviderKind.OPENAI, "gpt-6.2-sol");
 System.out.println(aimd.snapshot(key));
@@ -730,14 +736,14 @@ HTTP I/O, stream reads, or retry sleep restores the interrupt flag and throws `L
 var cancel = CancellationToken.create();
 cancel.cancel();
 try {
-    provider.dispatch(request, cancel);
+    chat.dispatch(request, cancel);
 } catch (LlmProviderException e) {
     System.out.println("token cancel -> " + e.error().kind());
 }
 
 Thread.currentThread().interrupt();
 try {
-    provider.dispatch(request);
+    chat.dispatch(request);
 } catch (LlmProviderException e) {
     boolean interrupted = Thread.interrupted();
     System.out.println("thread interrupt -> " + e.error().kind()
@@ -760,8 +766,8 @@ Implement `LlmObserver` (`io.descoped.llm.client.observer`), where both `onAttem
 no-ops, and attach it with `ClientOptions.builder().observer(...)`. Both `AttemptEndEvent` and `CallEndEvent` provide
 `toJson()` for canonical snake_case serialization through `JsonCodec.stringify(...)`.
 
-Wrap a live provider with `RecordingProvider` (`io.descoped.llm.client.cassette`), export recorded unary calls via
-`toCassette(scenario)`, and replay offline with `ReplayProvider.fromCassette(kind, cassette)`.
+Wrap a live provider with `RecordingProvider` (`io.descoped.llm.client.cassette`), export the unary calls of its chat
+via `toCassette(scenario)`, and replay offline with the chat of `ReplayProvider.fromCassette(kind, cassette)`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -785,22 +791,22 @@ var options = ClientOptions.builder().observer(observer).build();
 LlmCassette cassette;
 try (var live = LlmProviders.openai(apiKey, baseUrl, options);
      var recorder = new RecordingProvider(live)) {
-    recorder.dispatch(request);
+    recorder.chat().orElseThrow().dispatch(request);
     cassette = recorder.toCassette("java-guide-demo");
 }
 
 String serialized = JsonCodec.stringifyPretty(cassette.toJson());
 LlmCassette loaded = LlmCassette.fromJson(JsonCodec.parse(serialized));
 try (var replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, loaded)) {
-    System.out.println("replayed=" + replayer.dispatch(request).text());
+    System.out.println("replayed=" + replayer.chat().orElseThrow().dispatch(request).text());
 }
 ```
 
 Output recorded against the local loopback test server (`tck/server`).
 
 ```text
-attempt={"call_id":1,"operation":"dispatch","attempt":1,"http_status":200,"duration_ms":1,"safe_headers":{}}
-call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":2,"attempts":1,"usage":{"input_tokens":3,"output_tokens":2,"cached_tokens":0}}
+attempt={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","attempt":1,"http_status":200,"duration_ms":21,"safe_headers":{}}
+call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":115,"attempts":1,"usage":{"input_tokens":3,"output_tokens":2,"cached_tokens":0}}
 replayed=PONG
 ```
 
@@ -842,7 +848,7 @@ Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-ta
 - **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`,
   `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) work in exhaustive Kotlin `when` expressions with no
   `else` branch.
-- **Idiomatic cleanup and keyless loopback:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement
+- **Idiomatic cleanup and keyless loopback:** `Provider`, `ProviderCredential`, and `ChunkStream` implement
   `AutoCloseable` and work with `.use { ... }`. Collection fields on `LlmRequest` and `ModelSpec` are non-null; pass
   `emptyList()` or use the builder instead of `null`. Collections annotated `@Nullable`, such as
   `ModelInfo.inputModalities()`, are `null` when omitted or unpublished. Use the single-argument
@@ -870,7 +876,8 @@ fun runExample(apiKey: CharArray, baseUrl: String? = null): LlmResponse {
             64,
         ).build()
 
-        val reply: LlmResponse = provider.dispatchStream(request).use { stream ->
+        val chat = provider.chat().orElseThrow()
+        val reply: LlmResponse = chat.dispatchStream(request).use { stream ->
             stream.collect { chunk ->
                 if (chunk is StreamingChunk.TextDelta) {
                     print(chunk.text())

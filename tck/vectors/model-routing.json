@@ -7,7 +7,7 @@
       "aliases": ["sol-latest"],
       "context_window": 1050000,
       "max_output": 128000,
-      "capabilities": ["basic_completion", "streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
+      "capabilities": ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
       "supported_reasoning": ["low", "medium", "high"]
     },
     {
@@ -16,7 +16,7 @@
       "aliases": ["flash-latest"],
       "context_window": 1048576,
       "max_output": 65536,
-      "capabilities": ["basic_completion", "streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
+      "capabilities": ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
       "supported_reasoning": ["none", "minimal", "low", "medium", "high"]
     },
     {
@@ -25,7 +25,7 @@
       "aliases": ["sonnet"],
       "context_window": 200000,
       "max_output": 64000,
-      "capabilities": ["basic_completion", "streaming", "tool_use", "structured_outputs", "multi_turn_reasoning", "prompt_caching"],
+      "capabilities": ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning", "prompt_caching"],
       "supported_reasoning": ["low", "medium", "high"]
     },
     {
@@ -34,7 +34,7 @@
       "aliases": [],
       "context_window": 200000,
       "max_output": 64000,
-      "capabilities": ["basic_completion", "streaming", "tool_use"],
+      "capabilities": ["streaming", "tool_use"],
       "supported_reasoning": []
     },
     {
@@ -43,7 +43,7 @@
       "aliases": [],
       "context_window": 200000,
       "max_output": 64000,
-      "capabilities": ["basic_completion", "streaming", "tool_use"],
+      "capabilities": ["streaming", "tool_use"],
       "supported_reasoning": []
     },
     {
@@ -52,7 +52,7 @@
       "aliases": [],
       "context_window": 200000,
       "max_output": 64000,
-      "capabilities": ["basic_completion", "streaming", "tool_use"],
+      "capabilities": ["streaming", "tool_use"],
       "supported_reasoning": []
     },
     {
@@ -64,7 +64,6 @@
       "context_window": 200000,
       "max_output": 64000,
       "capabilities": [
-        "basic_completion",
         "streaming"
       ],
       "supported_reasoning": []
@@ -76,7 +75,6 @@
       "context_window": 200000,
       "max_output": 64000,
       "capabilities": [
-        "basic_completion",
         "streaming"
       ],
       "supported_reasoning": []

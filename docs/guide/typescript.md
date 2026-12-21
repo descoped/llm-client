@@ -30,8 +30,12 @@ See [Providers and endpoints](providers.md), [Credentials](credentials.md), and 
 adapters, profile validation, and secret wiping rules.
 
 Direct factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) and
-`createProvider` return an `LlmProvider` implementing `close()` and `[Symbol.dispose]()`. Use `using` in TypeScript
+`createProvider` return a `Provider` implementing `close()` and `[Symbol.dispose]()`. Use `using` in TypeScript
 5.2+ on Node 24+, or close the provider inside `try / finally`.
+
+A provider makes no call of its own apart from `listModels()`. Conversations go through `provider.chat`, a `Chat` with
+`capabilities()`, `minOutputTokens()`, `dispatch` and `dispatchStream`; see [Providers](providers.md). `chat` is an
+optional property, so read it once and check it, as the examples below do; every adapter has one.
 
 `ProviderCredential` implements the same disposal contract. `createProvider` clones the credential into a
 provider-owned `Uint8Array`, so closing the input credential leaves the provider working.
@@ -74,7 +78,11 @@ const provider = (() => {
 })();
 
 try {
-  console.log(provider.name(), provider.minOutputTokens());
+  const chat = provider.chat;
+  if (chat === undefined) {
+    throw new Error("the provider has no chat");
+  }
+  console.log(provider.name(), chat.minOutputTokens());
 } finally {
   provider.close();
 }
@@ -112,7 +120,11 @@ const apiKey = process.env["OPENAI_API_KEY"]!;
 const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
 
 using provider = openai(apiKey, { base_url: baseUrl });
-const response = await provider.dispatch(
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
+const response = await chat.dispatch(
   createRequest({
     model: "gpt-6.2-sol",
     max_tokens: 64,
@@ -177,9 +189,13 @@ const apiKey = process.env["OPENAI_API_KEY"]!;
 const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
 
 using provider = openai(apiKey, { base_url: baseUrl });
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 const messages: Message[] = [userMessage("What is the weather in Oslo?")];
 for (let round = 0; round < 5; round++) {
-  const response = await provider.dispatch(
+  const response = await chat.dispatch(
     createRequest({
       model: "gpt-6-luna",
       max_tokens: 128,
@@ -226,7 +242,11 @@ const apiKey = process.env["OPENAI_API_KEY"]!;
 const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
 
 using provider = openai(apiKey, { base_url: baseUrl });
-const response = await provider.dispatch(
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
+const response = await chat.dispatch(
   createRequest({
     model: "gpt-6-luna",
     max_tokens: 1024,
@@ -290,8 +310,12 @@ const apiKey = process.env["OPENAI_API_KEY"]!;
 const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
 
 using provider = openai(apiKey, { base_url: baseUrl });
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 const messages: Message[] = [userMessage("Click the green button.")];
-const reply = await provider.dispatch(
+const reply = await chat.dispatch(
   createRequest({
     model: "gpt-6-luna",
     max_tokens: 1024,
@@ -336,7 +360,11 @@ const apiKey = process.env["GEMINI_API_KEY"]!;
 const baseUrl = process.env["GEMINI_BASE_URL"] ?? "https://generativelanguage.googleapis.com";
 
 using provider = gemini(apiKey, { base_url: baseUrl });
-const response = await provider.dispatch(
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
+const response = await chat.dispatch(
   createRequest({
     model: "gemini-3.8-flash",
     max_tokens: 128,
@@ -394,7 +422,11 @@ const apiKey = process.env["ANTHROPIC_API_KEY"]!;
 const baseUrl = process.env["ANTHROPIC_BASE_URL"] ?? "https://api.anthropic.com";
 
 using provider = anthropic(apiKey, { base_url: baseUrl });
-const response = await provider.dispatch(
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
+const response = await chat.dispatch(
   createRequest({
     model: "claude-opus-4-8",
     max_tokens: 4096,
@@ -566,7 +598,11 @@ const baseUrl = process.env["COMPAT_BASE_URL"] ?? "http://127.0.0.1:11434";
 const apiKey = process.env["COMPAT_API_KEY"];
 
 using provider = openaiCompatible(baseUrl, apiKey);
-const stream = await provider.dispatchStream(
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
+const stream = await chat.dispatchStream(
   createRequest({
     model: "gpt-6-luna",
     max_tokens: 64,
@@ -614,8 +650,12 @@ const apiKey = process.env["OPENAI_API_KEY"]!;
 const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
 
 using provider = openai(apiKey, { base_url: baseUrl });
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 try {
-  await provider.dispatch(
+  await chat.dispatch(
     createRequest({
       model: "gpt-6.2-sol",
       max_tokens: 32,
@@ -705,7 +745,11 @@ const retryPolicy = new ResilientRetry({ maxRetries: 3, maxElapsedMs: 30_000 });
 const limiter = new AimdLimiter({ initialLimit: 16, maxLimit: 16 });
 
 using provider = openai(apiKey, { base_url: baseUrl, retryPolicy, limiter });
-const response = await provider.dispatch(
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
+const response = await chat.dispatch(
   createRequest({ model: "gpt-6.2-sol", max_tokens: 32, messages: [userMessage("Ping")] }),
 );
 
@@ -748,11 +792,15 @@ const apiKey = process.env["OPENAI_API_KEY"]!;
 const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
 
 using provider = openai(apiKey, { base_url: baseUrl });
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 const controller = new AbortController();
 controller.abort();
 
 try {
-  await provider.dispatch(
+  await chat.dispatch(
     createRequest({
       model: "gpt-6.2-sol",
       max_tokens: 64,
@@ -779,8 +827,9 @@ See [Observer](observer.md) and [Cassettes](cassettes.md) for event schemas and 
 
 Pass `{ observer: { onAttemptEnd, onCallEnd } }` in `ClientOptions` or `DirectFactoryOptions`. Both callbacks are
 required synchronous functions, and any throw or rejected promise is swallowed without affecting the call. Wrap a
-provider in `new RecordingProvider(live)` to record unary calls, export an `LlmCassette` with `toCassette(scenario)`,
-and replay offline with `ReplayProvider.fromCassette(kind, cassette)`.
+provider in `new RecordingProvider(live)` to record the unary calls of its `chat`, export an `LlmCassette` with
+`toCassette(scenario)`, and replay offline through the `chat` of `ReplayProvider.fromCassette(kind, cassette)`, which
+is always present.
 
 ```ts
 import {
@@ -817,11 +866,15 @@ const request = createRequest({
 using live = openai(apiKey, { base_url: baseUrl, observer });
 using recorder = new RecordingProvider(live);
 
-const liveResponse = await recorder.dispatch(request);
+const recordingChat = recorder.chat;
+if (recordingChat === undefined) {
+  throw new Error("the recorded provider has no chat");
+}
+const liveResponse = await recordingChat.dispatch(request);
 const cassette = recorder.toCassette("greeting");
 
 using replayer = ReplayProvider.fromCassette("openai", cassette);
-const replayedResponse = await replayer.dispatch(request);
+const replayedResponse = await replayer.chat.dispatch(request);
 console.log("replay match:", responseText(liveResponse) === responseText(replayedResponse));
 ```
 

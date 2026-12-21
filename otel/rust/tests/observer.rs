@@ -47,6 +47,8 @@ async fn stream_after_a_429(observer: Arc<dyn LlmObserver>) -> String {
     let provider = openai_compatible_with(base_url, None, options).unwrap();
     let request = LlmRequest::new("m", vec![Message::user("a secret prompt")], 16);
     let stream = provider
+        .chat()
+        .unwrap()
         .dispatch_stream(request, &CancellationToken::new())
         .await
         .unwrap();

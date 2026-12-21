@@ -31,11 +31,14 @@ fn non_finite_sampling_is_refused_as_configuration() {
         },
     ];
     for provider in &providers {
+        let chat = provider.chat().expect("a chat provider");
         for sampling in &invalid {
             let mut request = LlmRequest::new("m", vec![Message::user("hi")], 16);
             request.sampling = sampling.clone();
             let err = preflight_check(
-                provider.as_ref(),
+                chat.as_ref(),
+                provider.kind(),
+                provider.auth_mode(),
                 &request,
                 false,
                 &CancellationToken::new(),
@@ -53,7 +56,9 @@ fn non_finite_sampling_is_refused_as_configuration() {
             top_k: None,
         };
         preflight_check(
-            provider.as_ref(),
+            chat.as_ref(),
+            provider.kind(),
+            provider.auth_mode(),
             &request,
             false,
             &CancellationToken::new(),
@@ -69,8 +74,11 @@ fn a_text_block_in_the_media_of_a_tool_result_is_refused() {
     let result = ContentBlock::tool_result_with_media("c1", "ok", vec![ContentBlock::text("more")]);
     let message = Message::tool_results(vec![result]).expect("one result");
     let request = LlmRequest::new("m", vec![message], 16);
+    let chat = provider.chat().expect("a chat provider");
     let err = preflight_check(
-        provider.as_ref(),
+        chat.as_ref(),
+        provider.kind(),
+        provider.auth_mode(),
         &request,
         false,
         &CancellationToken::new(),

@@ -648,8 +648,11 @@ export function responseParseJson(resp: LlmResponse): JsonValue {
   }
 }
 
-export type ProviderCapability =
-  | "basic_completion"
+/**
+ * What a provider's `Chat` can send, the same for every model (`spec/v0.1.md` §2.5). A plain completion needs no
+ * capability: a provider that has a `chat` can do one.
+ */
+export type ChatCapability =
   | "streaming"
   | "tool_use"
   | "structured_outputs"
@@ -663,8 +666,7 @@ export type ProviderCapability =
   | "tool_search"
   | "computer_use";
 
-export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
-  "basic_completion",
+export const ALL_CHAT_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
@@ -686,7 +688,7 @@ export interface ModelSpec {
   readonly display_name?: string;
   readonly context_window: number;
   readonly max_output: number;
-  readonly capabilities: ReadonlySet<ProviderCapability>;
+  readonly capabilities: ReadonlySet<ChatCapability>;
   readonly supported_reasoning: readonly ReasoningEffort[];
 }
 
@@ -927,13 +929,13 @@ function requireJsonValue(obj: Record<string, unknown>, field: string, label: st
 
 const ROLE_SET: ReadonlySet<string> = new Set(ALL_ROLES);
 const REASONING_SET: ReadonlySet<string> = new Set(ALL_REASONING_EFFORTS);
-const CAPABILITY_SET: ReadonlySet<string> = new Set(ALL_PROVIDER_CAPABILITIES);
+const CAPABILITY_SET: ReadonlySet<string> = new Set(ALL_CHAT_CAPABILITIES);
 
 export function isReasoningEffort(value: unknown): value is ReasoningEffort {
   return typeof value === "string" && REASONING_SET.has(value);
 }
 
-export function isProviderCapability(value: unknown): value is ProviderCapability {
+export function isChatCapability(value: unknown): value is ChatCapability {
   return typeof value === "string" && CAPABILITY_SET.has(value);
 }
 
@@ -951,8 +953,8 @@ export function parseReasoningEffort(value: unknown): ReasoningEffort {
   throw LlmClientError.configuration(`invalid reasoning effort '${String(value)}'`);
 }
 
-export function parseProviderCapability(value: unknown): ProviderCapability {
-  if (isProviderCapability(value)) {
+export function parseChatCapability(value: unknown): ChatCapability {
+  if (isChatCapability(value)) {
     return value;
   }
   throw LlmClientError.configuration(`invalid capability '${String(value)}'`);
@@ -1944,7 +1946,7 @@ export function parseModelSpec(value: unknown): ModelSpec {
   if (!Array.isArray(rawCaps)) {
     throw LlmClientError.configuration("ModelSpec.capabilities must be an array");
   }
-  const capabilities = new Set<ProviderCapability>(rawCaps.map(parseProviderCapability));
+  const capabilities = new Set<ChatCapability>(rawCaps.map(parseChatCapability));
   let supported_reasoning: readonly ReasoningEffort[] = [];
   if (obj["supported_reasoning"] !== undefined && obj["supported_reasoning"] !== null) {
     if (!Array.isArray(obj["supported_reasoning"])) {

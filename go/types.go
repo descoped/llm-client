@@ -240,28 +240,28 @@ func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProviderCapability is the closed capability vocabulary (13 variants).
-type ProviderCapability string
+// ChatCapability is what a provider's Chat can send, the same for every model (spec §2.5): a closed vocabulary.
+// A plain completion needs no capability: a provider that has a Chat can do one.
+type ChatCapability string
 
 const (
-	CapabilityBasicCompletion    ProviderCapability = "basic_completion"
-	CapabilityStreaming          ProviderCapability = "streaming"
-	CapabilityToolUse            ProviderCapability = "tool_use"
-	CapabilityStructuredOutputs  ProviderCapability = "structured_outputs"
-	CapabilityMultiTurnReasoning ProviderCapability = "multi_turn_reasoning"
-	CapabilityPromptCaching      ProviderCapability = "prompt_caching"
-	CapabilityWebSearch          ProviderCapability = "web_search"
-	CapabilityWebFetch           ProviderCapability = "web_fetch"
-	CapabilityCodeExecution      ProviderCapability = "code_execution"
-	CapabilityFileSearch         ProviderCapability = "file_search"
-	CapabilityMCP                ProviderCapability = "mcp"
-	CapabilityToolSearch         ProviderCapability = "tool_search"
-	CapabilityComputerUse        ProviderCapability = "computer_use"
+	CapabilityStreaming          ChatCapability = "streaming"
+	CapabilityToolUse            ChatCapability = "tool_use"
+	CapabilityStructuredOutputs  ChatCapability = "structured_outputs"
+	CapabilityMultiTurnReasoning ChatCapability = "multi_turn_reasoning"
+	CapabilityPromptCaching      ChatCapability = "prompt_caching"
+	CapabilityWebSearch          ChatCapability = "web_search"
+	CapabilityWebFetch           ChatCapability = "web_fetch"
+	CapabilityCodeExecution      ChatCapability = "code_execution"
+	CapabilityFileSearch         ChatCapability = "file_search"
+	CapabilityMCP                ChatCapability = "mcp"
+	CapabilityToolSearch         ChatCapability = "tool_search"
+	CapabilityComputerUse        ChatCapability = "computer_use"
 )
 
-func AllProviderCapabilities() []ProviderCapability {
-	return []ProviderCapability{
-		CapabilityBasicCompletion,
+// AllChatCapabilities returns every ChatCapability, in the order of spec §2.5.
+func AllChatCapabilities() []ChatCapability {
+	return []ChatCapability{
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
@@ -277,10 +277,9 @@ func AllProviderCapabilities() []ProviderCapability {
 	}
 }
 
-func (c ProviderCapability) IsValid() bool {
+func (c ChatCapability) IsValid() bool {
 	switch c {
-	case CapabilityBasicCompletion,
-		CapabilityStreaming,
+	case CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
 		CapabilityMultiTurnReasoning,
@@ -297,44 +296,44 @@ func (c ProviderCapability) IsValid() bool {
 	return false
 }
 
-func (c *ProviderCapability) UnmarshalJSON(data []byte) error {
+func (c *ChatCapability) UnmarshalJSON(data []byte) error {
 	s, err := decodeExactString(data)
 	if err != nil {
 		return err
 	}
-	v := ProviderCapability(s)
+	v := ChatCapability(s)
 	if !v.IsValid() {
-		return fmt.Errorf("unknown provider capability %q", s)
+		return fmt.Errorf("unknown chat capability %q", s)
 	}
 	*c = v
 	return nil
 }
 
-// CapabilitySet is a value-type set of ProviderCapability values.
-type CapabilitySet map[ProviderCapability]struct{}
+// ChatCapabilitySet is a value-type set of ChatCapability values.
+type ChatCapabilitySet map[ChatCapability]struct{}
 
-func NewCapabilitySet(caps ...ProviderCapability) CapabilitySet {
-	s := make(CapabilitySet, len(caps))
+func NewChatCapabilitySet(caps ...ChatCapability) ChatCapabilitySet {
+	s := make(ChatCapabilitySet, len(caps))
 	for _, c := range caps {
 		s[c] = struct{}{}
 	}
 	return s
 }
 
-func (s CapabilitySet) Has(c ProviderCapability) bool {
+func (s ChatCapabilitySet) Has(c ChatCapability) bool {
 	_, ok := s[c]
 	return ok
 }
 
-func (s CapabilitySet) Clone() CapabilitySet {
+func (s ChatCapabilitySet) Clone() ChatCapabilitySet {
 	if s == nil {
 		return nil
 	}
 	return maps.Clone(s)
 }
 
-func (s CapabilitySet) Sorted() []ProviderCapability {
-	out := make([]ProviderCapability, 0, len(s))
+func (s ChatCapabilitySet) Sorted() []ChatCapability {
+	out := make([]ChatCapability, 0, len(s))
 	for c := range s {
 		out = append(out, c)
 	}
@@ -342,11 +341,11 @@ func (s CapabilitySet) Sorted() []ProviderCapability {
 	return out
 }
 
-func (s CapabilitySet) MarshalJSON() ([]byte, error) {
+func (s ChatCapabilitySet) MarshalJSON() ([]byte, error) {
 	return json.Marshal(s.Sorted())
 }
 
-func (s *CapabilitySet) UnmarshalJSON(data []byte) error {
+func (s *ChatCapabilitySet) UnmarshalJSON(data []byte) error {
 	if isJSONNull(data) {
 		return fmt.Errorf("capabilities must be an array, got null")
 	}
@@ -357,9 +356,9 @@ func (s *CapabilitySet) UnmarshalJSON(data []byte) error {
 	if rawItems == nil {
 		return fmt.Errorf("capabilities must be an array")
 	}
-	set := make(CapabilitySet, len(rawItems))
+	set := make(ChatCapabilitySet, len(rawItems))
 	for _, item := range rawItems {
-		var c ProviderCapability
+		var c ChatCapability
 		if err := json.Unmarshal(item, &c); err != nil {
 			return err
 		}
@@ -1271,7 +1270,7 @@ func (s *Sampling) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// LlmRequest is the normalized caller-supplied request passed to LlmProvider.
+// LlmRequest is the normalized caller-supplied request passed to Chat.Dispatch and Chat.DispatchStream.
 type LlmRequest struct {
 	Model          string
 	Messages       []Message
@@ -2001,7 +2000,7 @@ type ModelSpec struct {
 	DisplayName        *string
 	ContextWindow      uint64
 	MaxOutput          uint64
-	Capabilities       CapabilitySet
+	Capabilities       ChatCapabilitySet
 	SupportedReasoning []ReasoningEffort
 }
 

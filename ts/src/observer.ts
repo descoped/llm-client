@@ -7,10 +7,11 @@ import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type {
+  Chat,
   ChunkStream,
   Embedder,
   ImageGenerator,
-  LlmProvider,
+  Provider,
   SpeechGenerator,
   SpeechStream,
   Transcriber,
@@ -29,7 +30,6 @@ import type {
   LlmRequest,
   LlmResponse,
   ModelInfo,
-  ProviderCapability,
   StreamingChunk,
   TokenUsage,
 } from "./types.js";
@@ -110,7 +110,7 @@ interface CallState {
   readonly observer: LlmObserver;
   readonly callId: number;
   readonly operation: Operation;
-  readonly provider: LlmProvider;
+  readonly provider: Provider;
   readonly model: string | undefined;
   attempts: number;
 }
@@ -238,7 +238,7 @@ class Call {
     observer: LlmObserver,
     callId: number,
     operation: Operation,
-    provider: LlmProvider,
+    provider: Provider,
     model: string | undefined,
   ) {
     this.state = { observer, callId, operation, provider, model, attempts: 0 };
@@ -279,25 +279,35 @@ class Call {
 }
 
 /**
- * Wraps a provider so that its calls report to `observer`. Installed by `createProvider` only when
+ * Wraps a provider so that its calls, and those of the call interfaces it gives out, report to `observer`. Installed by `createProvider` only when
  * `ClientOptions.observer` is set, so an unobserved provider pays nothing.
  */
-export function observed(inner: LlmProvider, observer: LlmObserver): LlmProvider {
+export function observed(inner: Provider, observer: LlmObserver): Provider {
   return new ObservedProvider(inner, observer);
 }
 
-class ObservedProvider implements LlmProvider {
-  readonly #inner: LlmProvider;
+class ObservedProvider implements Provider {
+  readonly #inner: Provider;
   readonly #observer: LlmObserver;
+  readonly chat?: Chat;
   readonly embedder?: Embedder;
   readonly transcriber?: Transcriber;
   readonly imageGenerator?: ImageGenerator;
   readonly speechGenerator?: SpeechGenerator;
   #nextCallId = 1;
 
-  constructor(inner: LlmProvider, observer: LlmObserver) {
+  constructor(inner: Provider, observer: LlmObserver) {
     this.#inner = inner;
     this.#observer = observer;
+    const chat = inner.chat;
+    if (chat !== undefined) {
+      this.chat = {
+        capabilities: () => chat.capabilities(),
+        minOutputTokens: () => chat.minOutputTokens(),
+        dispatch: (request, signal) => this.#dispatch(chat, request, signal),
+        dispatchStream: (request, signal) => this.#dispatchStream(chat, request, signal),
+      };
+    }
     const embedder = inner.embedder;
     if (embedder !== undefined) {
       this.embedder = { embed: (request, signal) => this.#embed(embedder, request, signal) };
@@ -336,40 +346,8 @@ class ObservedProvider implements LlmProvider {
     return this.#inner.authMode();
   }
 
-  capabilities(): ReadonlySet<ProviderCapability> {
-    return this.#inner.capabilities();
-  }
-
-  minOutputTokens(): number {
-    return this.#inner.minOutputTokens();
-  }
-
   #begin(operation: Operation, model: string | undefined): Call {
     return new Call(this.#observer, this.#nextCallId++, operation, this.#inner, model);
-  }
-
-  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    const call = this.#begin("dispatch", request.model);
-    try {
-      const response = await CALL.run(call.state, () => this.#inner.dispatch(request, signal));
-      call.finish("ok", undefined, undefined, response.usage);
-      return response;
-    } catch (err) {
-      call.finish("error", err, undefined, undefined);
-      throw err;
-    }
-  }
-
-  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    const call = this.#begin("dispatch_stream", request.model);
-    let inner: ChunkStream;
-    try {
-      inner = await CALL.run(call.state, () => this.#inner.dispatchStream(request, signal));
-    } catch (err) {
-      call.finish("error", err, undefined, undefined);
-      throw err;
-    }
-    return observedStream(inner, call, CHAT_CHUNKS);
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -382,6 +360,38 @@ class ObservedProvider implements LlmProvider {
       call.finish("error", err, undefined, undefined);
       throw err;
     }
+  }
+
+  async #dispatch(
+    chat: Chat,
+    request: LlmRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<LlmResponse> {
+    const call = this.#begin("dispatch", request.model);
+    try {
+      const response = await CALL.run(call.state, () => chat.dispatch(request, signal));
+      call.finish("ok", undefined, undefined, response.usage);
+      return response;
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+  }
+
+  async #dispatchStream(
+    chat: Chat,
+    request: LlmRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<ChunkStream> {
+    const call = this.#begin("dispatch_stream", request.model);
+    let inner: ChunkStream;
+    try {
+      inner = await CALL.run(call.state, () => chat.dispatchStream(request, signal));
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+    return observedStream(inner, call, CHAT_CHUNKS);
   }
 
   async #embed(

@@ -13,7 +13,7 @@ use crate::credential::ProviderCredential;
 use crate::egress::parse_unsigned;
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
-use crate::provider::{ClientOptions, LlmProvider};
+use crate::provider::{ClientOptions, Provider};
 use crate::types::{
     Citation, ContentBlock, MediaSource, Message, ModelInfo, ReasoningEffort, Role, StreamingChunk,
     UserLocation,
@@ -41,13 +41,13 @@ pub(crate) fn token_sum(counts: &[u64]) -> u64 {
         .min(MAX_TOKEN_COUNT)
 }
 
-/// Constructs the concrete `LlmProvider` for any validated `ProviderProfile` and optional
+/// Constructs the concrete `Provider` for any validated `ProviderProfile` and optional
 /// `ProviderCredential`, failing closed on incompatible credential kinds.
 pub fn create_provider(
     profile: ProviderProfile,
     credential: Option<ProviderCredential>,
     mut options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let observer = options.observer.take();
     let provider = build_provider(profile, credential, options)?;
     Ok(match observer {
@@ -60,7 +60,7 @@ fn build_provider(
     profile: ProviderProfile,
     credential: Option<ProviderCredential>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     match profile.kind() {
         ProviderKind::Openai => Ok(Arc::new(openai_responses::OpenAiResponsesProvider::new(
             profile, credential, options,
@@ -81,7 +81,7 @@ fn build_provider(
 }
 
 /// Direct factory for OpenAI (Responses API) with default options.
-pub fn openai(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+pub fn openai(api_key: impl Into<String>) -> Result<Arc<dyn Provider>, LlmProviderError> {
     openai_with(api_key, None, ClientOptions::default())
 }
 
@@ -90,7 +90,7 @@ pub fn openai_with(
     api_key: impl Into<String>,
     base_url: Option<String>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let mut params = ProviderProfileParams::new("openai", ProviderKind::Openai);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
@@ -102,7 +102,7 @@ pub fn openai_with(
 }
 
 /// Direct factory for Google Gemini (Developer API) with default options.
-pub fn gemini(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+pub fn gemini(api_key: impl Into<String>) -> Result<Arc<dyn Provider>, LlmProviderError> {
     gemini_with(api_key, None, ClientOptions::default())
 }
 
@@ -111,7 +111,7 @@ pub fn gemini_with(
     api_key: impl Into<String>,
     base_url: Option<String>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let mut params = ProviderProfileParams::new("gemini", ProviderKind::Gemini);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
@@ -127,7 +127,7 @@ pub fn gemini_vertex(
     project: impl Into<String>,
     location: impl Into<String>,
     access_token: impl Into<String>,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     gemini_vertex_with(
         project,
         location,
@@ -144,7 +144,7 @@ pub fn gemini_vertex_with(
     access_token: impl Into<String>,
     base_url: Option<String>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let token = access_token.into();
     if token.trim().is_empty() {
         return Err(LlmProviderError::configuration(
@@ -162,7 +162,7 @@ pub fn gemini_vertex_with(
 }
 
 /// Direct factory for Anthropic (Messages API) with default options.
-pub fn anthropic(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+pub fn anthropic(api_key: impl Into<String>) -> Result<Arc<dyn Provider>, LlmProviderError> {
     anthropic_with(api_key, None, ClientOptions::default())
 }
 
@@ -171,7 +171,7 @@ pub fn anthropic_with(
     api_key: impl Into<String>,
     base_url: Option<String>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let mut params = ProviderProfileParams::new("anthropic", ProviderKind::Anthropic);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
@@ -183,7 +183,7 @@ pub fn anthropic_with(
 }
 
 /// Direct factory for OpenRouter with default options.
-pub fn openrouter(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+pub fn openrouter(api_key: impl Into<String>) -> Result<Arc<dyn Provider>, LlmProviderError> {
     openrouter_with(api_key, None, ClientOptions::default())
 }
 
@@ -192,7 +192,7 @@ pub fn openrouter_with(
     api_key: impl Into<String>,
     base_url: Option<String>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let mut params = ProviderProfileParams::new("openrouter", ProviderKind::Openrouter);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
@@ -207,7 +207,7 @@ pub fn openrouter_with(
 pub fn openai_compatible(
     base_url: impl Into<String>,
     api_key: Option<String>,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     openai_compatible_with(base_url, api_key, ClientOptions::default())
 }
 
@@ -216,7 +216,7 @@ pub fn openai_compatible_with(
     base_url: impl Into<String>,
     api_key: Option<String>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let params = ProviderProfileParams::new("openai-compatible", ProviderKind::OpenaiCompatible)
         .with_base_url(base_url);
     let cred = match api_key {
@@ -234,7 +234,7 @@ pub fn azure_openai(
     deployment: impl Into<String>,
     api_version: impl Into<String>,
     api_key: impl Into<String>,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     azure_openai_with(
         endpoint,
         deployment,
@@ -251,7 +251,7 @@ pub fn azure_openai_with(
     api_version: impl Into<String>,
     api_key: impl Into<String>,
     options: ClientOptions,
-) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
     let mut params = ProviderProfileParams::new("azure-openai", ProviderKind::OpenaiCompatible)
         .with_base_url(endpoint);
     params.deployment = Some(deployment.into());

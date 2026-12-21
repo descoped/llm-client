@@ -20,13 +20,13 @@ import (
 	"unicode/utf8"
 )
 
-// CreateProvider constructs the concrete LlmProvider for any validated ProviderProfile and optional
+// CreateProvider constructs the concrete Provider for any validated ProviderProfile and optional
 // ProviderCredential, failing closed on incompatible credential kinds.
 func CreateProvider(
 	profile *ProviderProfile,
 	cred *ProviderCredential,
 	options ClientOptions,
-) (LlmProvider, error) {
+) (Provider, error) {
 	if profile == nil {
 		return nil, NewConfigurationError("profile must not be nil")
 	}
@@ -46,7 +46,7 @@ func buildProvider(
 	profile *ProviderProfile,
 	cred *ProviderCredential,
 	options ClientOptions,
-) (LlmProvider, error) {
+) (Provider, error) {
 	switch profile.Kind() {
 	case ProviderKindOpenAI:
 		return NewOpenAIResponsesProvider(profile, cred, options)
@@ -103,7 +103,7 @@ func applyDirectOptions(baseURL *string, opts []DirectOption) directConfig {
 }
 
 // OpenAI constructs an OpenAI Responses API provider directly from an API key.
-func OpenAI(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+func OpenAI(apiKey string, opts ...DirectOption) (Provider, error) {
 	cfg := applyDirectOptions(nil, opts)
 	profile, err := NewProviderProfile(ProviderProfileParams{
 		ID:      "openai",
@@ -122,7 +122,7 @@ func OpenAI(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 }
 
 // Gemini constructs a Google Gemini Developer API provider directly from an API key.
-func Gemini(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+func Gemini(apiKey string, opts ...DirectOption) (Provider, error) {
 	cfg := applyDirectOptions(nil, opts)
 	profile, err := NewProviderProfile(ProviderProfileParams{
 		ID:      "gemini",
@@ -142,7 +142,7 @@ func Gemini(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 
 // GeminiVertex constructs a Google Gemini Vertex AI provider using gcp_adc credentials.
 // Requires a non-empty accessToken eagerly.
-func GeminiVertex(project, location, accessToken string, opts ...DirectOption) (LlmProvider, error) {
+func GeminiVertex(project, location, accessToken string, opts ...DirectOption) (Provider, error) {
 	if strings.TrimSpace(accessToken) == "" {
 		return nil, NewConfigurationError("GeminiVertex requires a non-empty access_token")
 	}
@@ -165,7 +165,7 @@ func GeminiVertex(project, location, accessToken string, opts ...DirectOption) (
 }
 
 // Anthropic constructs an Anthropic Messages API provider directly from an API key.
-func Anthropic(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+func Anthropic(apiKey string, opts ...DirectOption) (Provider, error) {
 	cfg := applyDirectOptions(nil, opts)
 	profile, err := NewProviderProfile(ProviderProfileParams{
 		ID:      "anthropic",
@@ -184,7 +184,7 @@ func Anthropic(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 }
 
 // OpenRouter constructs an OpenRouter Chat Completions provider directly from an API key.
-func OpenRouter(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+func OpenRouter(apiKey string, opts ...DirectOption) (Provider, error) {
 	cfg := applyDirectOptions(nil, opts)
 	profile, err := NewProviderProfile(ProviderProfileParams{
 		ID:      "openrouter",
@@ -204,7 +204,7 @@ func OpenRouter(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 
 // OpenAICompatible constructs an OpenAI-compatible Chat Completions provider.
 // Pass apiKey == "" for keyless loopback servers; remote endpoints without an API key fail closed.
-func OpenAICompatible(baseURL, apiKey string, opts ...DirectOption) (LlmProvider, error) {
+func OpenAICompatible(baseURL, apiKey string, opts ...DirectOption) (Provider, error) {
 	u := baseURL
 	cfg := applyDirectOptions(&u, opts)
 	if cfg.baseURLSet {
@@ -232,7 +232,7 @@ func OpenAICompatible(baseURL, apiKey string, opts ...DirectOption) (LlmProvider
 }
 
 // AzureOpenAI constructs an Azure OpenAI provider (Chat Completions + /openai/models).
-func AzureOpenAI(endpoint, deployment, apiVersion, apiKey string, opts ...DirectOption) (LlmProvider, error) {
+func AzureOpenAI(endpoint, deployment, apiVersion, apiKey string, opts ...DirectOption) (Provider, error) {
 	u := endpoint
 	cfg := applyDirectOptions(&u, opts)
 	if cfg.baseURLSet {
@@ -514,13 +514,13 @@ func apiKeyBearer(cred *ProviderCredential, provider string) ([]byte, error) {
 	return bearerAuthorization(key), nil
 }
 
-// providerCapabilities is what a provider advertises: ClientOptions.CapabilitiesOverride when it is set, in place
-// of the provider's own defaults.
-func providerCapabilities(options ClientOptions, defaults ...ProviderCapability) CapabilitySet {
-	if caps := options.CapabilitiesOverride.Clone(); caps != nil {
-		return caps
+// advertisedCapabilities is what an adapter's Chat advertises: ClientOptions.ChatCapabilitiesOverride when it is
+// set, in place of the adapter's own defaults. An empty override is set: a chat with no capabilities.
+func advertisedCapabilities(options ClientOptions, defaults ...ChatCapability) ChatCapabilitySet {
+	if options.ChatCapabilitiesOverride != nil {
+		return options.ChatCapabilitiesOverride.Clone()
 	}
-	return NewCapabilitySet(defaults...)
+	return NewChatCapabilitySet(defaults...)
 }
 
 // attemptPost is the POST of one attempt, built in step 2 of the attempt loop, once the attempt is admitted

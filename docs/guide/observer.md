@@ -154,7 +154,9 @@ async def main() -> None:
         base_url=os.environ["LLM_BASE_URL"],
         options=ClientOptions(observer=observer),
     ) as provider:
-        response = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        response = await chat.dispatch(request)
 
     print(f"reply={response.text} observed_attempts={observer.attempts}")
 

@@ -14,7 +14,7 @@ import {
   createRequest,
   gemini,
   LlmClientError,
-  type LlmProvider,
+  type Provider,
   openai,
   openaiCompatible,
   ProviderCredential,
@@ -50,7 +50,7 @@ async function dispatchObserved(
     observer: { onAttemptEnd: (event) => attempts.push(event), onCallEnd: () => {} },
   });
   try {
-    await provider.dispatch(REQUEST);
+    await provider.chat!.dispatch(REQUEST);
     return { error: undefined, attempts };
   } catch (err) {
     if (!(err instanceof LlmClientError)) {
@@ -252,7 +252,7 @@ describe("AimdLimiter through the egress", () => {
     await withSseServer(async (baseUrl) => {
       const profile = ProviderProfile.create({ id: "sse", kind: "openai_compatible", base_url: baseUrl });
       using provider = createProvider(profile, null, { limiter: recording });
-      const stream = await provider.dispatchStream(REQUEST);
+      const stream = await provider.chat!.dispatchStream(REQUEST);
       const iterator = stream[Symbol.asyncIterator]();
       expect((await iterator.next()).done).toBe(false);
       expect(outcomes).toEqual([]);
@@ -272,7 +272,7 @@ describe("AimdLimiter through the egress", () => {
       const profile = ProviderProfile.create({ id: "sse", kind: "openai_compatible", base_url: baseUrl });
       using provider = createProvider(profile, null, { limiter: recording });
       const ac = new AbortController();
-      await provider.dispatchStream(REQUEST, ac.signal);
+      await provider.chat!.dispatchStream(REQUEST, ac.signal);
       ac.abort();
     });
     expect(outcomes).toHaveLength(1);
@@ -332,7 +332,7 @@ describe("observer", () => {
           onCallEnd: () => seen.push(requestId.getStore()),
         },
       });
-      await requestId.run("req-7", async () => collectStream(await provider.dispatchStream(REQUEST)));
+      await requestId.run("req-7", async () => collectStream(await provider.chat!.dispatchStream(REQUEST)));
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -353,7 +353,7 @@ describe("retry policy onSuccess", () => {
     await withSseServer(async (baseUrl) => {
       const profile = ProviderProfile.create({ id: "sse", kind: "openai_compatible", base_url: baseUrl });
       using provider = createProvider(profile, null, { retryPolicy });
-      const stream = await provider.dispatchStream(REQUEST);
+      const stream = await provider.chat!.dispatchStream(REQUEST);
       const iterator = stream[Symbol.asyncIterator]();
       expect((await iterator.next()).done).toBe(false);
       await iterator.return?.();
@@ -504,7 +504,7 @@ describe("rate limit reason", () => {
 // request changes nothing.
 describe("a provider_options refusal comes before admission", () => {
   const CLOSED = "http://127.0.0.1:1";
-  const kinds: ReadonlyArray<readonly [string, string, (o: ClientOptions) => LlmProvider]> = [
+  const kinds: ReadonlyArray<readonly [string, string, (o: ClientOptions) => Provider]> = [
     ["openai", "model", (o) => openai("sk-test", { base_url: CLOSED, ...o })],
     ["anthropic", "model", (o) => anthropic("sk-ant-test", { base_url: CLOSED, ...o })],
     ["gemini", "contents", (o) => gemini("key", { base_url: CLOSED, ...o })],
@@ -545,9 +545,9 @@ describe("a provider_options refusal comes before admission", () => {
         provider_options: { [field]: "taken" },
         ...extra,
       });
-      await expect(provider.dispatch(request)).rejects.toMatchObject({ kind: "configuration" });
+      await expect(provider.chat!.dispatch(request)).rejects.toMatchObject({ kind: "configuration" });
       const streamed = async () => {
-        for await (const chunk of await provider.dispatchStream(request)) {
+        for await (const chunk of await provider.chat!.dispatchStream(request)) {
           return chunk;
         }
         return undefined;

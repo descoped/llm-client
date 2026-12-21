@@ -41,8 +41,11 @@ async def main() -> None:
     observer = OpenTelemetryObserver(provider_names={"openai-compatible": "ollama"})
     options = ClientOptions(observer=observer)
     async with openai_compatible(os.environ["LLM_BASE_URL"], options=options) as provider:
+        chat = provider.chat()
+        if chat is None:
+            raise RuntimeError("the provider has no chat")
         request = LlmRequest(model="llama3.2:1b", messages=[Message.user("Ping")], max_tokens=32)
-        print((await provider.dispatch(request)).text)
+        print((await chat.dispatch(request)).text)
 
     tracer_provider.shutdown()
     meter_provider.shutdown()

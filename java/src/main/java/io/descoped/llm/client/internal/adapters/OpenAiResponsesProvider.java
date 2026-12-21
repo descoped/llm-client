@@ -1,6 +1,8 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.Chat;
+import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
@@ -11,15 +13,14 @@ import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.ImageGenerator;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
-import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
 import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.Provider;
 import io.descoped.llm.client.ProviderAuthMode;
-import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.ProviderTool;
@@ -55,32 +56,32 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 /** Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.1.md} §7). */
-public final class OpenAiResponsesProvider implements LlmProvider {
+public final class OpenAiResponsesProvider implements Provider {
     /** Default OpenAI API base URL. */
     public static final String DEFAULT_BASE_URL = "https://api.openai.com";
 
-    private static final Set<ProviderCapability> DEFAULT_CAPABILITIES =
+    private static final Set<ChatCapability> DEFAULT_CAPABILITIES =
             Collections.unmodifiableSet(
                     EnumSet.of(
-                            ProviderCapability.BASIC_COMPLETION,
-                            ProviderCapability.STREAMING,
-                            ProviderCapability.TOOL_USE,
-                            ProviderCapability.STRUCTURED_OUTPUTS,
-                            ProviderCapability.MULTI_TURN_REASONING,
-                            ProviderCapability.PROMPT_CACHING,
-                            ProviderCapability.WEB_SEARCH,
-                            ProviderCapability.CODE_EXECUTION,
-                            ProviderCapability.MCP,
-                            ProviderCapability.TOOL_SEARCH,
-                            ProviderCapability.COMPUTER_USE,
-                            ProviderCapability.FILE_SEARCH));
+                            ChatCapability.STREAMING,
+                            ChatCapability.TOOL_USE,
+                            ChatCapability.STRUCTURED_OUTPUTS,
+                            ChatCapability.MULTI_TURN_REASONING,
+                            ChatCapability.PROMPT_CACHING,
+                            ChatCapability.WEB_SEARCH,
+                            ChatCapability.CODE_EXECUTION,
+                            ChatCapability.MCP,
+                            ChatCapability.TOOL_SEARCH,
+                            ChatCapability.COMPUTER_USE,
+                            ChatCapability.FILE_SEARCH));
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
     private final AdapterSupport.AuthHeaderApplier authApplier;
     private final HttpEgress egress;
-    private final Set<ProviderCapability> capabilities;
+    private final Set<ChatCapability> capabilities;
     private final ProviderLifecycle lifecycle;
+    private final Chat chat = new ResponsesChat();
 
     /**
      * Constructs an OpenAI Responses provider adapter.
@@ -101,8 +102,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
-                options.capabilitiesOverride() != null
-                        ? options.capabilitiesOverride()
+                options.chatCapabilitiesOverride() != null
+                        ? options.chatCapabilitiesOverride()
                         : DEFAULT_CAPABILITIES;
     }
 
@@ -132,30 +133,66 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     @Override
-    public Set<ProviderCapability> capabilities() {
-        return capabilities;
+    public Optional<Chat> chat() {
+        return Optional.of(chat);
     }
 
-    @Override
-    public int minOutputTokens() {
-        return 16;
-    }
+    /** The chat this provider gives out; closing the provider ends it. */
+    private final class ResponsesChat implements Chat {
+        @Override
+        public Set<ChatCapability> capabilities() {
+            return capabilities;
+        }
 
-    @Override
-    public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-        lifecycle.preflight(this, request, false, cancel);
-        McpTokens.Slots tokens = new McpTokens.Slots();
-        JsonValue.JsonObject wire = buildBody(request, false, tokens);
-        String model = request.model();
-        return egress.unary(
-                cancel,
-                HttpEgress.CallSpec.dispatch(model),
-                // Built at each attempt, once it is admitted: an MCP server's token is read
-                // then (spec §6.2.1).
-                () -> postRequest(endpointUri(), "application/json", tokens.encode(wire)),
-                resp -> classifyError(resp, model),
-                body -> parseBody(AdapterSupport.parseJson(body, "Responses"), model),
-                LlmResponse::usage);
+        @Override
+        public int minOutputTokens() {
+            return 16;
+        }
+
+        @Override
+        public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+            lifecycle.preflight(this, kind(), authMode, request, false, cancel);
+            McpTokens.Slots tokens = new McpTokens.Slots();
+            JsonValue.JsonObject wire = buildBody(request, false, tokens);
+            String model = request.model();
+            return egress.unary(
+                    cancel,
+                    HttpEgress.CallSpec.dispatch(model),
+                    // Built at each attempt, once it is admitted: an MCP server's token is read
+                    // then (spec §6.2.1).
+                    () -> postRequest(endpointUri(), "application/json", tokens.encode(wire)),
+                    resp -> classifyError(resp, model),
+                    body -> parseBody(AdapterSupport.parseJson(body, "Responses"), model),
+                    LlmResponse::usage);
+        }
+
+        @Override
+        public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+            lifecycle.preflight(this, kind(), authMode, request, true, cancel);
+            McpTokens.Slots tokens = new McpTokens.Slots();
+            JsonValue.JsonObject wire = buildBody(request, true, tokens);
+            HttpEgress.StreamHead head =
+                    egress.stream(
+                            cancel,
+                            HttpEgress.CallSpec.dispatchStream(request.model()),
+                            // Built at each attempt, once it is admitted: an MCP server's token is
+                            // read then (spec §6.2.1).
+                            () -> {
+                                byte[] payload = tokens.encode(wire);
+                                HttpRequest.Builder rb =
+                                        HttpEgress.newRequestBuilder(endpointUri())
+                                                .header("content-type", "application/json")
+                                                .header("accept", "text/event-stream")
+                                                .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+                                authApplier.apply(rb);
+                                return rb.build();
+                            },
+                            resp -> classifyError(resp, request.model()));
+
+            List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
+            ResponsesStreamTranslator translator = new ResponsesStreamTranslator(request.model());
+            return egress.openSseStream(head, initial, cancel, translator::translate);
+        }
     }
 
     private HttpRequest postRequest(URI uri, String contentType, byte[] payload) {
@@ -174,34 +211,6 @@ public final class OpenAiResponsesProvider implements LlmProvider {
             return err.classified();
         }
         return HttpEgress.classifyGenericStatus(resp, err.fallbackMessage());
-    }
-
-    @Override
-    public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-        lifecycle.preflight(this, request, true, cancel);
-        McpTokens.Slots tokens = new McpTokens.Slots();
-        JsonValue.JsonObject wire = buildBody(request, true, tokens);
-        HttpEgress.StreamHead head =
-                egress.stream(
-                        cancel,
-                        HttpEgress.CallSpec.dispatchStream(request.model()),
-                        // Built at each attempt, once it is admitted: an MCP server's token is
-                        // read then (spec §6.2.1).
-                        () -> {
-                            byte[] payload = tokens.encode(wire);
-                            HttpRequest.Builder rb =
-                                    HttpEgress.newRequestBuilder(endpointUri())
-                                            .header("content-type", "application/json")
-                                            .header("accept", "text/event-stream")
-                                            .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
-                            authApplier.apply(rb);
-                            return rb.build();
-                        },
-                        resp -> classifyError(resp, request.model()));
-
-        List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        ResponsesStreamTranslator translator = new ResponsesStreamTranslator(request.model());
-        return egress.openSseStream(head, initial, cancel, translator::translate);
     }
 
     @Override
@@ -358,7 +367,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
             }
             // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
             case ProviderTool.WebFetch _ ->
-                    throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.WEB_FETCH)
+                    throw new LlmProviderError.CapabilityUnsupported(ChatCapability.WEB_FETCH)
                             .toException();
             case ProviderTool.CodeExecution(var container) ->
                     List.of(

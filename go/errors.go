@@ -96,11 +96,12 @@ func AllLlmProviderErrorKinds() []LlmProviderErrorKind {
 	}
 }
 
-// LlmProviderError is the closed 12-variant error type returned by LlmProvider operations.
+// LlmProviderError is the closed 12-variant error type returned by the operations of a Provider and of the
+// call interfaces it gives out.
 type LlmProviderError struct {
 	Kind            LlmProviderErrorKind
 	Message         string
-	Capability      ProviderCapability
+	Capability      ChatCapability
 	Model           string
 	LimitTokens     *uint64
 	RequestedTokens *uint64
@@ -120,7 +121,7 @@ func NewConfigurationError(message string) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindConfiguration, Message: message}
 }
 
-func NewCapabilityUnsupportedError(capability ProviderCapability) *LlmProviderError {
+func NewCapabilityUnsupportedError(capability ChatCapability) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindCapabilityUnsupported, Capability: capability}
 }
 

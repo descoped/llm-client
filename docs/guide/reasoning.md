@@ -88,7 +88,9 @@ async def main() -> None:
     messages = [Message.user("Which prime follows 17?")]
 
     async with anthropic(api_key, base_url=base_url) as provider:
-        turn1 = await provider.dispatch(
+        chat = provider.chat()
+        assert chat is not None
+        turn1 = await chat.dispatch(
             LlmRequest(
                 model="claude-opus-4-8",
                 messages=messages,
@@ -100,7 +102,7 @@ async def main() -> None:
         print(f"answer:   {turn1.text}")
 
         messages.extend([turn1.to_assistant_message(), Message.user("And the next one?")])
-        turn2 = await provider.dispatch(
+        turn2 = await chat.dispatch(
             LlmRequest(
                 model="claude-opus-4-8",
                 messages=messages,

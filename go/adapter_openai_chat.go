@@ -31,15 +31,15 @@ const errUnknownChatDialect = "unknown chat dialect"
 
 // OpenAIChatProvider implements openai_compatible (Chat Completions / Azure / loopback) and openrouter.
 type OpenAIChatProvider struct {
-	profile      *ProviderProfile
-	authMode     ProviderAuthMode
-	mu           sync.RWMutex
-	authHeader   *secretBytes
-	hasAuth      bool
-	closed       bool
-	dialect      chatDialect
-	egress       *httpEgress
-	capabilities CapabilitySet
+	profile          *ProviderProfile
+	authMode         ProviderAuthMode
+	mu               sync.RWMutex
+	authHeader       *secretBytes
+	hasAuth          bool
+	closed           bool
+	dialect          chatDialect
+	egress           *httpEgress
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewOpenAICompatibleProvider(
@@ -83,8 +83,7 @@ func NewOpenAICompatibleProvider(
 		}
 	}
 
-	caps := providerCapabilities(options,
-		CapabilityBasicCompletion,
+	caps := advertisedCapabilities(options,
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
@@ -92,13 +91,13 @@ func NewOpenAICompatibleProvider(
 	)
 
 	return &OpenAIChatProvider{
-		profile:      profile,
-		authMode:     authMode,
-		authHeader:   newSecretBytes(authHeader),
-		hasAuth:      hasAuth,
-		dialect:      dialect,
-		egress:       newHTTPEgress(options, profile),
-		capabilities: caps,
+		profile:          profile,
+		authMode:         authMode,
+		authHeader:       newSecretBytes(authHeader),
+		hasAuth:          hasAuth,
+		dialect:          dialect,
+		egress:           newHTTPEgress(options, profile),
+		chatCapabilities: caps,
 	}, nil
 }
 
@@ -118,8 +117,7 @@ func NewOpenRouterProvider(
 		return nil, err
 	}
 
-	caps := providerCapabilities(options,
-		CapabilityBasicCompletion,
+	caps := advertisedCapabilities(options,
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
@@ -129,13 +127,13 @@ func NewOpenRouterProvider(
 	)
 
 	return &OpenAIChatProvider{
-		profile:      profile,
-		authMode:     cred.AuthMode(),
-		authHeader:   newSecretBytes(authHeader),
-		hasAuth:      true,
-		dialect:      chatDialectOpenRouter,
-		egress:       newHTTPEgress(options, profile),
-		capabilities: caps,
+		profile:          profile,
+		authMode:         cred.AuthMode(),
+		authHeader:       newSecretBytes(authHeader),
+		hasAuth:          true,
+		dialect:          chatDialectOpenRouter,
+		egress:           newHTTPEgress(options, profile),
+		chatCapabilities: caps,
 	}, nil
 }
 
@@ -152,11 +150,18 @@ func (p *OpenAIChatProvider) Close() error {
 	return nil
 }
 
-func (p *OpenAIChatProvider) Name() string                { return p.profile.ID() }
-func (p *OpenAIChatProvider) Kind() ProviderKind          { return p.profile.Kind() }
-func (p *OpenAIChatProvider) AuthMode() ProviderAuthMode  { return p.authMode }
-func (p *OpenAIChatProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
-func (p *OpenAIChatProvider) MinOutputTokens() uint32     { return 1 }
+func (p *OpenAIChatProvider) Name() string               { return p.profile.ID() }
+func (p *OpenAIChatProvider) Kind() ProviderKind         { return p.profile.Kind() }
+func (p *OpenAIChatProvider) AuthMode() ProviderAuthMode { return p.authMode }
+
+// Chat returns the provider's chat, over Chat Completions; it always has one.
+func (p *OpenAIChatProvider) Chat() (Chat, bool) { return chatCompletionsChat{p}, true }
+
+// chatCompletionsChat is what OpenAIChatProvider.Chat gives out: its calls go through the provider's connection.
+type chatCompletionsChat struct{ p *OpenAIChatProvider }
+
+func (c chatCompletionsChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c chatCompletionsChat) MinOutputTokens() uint32         { return 1 }
 
 func (p *OpenAIChatProvider) String() string {
 	if p == nil {
@@ -321,14 +326,15 @@ func (p *OpenAIChatProvider) classifyError(r errorResponse, model string) *LlmPr
 	return classifyOpenAIError(r, model)
 }
 
-func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, false); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, false); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildChatBody(req, false, p.dialect, p.profile.ReasoningField(), p.egress.Options())
@@ -363,14 +369,15 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 	)
 }
 
-func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+func (c chatCompletionsChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, true); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, true); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildChatBody(req, true, p.dialect, p.profile.ReasoningField(), p.egress.Options())

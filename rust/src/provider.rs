@@ -7,11 +7,11 @@ use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
-    CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
-    FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest, LlmResponse, Mcp, MediaSource,
-    Message, ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role,
-    SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice, TranscriptionRequest,
-    TranscriptionResponse, UserLocation,
+    ChatCapability, CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest,
+    EmbeddingResponse, FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest,
+    LlmResponse, Mcp, MediaSource, Message, ModelInfo, ProviderTool, ReasoningEffort,
+    ResponseFormat, Role, SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice,
+    TranscriptionRequest, TranscriptionResponse, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -43,7 +43,7 @@ pub struct ClientOptions {
     pub retry_policy: Arc<dyn RetryPolicy>,
     /// Admits each attempt (§6.2.5); `None` means no admission step and no overhead.
     pub limiter: Option<Arc<dyn Limiter>>,
-    pub capabilities_override: Option<BTreeSet<ProviderCapability>>,
+    pub chat_capabilities_override: Option<BTreeSet<ChatCapability>>,
     pub openrouter_referer: Option<String>,
     pub openrouter_title: Option<String>,
     pub openrouter_provider_preferences: Option<Value>,
@@ -92,7 +92,7 @@ impl Default for ClientOptions {
             stream_idle: DEFAULT_STREAM_IDLE,
             retry_policy: Arc::new(RateLimitRetry::default()),
             limiter: None,
-            capabilities_override: None,
+            chat_capabilities_override: None,
             openrouter_referer: None,
             openrouter_title: None,
             openrouter_provider_preferences: None,
@@ -101,38 +101,28 @@ impl Default for ClientOptions {
     }
 }
 
+/// The connection to one provider instance: its profile, its credential and the egress (`spec/v0.1.md` §2.5).
+///
+/// Apart from [`Provider::list_models`] it makes no call of its own. Each kind of call goes through a call
+/// interface it gives out, which shares its credential, limiter, retry policy, timeouts and observer; `None`
+/// means the provider does not offer that kind of call. The secret is wiped when the provider and everything
+/// it gave out have been dropped.
 #[async_trait::async_trait]
-pub trait LlmProvider: Send + Sync {
+pub trait Provider: Send + Sync {
     fn name(&self) -> &str;
     fn kind(&self) -> ProviderKind;
     fn auth_mode(&self) -> ProviderAuthMode;
-    fn capabilities(&self) -> BTreeSet<ProviderCapability>;
 
-    fn min_output_tokens(&self) -> u32 {
-        1
-    }
-
-    async fn dispatch(
-        &self,
-        request: LlmRequest,
-        cancel: &CancellationToken,
-    ) -> Result<LlmResponse, LlmProviderError>;
-
-    async fn dispatch_stream(
-        &self,
-        request: LlmRequest,
-        cancel: &CancellationToken,
-    ) -> Result<ChunkStream, LlmProviderError> {
-        let _ = (request, cancel);
-        Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::Streaming,
-        })
-    }
-
+    /// Live model discovery (`spec/v0.1.md` §7.1).
     async fn list_models(
         &self,
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError>;
+
+    /// The provider's chat (`spec/v0.1.md` §2.5); `None` when it has none.
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        None
+    }
 
     /// The provider's embeddings (`spec/v0.1.md` §7.2); `None` when it has none.
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
@@ -155,8 +145,38 @@ pub trait LlmProvider: Send + Sync {
     }
 }
 
+/// Sends a conversation and returns the model's answer, with the provider's credential, limiter, retry
+/// policy and observer (`spec/v0.1.md` §2.5). [`Provider::chat`] gives it out.
+#[async_trait::async_trait]
+pub trait Chat: Send + Sync {
+    /// What the adapter can send, the same for every model.
+    fn capabilities(&self) -> BTreeSet<ChatCapability>;
+
+    /// The smallest `max_tokens` a request may ask for.
+    fn min_output_tokens(&self) -> u32 {
+        1
+    }
+
+    async fn dispatch(
+        &self,
+        request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<LlmResponse, LlmProviderError>;
+
+    async fn dispatch_stream(
+        &self,
+        request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ChunkStream, LlmProviderError> {
+        let _ = (request, cancel);
+        Err(LlmProviderError::CapabilityUnsupported {
+            capability: ChatCapability::Streaming,
+        })
+    }
+}
+
 /// Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
-/// (`spec/v0.1.md` §7.2). [`LlmProvider::embedder`] gives it out.
+/// (`spec/v0.1.md` §7.2). [`Provider::embedder`] gives it out.
 #[async_trait::async_trait]
 pub trait Embedder: Send + Sync {
     /// One vector per text, in the order of `request.inputs`.
@@ -168,7 +188,7 @@ pub trait Embedder: Send + Sync {
 }
 
 /// Makes images from a text, or from a text and other images, with the provider's credential, limiter, retry
-/// policy and observer (`spec/v0.1.md` §7.4). [`LlmProvider::image_generator`] gives it out.
+/// policy and observer (`spec/v0.1.md` §7.4). [`Provider::image_generator`] gives it out.
 #[async_trait::async_trait]
 pub trait ImageGenerator: Send + Sync {
     async fn generate_image(
@@ -179,7 +199,7 @@ pub trait ImageGenerator: Send + Sync {
 }
 
 /// Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.1.md` §7.5).
-/// [`LlmProvider::speech_generator`] gives it out.
+/// [`Provider::speech_generator`] gives it out.
 #[async_trait::async_trait]
 pub trait SpeechGenerator: Send + Sync {
     async fn generate_speech(
@@ -197,7 +217,7 @@ pub trait SpeechGenerator: Send + Sync {
 }
 
 /// Turns a recording into text, with the provider's credential, limiter, retry policy and observer
-/// (`spec/v0.1.md` §7.3). [`LlmProvider::transcriber`] gives it out.
+/// (`spec/v0.1.md` §7.3). [`Provider::transcriber`] gives it out.
 #[async_trait::async_trait]
 pub trait Transcriber: Send + Sync {
     async fn transcribe(
@@ -271,9 +291,12 @@ fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmPro
     Ok(())
 }
 
-/// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).
+/// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5), for a request to
+/// `chat`, which a provider of `kind` with a credential of `auth_mode` gave out.
 pub fn preflight_check(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
     request: &LlmRequest,
     streaming: bool,
     cancel: &CancellationToken,
@@ -286,24 +309,23 @@ pub fn preflight_check(
             "request.model must not be empty",
         ));
     }
-    let min_out = provider.min_output_tokens();
+    let min_out = chat.min_output_tokens();
     if request.max_tokens < min_out {
         return Err(LlmProviderError::configuration(format!(
-            "request.max_tokens ({}) is below min_output_tokens ({min_out}) for provider '{}'",
-            request.max_tokens,
-            provider.name()
+            "request.max_tokens ({}) is below min_output_tokens ({min_out})",
+            request.max_tokens
         )));
     }
     check_tool_definitions(request)?;
-    let caps = provider.capabilities();
+    let caps = chat.capabilities();
     let needed = [
-        (!request.tools.is_empty(), ProviderCapability::ToolUse),
+        (!request.tools.is_empty(), ChatCapability::ToolUse),
         (
             matches!(request.response_format, ResponseFormat::JsonSchema { .. }),
-            ProviderCapability::StructuredOutputs,
+            ChatCapability::StructuredOutputs,
         ),
-        (streaming, ProviderCapability::Streaming),
-        (request.prompt_caching, ProviderCapability::PromptCaching),
+        (streaming, ChatCapability::Streaming),
+        (request.prompt_caching, ChatCapability::PromptCaching),
     ];
     if let Some((_, capability)) = needed
         .into_iter()
@@ -313,15 +335,15 @@ pub fn preflight_check(
     }
     for tool in &request.provider_tools {
         let capability = tool.capability();
-        if !caps.contains(&capability) || !has_wire_form(provider.kind(), tool) {
+        if !caps.contains(&capability) || !has_wire_form(kind, tool) {
             return Err(LlmProviderError::CapabilityUnsupported { capability });
         }
     }
     if request.computer_use.is_some()
-        && !(caps.contains(&ProviderCapability::ComputerUse) && has_computer_use(provider.kind()))
+        && !(caps.contains(&ChatCapability::ComputerUse) && has_computer_use(kind))
     {
         return Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::ComputerUse,
+            capability: ChatCapability::ComputerUse,
         });
     }
     if let ResponseFormat::JsonSchema { schema, .. } = &request.response_format {
@@ -332,8 +354,8 @@ pub fn preflight_check(
             ))
         })?;
     }
-    check_sampling(provider.kind(), request)?;
-    match provider.kind() {
+    check_sampling(kind, request)?;
+    match kind {
         ProviderKind::Gemini => {
             if request.reasoning == Some(ReasoningEffort::None) {
                 return Err(LlmProviderError::configuration(
@@ -348,22 +370,20 @@ pub fn preflight_check(
     }
     for message in &request.messages {
         for block in &message.content {
-            check_media(provider, message.role, block)?;
+            check_media(kind, auth_mode, message.role, block)?;
         }
     }
     for tool in &request.provider_tools {
-        check_provider_tool(provider, request, tool)?;
+        check_provider_tool(kind, auth_mode, request, tool)?;
     }
     check_deferred(request)?;
-    if provider.kind() == ProviderKind::Gemini
-        && request.tools.iter().any(|tool| tool.strict == Some(true))
-    {
+    if kind == ProviderKind::Gemini && request.tools.iter().any(|tool| tool.strict == Some(true)) {
         return Err(LlmProviderError::configuration(
             "gemini has no strict tools: leave ToolDefinition.strict unset",
         ));
     }
-    check_computer_use(provider.kind(), request)?;
-    check_result_data(provider.kind(), request)
+    check_computer_use(kind, request)?;
+    check_result_data(kind, request)
 }
 
 /// Whether the provider's wire has a form for computer use, whatever the caller's capabilities say.
@@ -531,11 +551,11 @@ fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
 
 /// Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10).
 fn check_provider_tool(
-    provider: &dyn LlmProvider,
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
     request: &LlmRequest,
     tool: &ProviderTool,
 ) -> Result<(), LlmProviderError> {
-    let kind = provider.kind();
     if kind == ProviderKind::Gemini && request.tool_choice == Some(ToolChoice::None) {
         return Err(LlmProviderError::configuration(
             "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
@@ -558,7 +578,7 @@ fn check_provider_tool(
         ),
         ProviderTool::CodeExecution(code) => return check_code_execution(kind, code),
         ProviderTool::FileSearch(search) => return check_file_search(kind, search),
-        ProviderTool::Mcp(mcp) => return check_mcp(provider, mcp),
+        ProviderTool::Mcp(mcp) => return check_mcp(kind, auth_mode, mcp),
         ProviderTool::ToolSearch(_) => return Ok(()),
     };
     if allowed.is_some() && blocked.is_some() {
@@ -640,13 +660,17 @@ fn check_file_search(kind: ProviderKind, search: &FileSearch) -> Result<(), LlmP
     }
 }
 
-fn check_mcp(provider: &dyn LlmProvider, mcp: &Mcp) -> Result<(), LlmProviderError> {
+fn check_mcp(
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
+    mcp: &Mcp,
+) -> Result<(), LlmProviderError> {
     if mcp.servers.is_empty() {
         return Err(LlmProviderError::configuration(
             "mcp needs at least one server",
         ));
     }
-    if provider.kind() == ProviderKind::Gemini && provider.auth_mode() == ProviderAuthMode::GcpAdc {
+    if kind == ProviderKind::Gemini && auth_mode == ProviderAuthMode::GcpAdc {
         return Err(LlmProviderError::configuration(
             "Vertex AI has no MCP servers in generateContent",
         ));
@@ -678,7 +702,7 @@ fn check_mcp(provider: &dyn LlmProvider, mcp: &Mcp) -> Result<(), LlmProviderErr
                     server.name
                 )));
             }
-            if provider.kind() == ProviderKind::Gemini {
+            if kind == ProviderKind::Gemini {
                 return Err(LlmProviderError::configuration(
                     "Gemini has no field for an MCP server's allowed tools",
                 ));
@@ -711,7 +735,8 @@ fn is_https_url(url: &str) -> bool {
 
 /// Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9).
 fn check_media(
-    provider: &dyn LlmProvider,
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
     role: Role,
     block: &ContentBlock,
 ) -> Result<(), LlmProviderError> {
@@ -722,8 +747,8 @@ fn check_media(
             media, is_error, ..
         } => {
             for item in media {
-                check_result_media(provider.kind(), item, *is_error)?;
-                check_media(provider, role, item)?;
+                check_result_media(kind, item, *is_error)?;
+                check_media(kind, auth_mode, role, item)?;
             }
             return Ok(());
         }
@@ -754,12 +779,12 @@ fn check_media(
             }
         }
         MediaSource::Url { .. } => {
-            if document && provider.kind() == ProviderKind::OpenaiCompatible {
+            if document && kind == ProviderKind::OpenaiCompatible {
                 return Err(LlmProviderError::configuration(
                     "Chat Completions takes a PDF only as base64 data, not by URL",
                 ));
             }
-            if !document && provider.auth_mode() == ProviderAuthMode::GcpAdc {
+            if !document && auth_mode == ProviderAuthMode::GcpAdc {
                 return Err(LlmProviderError::configuration(
                     "Agent Platform needs the media type of an image by URL; send the image as base64 data",
                 ));

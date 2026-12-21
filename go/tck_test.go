@@ -1007,7 +1007,7 @@ func runCassetteReplayStep(replayer *ReplayProvider, step map[string]any) error 
 		}
 		return nil
 	case "embedder":
-		var provider LlmProvider = replayer
+		var provider Provider = replayer
 		if _, has := provider.Embedder(); has == step["expected_absent"].(bool) {
 			return fmt.Errorf("embedder there: %v, expected %v", has, step)
 		}
@@ -1033,11 +1033,15 @@ func callCassetteReplayStep(replayer *ReplayProvider, op string, req LlmRequest,
 	if cancelled {
 		cancel()
 	}
+	chat, ok := replayer.Chat()
+	if !ok {
+		return nil, errors.New("a replay provider has a chat")
+	}
 	switch op {
 	case "dispatch":
-		return replayer.Dispatch(ctx, req)
+		return chat.Dispatch(ctx, req)
 	case "dispatch_stream":
-		stream, err := replayer.DispatchStream(ctx, req)
+		stream, err := chat.DispatchStream(ctx, req)
 		if stream != nil {
 			_ = stream.Close()
 		}
@@ -1508,19 +1512,20 @@ func wireScenarioCredential(sc map[string]any) (*ProviderCredential, error) {
 	return cred, nil
 }
 
-// clientOptions are the scenario's client options: the profile's capabilities_override, what
+// clientOptions are the scenario's client options: the profile's chat_capabilities_override (an empty list is a
+// chat with no capabilities), what
 // client_options states, and the observer the scenario asks for (a panicking one for faulty_observer, the
 // recording one when expected.observer is stated).
 func (r *wireScenarioRun) clientOptions(profV map[string]any) (ClientOptions, error) {
 	opts := DefaultClientOptions()
-	if capsRaw, ok := jsonSlice(profV, "capabilities_override"); ok {
-		set := NewCapabilitySet()
+	if capsRaw, ok := jsonSlice(profV, "chat_capabilities_override"); ok {
+		set := NewChatCapabilitySet()
 		for _, item := range capsRaw {
 			if s, ok := item.(string); ok {
-				set[ProviderCapability(s)] = struct{}{}
+				set[ChatCapability(s)] = struct{}{}
 			}
 		}
-		opts.CapabilitiesOverride = set
+		opts.ChatCapabilitiesOverride = set
 	}
 	if co, ok := jsonMap(r.sc, "client_options"); ok {
 		parts, err := applyWireClientOptions(co, &opts)
@@ -1721,7 +1726,7 @@ func joinAdjacentSpeechAudio(received []SpeechChunk) []SpeechChunk {
 
 // listModels runs a list_models scenario: the outcome against expected.models or expected.error, and the
 // checks after the call.
-func (r *wireScenarioRun) listModels(ctx context.Context, provider LlmProvider) error {
+func (r *wireScenarioRun) listModels(ctx context.Context, provider Provider) error {
 	models, listErr := provider.ListModels(ctx)
 	err := checkWireCallOutcome(r.outcome, listErr, r.exp, func() string { return fmt.Sprintf("ok model list: %+v", models) },
 		func() error { return sameWireModels(models, r.exp) })
@@ -1805,7 +1810,7 @@ type wireLlmCallResult struct {
 // dispatch runs a unary or stream scenario: the request (with the MCP servers' credentials it names), the
 // call, exactly the chunks the caller received, the outcome against expected.response or expected.error,
 // and the checks after the call.
-func (r *wireScenarioRun) dispatch(ctx context.Context, provider LlmProvider, mode string) error {
+func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode string) error {
 	req, err := decodeWireRequest[LlmRequest](r.sc, "parse LlmRequest")
 	if err != nil {
 		return err
@@ -1816,12 +1821,16 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider LlmProvider, mo
 	}
 	defer stopMCPTimers()
 
+	chat, ok := provider.Chat()
+	if !ok {
+		return fmt.Errorf("%s has no chat", provider.Name())
+	}
 	result := wireLlmCallResult{received: []StreamingChunk{}}
 	switch mode {
 	case "unary":
-		result.resp, result.err = provider.Dispatch(ctx, req)
+		result.resp, result.err = chat.Dispatch(ctx, req)
 	case "stream":
-		if err := streamWireLlm(ctx, provider, req, r.sc, &result); err != nil {
+		if err := streamWireLlm(ctx, chat, req, r.sc, &result); err != nil {
 			return err
 		}
 	default:
@@ -1842,8 +1851,8 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider LlmProvider, mo
 // streamWireLlm makes a dispatch_stream call. With abandon_after_chunks it reads that many chunks and
 // closes the stream (a stream that ends sooner fails the scenario); otherwise it collects the stream, the
 // consumer pausing pause_after_first_chunk_ms after the first chunk.
-func streamWireLlm(ctx context.Context, provider LlmProvider, req LlmRequest, sc map[string]any, result *wireLlmCallResult) error {
-	stream, err := provider.DispatchStream(ctx, req)
+func streamWireLlm(ctx context.Context, chat Chat, req LlmRequest, sc map[string]any, result *wireLlmCallResult) error {
+	stream, err := chat.DispatchStream(ctx, req)
 	if err != nil {
 		result.err = err
 		return nil
@@ -2207,7 +2216,7 @@ func TestCassetteRecordingAndReplayRoundtrip(t *testing.T) {
 		Sampling:       Sampling{Temperature: &temp},
 	}
 
-	liveResp, err := recorder.Dispatch(context.Background(), req)
+	liveResp, err := chatOf(t, recorder).Dispatch(context.Background(), req)
 	if err != nil {
 		t.Fatalf("live dispatch: %v", err)
 	}
@@ -2224,7 +2233,7 @@ func TestCassetteRecordingAndReplayRoundtrip(t *testing.T) {
 	}
 
 	replayer := NewReplayProvider(ProviderKindOpenAICompatible, roundtripped)
-	replayResp, err := replayer.Dispatch(context.Background(), req)
+	replayResp, err := chatOf(t, replayer).Dispatch(context.Background(), req)
 	if err != nil {
 		t.Fatalf("replay dispatch: %v", err)
 	}
@@ -2269,8 +2278,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	requireCanaryHandles(t, "ComputerEnvironment", AllComputerEnvironments(),
 		ComputerEnvironmentBrowser, ComputerEnvironmentMobile, ComputerEnvironmentDesktop)
 	requireCanaryHandles(t, "ReasoningField", AllReasoningFields(), ReasoningFieldReasoningContent, ReasoningFieldReasoning)
-	requireCanaryHandles(t, "ProviderCapability", AllProviderCapabilities(),
-		CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
+	requireCanaryHandles(t, "ChatCapability", AllChatCapabilities(),
+		CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
 		CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityToolSearch, CapabilityComputerUse)
 	requireCanaryHandles(t, "RateLimitReason", AllRateLimitReasons(),
 		RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter)
@@ -2450,7 +2459,7 @@ func reviewRegressionUnknownFieldsFailClosed(t *testing.T) {
 		"id": "m1",
 		"context_window": 1000,
 		"max_output": 100,
-		"capabilities": ["basic_completion"],
+		"capabilities": ["streaming"],
 		"rogue": 1
 	}`), &spec)
 	if err == nil || !strings.Contains(err.Error(), "unknown field") {
@@ -2521,7 +2530,7 @@ func reviewRegressionConflictingAliasesFailClosed(t *testing.T) {
 			"display_name": "One",
 			"context_window": 128000,
 			"max_output": 4096,
-			"capabilities": ["basic_completion"]
+			"capabilities": ["streaming"]
 		},
 		{
 			"id": "m-two",
@@ -2530,7 +2539,7 @@ func reviewRegressionConflictingAliasesFailClosed(t *testing.T) {
 			"display_name": "Two",
 			"context_window": 128000,
 			"max_output": 4096,
-			"capabilities": ["basic_completion"]
+			"capabilities": ["streaming"]
 		}
 	]`), &catalog); err != nil {
 		t.Fatalf("unmarshal catalog: %v", err)
@@ -2643,7 +2652,7 @@ func TestTransportErrorDoesNotEchoTheRequestURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer provider.Close()
-	_, err = provider.Dispatch(context.Background(), LlmRequest{
+	_, err = chatOf(t, provider).Dispatch(context.Background(), LlmRequest{
 		Model:     "m",
 		Messages:  []Message{UserMessage("hi")},
 		MaxTokens: 16,

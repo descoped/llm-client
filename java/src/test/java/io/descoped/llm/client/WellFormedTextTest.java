@@ -49,15 +49,15 @@ class WellFormedTextTest {
 
     @Test
     void loneSurrogateInTheBodyIsConfiguration() {
-        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+        try (Provider provider = LlmProviders.openaiCompatible(CLOSED)) {
             LlmRequest req = request("m", Message.user(LONE));
             assertInstanceOf(
-                    LlmProviderError.Configuration.class, errorOf(() -> provider.dispatch(req)));
+                    LlmProviderError.Configuration.class, errorOf(() -> provider.chat().orElseThrow().dispatch(req)));
             assertInstanceOf(
                     LlmProviderError.Configuration.class,
                     errorOf(
                             () -> {
-                                try (ChunkStream stream = provider.dispatchStream(req)) {
+                                try (ChunkStream stream = provider.chat().orElseThrow().dispatchStream(req)) {
                                     stream.next();
                                 }
                             }));
@@ -66,7 +66,7 @@ class WellFormedTextTest {
 
     @Test
     void loneSurrogateInReplayedToolArgumentsIsConfiguration() {
-        try (LlmProvider provider = LlmProviders.openai("sk-test", CLOSED, null)) {
+        try (Provider provider = LlmProviders.openai("sk-test", CLOSED, null)) {
             ContentBlock.ToolUse call =
                     new ContentBlock.ToolUse(
                             "c1",
@@ -80,13 +80,13 @@ class WellFormedTextTest {
                             new Message(Role.ASSISTANT, List.of(call)),
                             Message.toolResult(call, "ok"));
             assertInstanceOf(
-                    LlmProviderError.Configuration.class, errorOf(() -> provider.dispatch(req)));
+                    LlmProviderError.Configuration.class, errorOf(() -> provider.chat().orElseThrow().dispatch(req)));
         }
     }
 
     @Test
     void loneSurrogateInThePromptOfARecordingIsConfiguration() {
-        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+        try (Provider provider = LlmProviders.openaiCompatible(CLOSED)) {
             TranscriptionRequest req =
                     new TranscriptionRequest("m", MediaSource.base64("audio/wav", "UklGRg=="))
                             .withPrompt(LONE);
@@ -98,7 +98,7 @@ class WellFormedTextTest {
 
     @Test
     void loneSurrogateInThePromptOfAnImageIsConfiguration() {
-        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+        try (Provider provider = LlmProviders.openaiCompatible(CLOSED)) {
             assertInstanceOf(
                     LlmProviderError.Configuration.class,
                     errorOf(
@@ -111,7 +111,7 @@ class WellFormedTextTest {
 
     @Test
     void loneSurrogateInTheTextOfSpeechIsConfiguration() {
-        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+        try (Provider provider = LlmProviders.openaiCompatible(CLOSED)) {
             assertInstanceOf(
                     LlmProviderError.Configuration.class,
                     errorOf(
@@ -126,15 +126,15 @@ class WellFormedTextTest {
 
     @Test
     void loneSurrogateInAPathSegmentOrQueryValueIsConfiguration() {
-        try (LlmProvider provider = LlmProviders.gemini("key", CLOSED, null)) {
+        try (Provider provider = LlmProviders.gemini("key", CLOSED, null)) {
             LlmRequest req = request("g-" + LONE, Message.user("hi"));
             assertInstanceOf(
-                    LlmProviderError.Configuration.class, errorOf(() -> provider.dispatch(req)));
+                    LlmProviderError.Configuration.class, errorOf(() -> provider.chat().orElseThrow().dispatch(req)));
         }
-        try (LlmProvider azure = LlmProviders.azureOpenai(CLOSED, "dep", "2024-" + LONE, "key")) {
+        try (Provider azure = LlmProviders.azureOpenai(CLOSED, "dep", "2024-" + LONE, "key")) {
             LlmRequest req = request("m", Message.user("hi"));
             assertInstanceOf(
-                    LlmProviderError.Configuration.class, errorOf(() -> azure.dispatch(req)));
+                    LlmProviderError.Configuration.class, errorOf(() -> azure.chat().orElseThrow().dispatch(req)));
             assertInstanceOf(LlmProviderError.Configuration.class, errorOf(azure::listModels));
         }
     }
@@ -148,7 +148,7 @@ class WellFormedTextTest {
     void textThatIsNotWellFormedFailsAfterAdmissionOnEveryOperation() {
         List<Map.Entry<String, Call>> calls =
                 List.of(
-                        Map.entry("dispatch", p -> p.dispatch(request("m", Message.user(LONE)))),
+                        Map.entry("dispatch", p -> p.chat().orElseThrow().dispatch(request("m", Message.user(LONE)))),
                         Map.entry(
                                 "embed",
                                 p ->
@@ -171,13 +171,13 @@ class WellFormedTextTest {
         List<String> refused = new ArrayList<>();
         List<String> admitted = new ArrayList<>();
         for (var call : calls) {
-            try (LlmProvider provider =
+            try (Provider provider =
                     LlmProviders.openaiCompatible(
                             CLOSED, ClientOptions.builder().limiter(refusing).build())) {
                 refused.add(call.getKey() + ": " + errorOf(() -> call.getValue().call(provider)));
             }
             released.clear();
-            try (LlmProvider provider =
+            try (Provider provider =
                     LlmProviders.openaiCompatible(
                             CLOSED, ClientOptions.builder().limiter(admitting).build())) {
                 LlmProviderError error = errorOf(() -> call.getValue().call(provider));
@@ -197,15 +197,15 @@ class WellFormedTextTest {
 
     @FunctionalInterface
     private interface Call {
-        void call(LlmProvider provider) throws Exception;
+        void call(Provider provider) throws Exception;
     }
 
     @Test
     void wellFormedTextThatLooksLikeAnEscapeIsSent() {
-        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+        try (Provider provider = LlmProviders.openaiCompatible(CLOSED)) {
             for (String text : List.of("back\\ud800slash", "\\\\ud800", "pair 😀")) {
                 LlmRequest req = request("m", Message.user(text));
-                LlmProviderError error = errorOf(() -> provider.dispatch(req));
+                LlmProviderError error = errorOf(() -> provider.chat().orElseThrow().dispatch(req));
                 assertTrue(
                         !(error instanceof LlmProviderError.Configuration),
                         () -> text + " was refused: " + error);
@@ -220,7 +220,7 @@ class WellFormedTextTest {
                         + "\"last_id\":\"x\\ud800\"}";
         String last = "{\"data\":[{\"id\":\"claude-n\",\"type\":\"model\"}],\"has_more\":false}";
         try (PagesServer server = new PagesServer(page, last);
-                LlmProvider provider = LlmProviders.anthropic("sk-ant-test", server.base(), null)) {
+                Provider provider = LlmProviders.anthropic("sk-ant-test", server.base(), null)) {
             assertInstanceOf(LlmProviderError.Parse.class, errorOf(provider::listModels));
         }
     }
@@ -238,7 +238,7 @@ class WellFormedTextTest {
         page[head.length + 1] = '"';
         page[head.length + 2] = '}';
         try (PagesServer server = new PagesServer(page, last.getBytes(StandardCharsets.UTF_8));
-                LlmProvider provider = LlmProviders.anthropic("sk-ant-test", server.base(), null)) {
+                Provider provider = LlmProviders.anthropic("sk-ant-test", server.base(), null)) {
             assertInstanceOf(LlmProviderError.Parse.class, errorOf(provider::listModels));
         }
     }
@@ -249,7 +249,7 @@ class WellFormedTextTest {
                 "{\"models\":[{\"name\":\"models/gemini-m\"}],\"nextPageToken\":\"x\\udfff\"}";
         String last = "{\"models\":[{\"name\":\"models/gemini-n\"}]}";
         try (PagesServer server = new PagesServer(page, last);
-                LlmProvider provider = LlmProviders.gemini("key", server.base(), null)) {
+                Provider provider = LlmProviders.gemini("key", server.base(), null)) {
             assertInstanceOf(LlmProviderError.Parse.class, errorOf(provider::listModels));
         }
     }

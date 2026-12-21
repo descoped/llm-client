@@ -32,18 +32,24 @@ public final class Preflight {
      * structured_outputs capability -> streaming capability -> dialect validation -> top_k check ->
      * image and document blocks -> provider tool options -> strict tools -> computer use.
      *
-     * @param provider target provider
+     * @param chat the chat the request goes to
+     * @param kind the kind of the provider that gave out {@code chat}
+     * @param authMode the auth mode of that provider's credential
      * @param request completion request
      * @param streaming whether this is a streaming dispatch
      * @param cancel cooperative cancellation token
      * @throws io.descoped.llm.client.error.LlmProviderException on any pre-flight failure
      */
     public static void check(
-            LlmProvider provider,
+            Chat chat,
+            ProviderKind kind,
+            ProviderAuthMode authMode,
             LlmRequest request,
             boolean streaming,
             CancellationToken cancel) {
-        Objects.requireNonNull(provider, "provider");
+        Objects.requireNonNull(chat, "chat");
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(authMode, "authMode");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(cancel, "cancel");
 
@@ -54,16 +60,14 @@ public final class Preflight {
             throw new LlmProviderError.Configuration("request.model must not be empty")
                     .toException();
         }
-        int minOut = provider.minOutputTokens();
+        int minOut = chat.minOutputTokens();
         if (request.maxTokens() < minOut) {
             throw new LlmProviderError.Configuration(
                             "request.max_tokens ("
                                     + request.maxTokens()
                                     + ") is below min_output_tokens ("
                                     + minOut
-                                    + ") for provider '"
-                                    + provider.name()
-                                    + "'")
+                                    + ")")
                     .toException();
         }
 
@@ -80,7 +84,7 @@ public final class Preflight {
             }
         }
 
-        Set<ProviderCapability> seenKinds = EnumSet.noneOf(ProviderCapability.class);
+        Set<ChatCapability> seenKinds = EnumSet.noneOf(ChatCapability.class);
         for (ProviderTool tool : request.providerTools()) {
             if (!seenKinds.add(tool.capability())) {
                 throw new LlmProviderError.Configuration(
@@ -89,34 +93,34 @@ public final class Preflight {
             }
         }
 
-        Set<ProviderCapability> caps = provider.capabilities();
-        if (!request.tools().isEmpty() && !caps.contains(ProviderCapability.TOOL_USE)) {
-            throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.TOOL_USE)
+        Set<ChatCapability> caps = chat.capabilities();
+        if (!request.tools().isEmpty() && !caps.contains(ChatCapability.TOOL_USE)) {
+            throw new LlmProviderError.CapabilityUnsupported(ChatCapability.TOOL_USE)
                     .toException();
         }
         if (request.responseFormat() instanceof ResponseFormat.JsonSchema
-                && !caps.contains(ProviderCapability.STRUCTURED_OUTPUTS)) {
+                && !caps.contains(ChatCapability.STRUCTURED_OUTPUTS)) {
             throw new LlmProviderError.CapabilityUnsupported(
-                            ProviderCapability.STRUCTURED_OUTPUTS)
+                            ChatCapability.STRUCTURED_OUTPUTS)
                     .toException();
         }
-        if (streaming && !caps.contains(ProviderCapability.STREAMING)) {
-            throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.STREAMING)
+        if (streaming && !caps.contains(ChatCapability.STREAMING)) {
+            throw new LlmProviderError.CapabilityUnsupported(ChatCapability.STREAMING)
                     .toException();
         }
-        if (request.promptCaching() && !caps.contains(ProviderCapability.PROMPT_CACHING)) {
-            throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.PROMPT_CACHING)
+        if (request.promptCaching() && !caps.contains(ChatCapability.PROMPT_CACHING)) {
+            throw new LlmProviderError.CapabilityUnsupported(ChatCapability.PROMPT_CACHING)
                     .toException();
         }
         for (ProviderTool tool : request.providerTools()) {
-            if (!caps.contains(tool.capability()) || !hasWireForm(provider.kind(), tool)) {
+            if (!caps.contains(tool.capability()) || !hasWireForm(kind, tool)) {
                 throw new LlmProviderError.CapabilityUnsupported(tool.capability()).toException();
             }
         }
         if (request.computerUse() != null
-                && !(caps.contains(ProviderCapability.COMPUTER_USE)
-                        && hasComputerUse(provider.kind()))) {
-            throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.COMPUTER_USE)
+                && !(caps.contains(ChatCapability.COMPUTER_USE)
+                        && hasComputerUse(kind))) {
+            throw new LlmProviderError.CapabilityUnsupported(ChatCapability.COMPUTER_USE)
                     .toException();
         }
         if (request.responseFormat() instanceof ResponseFormat.JsonSchema(_, var schema)) {
@@ -131,7 +135,7 @@ public final class Preflight {
                         .toException();
             }
         }
-        switch (provider.kind()) {
+        switch (kind) {
             case OPENAI, OPENAI_COMPATIBLE, OPENROUTER -> {
                 if (request.sampling().topK() != null) {
                     throw new LlmProviderError.Configuration(
@@ -150,21 +154,21 @@ public final class Preflight {
         }
         for (Message message : request.messages()) {
             for (ContentBlock block : message.content()) {
-                checkMedia(provider, message.role(), block);
+                checkMedia(kind, authMode, message.role(), block);
             }
         }
         for (ProviderTool tool : request.providerTools()) {
-            checkProviderTool(provider, request, tool);
+            checkProviderTool(kind, authMode, request, tool);
         }
         checkDeferred(request);
-        if (provider.kind() == ProviderKind.GEMINI
+        if (kind == ProviderKind.GEMINI
                 && request.tools().stream().anyMatch(t -> Boolean.TRUE.equals(t.strict()))) {
             throw new LlmProviderError.Configuration(
                             "gemini has no strict tools: leave ToolDefinition.strict unset")
                     .toException();
         }
-        checkComputerUse(provider.kind(), request);
-        checkResultData(provider.kind(), request);
+        checkComputerUse(kind, request);
+        checkResultData(kind, request);
     }
 
     /**
@@ -324,8 +328,7 @@ public final class Preflight {
 
     /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 10). */
     private static void checkProviderTool(
-            LlmProvider provider, LlmRequest request, ProviderTool tool) {
-        ProviderKind kind = provider.kind();
+            ProviderKind kind, ProviderAuthMode authMode, LlmRequest request, ProviderTool tool) {
         if (kind == ProviderKind.GEMINI && request.toolChoice() instanceof ToolChoice.None) {
             throw new LlmProviderError.Configuration(
                             "Gemini uses a provider tool even when tool_choice is none; leave the tool out")
@@ -362,18 +365,19 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case ProviderTool.Mcp(var servers) -> checkMcp(provider, servers);
+            case ProviderTool.Mcp(var servers) -> checkMcp(kind, authMode, servers);
             case ProviderTool.ToolSearch _ -> {}
         }
     }
 
-    private static void checkMcp(LlmProvider provider, List<McpServer> servers) {
+    private static void checkMcp(
+            ProviderKind kind, ProviderAuthMode authMode, List<McpServer> servers) {
         if (servers.isEmpty()) {
             throw new LlmProviderError.Configuration("mcp needs at least one server")
                     .toException();
         }
-        if (provider.kind() == ProviderKind.GEMINI
-                && provider.authMode() == ProviderAuthMode.GCP_ADC) {
+        if (kind == ProviderKind.GEMINI
+                && authMode == ProviderAuthMode.GCP_ADC) {
             throw new LlmProviderError.Configuration(
                             "Vertex AI has no MCP servers in generateContent")
                     .toException();
@@ -406,7 +410,7 @@ public final class Preflight {
                                             + "' must name each tool once, and at least one")
                             .toException();
                 }
-                if (provider.kind() == ProviderKind.GEMINI) {
+                if (kind == ProviderKind.GEMINI) {
                     throw new LlmProviderError.Configuration(
                                     "Gemini has no field for an MCP server's allowed tools")
                             .toException();
@@ -495,7 +499,8 @@ public final class Preflight {
     }
 
     /** Refuses an image or a document no provider of this kind can be sent (spec §2.5, step 9). */
-    private static void checkMedia(LlmProvider provider, Role role, ContentBlock block) {
+    private static void checkMedia(
+            ProviderKind kind, ProviderAuthMode authMode, Role role, ContentBlock block) {
         switch (block) {
             case ContentBlock.Image(var source) -> {
                 requireUser(role);
@@ -508,7 +513,7 @@ public final class Preflight {
                         }
                     }
                     case MediaSource.Url _ -> {
-                        if (provider.authMode() == ProviderAuthMode.GCP_ADC) {
+                        if (authMode == ProviderAuthMode.GCP_ADC) {
                             throw new LlmProviderError.Configuration(
                                             "Agent Platform needs the media type of an image by URL; send the image as base64 data")
                                     .toException();
@@ -527,7 +532,7 @@ public final class Preflight {
                         }
                     }
                     case MediaSource.Url _ -> {
-                        if (provider.kind() == ProviderKind.OPENAI_COMPATIBLE) {
+                        if (kind == ProviderKind.OPENAI_COMPATIBLE) {
                             throw new LlmProviderError.Configuration(
                                             "Chat Completions takes a PDF only as base64 data, not by URL")
                                     .toException();
@@ -537,8 +542,8 @@ public final class Preflight {
             }
             case ContentBlock.ToolResult(_, _, var isError, var media, _) -> {
                 for (ContentBlock.Media item : media) {
-                    checkResultMedia(provider.kind(), item, isError);
-                    checkMedia(provider, role, item);
+                    checkResultMedia(kind, item, isError);
+                    checkMedia(kind, authMode, role, item);
                 }
             }
             case ContentBlock.Text _,

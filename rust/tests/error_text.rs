@@ -40,6 +40,8 @@ async fn transport_error_does_not_echo_the_request_url() {
 
     let provider = openai_compatible("http://127.0.0.1:1", None).expect("loopback provider");
     let err = provider
+        .chat()
+        .expect("a chat provider")
         .dispatch(
             LlmRequest::new("m", vec![Message::user("hi")], 16),
             &CancellationToken::new(),

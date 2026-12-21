@@ -24,16 +24,16 @@ const (
 
 // AnthropicProvider implements the Anthropic Messages API (/v1/messages).
 type AnthropicProvider struct {
-	ChatOnly
-	profile        *ProviderProfile
-	authMode       ProviderAuthMode
-	authHeaderName string
-	mu             sync.RWMutex
-	authHeaderVal  *secretBytes
-	closed         bool
-	sendOAuthBeta  bool
-	egress         *httpEgress
-	capabilities   CapabilitySet
+	NoCalls
+	profile          *ProviderProfile
+	authMode         ProviderAuthMode
+	authHeaderName   string
+	mu               sync.RWMutex
+	authHeaderVal    *secretBytes
+	closed           bool
+	sendOAuthBeta    bool
+	egress           *httpEgress
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewAnthropicProvider(
@@ -59,8 +59,7 @@ func NewAnthropicProvider(
 		))
 	}
 
-	caps := providerCapabilities(options,
-		CapabilityBasicCompletion,
+	caps := advertisedCapabilities(options,
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
@@ -75,13 +74,13 @@ func NewAnthropicProvider(
 	)
 
 	return &AnthropicProvider{
-		profile:        profile,
-		authMode:       cred.AuthMode(),
-		authHeaderName: authHeaderName,
-		authHeaderVal:  newSecretBytes(authHeaderVal),
-		sendOAuthBeta:  sendOAuthBeta,
-		egress:         newHTTPEgress(options, profile),
-		capabilities:   caps,
+		profile:          profile,
+		authMode:         cred.AuthMode(),
+		authHeaderName:   authHeaderName,
+		authHeaderVal:    newSecretBytes(authHeaderVal),
+		sendOAuthBeta:    sendOAuthBeta,
+		egress:           newHTTPEgress(options, profile),
+		chatCapabilities: caps,
 	}, nil
 }
 
@@ -98,11 +97,18 @@ func (p *AnthropicProvider) Close() error {
 	return nil
 }
 
-func (p *AnthropicProvider) Name() string                { return p.profile.ID() }
-func (p *AnthropicProvider) Kind() ProviderKind          { return ProviderKindAnthropic }
-func (p *AnthropicProvider) AuthMode() ProviderAuthMode  { return p.authMode }
-func (p *AnthropicProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
-func (p *AnthropicProvider) MinOutputTokens() uint32     { return 1 }
+func (p *AnthropicProvider) Name() string               { return p.profile.ID() }
+func (p *AnthropicProvider) Kind() ProviderKind         { return ProviderKindAnthropic }
+func (p *AnthropicProvider) AuthMode() ProviderAuthMode { return p.authMode }
+
+// Chat returns the provider's chat, over the Messages API; it always has one.
+func (p *AnthropicProvider) Chat() (Chat, bool) { return anthropicChat{p}, true }
+
+// anthropicChat is what AnthropicProvider.Chat gives out: its calls go through the provider's connection.
+type anthropicChat struct{ p *AnthropicProvider }
+
+func (c anthropicChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c anthropicChat) MinOutputTokens() uint32         { return 1 }
 
 func (p *AnthropicProvider) String() string {
 	if p == nil {
@@ -198,14 +204,15 @@ func (p *AnthropicProvider) applyHeaders(req *http.Request, stream, mcp bool) er
 	return nil
 }
 
-func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+func (c anthropicChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, false); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, false); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildAnthropicBody(req, false)
@@ -241,14 +248,15 @@ func (p *AnthropicProvider) attemptRequest(req LlmRequest, body map[string]any, 
 	}.build
 }
 
-func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+func (c anthropicChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, true); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, true); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildAnthropicBody(req, true)

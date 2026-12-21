@@ -64,13 +64,13 @@ class LoopbackProxyTest {
                         }
                     });
 
-            try (LlmProvider provider =
+            try (Provider provider =
                     LlmProviders.openaiCompatible(
                             "http://127.0.0.1:" + server.getLocalPort(), "sk-canary-proxy")) {
                 LlmRequest request =
                         LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
                 CancellationToken none = CancellationToken.none();
-                assertThrows(LlmProviderException.class, () -> provider.dispatch(request, none));
+                assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request, none));
             }
             assertEquals(0, proxied.get(), "the loopback request reached the proxy");
             assertEquals(0, consulted.get(), "the proxy selector was asked for a loopback URL");

@@ -12,7 +12,7 @@ image editing. It inherits the parent provider's credentials, base URL, limiter,
 Its lifecycle is bound to the provider: calling `generate_image` after closing the provider fails with `configuration`.
 Rust has no explicit close method, and an `ImageGenerator` there remains usable after the provider handle is dropped.
 
-Checking `image_generator()` is the sole indicator of image support; `capabilities()` applies only to chat completions.
+Checking `image_generator()` is the sole indicator of image support; the chat's `capabilities()` says nothing about it.
 `anthropic` and `gemini` with `gcp_adc` return no image generator.
 
 ## Example

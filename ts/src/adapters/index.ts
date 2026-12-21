@@ -3,7 +3,7 @@ import { LlmClientError, ProfileValidationError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { ProviderProfile, type ProviderProfileParams } from "../profile.js";
 import { observed } from "../observer.js";
-import { type ClientOptions, type LlmProvider, resolveClientOptions } from "../provider.js";
+import { type ClientOptions, type Provider, resolveClientOptions } from "../provider.js";
 import { AnthropicProvider } from "./anthropic.js";
 import { GeminiProvider } from "./gemini.js";
 import { OpenAiChatProvider } from "./openai_chat.js";
@@ -22,14 +22,14 @@ export { OPENAI_DEFAULT_BASE_URL, OpenAiResponsesProvider } from "./openai_respo
 export type DirectFactoryOptions = ClientOptions & { readonly base_url?: string };
 
 /**
- * Constructs the concrete `LlmProvider` for any validated `ProviderProfile` and optional
+ * Constructs the concrete `Provider` for any validated `ProviderProfile` and optional
  * `ProviderCredential`, failing closed on incompatible credential kinds.
  */
 export function createProvider(
   profile: ProviderProfile,
   credential?: ProviderCredential | null,
   options: ClientOptions = {},
-): LlmProvider {
+): Provider {
   const observer = resolveClientOptions(options).observer;
   const { observer: _wrapperOnly, ...adapterOptions } = options;
   const provider = buildProvider(profile, credential, adapterOptions);
@@ -40,7 +40,7 @@ function buildProvider(
   profile: ProviderProfile,
   credential?: ProviderCredential | null,
   options: ClientOptions = {},
-): LlmProvider {
+): Provider {
   const kind = profile.kind;
   switch (kind) {
     case "openai":
@@ -87,7 +87,7 @@ function createProfileOrConfigError(params: ProviderProfileParams): ProviderProf
 }
 
 /** Direct factory for OpenAI (Responses API). Caller owns the returned provider and must close/dispose it. */
-export function openai(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+export function openai(apiKey: string, options?: DirectFactoryOptions): Provider {
   const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
   const profile = createProfileOrConfigError({
     id: "openai",
@@ -103,7 +103,7 @@ export function openai(apiKey: string, options?: DirectFactoryOptions): LlmProvi
 }
 
 /** Direct factory for Google Gemini (Developer API). */
-export function gemini(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+export function gemini(apiKey: string, options?: DirectFactoryOptions): Provider {
   const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
   const profile = createProfileOrConfigError({
     id: "gemini",
@@ -124,7 +124,7 @@ export function geminiVertex(
   location: string,
   accessToken: string,
   options?: DirectFactoryOptions,
-): LlmProvider {
+): Provider {
   if (typeof accessToken !== "string" || accessToken.trim().length === 0) {
     throw LlmClientError.configuration("geminiVertex requires a non-empty accessToken");
   }
@@ -143,7 +143,7 @@ export function geminiVertex(
 }
 
 /** Direct factory for Anthropic (Messages API). */
-export function anthropic(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+export function anthropic(apiKey: string, options?: DirectFactoryOptions): Provider {
   const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
   const profile = createProfileOrConfigError({
     id: "anthropic",
@@ -159,7 +159,7 @@ export function anthropic(apiKey: string, options?: DirectFactoryOptions): LlmPr
 }
 
 /** Direct factory for OpenRouter. */
-export function openrouter(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+export function openrouter(apiKey: string, options?: DirectFactoryOptions): Provider {
   const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
   const profile = createProfileOrConfigError({
     id: "openrouter",
@@ -179,7 +179,7 @@ export function openaiCompatible(
   baseUrl: string,
   apiKey?: string,
   options?: ClientOptions,
-): LlmProvider {
+): Provider {
   const profile = createProfileOrConfigError({
     id: "openai-compatible",
     kind: "openai_compatible",
@@ -203,7 +203,7 @@ export function azureOpenai(
   apiVersion: string,
   apiKey: string,
   options?: ClientOptions,
-): LlmProvider {
+): Provider {
   const profile = createProfileOrConfigError({
     id: "azure-openai",
     kind: "openai_compatible",

@@ -7,10 +7,16 @@ import {
   type MediaBlock,
   openaiCompatible,
   preflightCheck,
+  type Provider,
   type Sampling,
   toolResultBlock,
   userMessage,
 } from "../src/index.js";
+
+/** The pre-flight of the provider's chat. */
+function preflightFor(provider: Provider, request: LlmRequest, streaming: boolean): void {
+  preflightCheck(provider.chat!, provider.kind(), provider.authMode(), request, streaming);
+}
 
 // A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
 // JSON.stringify would otherwise send it as null.
@@ -31,7 +37,7 @@ describe("pre-flight sampling values", () => {
       const request = createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16, sampling });
       let caught: unknown;
       try {
-        preflightCheck(provider, request, false);
+        preflightFor(provider, request, false);
       } catch (err) {
         caught = err;
       }
@@ -44,7 +50,7 @@ describe("pre-flight sampling values", () => {
       max_tokens: 16,
       sampling: { temperature: 0.7, top_p: 1 },
     });
-    expect(() => preflightCheck(provider, ok, false)).not.toThrow();
+    expect(() => preflightFor(provider, ok, false)).not.toThrow();
   });
 });
 
@@ -57,7 +63,7 @@ it("refuses a text block in the media of a tool result as configuration", () => 
   };
   let caught: unknown;
   try {
-    preflightCheck(anthropic("sk-ant-preflight-test"), request, false);
+    preflightFor(anthropic("sk-ant-preflight-test"), request, false);
   } catch (err) {
     caught = err;
   }
@@ -69,7 +75,7 @@ it("refuses a text block in the media of a tool result as configuration", () => 
 describe("pre-flight MCP server URL", () => {
   const provider = anthropic("sk-ant-preflight-test");
   const check = (url: string): void =>
-    preflightCheck(
+    preflightFor(
       provider,
       createRequest({
         model: "m",

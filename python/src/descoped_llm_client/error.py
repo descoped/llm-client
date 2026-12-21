@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Literal, TypeAlias, assert_never
 
-from descoped_llm_client.types import ProviderCapability, ProviderKind, SafetyCategory
+from descoped_llm_client.types import ChatCapability, ProviderKind, SafetyCategory
 
 
 class UpstreamTimeoutPhase(StrEnum):
@@ -45,7 +45,7 @@ class ConfigurationErrorDetail:
 
 @dataclass(frozen=True, slots=True)
 class CapabilityUnsupportedErrorDetail:
-    capability: ProviderCapability
+    capability: ChatCapability
     kind: Literal["capability_unsupported"] = "capability_unsupported"
 
 
@@ -198,7 +198,7 @@ class LlmProviderError(Exception):
         return cls(ConfigurationErrorDetail(message=message))
 
     @classmethod
-    def capability_unsupported(cls, capability: ProviderCapability) -> LlmProviderError:
+    def capability_unsupported(cls, capability: ChatCapability) -> LlmProviderError:
         return cls(CapabilityUnsupportedErrorDetail(capability=capability))
 
     @classmethod

@@ -256,15 +256,15 @@ func isOutputChunk(chunk StreamingChunk) bool {
 	return false
 }
 
-// observedProvider reports its calls to an observer. CreateProvider installs it only when
-// ClientOptions.Observer is set, so an unobserved provider pays nothing.
+// observedProvider reports its calls, and those of the call interfaces it gives out, to an observer.
+// CreateProvider installs it only when ClientOptions.Observer is set, so an unobserved provider pays nothing.
 type observedProvider struct {
-	inner    LlmProvider
+	inner    Provider
 	observer LlmObserver
 	nextCall atomic.Uint64
 }
 
-func observeProvider(inner LlmProvider, observer LlmObserver) LlmProvider {
+func observeProvider(inner Provider, observer LlmObserver) Provider {
 	return &observedProvider{inner: inner, observer: observer}
 }
 
@@ -285,16 +285,38 @@ func (p *observedProvider) begin(ctx context.Context, op Operation, model string
 	return context.WithValue(ctx, observedCallKey{}, call), call
 }
 
-func (p *observedProvider) Close() error                { return p.inner.Close() }
-func (p *observedProvider) Name() string                { return p.inner.Name() }
-func (p *observedProvider) Kind() ProviderKind          { return p.inner.Kind() }
-func (p *observedProvider) AuthMode() ProviderAuthMode  { return p.inner.AuthMode() }
-func (p *observedProvider) Capabilities() CapabilitySet { return p.inner.Capabilities() }
-func (p *observedProvider) MinOutputTokens() uint32     { return p.inner.MinOutputTokens() }
+func (p *observedProvider) Close() error               { return p.inner.Close() }
+func (p *observedProvider) Name() string               { return p.inner.Name() }
+func (p *observedProvider) Kind() ProviderKind         { return p.inner.Kind() }
+func (p *observedProvider) AuthMode() ProviderAuthMode { return p.inner.AuthMode() }
 
-func (p *observedProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
-	ctx, call := p.begin(ctx, OperationDispatch, req.Model)
-	resp, err := p.inner.Dispatch(ctx, req)
+func (p *observedProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	ctx, call := p.begin(ctx, OperationListModels, "")
+	models, err := p.inner.ListModels(ctx)
+	call.finishResult(err, nil)
+	return models, err
+}
+
+func (p *observedProvider) Chat() (Chat, bool) {
+	inner, ok := p.inner.Chat()
+	if !ok {
+		return nil, false
+	}
+	return &observedChat{inner: inner, provider: p}, true
+}
+
+// observedChat reports the calls of inner with the ids of its provider.
+type observedChat struct {
+	inner    Chat
+	provider *observedProvider
+}
+
+func (c *observedChat) Capabilities() ChatCapabilitySet { return c.inner.Capabilities() }
+func (c *observedChat) MinOutputTokens() uint32         { return c.inner.MinOutputTokens() }
+
+func (c *observedChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	ctx, call := c.provider.begin(ctx, OperationDispatch, req.Model)
+	resp, err := c.inner.Dispatch(ctx, req)
 	var usage *TokenUsage
 	if err == nil {
 		u := resp.Usage
@@ -304,22 +326,15 @@ func (p *observedProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmRe
 	return resp, err
 }
 
-func (p *observedProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
-	ctx, call := p.begin(ctx, OperationDispatchStream, req.Model)
-	stream, err := p.inner.DispatchStream(ctx, req)
+func (c *observedChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	ctx, call := c.provider.begin(ctx, OperationDispatchStream, req.Model)
+	stream, err := c.inner.DispatchStream(ctx, req)
 	if err != nil {
 		call.finish(CallOutcomeError, err, nil, nil)
 		return stream, err
 	}
 	stream.r.observe(call)
 	return stream, nil
-}
-
-func (p *observedProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	ctx, call := p.begin(ctx, OperationListModels, "")
-	models, err := p.inner.ListModels(ctx)
-	call.finishResult(err, nil)
-	return models, err
 }
 
 func (p *observedProvider) Embedder() (Embedder, bool) {

@@ -12,16 +12,16 @@ use crate::egress::{
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, OPENAI_COMPUTER_CALL,
+    Chat, ChunkStream, ClientOptions, Embedder, ImageGenerator, OPENAI_COMPUTER_CALL, Provider,
     Transcriber, preflight_check, toolsets_by_id,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest,
-    ImageResponse, ImageUsage, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo,
-    ProviderCapability, ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk,
-    TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    ChatCapability, Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
+    ImageRequest, ImageResponse, ImageUsage, LlmRequest, LlmResponse, MediaSource, Message,
+    ModelInfo, ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage,
+    ToolChoice, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -37,11 +37,11 @@ struct Connection {
     profile: ProviderProfile,
     credential: ProviderCredential,
     egress: HttpEgress,
+    capabilities: BTreeSet<ChatCapability>,
 }
 
 pub struct OpenAiResponsesProvider {
     connection: Arc<Connection>,
-    capabilities: BTreeSet<ProviderCapability>,
 }
 
 impl OpenAiResponsesProvider {
@@ -60,30 +60,32 @@ impl OpenAiResponsesProvider {
         })?;
         // Validate credential kind and header syntax eagerly without caching secret bytes.
         Connection::materialize_auth_header(&cred)?;
-        let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
-            BTreeSet::from([
-                ProviderCapability::BasicCompletion,
-                ProviderCapability::Streaming,
-                ProviderCapability::ToolUse,
-                ProviderCapability::StructuredOutputs,
-                ProviderCapability::MultiTurnReasoning,
-                ProviderCapability::PromptCaching,
-                ProviderCapability::WebSearch,
-                ProviderCapability::CodeExecution,
-                ProviderCapability::Mcp,
-                ProviderCapability::ToolSearch,
-                ProviderCapability::ComputerUse,
-                ProviderCapability::FileSearch,
-            ])
-        });
+        let capabilities = options
+            .chat_capabilities_override
+            .clone()
+            .unwrap_or_else(|| {
+                BTreeSet::from([
+                    ChatCapability::Streaming,
+                    ChatCapability::ToolUse,
+                    ChatCapability::StructuredOutputs,
+                    ChatCapability::MultiTurnReasoning,
+                    ChatCapability::PromptCaching,
+                    ChatCapability::WebSearch,
+                    ChatCapability::CodeExecution,
+                    ChatCapability::Mcp,
+                    ChatCapability::ToolSearch,
+                    ChatCapability::ComputerUse,
+                    ChatCapability::FileSearch,
+                ])
+            });
         let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,
                 credential: cred,
                 egress,
+                capabilities,
             }),
-            capabilities,
         })
     }
 }
@@ -151,7 +153,7 @@ impl Connection {
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for OpenAiResponsesProvider {
+impl Provider for OpenAiResponsesProvider {
     fn name(&self) -> &str {
         self.connection.profile.id()
     }
@@ -161,11 +163,11 @@ impl LlmProvider for OpenAiResponsesProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.connection.credential.auth_mode()
+        self.connection.auth_mode()
     }
 
-    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
-        self.capabilities.clone()
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        Some(self.connection.clone())
     }
 
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
@@ -180,6 +182,20 @@ impl LlmProvider for OpenAiResponsesProvider {
         Some(self.connection.clone())
     }
 
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        self.connection.list_models(cancel).await
+    }
+}
+
+#[async_trait::async_trait]
+impl Chat for Connection {
+    fn capabilities(&self) -> BTreeSet<ChatCapability> {
+        self.capabilities.clone()
+    }
+
     fn min_output_tokens(&self) -> u32 {
         16
     }
@@ -189,22 +205,23 @@ impl LlmProvider for OpenAiResponsesProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        preflight_check(self, &request, false, cancel)?;
+        preflight_check(
+            self,
+            ProviderKind::Openai,
+            self.auth_mode(),
+            &request,
+            false,
+            cancel,
+        )?;
         let body = build_responses_body(&request, false)?;
-        let url = self.connection.endpoint_url();
+        let url = self.endpoint_url();
 
         let model = request.model.as_str();
-        self.connection
-            .egress
+        self.egress
             .unary(
                 cancel,
                 &CallSpec::dispatch(model),
-                |client| {
-                    Ok(self
-                        .connection
-                        .apply_headers(client.post(&url), false)?
-                        .json(&body))
-                },
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_openai_error(resp, model),
                 |raw_body| {
                     let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
@@ -222,22 +239,23 @@ impl LlmProvider for OpenAiResponsesProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
-        preflight_check(self, &request, true, cancel)?;
+        preflight_check(
+            self,
+            ProviderKind::Openai,
+            self.auth_mode(),
+            &request,
+            true,
+            cancel,
+        )?;
         let body = build_responses_body(&request, true)?;
-        let url = self.connection.endpoint_url();
+        let url = self.endpoint_url();
 
         let head = self
-            .connection
             .egress
             .stream(
                 cancel,
                 &CallSpec::dispatch_stream(&request.model),
-                |client| {
-                    Ok(self
-                        .connection
-                        .apply_headers(client.post(&url), true)?
-                        .json(&body))
-                },
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
                 |resp| classify_openai_error(resp, &request.model),
             )
             .await?;
@@ -250,11 +268,16 @@ impl LlmProvider for OpenAiResponsesProvider {
             ..Default::default()
         };
         Ok(self
-            .connection
             .egress
             .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
             }))
+    }
+}
+
+impl Connection {
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.credential.auth_mode()
     }
 
     async fn list_models(
@@ -264,13 +287,12 @@ impl LlmProvider for OpenAiResponsesProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        let url = self.connection.models_url();
-        self.connection
-            .egress
+        let url = self.models_url();
+        self.egress
             .unary(
                 cancel,
                 &CallSpec::list_models(),
-                |client| self.connection.apply_auth_header(client.get(&url)),
+                |client| self.apply_auth_header(client.get(&url)),
                 |resp| classify_openai_error(resp, ""),
                 |raw_body| parse_openai_models_list(raw_body, false),
                 |_| None,
@@ -397,7 +419,7 @@ fn provider_tool(
         // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
         ProviderTool::WebFetch(_) => {
             return Err(LlmProviderError::CapabilityUnsupported {
-                capability: ProviderCapability::WebFetch,
+                capability: ChatCapability::WebFetch,
             });
         }
         ProviderTool::CodeExecution(code) => {

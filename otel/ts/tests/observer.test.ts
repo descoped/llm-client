@@ -50,7 +50,7 @@ async function streamAfterA429(observer: LlmObserver): Promise<string> {
       messages: [userMessage("a secret prompt")],
       max_tokens: 16,
     });
-    return responseText(await collectStream(await provider.dispatchStream(request)));
+    return responseText(await collectStream(await provider.chat!.dispatchStream(request)));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

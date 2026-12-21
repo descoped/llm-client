@@ -24,6 +24,7 @@ from descoped_llm_client import (
     Base64Source,
     CallEndEvent,
     CancellationToken,
+    Chat,
     ChunkStream,
     ClientOptions,
     CodeExecution,
@@ -36,13 +37,13 @@ from descoped_llm_client import (
     ImageBlock,
     ImageFormat,
     ImageRequest,
-    LlmProvider,
     LlmProviderError,
     LlmRequest,
     LlmResponse,
     Mcp,
     McpServer,
     Message,
+    Provider,
     ProviderCredential,
     ProviderKind,
     ProviderProfile,
@@ -85,6 +86,14 @@ from descoped_llm_client import (
     WebSearch,
     create_provider,
 )
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
+
 
 _ALLOWED_TEXT_FINISH_REASONS: frozenset[str] = frozenset(
     {"end_turn", "max_tokens", "stop_sequence"}
@@ -462,7 +471,7 @@ def _cache_prompt() -> str:
 
 
 async def run_smoke_target(
-    provider: LlmProvider, target_name: str, model: str, prompt_cache: _EdgeVendor | None
+    provider: Provider, target_name: str, model: str, prompt_cache: _EdgeVendor | None
 ) -> None:
     """Run the smoke checks: unary, streaming, tool roundtrip, structured output, prompt cache
     (for the vendors with edge checks) and list_models."""
@@ -475,7 +484,7 @@ async def run_smoke_target(
         ),
         max_tokens=1024,
     )
-    unary_resp = await provider.dispatch(unary_req)
+    unary_resp = await _chat(provider).dispatch(unary_req)
     unary_text = _concat_text(unary_resp.content)
     assert unary_resp.model_id.strip(), f"{target_name}: unary_text returned empty model_id"
     assert unary_text.strip(), f"{target_name}: unary_text returned empty text"
@@ -498,7 +507,7 @@ async def run_smoke_target(
     )
     agg = StreamAggregator()
     text_delta_count = 0
-    stream = await provider.dispatch_stream(stream_req)
+    stream = await _chat(provider).dispatch_stream(stream_req)
     try:
         async for chunk in stream:
             if isinstance(chunk, TextDeltaChunk):
@@ -529,7 +538,7 @@ async def run_smoke_target(
         # choice, and the prompt asks for the tool.
         tool_choice=ToolChoiceAuto(),
     )
-    turn1_resp = await provider.dispatch(turn1_req)
+    turn1_resp = await _chat(provider).dispatch(turn1_req)
     tool_uses = [block for block in turn1_resp.content if isinstance(block, ToolUseBlock)]
     matching_tool_uses = [
         tu
@@ -561,7 +570,7 @@ async def run_smoke_target(
         tools=(_WEATHER_TOOL,),
         tool_choice=ToolChoiceNone(),
     )
-    turn2_resp = await provider.dispatch(turn2_req)
+    turn2_resp = await _chat(provider).dispatch(turn2_req)
     turn2_text = _concat_text(turn2_resp.content)
     assert turn2_text.strip(), f"{target_name}: tool_roundtrip turn 2 returned empty text"
     assert turn2_resp.finish_reason.kind in _ALLOWED_TEXT_FINISH_REASONS, (
@@ -586,7 +595,7 @@ async def run_smoke_target(
         max_tokens=1024,
         response_format=_STRUCTURED_FORMAT,
     )
-    structured_resp = await provider.dispatch(structured_req)
+    structured_resp = await _chat(provider).dispatch(structured_req)
     # pytest shows this only when the test fails, next to the parse error.
     print(f"{target_name}: structured_output text: {structured_resp.text!r}")
     parsed = structured_resp.parse_json()
@@ -612,8 +621,8 @@ async def run_smoke_target(
             max_tokens=16,
             prompt_caching=True,
         )
-        first = await provider.dispatch(cache_req)
-        second = await provider.dispatch(cache_req)
+        first = await _chat(provider).dispatch(cache_req)
+        second = await _chat(provider).dispatch(cache_req)
         cached = second.usage.cached_tokens
         guaranteed = prompt_cache.cache_guaranteed
         cache_counts = f"got cached={cached} input={second.usage.input_tokens}"
@@ -661,9 +670,7 @@ def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) ->
 
 
 @contextlib.asynccontextmanager
-async def _bad_key_provider(
-    vendor: _EdgeVendor, base_url: str | None
-) -> AsyncGenerator[LlmProvider]:
+async def _bad_key_provider(vendor: _EdgeVendor, base_url: str | None) -> AsyncGenerator[Provider]:
     profile = ProviderProfile.create(
         ProviderProfileParams(
             id=vendor.bad_key_profile,
@@ -800,11 +807,11 @@ def _scripted_result(doc: dict[str, Any], call: ToolUseBlock) -> ToolResultBlock
 
 
 async def _stream_collect(
-    provider: LlmProvider, request: LlmRequest, cancel: CancellationToken
+    provider: Provider, request: LlmRequest, cancel: CancellationToken
 ) -> tuple[LlmResponse, list[str]]:
     """Stream the request into a StreamAggregator; also return the chunk kinds the checks
     look for, in order."""
-    stream = await provider.dispatch_stream(request, cancel=cancel)
+    stream = await _chat(provider).dispatch_stream(request, cancel=cancel)
     agg = StreamAggregator()
     seen: list[str] = []
     try:
@@ -864,7 +871,7 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot(a, b) / math.sqrt(dot(a, a) * dot(b, b))
 
 
-async def run_compat_extras(recorded: LlmProvider, target_name: str, model: str) -> None:
+async def run_compat_extras(recorded: Provider, target_name: str, model: str) -> None:
     """What a server of one's own does beside chat, when its model is named.
 
     Such a server may count no tokens, and give no word times.
@@ -922,7 +929,7 @@ async def run_compat_extras(recorded: LlmProvider, target_name: str, model: str)
         _report_ok(target_name, model, "speech_stream", streamed)
 
 
-async def _speak(provider: LlmProvider, speech_model: str, voice: str | None) -> TokenUsage:
+async def _speak(provider: Provider, speech_model: str, voice: str | None) -> TokenUsage:
     """The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV."""
     generator = provider.speech_generator()
     if generator is None:
@@ -940,7 +947,7 @@ async def _speak(provider: LlmProvider, speech_model: str, voice: str | None) ->
     return _spoken_tokens(resp.usage)
 
 
-async def _speak_stream(provider: LlmProvider, speech_model: str, voice: str | None) -> TokenUsage:
+async def _speak_stream(provider: Provider, speech_model: str, voice: str | None) -> TokenUsage:
     """The `speech_stream` check: the same sentence streamed as PCM, which must come as audio
     chunks and then one end chunk."""
     generator = provider.speech_generator()
@@ -981,9 +988,9 @@ def _spoken_tokens(usage: SpeechUsage | None) -> TokenUsage:
 
 async def run_edges(
     vendor: _EdgeVendor,
-    recorded: LlmProvider,
-    direct: LlmProvider,
-    bad_key: LlmProvider,
+    recorded: Provider,
+    direct: Provider,
+    bad_key: Provider,
     target_name: str,
     model: str,
 ) -> None:
@@ -1000,7 +1007,7 @@ async def run_edges(
         max_tokens=1024,
     )
     try:
-        resp = await recorded.dispatch(req, cancel=cancel)
+        resp = await _chat(recorded).dispatch(req, cancel=cancel)
     except LlmProviderError as exc:
         raise fail("unicode", f"dispatch failed: {exc}") from exc
     for needle in _UNICODE_NEEDLES:
@@ -1028,7 +1035,7 @@ async def run_edges(
                 continue
             raise fail("reasoning", f"{name} expected a configuration refusal, got {outcome!r}")
         try:
-            resp = await recorded.dispatch(req, cancel=cancel)
+            resp = await _chat(recorded).dispatch(req, cancel=cancel)
         except LlmProviderError as exc:
             if not _refused_by_model(exc):
                 raise fail("reasoning", f"{name} dispatch failed: {exc}") from exc
@@ -1052,7 +1059,7 @@ async def run_edges(
         max_tokens=vendor.min_tokens,
     )
     try:
-        resp = await recorded.dispatch(req, cancel=cancel)
+        resp = await _chat(recorded).dispatch(req, cancel=cancel)
     except LlmProviderError as exc:
         raise fail("max_tokens", f"dispatch failed: {exc}") from exc
     if resp.finish_reason.kind != "max_tokens":
@@ -1102,7 +1109,7 @@ async def run_edges(
         reasoning=ReasoningEffort.LOW,
     )
     try:
-        resp = await recorded.dispatch(req, cancel=cancel)
+        resp = await _chat(recorded).dispatch(req, cancel=cancel)
     except LlmProviderError as exc:
         if not vendor.reasoning_optional or not _refused_by_model(exc):
             raise fail("structured_reasoning", f"dispatch failed: {exc}") from exc
@@ -1129,7 +1136,7 @@ async def run_edges(
         tool_choice=ToolChoiceRequired(),
     )
     try:
-        resp = await recorded.dispatch(req, cancel=cancel)
+        resp = await _chat(recorded).dispatch(req, cancel=cancel)
     except LlmProviderError as exc:
         if not _refused_by_model(exc):
             raise fail("tool_choice_required", f"dispatch failed: {exc}") from exc
@@ -1149,7 +1156,7 @@ async def run_edges(
         tool_choice=ToolChoiceTool(name="get-ticket"),
     )
     try:
-        resp = await recorded.dispatch(req, cancel=cancel)
+        resp = await _chat(recorded).dispatch(req, cancel=cancel)
     except LlmProviderError as exc:
         if not _refused_by_model(exc):
             raise fail("tool_choice_named", f"dispatch failed: {exc}") from exc
@@ -1170,7 +1177,7 @@ async def run_edges(
         tool_choice=ToolChoiceAuto(),
     )
     try:
-        turn1_resp = await recorded.dispatch(turn1, cancel=cancel)
+        turn1_resp = await _chat(recorded).dispatch(turn1, cancel=cancel)
     except LlmProviderError as exc:
         raise fail("parallel_tools", f"turn 1 failed: {exc}") from exc
     calls = turn1_resp.tool_uses
@@ -1194,7 +1201,7 @@ async def run_edges(
         tool_choice=ToolChoiceNone(),
     )
     try:
-        turn2_resp = await direct.dispatch(turn2, cancel=cancel)
+        turn2_resp = await _chat(direct).dispatch(turn2, cancel=cancel)
     except LlmProviderError as exc:
         raise fail("parallel_tools", f"turn 2 failed: {exc}") from exc
     if (
@@ -1288,7 +1295,7 @@ async def run_edges(
         max_tokens=1024,
     )
     try:
-        resp = await direct.dispatch(req, cancel)
+        resp = await _chat(direct).dispatch(req, cancel)
     except LlmProviderError as exc:
         if not _refused_by_model(exc):
             raise fail("media_input", f"dispatch failed: {exc}") from exc
@@ -1308,7 +1315,7 @@ async def run_edges(
         )
 
     try:
-        turn1 = await direct.dispatch(look_request(), cancel)
+        turn1 = await _chat(direct).dispatch(look_request(), cancel)
     except LlmProviderError as exc:
         raise fail("tool_media", f"turn 1 dispatch failed: {exc}") from exc
     picture = ImageBlock(source=Base64Source(media_type=image["media_type"], data=image["data"]))
@@ -1320,7 +1327,7 @@ async def run_edges(
         raise fail("tool_media", "turn 1 called no tool")
     look_messages += [turn1.to_assistant_message(), Message.tool_results(looks)]
     try:
-        turn2 = await direct.dispatch(look_request(), cancel)
+        turn2 = await _chat(direct).dispatch(look_request(), cancel)
     except LlmProviderError as exc:
         if not _refused_by_model(exc):
             raise fail("tool_media", f"turn 2 dispatch failed: {exc}") from exc
@@ -1368,7 +1375,7 @@ async def run_edges(
             ),
         )
         try:
-            resp = await direct.dispatch(again, cancel)
+            resp = await _chat(direct).dispatch(again, cancel)
         except LlmProviderError as exc:
             raise fail("web_search", f"turn 2 dispatch failed: {exc}") from exc
         if not resp.text.strip():
@@ -1391,7 +1398,7 @@ async def run_edges(
             provider_tools=(WebFetch(),),
         )
         try:
-            resp = await direct.dispatch(req, cancel)
+            resp = await _chat(direct).dispatch(req, cancel)
         except LlmProviderError as exc:
             if not _refused_by_model(exc):
                 raise fail("web_fetch", f"dispatch failed: {exc}") from exc
@@ -1443,7 +1450,7 @@ async def run_edges(
                 provider_tools=(CodeExecution(container=container),),
             )
             try:
-                resp = await direct.dispatch(again, cancel)
+                resp = await _chat(direct).dispatch(again, cancel)
             except LlmProviderError as exc:
                 raise fail("code_execution", f"turn 2 dispatch failed: {exc}") from exc
             if "600" not in resp.text:
@@ -1488,7 +1495,7 @@ async def run_edges(
                 messages=(question, asked.to_assistant_message(), Message.tool_results(screens)),
             )
             try:
-                resp = await direct.dispatch(again, cancel)
+                resp = await _chat(direct).dispatch(again, cancel)
             except LlmProviderError as exc:
                 raise fail("computer_use", f"turn 2 dispatch failed: {exc}") from exc
             if not all(word in resp.text.lower() for word in media["tool_answer_contains"]):
@@ -1504,7 +1511,7 @@ async def run_edges(
         )
         listed = LlmRequest(model=model, messages=(question,), max_tokens=4096, provider_tools=docs)
         try:
-            first = await direct.dispatch(listed, cancel)
+            first = await _chat(direct).dispatch(listed, cancel)
         except LlmProviderError as exc:
             if not _refused_by_model(exc):
                 raise fail("mcp", f"turn 1 dispatch failed: {exc}") from exc
@@ -1523,7 +1530,7 @@ async def run_edges(
                 ),
             )
             try:
-                resp = await direct.dispatch(again, cancel)
+                resp = await _chat(direct).dispatch(again, cancel)
             except LlmProviderError as exc:
                 raise fail("mcp", f"turn 2 dispatch failed: {exc}") from exc
             if not resp.text.strip():
@@ -1563,7 +1570,7 @@ async def run_edges(
             provider_tools=search,
         )
         try:
-            first = await direct.dispatch(asked, cancel)
+            first = await _chat(direct).dispatch(asked, cancel)
         except LlmProviderError as exc:
             if not _refused_by_model(exc):
                 raise fail("tool_search", f"turn 1 dispatch failed: {exc}") from exc
@@ -1580,7 +1587,7 @@ async def run_edges(
                 messages=(question, first.to_assistant_message(), Message.tool_results([result])),
             )
             try:
-                resp = await direct.dispatch(again, cancel)
+                resp = await _chat(direct).dispatch(again, cancel)
             except LlmProviderError as exc:
                 raise fail("tool_search", f"turn 2 dispatch failed: {exc}") from exc
             if not resp.text.strip():
@@ -1657,7 +1664,7 @@ async def run_edges(
             reasoning=ReasoningEffort.HIGH,
         )
         try:
-            turn2_resp = await direct.dispatch(turn2, cancel=cancel)
+            turn2_resp = await _chat(direct).dispatch(turn2, cancel=cancel)
         except LlmProviderError as exc:
             raise fail("thinking_replay", f"turn 2 failed: {exc}") from exc
         if not turn2_resp.text.strip():
@@ -1684,7 +1691,7 @@ async def run_edges(
     )
     call_cancel = CancellationToken()
     try:
-        stream = await direct.dispatch_stream(req, cancel=call_cancel)
+        stream = await _chat(direct).dispatch_stream(req, cancel=call_cancel)
     except LlmProviderError as exc:
         raise fail("cancel_stream", f"dispatch_stream failed: {exc}") from exc
     cancelled = False
@@ -1839,10 +1846,10 @@ async def run_edges(
 
 
 async def _dispatch_outcome(
-    provider: LlmProvider, request: LlmRequest, cancel: CancellationToken
+    provider: Provider, request: LlmRequest, cancel: CancellationToken
 ) -> LlmResponse | LlmProviderError:
     try:
-        return await provider.dispatch(request, cancel=cancel)
+        return await _chat(provider).dispatch(request, cancel=cancel)
     except LlmProviderError as exc:
         return exc
 

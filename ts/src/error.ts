@@ -1,6 +1,6 @@
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ProviderCapability, SafetyCategory } from "./types.js";
+import type { ChatCapability, SafetyCategory } from "./types.js";
 
 export type UpstreamTimeoutPhase = "request_deadline" | "awaiting_response" | "stream_idle";
 
@@ -28,7 +28,7 @@ export const ALL_RATE_LIMIT_REASONS: readonly RateLimitReason[] = [
 export type LlmProviderError =
   | { readonly kind: "cancelled" }
   | { readonly kind: "configuration"; readonly message: string }
-  | { readonly kind: "capability_unsupported"; readonly capability: ProviderCapability }
+  | { readonly kind: "capability_unsupported"; readonly capability: ChatCapability }
   | {
       readonly kind: "context_exceeded";
       readonly model: string;
@@ -102,7 +102,7 @@ export class LlmClientError extends Error {
     return new LlmClientError({ kind: "configuration", message });
   }
 
-  static capabilityUnsupported(capability: ProviderCapability): LlmClientError {
+  static capabilityUnsupported(capability: ChatCapability): LlmClientError {
     return new LlmClientError({ kind: "capability_unsupported", capability });
   }
 

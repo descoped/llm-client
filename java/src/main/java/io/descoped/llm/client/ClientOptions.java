@@ -25,7 +25,9 @@ import org.jspecify.annotations.Nullable;
  *     default {@link RateLimitRetry} with its defaults)
  * @param limiter optional {@link Limiter} that admits each attempt ({@code spec/v0.1.md} §6.2.5);
  *     without one there is no admission step and no overhead
- * @param capabilitiesOverride optional override for advertised provider capabilities
+ * @param chatCapabilitiesOverride optional set replacing the capabilities the adapter's {@link
+ *     Chat} advertises by default ({@code spec/v0.1.md} §2.5); an empty set is a chat with no
+ *     capabilities. It changes nothing else the provider gives out
  * @param openrouterReferer optional {@code HTTP-Referer} attribution header for OpenRouter
  * @param openrouterTitle optional {@code X-Title} attribution header for OpenRouter
  * @param openrouterProviderPreferences optional {@code provider} preferences object for OpenRouter
@@ -40,7 +42,7 @@ public record ClientOptions(
         Duration streamIdle,
         RetryPolicy retryPolicy,
         @Nullable Limiter limiter,
-        @Nullable Set<ProviderCapability> capabilitiesOverride,
+        @Nullable Set<ChatCapability> chatCapabilitiesOverride,
         @Nullable String openrouterReferer,
         @Nullable String openrouterTitle,
         @Nullable JsonValue openrouterProviderPreferences,
@@ -80,11 +82,11 @@ public record ClientOptions(
         if (openrouterTitle != null) {
             validateHeaderOption(openrouterTitle, "openrouterTitle");
         }
-        if (capabilitiesOverride != null) {
-            capabilitiesOverride =
-                    capabilitiesOverride.isEmpty()
+        if (chatCapabilitiesOverride != null) {
+            chatCapabilitiesOverride =
+                    chatCapabilitiesOverride.isEmpty()
                             ? Set.of()
-                            : Collections.unmodifiableSet(EnumSet.copyOf(capabilitiesOverride));
+                            : Collections.unmodifiableSet(EnumSet.copyOf(chatCapabilitiesOverride));
         }
     }
 
@@ -135,7 +137,7 @@ public record ClientOptions(
         private Duration streamIdle = DEFAULT_STREAM_IDLE;
         private RetryPolicy retryPolicy = DEFAULT_RETRY_POLICY;
         private @Nullable Limiter limiter;
-        private @Nullable Set<ProviderCapability> capabilitiesOverride;
+        private @Nullable Set<ChatCapability> chatCapabilitiesOverride;
         private @Nullable String openrouterReferer;
         private @Nullable String openrouterTitle;
         private @Nullable JsonValue openrouterProviderPreferences;
@@ -215,14 +217,15 @@ public record ClientOptions(
         }
 
         /**
-         * Overrides the provider's advertised capabilities.
+         * Replaces the capabilities the provider's {@link Chat} advertises; an empty set is a chat
+         * with no capabilities, {@code null} keeps the adapter's default.
          *
-         * @param capabilitiesOverride capability set
+         * @param chatCapabilitiesOverride capability set
          * @return this builder
          */
-        public Builder capabilitiesOverride(
-                @Nullable Set<ProviderCapability> capabilitiesOverride) {
-            this.capabilitiesOverride = capabilitiesOverride;
+        public Builder chatCapabilitiesOverride(
+                @Nullable Set<ChatCapability> chatCapabilitiesOverride) {
+            this.chatCapabilitiesOverride = chatCapabilitiesOverride;
             return this;
         }
 
@@ -286,7 +289,7 @@ public record ClientOptions(
                     streamIdle,
                     retryPolicy,
                     limiter,
-                    capabilitiesOverride,
+                    chatCapabilitiesOverride,
                     openrouterReferer,
                     openrouterTitle,
                     openrouterProviderPreferences,

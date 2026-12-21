@@ -16,17 +16,17 @@ const GeminiDefaultBaseURL = "https://generativelanguage.googleapis.com"
 
 // GeminiProvider implements Google Gemini Developer API and Vertex AI (gcp_adc).
 type GeminiProvider struct {
-	profile        *ProviderProfile
-	authMode       ProviderAuthMode
-	authHeaderName string
-	mu             sync.RWMutex
-	authHeaderVal  *secretBytes
-	closed         bool
-	isVertex       bool
-	vertexProject  string
-	vertexLocation string
-	egress         *httpEgress
-	capabilities   CapabilitySet
+	profile          *ProviderProfile
+	authMode         ProviderAuthMode
+	authHeaderName   string
+	mu               sync.RWMutex
+	authHeaderVal    *secretBytes
+	closed           bool
+	isVertex         bool
+	vertexProject    string
+	vertexLocation   string
+	egress           *httpEgress
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewGeminiProvider(
@@ -65,8 +65,7 @@ func NewGeminiProvider(
 		return nil, NewConfigurationError("gemini provider requires a valid credential")
 	}
 
-	caps := providerCapabilities(options,
-		CapabilityBasicCompletion,
+	caps := advertisedCapabilities(options,
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
@@ -81,15 +80,15 @@ func NewGeminiProvider(
 	)
 
 	return &GeminiProvider{
-		profile:        profile,
-		authMode:       cred.AuthMode(),
-		authHeaderName: authHeaderName,
-		authHeaderVal:  newSecretBytes(authHeaderVal),
-		isVertex:       isVertex,
-		vertexProject:  vertexProject,
-		vertexLocation: vertexLocation,
-		egress:         newHTTPEgress(options, profile),
-		capabilities:   caps,
+		profile:          profile,
+		authMode:         cred.AuthMode(),
+		authHeaderName:   authHeaderName,
+		authHeaderVal:    newSecretBytes(authHeaderVal),
+		isVertex:         isVertex,
+		vertexProject:    vertexProject,
+		vertexLocation:   vertexLocation,
+		egress:           newHTTPEgress(options, profile),
+		chatCapabilities: caps,
 	}, nil
 }
 
@@ -106,11 +105,18 @@ func (p *GeminiProvider) Close() error {
 	return nil
 }
 
-func (p *GeminiProvider) Name() string                { return p.profile.ID() }
-func (p *GeminiProvider) Kind() ProviderKind          { return ProviderKindGemini }
-func (p *GeminiProvider) AuthMode() ProviderAuthMode  { return p.authMode }
-func (p *GeminiProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
-func (p *GeminiProvider) MinOutputTokens() uint32     { return 1 }
+func (p *GeminiProvider) Name() string               { return p.profile.ID() }
+func (p *GeminiProvider) Kind() ProviderKind         { return ProviderKindGemini }
+func (p *GeminiProvider) AuthMode() ProviderAuthMode { return p.authMode }
+
+// Chat returns the provider's chat, over generateContent; it always has one.
+func (p *GeminiProvider) Chat() (Chat, bool) { return geminiChat{p}, true }
+
+// geminiChat is what GeminiProvider.Chat gives out: its calls go through the provider's connection.
+type geminiChat struct{ p *GeminiProvider }
+
+func (c geminiChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c geminiChat) MinOutputTokens() uint32         { return 1 }
 
 func (p *GeminiProvider) String() string {
 	if p == nil {
@@ -220,14 +226,15 @@ func (p *GeminiProvider) applyHeaders(req *http.Request, stream bool) error {
 	return nil
 }
 
-func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, false); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, false); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildGeminiBody(req)
@@ -263,14 +270,15 @@ func (p *GeminiProvider) attemptRequest(req LlmRequest, body map[string]any, str
 	}.build
 }
 
-func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+func (c geminiChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, true); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, true); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildGeminiBody(req)

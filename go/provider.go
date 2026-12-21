@@ -36,8 +36,11 @@ type ClientOptions struct {
 	// gets a 2xx head.
 	RetryPolicy RetryPolicy
 	// Limiter, when set, admits each attempt (spec §6.2.5); nil means no admission step.
-	Limiter                       Limiter
-	CapabilitiesOverride          CapabilitySet
+	Limiter Limiter
+	// ChatCapabilitiesOverride, when non-nil, replaces the capabilities the adapter's Chat advertises (spec
+	// §2.5). An empty, non-nil set is a chat with no capabilities; nil keeps the adapter's defaults. It changes
+	// nothing else the provider gives out.
+	ChatCapabilitiesOverride      ChatCapabilitySet
 	OpenRouterReferer             *string
 	OpenRouterTitle               *string
 	OpenRouterProviderPreferences any
@@ -387,19 +390,22 @@ func (s *ChunkStream) Close() error {
 	return s.r.close()
 }
 
-// LlmProvider is the uniform provider boundary. Every wire adapter implements it, and so can a provider of your
-// own, such as a test double: it embeds ChatOnly for the kinds of call it does not have, and its DispatchStream
-// returns a stream made with NewChunkStream.
-type LlmProvider interface {
+// Provider is the connection to one provider instance: its profile, its credential and the egress (spec §2.5).
+// Apart from ListModels it makes no call of its own. Each kind of call goes through a call interface it gives out,
+// which shares its credential, limiter, retry policy, timeouts and observer, and has no Close of its own: closing
+// the provider ends it. A false second value means the provider does not offer that kind of call.
+//
+// Every wire adapter implements Provider, and so can a provider of your own, such as a test double: it embeds
+// NoCalls and defines beside it the call interfaces it has, such as Chat.
+type Provider interface {
 	io.Closer
 	Name() string
 	Kind() ProviderKind
 	AuthMode() ProviderAuthMode
-	Capabilities() CapabilitySet
-	MinOutputTokens() uint32
-	Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error)
-	DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error)
+	// ListModels performs live model discovery (spec §7.1).
 	ListModels(ctx context.Context) ([]ModelInfo, error)
+	// Chat returns the provider's chat (spec §2.5), or false when it has none.
+	Chat() (Chat, bool)
 	// Embedder returns the provider's embeddings (spec §7.2), or false when it has none.
 	Embedder() (Embedder, bool)
 	// Transcriber returns the provider's speech to text (spec §7.3), or false when it has none.
@@ -410,57 +416,90 @@ type LlmProvider interface {
 	SpeechGenerator() (SpeechGenerator, bool)
 }
 
-// PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call.
-// Step 2, the closed provider, is each adapter's own; the Go-only refusal of values outside the closed
-// types runs last.
-func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, streaming bool) error {
+// Chat sends a conversation and returns the model's answer, with the provider's credential, limiter, retry
+// policy and observer (spec §2.5). Provider.Chat gives it out; closing the provider ends it. A chat of your own
+// returns from DispatchStream a stream made with NewChunkStream.
+type Chat interface {
+	// Capabilities is what the adapter can send, the same for every model. It says nothing about a model.
+	Capabilities() ChatCapabilitySet
+	// MinOutputTokens is the smallest MaxTokens a request may ask for.
+	MinOutputTokens() uint32
+	// Dispatch sends one unary request and returns the typed response.
+	Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error)
+	// DispatchStream opens a streaming request and yields typed chunks.
+	DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error)
+}
+
+// NoCalls is embedded in a caller's own Provider: it has none of the call interfaces, and the provider defines
+// beside it the ones it has.
+type NoCalls struct{}
+
+// Chat reports that the provider has none.
+func (NoCalls) Chat() (Chat, bool) { return nil, false }
+
+// Embedder reports that the provider has none.
+func (NoCalls) Embedder() (Embedder, bool) { return nil, false }
+
+// Transcriber reports that the provider has none.
+func (NoCalls) Transcriber() (Transcriber, bool) { return nil, false }
+
+// ImageGenerator reports that the provider has none.
+func (NoCalls) ImageGenerator() (ImageGenerator, bool) { return nil, false }
+
+// SpeechGenerator reports that the provider has none.
+func (NoCalls) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
+
+// PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call, for a
+// request to chat, which a provider of kind with a credential of authMode gave out. Step 2, the closed
+// provider, is each adapter's own; the Go-only refusal of values outside the closed types runs last.
+func PreflightCheck(ctx context.Context, chat Chat, kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, streaming bool) error {
 	if ctx != nil && ctx.Err() != nil {
 		return NewCancelledError()
 	}
-	if err := preflightModelAndBudget(provider, req); err != nil {
+	if err := preflightModelAndBudget(chat, req); err != nil {
 		return err
 	}
 	if err := preflightToolDefinitions(req); err != nil {
 		return err
 	}
-	if err := preflightCapabilities(provider, req, streaming); err != nil {
+	if err := preflightCapabilities(chat, kind, req, streaming); err != nil {
 		return err
 	}
 	if err := preflightSchemaDialect(req); err != nil {
 		return err
 	}
-	if err := preflightSamplingAndReasoning(provider.Kind(), req); err != nil {
+	if err := preflightSamplingAndReasoning(kind, req); err != nil {
 		return err
 	}
-	if err := preflightMedia(provider, req); err != nil {
+	if err := preflightMedia(kind, authMode, req); err != nil {
 		return err
 	}
-	if err := preflightProviderTools(provider, req); err != nil {
+	if err := preflightProviderTools(kind, authMode, req); err != nil {
 		return err
 	}
-	if err := preflightStrictTools(provider.Kind(), req); err != nil {
+	if err := preflightStrictTools(kind, req); err != nil {
 		return err
 	}
-	if err := checkComputerUse(provider.Kind(), req); err != nil {
+	if err := checkComputerUse(kind, req); err != nil {
 		return err
 	}
-	if err := checkResultData(provider.Kind(), req); err != nil {
+	if err := checkResultData(kind, req); err != nil {
 		return err
 	}
 	return refuseNonValueVariants(req)
 }
 
-// preflightModelAndBudget refuses a blank model or a max_tokens below the provider's minimum (spec
-// §2.5, step 3).
-func preflightModelAndBudget(provider LlmProvider, req LlmRequest) error {
+// preflightModelAndBudget refuses a blank model or a max_tokens below the chat's minimum (spec §2.5,
+// step 3).
+func preflightModelAndBudget(chat Chat, req LlmRequest) error {
 	if strings.TrimSpace(req.Model) == "" {
 		return NewConfigurationError("request.model must not be empty")
 	}
-	minOut := provider.MinOutputTokens()
+	minOut := chat.MinOutputTokens()
 	if req.MaxTokens < minOut {
 		return NewConfigurationError(fmt.Sprintf(
-			"request.max_tokens (%d) is below min_output_tokens (%d) for provider %q",
-			req.MaxTokens, minOut, provider.Name(),
+			"request.max_tokens (%d) is below min_output_tokens (%d)",
+			req.MaxTokens, minOut,
 		))
 	}
 	return nil
@@ -479,7 +518,7 @@ func preflightToolDefinitions(req LlmRequest) error {
 		}
 		seenTools[tool.Name] = struct{}{}
 	}
-	seenKinds := make(map[ProviderCapability]struct{}, len(req.ProviderTools))
+	seenKinds := make(map[ChatCapability]struct{}, len(req.ProviderTools))
 	for _, tool := range req.ProviderTools {
 		// Go-only, and here because every later step reads the tool.
 		if tool == nil || isPointerVariant(tool) {
@@ -494,10 +533,10 @@ func preflightToolDefinitions(req LlmRequest) error {
 	return nil
 }
 
-// preflightCapabilities refuses what the request asks of a capability the provider lacks, or that its
-// wire has no form for (spec §2.5, step 5).
-func preflightCapabilities(provider LlmProvider, req LlmRequest, streaming bool) error {
-	caps := provider.Capabilities()
+// preflightCapabilities refuses what the request asks of a capability the chat lacks, or that the wire of
+// kind has no form for (spec §2.5, step 5).
+func preflightCapabilities(chat Chat, kind ProviderKind, req LlmRequest, streaming bool) error {
+	caps := chat.Capabilities()
 	if len(req.Tools) > 0 && !caps.Has(CapabilityToolUse) {
 		return NewCapabilityUnsupportedError(CapabilityToolUse)
 	}
@@ -511,11 +550,11 @@ func preflightCapabilities(provider LlmProvider, req LlmRequest, streaming bool)
 		return NewCapabilityUnsupportedError(CapabilityPromptCaching)
 	}
 	for _, tool := range req.ProviderTools {
-		if kind := providerToolCapability(tool); !caps.Has(kind) || !hasWireForm(provider.Kind(), tool) {
-			return NewCapabilityUnsupportedError(kind)
+		if capability := providerToolCapability(tool); !caps.Has(capability) || !hasWireForm(kind, tool) {
+			return NewCapabilityUnsupportedError(capability)
 		}
 	}
-	if req.ComputerUse != nil && !(caps.Has(CapabilityComputerUse) && hasComputerUse(provider.Kind())) {
+	if req.ComputerUse != nil && !(caps.Has(CapabilityComputerUse) && hasComputerUse(kind)) {
 		return NewCapabilityUnsupportedError(CapabilityComputerUse)
 	}
 	return nil
@@ -562,10 +601,10 @@ func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 
 // preflightMedia refuses an image or a document of any message that the provider cannot be sent
 // (spec §2.5, step 9).
-func preflightMedia(provider LlmProvider, req LlmRequest) error {
+func preflightMedia(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
 	for _, msg := range req.Messages {
 		for _, block := range msg.Content {
-			if err := checkMedia(provider, msg.Role, block); err != nil {
+			if err := checkMedia(kind, authMode, msg.Role, block); err != nil {
 				return err
 			}
 		}
@@ -575,9 +614,9 @@ func preflightMedia(provider LlmProvider, req LlmRequest) error {
 
 // preflightProviderTools refuses a provider tool whose options the provider cannot be sent, and a
 // deferred tool that nothing could load (spec §2.5, step 10).
-func preflightProviderTools(provider LlmProvider, req LlmRequest) error {
+func preflightProviderTools(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
 	for _, tool := range req.ProviderTools {
-		if err := checkProviderTool(provider, req, tool); err != nil {
+		if err := checkProviderTool(kind, authMode, req, tool); err != nil {
 			return err
 		}
 	}
@@ -597,8 +636,8 @@ func preflightStrictTools(kind ProviderKind, req LlmRequest) error {
 	return nil
 }
 
-// providerToolCapability is the capability a provider must have for tool.
-func providerToolCapability(tool ProviderTool) ProviderCapability {
+// providerToolCapability is the capability a chat must advertise to take tool.
+func providerToolCapability(tool ProviderTool) ChatCapability {
 	switch tool.(type) {
 	case WebSearchTool:
 		return CapabilityWebSearch
@@ -668,8 +707,7 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 
 // checkProviderTool refuses a provider tool whose options this provider cannot be sent (spec §2.5,
 // step 10).
-func checkProviderTool(provider LlmProvider, req LlmRequest, tool ProviderTool) error {
-	kind := provider.Kind()
+func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, tool ProviderTool) error {
 	if _, none := req.ToolChoice.(ToolChoiceNone); none && kind == ProviderKindGemini {
 		return NewConfigurationError("Gemini uses a provider tool even when tool_choice is none; leave the tool out")
 	}
@@ -691,7 +729,7 @@ func checkProviderTool(provider LlmProvider, req LlmRequest, tool ProviderTool) 
 	case FileSearchTool:
 		return checkFileSearch(kind, t)
 	case MCPTool:
-		return checkMCP(provider, t)
+		return checkMCP(kind, authMode, t)
 	case ToolSearchTool:
 	}
 	return nil
@@ -727,11 +765,11 @@ func isTrue(flag *bool) bool {
 	return flag != nil && *flag
 }
 
-func checkMCP(provider LlmProvider, tool MCPTool) error {
+func checkMCP(kind ProviderKind, authMode ProviderAuthMode, tool MCPTool) error {
 	if len(tool.Servers) == 0 {
 		return NewConfigurationError("mcp needs at least one server")
 	}
-	if provider.Kind() == ProviderKindGemini && provider.AuthMode() == AuthModeGCPADC {
+	if kind == ProviderKindGemini && authMode == AuthModeGCPADC {
 		return NewConfigurationError("Vertex AI has no MCP servers in generateContent")
 	}
 	names := make(map[string]struct{}, len(tool.Servers))
@@ -743,7 +781,7 @@ func checkMCP(provider LlmProvider, tool MCPTool) error {
 			return NewConfigurationError(fmt.Sprintf("two MCP servers are named %q", server.Name))
 		}
 		names[server.Name] = struct{}{}
-		if err := checkMCPServerAccess(provider.Kind(), server); err != nil {
+		if err := checkMCPServerAccess(kind, server); err != nil {
 			return err
 		}
 	}
@@ -856,18 +894,18 @@ var imageMediaType = regexp.MustCompile(`^image/[A-Za-z0-9!#$&^_.+-]+$`)
 
 // checkMedia refuses an image or a document that no provider of this kind can be sent (spec §2.5,
 // step 9).
-func checkMedia(provider LlmProvider, role Role, block ContentBlock) error {
+func checkMedia(kind ProviderKind, authMode ProviderAuthMode, role Role, block ContentBlock) error {
 	switch b := block.(type) {
 	case ImageBlock:
-		return checkMediaImage(provider, role, b)
+		return checkMediaImage(authMode, role, b)
 	case DocumentBlock:
-		return checkMediaDocument(provider, role, b)
+		return checkMediaDocument(kind, role, b)
 	case ToolResultBlock:
 		for _, item := range b.Media {
-			if err := checkResultMedia(provider.Kind(), item, b.IsError); err != nil {
+			if err := checkResultMedia(kind, item, b.IsError); err != nil {
 				return err
 			}
-			if err := checkMedia(provider, role, item); err != nil {
+			if err := checkMedia(kind, authMode, role, item); err != nil {
 				return err
 			}
 		}
@@ -878,7 +916,7 @@ func checkMedia(provider LlmProvider, role Role, block ContentBlock) error {
 
 // checkMediaImage refuses an image outside a user message, of a media type that is not an image,
 // or by URL through Agent Platform (spec §2.5, step 9).
-func checkMediaImage(provider LlmProvider, role Role, image ImageBlock) error {
+func checkMediaImage(authMode ProviderAuthMode, role Role, image ImageBlock) error {
 	if role != RoleUser {
 		return errMediaOutsideUser()
 	}
@@ -888,7 +926,7 @@ func checkMediaImage(provider LlmProvider, role Role, image ImageBlock) error {
 			return NewConfigurationError("an image must have an image media type, such as image/png")
 		}
 	case URLSource:
-		if provider.AuthMode() == AuthModeGCPADC {
+		if authMode == AuthModeGCPADC {
 			return NewConfigurationError("Agent Platform needs the media type of an image by URL; send the image as base64 data")
 		}
 	}
@@ -897,7 +935,7 @@ func checkMediaImage(provider LlmProvider, role Role, image ImageBlock) error {
 
 // checkMediaDocument refuses a document outside a user message, that is not a PDF, or by URL to Chat
 // Completions (spec §2.5, step 9).
-func checkMediaDocument(provider LlmProvider, role Role, document DocumentBlock) error {
+func checkMediaDocument(kind ProviderKind, role Role, document DocumentBlock) error {
 	if role != RoleUser {
 		return errMediaOutsideUser()
 	}
@@ -907,7 +945,7 @@ func checkMediaDocument(provider LlmProvider, role Role, document DocumentBlock)
 			return NewConfigurationError("a document must have the media type application/pdf")
 		}
 	case URLSource:
-		if provider.Kind() == ProviderKindOpenAICompatible {
+		if kind == ProviderKindOpenAICompatible {
 			return NewConfigurationError("Chat Completions takes a PDF only as base64 data, not by URL")
 		}
 	}

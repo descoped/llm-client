@@ -28,10 +28,10 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 
 ## Capability
 
-A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
-`multi_turn_reasoning`, `prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`,
-`tool_search`, or `computer_use`) advertised by a provider. Preflight rejects requests requiring an unadvertised
-capability with `capability_unsupported` before any network call. See [Providers](guide/providers.md).
+A closed `ChatCapability` value (`streaming`, `tool_use`, `structured_outputs`, `multi_turn_reasoning`,
+`prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`, or `computer_use`)
+advertised by a provider's chat. A plain completion needs none. Preflight rejects requests requiring an unadvertised
+capability with `capability_unsupported` before any network call. See [Requests](guide/requests.md).
 
 ## Cassette
 
@@ -44,6 +44,12 @@ any of the six languages. See [Cassettes](guide/cassettes.md).
 A caller-supplied list of `ModelSpec` entries defining canonical model IDs, aliases, provider keys, limits, and
 capabilities. `resolve_model_route` matches requests against the catalog, and `reconcile_catalog` compares it with live
 `list_models` results. See [Models and routing](guide/models-and-routing.md).
+
+## Chat
+
+The call interface a provider gives out for conversations: `chat()` returns a `Chat` with `capabilities()`,
+`min_output_tokens()`, `dispatch`, and `dispatch_stream`. Every adapter has one. See
+[Providers](guide/providers.md#provider-and-call-interfaces).
 
 ## Citation
 
@@ -132,6 +138,13 @@ Gemini, and computer use. See [Requests](guide/requests.md).
 A validated, immutable, secret-free `ProviderProfile` describing one configured endpoint (`id`, `kind`, optional
 `base_url`, Azure fields, `reasoning_field`, `serves`, and defaults). Construction rejects unknown fields and invalid or
 non-loopback `http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
+
+## Provider
+
+The connection to one provider instance (`Provider`): its profile, credential, and egress. Apart from `list_models` it
+makes no call of its own; it gives out call interfaces (`chat()`, `embedder()`, `transcriber()`, `image_generator()`,
+`speech_generator()`), each absent when the provider does not offer that kind of call. See
+[Providers](guide/providers.md#provider-and-call-interfaces).
 
 ## Provider kind
 

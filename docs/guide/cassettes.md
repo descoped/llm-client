@@ -8,8 +8,8 @@ section: Testing and observability
 # Cassettes
 
 A [cassette](../glossary.md#cassette) (`LlmCassette`) stores recorded unary `LlmResponse` values keyed by a
-cross-language SHA-256 digest of each `LlmRequest`. `RecordingProvider` captures exchanges from any `LlmProvider`, and
-`ReplayProvider` serves them offline without network access. Because every implementation hashes the same canonical
+cross-language SHA-256 digest of each `LlmRequest`. `RecordingProvider` captures the chat exchanges of any `Provider`,
+and `ReplayProvider` serves them offline without network access. Because every implementation hashes the same canonical
 JSON representation, a cassette recorded in one language replays in every other language.
 
 ```python
@@ -39,19 +39,21 @@ async def main() -> None:
     )
 
     async with RecordingProvider(openai_compatible(os.environ["LLM_BASE_URL"])) as recorder:
-        recorded = await recorder.dispatch(request)
+        chat = recorder.chat()
+        assert chat is not None
+        recorded = await chat.dispatch(request)
         cassette = recorder.into_cassette("local-greeting")
 
     payload = json.dumps(cassette.to_dict(), indent=2)
     loaded = LlmCassette.from_dict(json.loads(payload))
 
     async with ReplayProvider.from_cassette(ProviderKind.OPENAI_COMPATIBLE, loaded) as replay:
-        replayed = await replay.dispatch(request)
+        replayed = await replay.chat().dispatch(request)
         print(f"digest={loaded.entries[0].request_digest}")
         print(f"recorded={recorded.text!r} replayed={replayed.text!r} equal={replayed == recorded}")
 
         try:
-            await replay.dispatch(request)
+            await replay.chat().dispatch(request)
         except LlmProviderError as err:
             print(f"miss_kind={err.kind} error={err}")
 
@@ -70,24 +72,25 @@ miss_kind=internal error=internal invariant error: cassette miss for request dig
 
 ## Recording and replaying
 
-`RecordingProvider` wraps any `LlmProvider` and forwards all metadata and close calls to it. Each successful unary
-`dispatch` appends a `CassetteEntry` containing the computed digest and a copy of the `LlmResponse`. Failed or
-cancelled `dispatch` calls are not recorded.
+`RecordingProvider` wraps any `Provider`, forwards all metadata and close calls to it, and gives out what it gives
+out. Only the chat is recorded: each successful unary `dispatch` appends a `CassetteEntry` containing the computed
+digest and a copy of the `LlmResponse`. Failed or cancelled `dispatch` calls are not recorded.
 
 Calling `into_cassette(scenario)` (or `toCassette` in TypeScript and Java) snapshots the scenario label, the inner
-provider's `capabilities()`, and all recorded entries into an `LlmCassette`. Each cassette serializes to a JSON object
+chat's `capabilities()`, and all recorded entries into an `LlmCassette`. Each cassette serializes to a JSON object
 with three fields (`scenario`, `capabilities`, and `entries`). Deserialization is strict: unknown fields, invalid
 capabilities, or invalid `LlmResponse` values (such as unknown finish reasons or negative token counts) reject the
 entire cassette. See [Names across languages](names.md#cassettes) for exact method names in all six languages.
 
 `ReplayProvider` loads an `LlmCassette` with a caller-supplied `ProviderKind` and indexes entries into a FIFO queue per
-digest. Calling `dispatch` with the same request multiple times returns each recorded response in capture order. When a
-digest is absent or its queue is exhausted, `ReplayProvider` fails closed with `internal`.
+digest. It gives out a chat and no other call interface. Calling `dispatch` with the same request multiple times returns
+each recorded response in capture order. When a digest is absent or its queue is exhausted, `ReplayProvider` fails
+closed with `internal`.
 
-`ReplayProvider` reports `name` as `"cassette-replay"`, `auth_mode` as `unspecified`, `min_output_tokens` as `1`, and
-`capabilities` from the cassette. Every method checks cancellation first and returns `cancelled` if triggered. Calling
-any method after `close` or `aclose` fails with `configuration` in TypeScript, Python, Java, and Go (Rust uses `Drop`;
-see [Errors](errors.md)).
+`ReplayProvider` reports `name` as `"cassette-replay"` and `auth_mode` as `unspecified`; its chat reports
+`min_output_tokens` as `1` and `capabilities` from the cassette. Every method checks cancellation first and returns
+`cancelled` if triggered. Calling any method after `close` or `aclose` fails with `configuration` in TypeScript, Python,
+Java, and Go (Rust uses `Drop`; see [Errors](errors.md)).
 
 ## Cross-language request digest
 

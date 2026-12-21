@@ -44,7 +44,7 @@ final class CredentialConstructionTest {
                         ProviderProfileParams.builder("local", ProviderKind.OPENAI_COMPATIBLE)
                                 .baseUrl("http://127.0.0.1:11434")
                                 .build());
-        try (LlmProvider provider = LlmProviders.create(profile, null)) {
+        try (Provider provider = LlmProviders.create(profile, null)) {
             assertEquals(ProviderAuthMode.UNSPECIFIED, provider.authMode());
         }
     }
@@ -62,8 +62,8 @@ final class CredentialConstructionTest {
                                 .serves(java.util.List.of("openai/gpt-6.2-sol"))
                                 .build());
         try (ProviderCredential cred = ProviderCredential.apiKey("sk-or-shared");
-                LlmProvider first = LlmProviders.create(claude, cred);
-                LlmProvider second = LlmProviders.create(gpt, cred)) {
+                Provider first = LlmProviders.create(claude, cred);
+                Provider second = LlmProviders.create(gpt, cred)) {
             assertEquals(ProviderAuthMode.API_KEY, first.authMode());
             assertEquals(ProviderAuthMode.API_KEY, second.authMode());
         }

@@ -110,7 +110,7 @@ This Python script replays a multi-block response through `ReplayProvider` and r
 import asyncio
 from descoped_llm_client import (
     CassetteEntry, FinishReasonToolUse, LlmCassette, LlmRequest, LlmResponse,
-    Message, ProviderCapability, ProviderKind, RedactedThinkingBlock,
+    Message, ChatCapability, ProviderKind, RedactedThinkingBlock,
     ReplayProvider, TextBlock, ThinkingBlock, TokenUsage, ToolUseBlock,
     UpstreamRoute, request_digest,
 )
@@ -131,11 +131,11 @@ async def main() -> None:
     )
     cassette = LlmCassette(
         scenario="weather-check",
-        capabilities=frozenset({ProviderCapability.BASIC_COMPLETION, ProviderCapability.TOOL_USE}),
+        capabilities=frozenset({ChatCapability.TOOL_USE}),
         entries=(CassetteEntry(request_digest=request_digest(request), response=recorded),),
     )
     async with ReplayProvider.from_cassette(ProviderKind.OPENROUTER, cassette) as provider:
-        response = await provider.dispatch(request)
+        response = await provider.chat().dispatch(request)
     assistant_msg = response.to_assistant_message()
     print(f"model={response.model_id} finish={response.finish_reason.kind}")
     print(f"text={response.text!r}")

@@ -13,7 +13,7 @@ use descoped_llm_client::error::{
     UpstreamTimeoutPhase,
 };
 use descoped_llm_client::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
-use descoped_llm_client::provider::{ChunkStream, ClientOptions, LlmProvider, collect_stream};
+use descoped_llm_client::provider::{ChunkStream, ClientOptions, Provider, collect_stream};
 use descoped_llm_client::routing::{
     reconcile_catalog, refuse_ambiguous_routes, resolve_model_route,
 };
@@ -22,8 +22,8 @@ use descoped_llm_client::schema::{
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ContentBlock, EmbeddingRequest, FinishReason, ImageRequest, LlmRequest, LlmResponse, Message,
-    ModelInfo, ModelSpec, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat,
+    ChatCapability, ContentBlock, EmbeddingRequest, FinishReason, ImageRequest, LlmRequest,
+    LlmResponse, Message, ModelInfo, ModelSpec, ProviderTool, ReasoningEffort, ResponseFormat,
     SafetyCategory, SpeechChunk, SpeechRequest, StreamingChunk, ToolChoice, TranscriptionRequest,
 };
 use descoped_llm_client::{
@@ -1229,6 +1229,9 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
     let cassette = loaded.map_err(|e| format!("cassette refused: {e}"))?;
     let kind: ProviderKind = serde_json::from_value(case["provider_kind"].clone()).unwrap();
     let replayer = ReplayProvider::from_cassette(kind, &cassette);
+    let chat = replayer
+        .chat()
+        .ok_or_else(|| "a replay provider has a chat".to_string())?;
     for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
         let cancel = CancellationToken::new();
         if step.get("cancelled").and_then(Value::as_bool) == Some(true) {
@@ -1237,11 +1240,8 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
         let request = || serde_json::from_value::<LlmRequest>(step["request"].clone()).unwrap();
         let result: Result<Option<LlmResponse>, LlmProviderError> =
             match step["op"].as_str().unwrap() {
-                "dispatch" => replayer.dispatch(request(), &cancel).await.map(Some),
-                "dispatch_stream" => replayer
-                    .dispatch_stream(request(), &cancel)
-                    .await
-                    .map(|_| None),
+                "dispatch" => chat.dispatch(request(), &cancel).await.map(Some),
+                "dispatch_stream" => chat.dispatch_stream(request(), &cancel).await.map(|_| None),
                 "list_models" => replayer.list_models(&cancel).await.map(|_| None),
                 "embedder" => {
                     if replayer.embedder().is_some() == (step["expected_absent"] == true) {
@@ -1524,7 +1524,7 @@ fn check_observer(
     Ok(())
 }
 
-/// What a scenario's `capabilities_override` and `client_options` set up: the options, and the
+/// What a scenario's `chat_capabilities_override` and `client_options` set up: the options, and the
 /// parts the runner drives or checks afterwards.
 #[derive(Default)]
 struct ScenarioClient {
@@ -1537,10 +1537,10 @@ struct ScenarioClient {
 impl ScenarioClient {
     fn from_scenario(sc: &Value) -> Result<Self, String> {
         let mut client = Self::default();
-        if let Some(caps) = sc["profile"].get("capabilities_override") {
-            let set: BTreeSet<ProviderCapability> =
+        if let Some(caps) = sc["profile"].get("chat_capabilities_override") {
+            let set: BTreeSet<ChatCapability> =
                 serde_json::from_value(caps.clone()).map_err(|e| format!("caps: {e}"))?;
-            client.options.capabilities_override = Some(set);
+            client.options.chat_capabilities_override = Some(set);
         }
         let Some(co) = sc.get("client_options").and_then(Value::as_object) else {
             return Ok(client);
@@ -1886,11 +1886,12 @@ async fn read_chat_stream(
 /// response when the case gives one (`expected.response` is optional: a case may pin only the
 /// outcome and its events).
 async fn run_call(
-    provider: &dyn LlmProvider,
+    provider: &dyn Provider,
     sc: &Value,
     mode: &str,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
+    let chat = provider.chat().ok_or_else(|| "no chat".to_string())?;
     let mut request: LlmRequest = scenario_request(sc, "LlmRequest")?;
     set_mcp_authorization(&mut request, sc.get("mcp_authorization"))?;
     let drop_after = sc
@@ -1900,10 +1901,10 @@ async fn run_call(
     let mut received: Vec<StreamingChunk> = Vec::new();
     let (outcome, abandoned) = match mode {
         "unary" => (
-            within(drop_after, provider.dispatch(request, cancel)).await,
+            within(drop_after, chat.dispatch(request, cancel)).await,
             false,
         ),
-        "stream" => match within(drop_after, provider.dispatch_stream(request, cancel)).await {
+        "stream" => match within(drop_after, chat.dispatch_stream(request, cancel)).await {
             Err(e) => (Err(e), false),
             Ok(stream) => read_chat_stream(sc, stream, &mut received).await?,
         },
@@ -1942,7 +1943,7 @@ fn join_audio(received: Vec<SpeechChunk>) -> Vec<SpeechChunk> {
 /// A `generate_speech_stream` case: the audio, dropped after `abandon_after_chunks` pieces when
 /// the case says so, and the outcome.
 async fn run_speech_stream(
-    provider: &dyn LlmProvider,
+    provider: &dyn Provider,
     sc: &Value,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
@@ -2114,7 +2115,7 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
     }
     match err {
         LlmProviderError::CapabilityUnsupported { capability } => {
-            let exp_cap: ProviderCapability =
+            let exp_cap: ChatCapability =
                 serde_json::from_value(exp_err["capability"].clone()).unwrap();
             if capability != &exp_cap {
                 return Err(format!(
@@ -2457,11 +2458,21 @@ async fn cassette_recording_and_replay_roundtrip() {
     }))
     .unwrap();
     let cancel = CancellationToken::new();
-    let live_resp = recorder.dispatch(req.clone(), &cancel).await.unwrap();
+    let live_resp = recorder
+        .chat()
+        .unwrap()
+        .dispatch(req.clone(), &cancel)
+        .await
+        .unwrap();
 
     let cassette = recorder.into_cassette("local-echo");
     let replayer = ReplayProvider::from_cassette(ProviderKind::OpenaiCompatible, &cassette);
-    let replay_resp = replayer.dispatch(req, &cancel).await.unwrap();
+    let replay_resp = replayer
+        .chat()
+        .unwrap()
+        .dispatch(req, &cancel)
+        .await
+        .unwrap();
     assert_eq!(live_resp, replay_resp);
     // Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
 }
@@ -2803,7 +2814,7 @@ fn review_regressions_fail_closed() {
             "display_name": "One",
             "context_window": 128000,
             "max_output": 4096,
-            "capabilities": ["basic_completion"]
+            "capabilities": ["streaming"]
         },
         {
             "id": "m-two",
@@ -2812,7 +2823,7 @@ fn review_regressions_fail_closed() {
             "display_name": "Two",
             "context_window": 128000,
             "max_output": 4096,
-            "capabilities": ["basic_completion"]
+            "capabilities": ["streaming"]
         }
     ]))
     .unwrap();
@@ -2930,6 +2941,8 @@ async fn http_redirect_302_is_refused_without_following() {
     let provider = create_provider(profile, Some(cred), ClientOptions::default()).unwrap();
     let req = LlmRequest::new("gpt-6.2-sol", vec![Message::user("hi")], 32);
     let err = provider
+        .chat()
+        .unwrap()
         .dispatch(req, &CancellationToken::new())
         .await
         .expect_err("302 redirect must fail closed");

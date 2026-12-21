@@ -13,14 +13,14 @@ use crate::egress::{
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, SpeechGenerator,
+    Chat, ChunkStream, ClientOptions, Embedder, ImageGenerator, Provider, SpeechGenerator,
     SpeechStream, Transcriber, preflight_check,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest,
-    ImageResponse, ImageUsage, LlmRequest, LlmResponse, Message, ModelInfo, ProviderCapability,
+    ChatCapability, Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
+    ImageRequest, ImageResponse, ImageUsage, LlmRequest, LlmResponse, Message, ModelInfo,
     ProviderTool, ResponseFormat, Role, SafetyCategory, SpeechRequest, SpeechResponse, SpeechUsage,
     StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse,
     TranscriptionUsage, UpstreamRoute,
@@ -48,11 +48,11 @@ struct Connection {
     credential: Option<ProviderCredential>,
     dialect: ChatDialect,
     egress: HttpEgress,
+    capabilities: BTreeSet<ChatCapability>,
 }
 
 pub struct OpenAiChatProvider {
     connection: Arc<Connection>,
-    capabilities: BTreeSet<ProviderCapability>,
 }
 
 impl OpenAiChatProvider {
@@ -79,15 +79,17 @@ impl OpenAiChatProvider {
         if let Some(ref cred) = credential {
             Connection::materialize_auth_header(cred, dialect, "openai_compatible")?;
         }
-        let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
-            BTreeSet::from([
-                ProviderCapability::BasicCompletion,
-                ProviderCapability::Streaming,
-                ProviderCapability::ToolUse,
-                ProviderCapability::StructuredOutputs,
-                ProviderCapability::MultiTurnReasoning,
-            ])
-        });
+        let capabilities = options
+            .chat_capabilities_override
+            .clone()
+            .unwrap_or_else(|| {
+                BTreeSet::from([
+                    ChatCapability::Streaming,
+                    ChatCapability::ToolUse,
+                    ChatCapability::StructuredOutputs,
+                    ChatCapability::MultiTurnReasoning,
+                ])
+            });
         let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             connection: Arc::new(Connection {
@@ -95,8 +97,8 @@ impl OpenAiChatProvider {
                 credential,
                 dialect,
                 egress,
+                capabilities,
             }),
-            capabilities,
         })
     }
 
@@ -114,17 +116,19 @@ impl OpenAiChatProvider {
             LlmProviderError::configuration("openrouter requires an api_key credential")
         })?;
         Connection::materialize_auth_header(&cred, ChatDialect::OpenRouter, "openrouter")?;
-        let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
-            BTreeSet::from([
-                ProviderCapability::BasicCompletion,
-                ProviderCapability::Streaming,
-                ProviderCapability::ToolUse,
-                ProviderCapability::StructuredOutputs,
-                ProviderCapability::MultiTurnReasoning,
-                ProviderCapability::WebSearch,
-                ProviderCapability::WebFetch,
-            ])
-        });
+        let capabilities = options
+            .chat_capabilities_override
+            .clone()
+            .unwrap_or_else(|| {
+                BTreeSet::from([
+                    ChatCapability::Streaming,
+                    ChatCapability::ToolUse,
+                    ChatCapability::StructuredOutputs,
+                    ChatCapability::MultiTurnReasoning,
+                    ChatCapability::WebSearch,
+                    ChatCapability::WebFetch,
+                ])
+            });
         let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             connection: Arc::new(Connection {
@@ -132,8 +136,8 @@ impl OpenAiChatProvider {
                 credential: Some(cred),
                 dialect: ChatDialect::OpenRouter,
                 egress,
+                capabilities,
             }),
-            capabilities,
         })
     }
 }
@@ -303,7 +307,7 @@ impl Connection {
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for OpenAiChatProvider {
+impl Provider for OpenAiChatProvider {
     fn name(&self) -> &str {
         self.connection.profile.id()
     }
@@ -313,14 +317,11 @@ impl LlmProvider for OpenAiChatProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.connection
-            .credential
-            .as_ref()
-            .map_or(ProviderAuthMode::Unspecified, ProviderCredential::auth_mode)
+        self.connection.auth_mode()
     }
 
-    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
-        self.capabilities.clone()
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        Some(self.connection.clone())
     }
 
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
@@ -339,6 +340,20 @@ impl LlmProvider for OpenAiChatProvider {
         Some(self.connection.clone())
     }
 
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        self.connection.list_models(cancel).await
+    }
+}
+
+#[async_trait::async_trait]
+impl Chat for Connection {
+    fn capabilities(&self) -> BTreeSet<ChatCapability> {
+        self.capabilities.clone()
+    }
+
     fn min_output_tokens(&self) -> u32 {
         1
     }
@@ -348,30 +363,31 @@ impl LlmProvider for OpenAiChatProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        preflight_check(self, &request, false, cancel)?;
+        preflight_check(
+            self,
+            self.profile.kind(),
+            self.auth_mode(),
+            &request,
+            false,
+            cancel,
+        )?;
         let body = build_chat_body(
             &request,
             false,
-            self.connection.dialect,
-            &self.connection.profile,
-            self.connection.egress.options(),
+            self.dialect,
+            &self.profile,
+            self.egress.options(),
         )?;
-        let url = self.connection.endpoint_url("chat/completions")?;
+        let url = self.endpoint_url("chat/completions")?;
 
         let model = request.model.as_str();
-        let is_openrouter = self.connection.dialect == ChatDialect::OpenRouter;
-        self.connection
-            .egress
+        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        self.egress
             .unary(
                 cancel,
                 &CallSpec::dispatch(model),
-                |client| {
-                    Ok(self
-                        .connection
-                        .apply_headers(client.post(&url), false)?
-                        .json(&body))
-                },
-                |resp| self.connection.classify_error(resp, model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| self.classify_error(resp, model),
                 |raw_body| {
                     let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
                         LlmProviderError::parse(format!("invalid Chat Completions JSON: {e}"))
@@ -405,29 +421,30 @@ impl LlmProvider for OpenAiChatProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
-        preflight_check(self, &request, true, cancel)?;
+        preflight_check(
+            self,
+            self.profile.kind(),
+            self.auth_mode(),
+            &request,
+            true,
+            cancel,
+        )?;
         let body = build_chat_body(
             &request,
             true,
-            self.connection.dialect,
-            &self.connection.profile,
-            self.connection.egress.options(),
+            self.dialect,
+            &self.profile,
+            self.egress.options(),
         )?;
-        let url = self.connection.endpoint_url("chat/completions")?;
+        let url = self.endpoint_url("chat/completions")?;
 
         let head = self
-            .connection
             .egress
             .stream(
                 cancel,
                 &CallSpec::dispatch_stream(&request.model),
-                |client| {
-                    Ok(self
-                        .connection
-                        .apply_headers(client.post(&url), true)?
-                        .json(&body))
-                },
-                |resp| self.connection.classify_error(resp, &request.model),
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |resp| self.classify_error(resp, &request.model),
             )
             .await?;
 
@@ -435,16 +452,23 @@ impl LlmProvider for OpenAiChatProvider {
             model: request.model.clone(),
         }];
         let mut translator = ChatStreamTranslator {
-            is_openrouter: self.connection.dialect == ChatDialect::OpenRouter,
+            is_openrouter: self.dialect == ChatDialect::OpenRouter,
             model: request.model,
             ..Default::default()
         };
         Ok(self
-            .connection
             .egress
             .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
             }))
+    }
+}
+
+impl Connection {
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.credential
+            .as_ref()
+            .map_or(ProviderAuthMode::Unspecified, ProviderCredential::auth_mode)
     }
 
     async fn list_models(
@@ -454,22 +478,15 @@ impl LlmProvider for OpenAiChatProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        let url = self.connection.models_url()?;
-        self.connection
-            .egress
+        let url = self.models_url()?;
+        self.egress
             .unary(
                 cancel,
                 &CallSpec::list_models(),
-                |client| {
-                    self.connection
-                        .apply_auth_and_vendor_headers(client.get(&url))
-                },
-                |resp| self.connection.classify_error(resp, ""),
+                |client| self.apply_auth_and_vendor_headers(client.get(&url)),
+                |resp| self.classify_error(resp, ""),
                 |raw_body| {
-                    parse_openai_models_list(
-                        raw_body,
-                        self.connection.dialect == ChatDialect::OpenRouter,
-                    )
+                    parse_openai_models_list(raw_body, self.dialect == ChatDialect::OpenRouter)
                 },
                 |_| None,
             )

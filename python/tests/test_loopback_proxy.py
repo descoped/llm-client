@@ -39,8 +39,10 @@ async def test_loopback_http_request_bypasses_environment_proxy(
             f"http://127.0.0.1:{server_port}", api_key="sk-canary-proxy"
         ) as provider:
             request = LlmRequest("m", [Message.user("hi")], 16)
+            chat = provider.chat()
+            assert chat is not None
             with pytest.raises(LlmProviderError):
-                await provider.dispatch(request)
+                await chat.dispatch(request)
     finally:
         proxy.close()
         server.close()

@@ -44,7 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let provider = openai_compatible_with(std::env::var("LLM_BASE_URL")?, None, options)?;
     let request = LlmRequest::new("llama3.2:1b", vec![Message::user("Ping")], 32);
-    let reply = provider.dispatch(request, &CancellationToken::new()).await?;
+    let chat = provider.chat().ok_or("the provider has no chat")?;
+    let reply = chat.dispatch(request, &CancellationToken::new()).await?;
     println!("{}", reply.text());
 
     tracers.shutdown()?;

@@ -37,6 +37,8 @@ from descoped_llm_client import (
     CallInfo,
     CancellationToken,
     CapabilityUnsupportedErrorDetail,
+    Chat,
+    ChatCapability,
     ChunkStream,
     ClientOptions,
     CodeExecution,
@@ -80,8 +82,8 @@ from descoped_llm_client import (
     Operation,
     Permit,
     ProfileError,
+    Provider,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -190,6 +192,13 @@ from descoped_llm_client.adapters.openai_chat import (
 )
 from descoped_llm_client.adapters.openai_responses import _ResponsesStreamTranslator
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead, cancel_or
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
 
 
 def _repo_root() -> pathlib.Path:
@@ -967,10 +976,10 @@ async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
         try:
             if op == "dispatch":
                 got: dict[str, Any] | None = (
-                    await replayer.dispatch(step["request"], cancel=cancel)
+                    await _chat(replayer).dispatch(step["request"], cancel=cancel)
                 ).to_dict()
             elif op == "dispatch_stream":
-                await replayer.dispatch_stream(step["request"], cancel=cancel)
+                await _chat(replayer).dispatch_stream(step["request"], cancel=cancel)
                 got = None
             elif op == "list_models":
                 await replayer.list_models(cancel=cancel)
@@ -1073,7 +1082,7 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
     )
     match call_err.detail:
         case CapabilityUnsupportedErrorDetail(capability=cap):
-            assert cap == ProviderCapability(exp_err["capability"])
+            assert cap == ChatCapability(exp_err["capability"])
         case ContextExceededErrorDetail(model=m):
             if "model" in exp_err:
                 assert m == exp_err["model"]
@@ -1384,9 +1393,9 @@ async def _execute_wire_scenario(
     raw_cred = sc.get("credential")
     credential = None if raw_cred is None else credential_from_dict(raw_cred)
 
-    caps_override: frozenset[ProviderCapability] | None = None
-    if prof_v.get("capabilities_override") is not None:
-        caps_override = frozenset(ProviderCapability(c) for c in prof_v["capabilities_override"])
+    caps_override: frozenset[ChatCapability] | None = None
+    if prof_v.get("chat_capabilities_override") is not None:
+        caps_override = frozenset(ChatCapability(c) for c in prof_v["chat_capabilities_override"])
 
     co = sc.get("client_options") or {}
     cancel_after_ms: int | None = co.get("cancel_after_ms")
@@ -1404,7 +1413,7 @@ async def _execute_wire_scenario(
         stream_idle=(
             co["stream_idle_ms"] / 1000.0 if "stream_idle_ms" in co else ClientOptions().stream_idle
         ),
-        capabilities_override=caps_override,
+        chat_capabilities_override=caps_override,
         openrouter_referer=co.get("openrouter_referer"),
         openrouter_title=co.get("openrouter_title"),
         openrouter_provider_preferences=co.get("openrouter_provider_preferences"),
@@ -1663,7 +1672,7 @@ async def _execute_wire_scenario(
             if mode == "unary":
                 try:
                     async with asyncio.timeout(drop_after):
-                        call_resp = await provider.dispatch(request, cancel=cancel)
+                        call_resp = await _chat(provider).dispatch(request, cancel=cancel)
                 except TimeoutError:
                     call_err = LlmProviderError.cancelled()
                 except LlmProviderError as err:
@@ -1672,7 +1681,7 @@ async def _execute_wire_scenario(
                 try:
                     try:
                         async with asyncio.timeout(drop_after):
-                            stream = await provider.dispatch_stream(request, cancel=cancel)
+                            stream = await _chat(provider).dispatch_stream(request, cancel=cancel)
                     except TimeoutError:
                         raise LlmProviderError.cancelled() from None
                     abandon_after: int | None = sc.get("abandon_after_chunks")
@@ -1836,7 +1845,7 @@ async def test_cassette_recording_and_replay_roundtrip() -> None:
             "sampling": {"temperature": 0.2},
         }
         async with recorder:
-            live_resp = await recorder.dispatch(req_dict)
+            live_resp = await _chat(recorder).dispatch(req_dict)
 
         cassette = recorder.into_cassette("local-echo")
         # Round-trip cassette through JSON dict representation.
@@ -1844,7 +1853,7 @@ async def test_cassette_recording_and_replay_roundtrip() -> None:
         assert reloaded == cassette
 
         replayer = ReplayProvider.from_cassette(ProviderKind.OPENAI_COMPATIBLE, reloaded)
-        replay_resp = await replayer.dispatch(req_dict)
+        replay_resp = await _chat(replayer).dispatch(req_dict)
         assert replay_resp == live_resp
         # Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
 
@@ -2097,7 +2106,7 @@ def test_review_regressions_fail_closed() -> None:
                 "id": "m",
                 "context_window": 100,
                 "max_output": 10,
-                "capabilities": ["basic_completion"],
+                "capabilities": ["streaming"],
                 "extra": 1,
             }
         ),
@@ -2155,7 +2164,7 @@ def test_review_regressions_fail_closed() -> None:
                 "display_name": "One",
                 "context_window": 128000,
                 "max_output": 4096,
-                "capabilities": ["basic_completion"],
+                "capabilities": ["streaming"],
             }
         ),
         ModelSpec.from_dict(
@@ -2166,7 +2175,7 @@ def test_review_regressions_fail_closed() -> None:
                 "display_name": "Two",
                 "context_window": 128000,
                 "max_output": 4096,
-                "capabilities": ["basic_completion"],
+                "capabilities": ["streaming"],
             }
         ),
     ]
@@ -2552,7 +2561,7 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
             trigger = asyncio.create_task(_fire_token())
             try:
                 with pytest.raises(LlmProviderError) as exc_info:
-                    await provider_a.dispatch(req_a, cancel=token_a)
+                    await _chat(provider_a).dispatch(req_a, cancel=token_a)
                 assert exc_info.value.kind == "cancelled"
             finally:
                 await trigger
@@ -2562,7 +2571,7 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
             provider_b, req_b = await _make_provider()
             tok = CancellationToken() if use_token else None
             async with provider_b:
-                dispatching = provider_b.dispatch(req_b, cancel=tok)
+                dispatching = _chat(provider_b).dispatch(req_b, cancel=tok)
                 deadline = asyncio.timeout(0.06)
                 with pytest.raises(TimeoutError):
                     async with deadline:
@@ -2571,7 +2580,7 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
         # (b2) asyncio.wait_for raises TimeoutError.
         provider_w, req_w = await _make_provider()
         async with provider_w:
-            dispatching = provider_w.dispatch(req_w, cancel=CancellationToken())
+            dispatching = _chat(provider_w).dispatch(req_w, cancel=CancellationToken())
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(dispatching, timeout=0.06)
 
@@ -2586,7 +2595,7 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
 
             async def _dispatch_beside_a_failing_sibling() -> None:
                 async with asyncio.TaskGroup() as tg:
-                    tg.create_task(provider_tg.dispatch(req_tg, cancel=CancellationToken()))
+                    tg.create_task(_chat(provider_tg).dispatch(req_tg, cancel=CancellationToken()))
                     tg.create_task(_boom())
 
             with pytest.raises(ExceptionGroup) as eg_info:

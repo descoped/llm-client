@@ -49,7 +49,9 @@ async def _stream_after_a_429(observer: OpenTelemetryObserver) -> str:
         async with openai_compatible(
             base_url, options=ClientOptions(observer=observer)
         ) as provider:
-            reply = await collect_stream(await provider.dispatch_stream(request), lambda _: None)
+            chat = provider.chat()
+            assert chat is not None
+            reply = await collect_stream(await chat.dispatch_stream(request), lambda _: None)
     return reply.text
 
 

@@ -17,14 +17,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Factory creating concrete {@link LlmProvider} adapters from a validated {@link ProviderProfile},
+ * Factory creating concrete {@link Provider} adapters from a validated {@link ProviderProfile},
  * optional {@link ProviderCredential}, and {@link ClientOptions}, failing closed on incompatible
  * or closed credentials ({@code spec/v0.1.md} §1.5, §7).
  *
  * <p>Each constructed provider copies secret bytes into its own provider-owned secret box using
  * the credential's {@link SecretStorage} backend so the caller may safely close its
- * {@link ProviderCredential} immediately after construction; calling {@link LlmProvider#close()}
- * wipes the provider-owned secret memory.
+ * {@link ProviderCredential} immediately after construction; calling {@link Provider#close()}
+ * wipes the provider-owned secret memory. A chat call goes through the provider's {@link
+ * Provider#chat()} ({@code spec/v0.1.md} §2.5).
  */
 public final class LlmProviders {
     private static final String CREDENTIAL_CLOSED = "credential has been closed";
@@ -34,7 +35,7 @@ public final class LlmProviders {
     private LlmProviders() {}
 
     /**
-     * Constructs the concrete {@link LlmProvider} for {@code profile} with default
+     * Constructs the concrete {@link Provider} for {@code profile} with default
      * {@link ClientOptions}.
      *
      * @param profile validated provider profile
@@ -43,13 +44,13 @@ public final class LlmProviders {
      * @return concrete provider adapter
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider create(
+    public static Provider create(
             ProviderProfile profile, @Nullable ProviderCredential credential) {
         return create(profile, credential, ClientOptions.DEFAULTS);
     }
 
     /**
-     * Constructs the concrete {@link LlmProvider} for {@code profile} and {@code options}.
+     * Constructs the concrete {@link Provider} for {@code profile} and {@code options}.
      *
      * @param profile validated provider profile
      * @param credential optional credential (null allowed only for authless loopback
@@ -61,7 +62,7 @@ public final class LlmProviders {
      *     incompatible
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider create(
+    public static Provider create(
             ProviderProfile profile,
             @Nullable ProviderCredential credential,
             @Nullable ClientOptions options) {
@@ -71,7 +72,7 @@ public final class LlmProviders {
             throw new LlmProviderError.Configuration(CREDENTIAL_CLOSED).toException();
         }
 
-        LlmProvider provider =
+        Provider provider =
                 switch (profile.kind()) {
                     case OPENAI -> createOpenAi(profile, credential, opts);
                     case OPENAI_COMPATIBLE -> createOpenAiCompatible(profile, credential, opts);
@@ -91,7 +92,7 @@ public final class LlmProviders {
      * @param apiKey OpenAI API key
      * @return concrete OpenAI provider owning its own secret copy
      */
-    public static LlmProvider openai(String apiKey) {
+    public static Provider openai(String apiKey) {
         return openai(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -102,7 +103,7 @@ public final class LlmProviders {
      * @param apiKey OpenAI API key characters (wiped in-place)
      * @return concrete OpenAI provider owning its own secret copy
      */
-    public static LlmProvider openai(char[] apiKey) {
+    public static Provider openai(char[] apiKey) {
         return openai(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -116,7 +117,7 @@ public final class LlmProviders {
      * @return concrete OpenAI provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openai(
+    public static Provider openai(
             String apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         ProviderProfile profile =
                 buildDirectProfile(
@@ -139,7 +140,7 @@ public final class LlmProviders {
      * @return concrete OpenAI provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openai(
+    public static Provider openai(
             char[] apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         try {
             ProviderProfile profile =
@@ -162,7 +163,7 @@ public final class LlmProviders {
      * @param apiKey Gemini API key
      * @return concrete Gemini provider owning its own secret copy
      */
-    public static LlmProvider gemini(String apiKey) {
+    public static Provider gemini(String apiKey) {
         return gemini(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -173,7 +174,7 @@ public final class LlmProviders {
      * @param apiKey Gemini API key characters (wiped in-place)
      * @return concrete Gemini provider owning its own secret copy
      */
-    public static LlmProvider gemini(char[] apiKey) {
+    public static Provider gemini(char[] apiKey) {
         return gemini(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -187,7 +188,7 @@ public final class LlmProviders {
      * @return concrete Gemini provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider gemini(
+    public static Provider gemini(
             String apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         ProviderProfile profile =
                 buildDirectProfile(
@@ -210,7 +211,7 @@ public final class LlmProviders {
      * @return concrete Gemini provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider gemini(
+    public static Provider gemini(
             char[] apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         try {
             ProviderProfile profile =
@@ -235,7 +236,7 @@ public final class LlmProviders {
      * @param accessToken non-empty OAuth2 bearer access token
      * @return concrete Gemini Vertex provider owning its own secret copy
      */
-    public static LlmProvider geminiVertex(String project, String location, String accessToken) {
+    public static Provider geminiVertex(String project, String location, String accessToken) {
         return geminiVertex(project, location, accessToken, null, ClientOptions.DEFAULTS);
     }
 
@@ -249,7 +250,7 @@ public final class LlmProviders {
      * @param accessToken non-empty OAuth2 bearer access token characters (wiped in-place)
      * @return concrete Gemini Vertex provider owning its own secret copy
      */
-    public static LlmProvider geminiVertex(String project, String location, char[] accessToken) {
+    public static Provider geminiVertex(String project, String location, char[] accessToken) {
         return geminiVertex(project, location, accessToken, null, ClientOptions.DEFAULTS);
     }
 
@@ -266,7 +267,7 @@ public final class LlmProviders {
      * @return concrete Gemini Vertex provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider geminiVertex(
+    public static Provider geminiVertex(
             String project,
             String location,
             String accessToken,
@@ -299,7 +300,7 @@ public final class LlmProviders {
      * @return concrete Gemini Vertex provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider geminiVertex(
+    public static Provider geminiVertex(
             String project,
             String location,
             char[] accessToken,
@@ -333,7 +334,7 @@ public final class LlmProviders {
      * @param apiKey Anthropic API key
      * @return concrete Anthropic provider owning its own secret copy
      */
-    public static LlmProvider anthropic(String apiKey) {
+    public static Provider anthropic(String apiKey) {
         return anthropic(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -344,7 +345,7 @@ public final class LlmProviders {
      * @param apiKey Anthropic API key characters (wiped in-place)
      * @return concrete Anthropic provider owning its own secret copy
      */
-    public static LlmProvider anthropic(char[] apiKey) {
+    public static Provider anthropic(char[] apiKey) {
         return anthropic(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -358,7 +359,7 @@ public final class LlmProviders {
      * @return concrete Anthropic provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider anthropic(
+    public static Provider anthropic(
             String apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         ProviderProfile profile =
                 buildDirectProfile(
@@ -381,7 +382,7 @@ public final class LlmProviders {
      * @return concrete Anthropic provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider anthropic(
+    public static Provider anthropic(
             char[] apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         try {
             ProviderProfile profile =
@@ -403,7 +404,7 @@ public final class LlmProviders {
      * @param apiKey OpenRouter API key
      * @return concrete OpenRouter provider owning its own secret copy
      */
-    public static LlmProvider openrouter(String apiKey) {
+    public static Provider openrouter(String apiKey) {
         return openrouter(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -414,7 +415,7 @@ public final class LlmProviders {
      * @param apiKey OpenRouter API key characters (wiped in-place)
      * @return concrete OpenRouter provider owning its own secret copy
      */
-    public static LlmProvider openrouter(char[] apiKey) {
+    public static Provider openrouter(char[] apiKey) {
         return openrouter(apiKey, null, ClientOptions.DEFAULTS);
     }
 
@@ -428,7 +429,7 @@ public final class LlmProviders {
      * @return concrete OpenRouter provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openrouter(
+    public static Provider openrouter(
             String apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         ProviderProfile profile =
                 buildDirectProfile(
@@ -451,7 +452,7 @@ public final class LlmProviders {
      * @return concrete OpenRouter provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openrouter(
+    public static Provider openrouter(
             char[] apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
         try {
             ProviderProfile profile =
@@ -475,7 +476,7 @@ public final class LlmProviders {
      * @param baseUrl server base URL without {@code /v1} suffix
      * @return concrete OpenAI-compatible provider
      */
-    public static LlmProvider openaiCompatible(String baseUrl) {
+    public static Provider openaiCompatible(String baseUrl) {
         return openaiCompatible(baseUrl, (String) null, ClientOptions.DEFAULTS);
     }
 
@@ -489,7 +490,7 @@ public final class LlmProviders {
      * @return concrete OpenAI-compatible provider
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openaiCompatible(String baseUrl, @Nullable ClientOptions options) {
+    public static Provider openaiCompatible(String baseUrl, @Nullable ClientOptions options) {
         return openaiCompatible(baseUrl, (String) null, options);
     }
 
@@ -502,7 +503,7 @@ public final class LlmProviders {
      * @return concrete OpenAI-compatible provider
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openaiCompatible(String baseUrl, @Nullable String apiKey) {
+    public static Provider openaiCompatible(String baseUrl, @Nullable String apiKey) {
         return openaiCompatible(baseUrl, apiKey, ClientOptions.DEFAULTS);
     }
 
@@ -517,7 +518,7 @@ public final class LlmProviders {
      * @return concrete OpenAI-compatible provider
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openaiCompatible(String baseUrl, char @Nullable [] apiKey) {
+    public static Provider openaiCompatible(String baseUrl, char @Nullable [] apiKey) {
         return openaiCompatible(baseUrl, apiKey, ClientOptions.DEFAULTS);
     }
 
@@ -531,7 +532,7 @@ public final class LlmProviders {
      * @return concrete OpenAI-compatible provider
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openaiCompatible(
+    public static Provider openaiCompatible(
             String baseUrl, @Nullable String apiKey, @Nullable ClientOptions options) {
         ProviderProfile profile =
                 buildDirectProfile(
@@ -559,7 +560,7 @@ public final class LlmProviders {
      * @return concrete OpenAI-compatible provider
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider openaiCompatible(
+    public static Provider openaiCompatible(
             String baseUrl, char @Nullable [] apiKey, @Nullable ClientOptions options) {
         try {
             ProviderProfile profile =
@@ -589,7 +590,7 @@ public final class LlmProviders {
      * @param apiKey Azure OpenAI API key
      * @return concrete Azure OpenAI provider owning its own secret copy
      */
-    public static LlmProvider azureOpenai(
+    public static Provider azureOpenai(
             String endpoint, String deployment, String apiVersion, String apiKey) {
         return azureOpenai(endpoint, deployment, apiVersion, apiKey, ClientOptions.DEFAULTS);
     }
@@ -604,7 +605,7 @@ public final class LlmProviders {
      * @param apiKey Azure OpenAI API key characters (wiped in-place)
      * @return concrete Azure OpenAI provider owning its own secret copy
      */
-    public static LlmProvider azureOpenai(
+    public static Provider azureOpenai(
             String endpoint, String deployment, String apiVersion, char[] apiKey) {
         return azureOpenai(endpoint, deployment, apiVersion, apiKey, ClientOptions.DEFAULTS);
     }
@@ -620,7 +621,7 @@ public final class LlmProviders {
      * @return concrete Azure OpenAI provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider azureOpenai(
+    public static Provider azureOpenai(
             String endpoint,
             String deployment,
             String apiVersion,
@@ -651,7 +652,7 @@ public final class LlmProviders {
      * @return concrete Azure OpenAI provider owning its own secret copy
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static LlmProvider azureOpenai(
+    public static Provider azureOpenai(
             String endpoint,
             String deployment,
             String apiVersion,
@@ -698,7 +699,7 @@ public final class LlmProviders {
         }
     }
 
-    private static LlmProvider createOpenAi(
+    private static Provider createOpenAi(
             ProviderProfile profile, @Nullable ProviderCredential credential, ClientOptions opts) {
         if (credential == null) {
             throw new LlmProviderError.Configuration(
@@ -721,7 +722,7 @@ public final class LlmProviders {
         }
     }
 
-    private static LlmProvider createOpenAiCompatible(
+    private static Provider createOpenAiCompatible(
             ProviderProfile profile, @Nullable ProviderCredential credential, ClientOptions opts) {
         OpenAiChatProvider.ChatDialect dialect =
                 profile.isAzure()
@@ -759,7 +760,7 @@ public final class LlmProviders {
         }
     }
 
-    private static LlmProvider createOpenRouter(
+    private static Provider createOpenRouter(
             ProviderProfile profile, @Nullable ProviderCredential credential, ClientOptions opts) {
         if (credential == null) {
             throw new LlmProviderError.Configuration("openrouter requires an api_key credential")
@@ -786,7 +787,7 @@ public final class LlmProviders {
         }
     }
 
-    private static LlmProvider createGemini(
+    private static Provider createGemini(
             ProviderProfile profile, @Nullable ProviderCredential credential, ClientOptions opts) {
         if (credential == null) {
             throw new LlmProviderError.Configuration("gemini provider requires a credential")
@@ -837,7 +838,7 @@ public final class LlmProviders {
         };
     }
 
-    private static LlmProvider createAnthropic(
+    private static Provider createAnthropic(
             ProviderProfile profile, @Nullable ProviderCredential credential, ClientOptions opts) {
         if (credential == null) {
             throw new LlmProviderError.Configuration("anthropic provider requires a credential")

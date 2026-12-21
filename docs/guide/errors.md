@@ -130,19 +130,19 @@ def classify(detail: llm.LlmProviderErrorDetail) -> str:
 
 
 async def main() -> None:
-    opts = llm.ClientOptions(
-        capabilities_override=frozenset({llm.ProviderCapability.BASIC_COMPLETION})
-    )
+    opts = llm.ClientOptions(chat_capabilities_override=frozenset())
     req = llm.LlmRequest(model="gpt-6-luna", messages=[llm.Message.user("Hi")], max_tokens=64)
     small = llm.LlmRequest(model="gpt-6-luna", messages=[llm.Message.user("Hi")], max_tokens=8)
     cancelled = llm.CancellationToken()
     cancelled.cancel()
 
     async with llm.openai("sk-local-example", options=opts) as provider:
+        chat = provider.chat()
+        assert chat is not None
         calls: list[tuple[str, Callable[[], Awaitable[object]]]] = [
-            ("cancelled", lambda: provider.dispatch(req, cancel=cancelled)),
-            ("max_tokens", lambda: provider.dispatch(small)),
-            ("streaming", lambda: provider.dispatch_stream(req)),
+            ("cancelled", lambda: chat.dispatch(req, cancel=cancelled)),
+            ("max_tokens", lambda: chat.dispatch(small)),
+            ("streaming", lambda: chat.dispatch_stream(req)),
         ]
         for label, call in calls:
             try:
@@ -158,6 +158,6 @@ Observed output from `uv --directory python run python`:
 
 ```text
 cancelled: kind=cancelled -> cancelled (do not retry)
-max_tokens: kind=configuration -> caller bug: request.max_tokens (8) is below min_output_tokens (16) for provider 'openai'
+max_tokens: kind=configuration -> caller bug: request.max_tokens (8) is below min_output_tokens (16)
 streaming: kind=capability_unsupported -> missing capability: streaming
 ```

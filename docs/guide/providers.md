@@ -1,6 +1,6 @@
 ---
 title: Providers and endpoints
-description: Provider kinds, profile endpoint validation, factory constructors, local servers, and proxy configuration.
+description: The provider and its call interfaces, provider kinds, endpoint validation, factories, local servers, and proxies.
 order: 2
 section: Core
 ---
@@ -13,6 +13,24 @@ section: Core
 [Credentials](credentials.md).
 
 ![Provider kinds, wire protocols, and factory constructors](images/provider-kinds.svg)
+
+## Provider and call interfaces
+
+A `Provider` is the connection to one provider instance: its profile, its credential, and the HTTP client. Apart from
+`list_models` it makes no call of its own. Each kind of call goes through a call interface the provider gives out:
+
+| Accessor | Interface | Calls | Guide |
+|---|---|---|---|
+| `chat()` | `Chat` | `dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()` | [Requests](requests.md), [Streaming](streaming.md) |
+| `embedder()` | `Embedder` | `embed` | [Embeddings](embeddings.md) |
+| `transcriber()` | `Transcriber` | `transcribe` | [Transcription](transcription.md) |
+| `image_generator()` | `ImageGenerator` | `generate_image` | [Images](images.md) |
+| `speech_generator()` | `SpeechGenerator` | `generate_speech`, `generate_speech_stream` | [Text to speech](speech.md) |
+
+An absent accessor means the provider does not offer that kind of call; the provider kind and its credential decide it,
+never a model name. Every adapter gives out a chat. A call interface shares the provider's credential, limiter, retry
+policy, timeouts, and observer, and has no close of its own: after the provider is closed, its calls fail with
+`configuration`. [Names across languages](names.md#core-call-interface) gives each language's spelling.
 
 ## Provider kinds
 
@@ -27,8 +45,8 @@ credential to `create_provider` fails closed with a configuration error.
 | `anthropic` | Anthropic Messages (`POST /v1/messages`) | `https://api.anthropic.com` | `api_key` (`x-api-key`) or `oauth_bearer` |
 | `openrouter` | OpenRouter Chat Completions (`POST /chat/completions`) | `https://openrouter.ai/api/v1` (resolves to `/api/v1/chat/completions`) | `api_key` (`Authorization: Bearer`) |
 
-The `openai` adapter enforces `min_output_tokens` of 16; all other kinds enforce 1. Every adapter strips trailing
-slashes from `base_url` before appending its wire path.
+The chat of the `openai` adapter has a `min_output_tokens()` of 16; all other kinds have 1. Every adapter strips
+trailing slashes from `base_url` before appending its wire path.
 
 ## Profiles and endpoint rules
 
@@ -158,7 +176,7 @@ account quota. Google documents these errors as quota-independent and recommends
 ## Example
 
 The Python example below validates an Azure OpenAI profile, constructs a provider with `create_provider`, closes the
-credential immediately, and dispatches one request.
+credential immediately, and dispatches one request through the provider's chat.
 
 ```python
 import asyncio
@@ -191,7 +209,10 @@ async def main() -> None:
     cred.close()
 
     async with provider:
-        response = await provider.dispatch(
+        chat = provider.chat()
+        if chat is None:
+            raise RuntimeError("the provider has no chat")
+        response = await chat.dispatch(
             LlmRequest(
                 model="gpt-6.2-sol",
                 messages=[Message.user("Azure ping")],

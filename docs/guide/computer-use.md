@@ -63,6 +63,8 @@ def perform(call: ToolUseBlock) -> ImageBlock:
 async def main() -> None:
     messages = [Message.user("Take a screenshot and name the color of the button.")]
     async with openai(os.environ["OPENAI_API_KEY"]) as provider:
+        chat = provider.chat()
+        assert chat is not None
         for _ in range(10):
             request = LlmRequest(
                 model="gpt-6-luna",
@@ -70,7 +72,7 @@ async def main() -> None:
                 max_tokens=2048,
                 computer_use=ComputerUse(environment=ComputerEnvironment.BROWSER),
             )
-            reply = await provider.dispatch(request)
+            reply = await chat.dispatch(request)
             if not reply.tool_uses:
                 print(reply.text)
                 return

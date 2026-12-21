@@ -18,13 +18,14 @@ from descoped_llm_client import (
     Base64Source,
     CallInfo,
     CancellationToken,
+    Chat,
     ClientOptions,
     EmbeddingRequest,
     ImageRequest,
-    LlmProvider,
     LlmProviderError,
     LlmRequest,
     Message,
+    Provider,
     RateLimitedErrorDetail,
     RateLimitReason,
     Role,
@@ -39,6 +40,14 @@ from descoped_llm_client import (
     openai,
     openai_compatible,
 )
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
+
 
 CLOSED = "http://127.0.0.1:1"
 LONE = "a\ud800b"
@@ -59,10 +68,10 @@ def _request(model: str, *messages: Message) -> LlmRequest:
 async def test_lone_surrogate_in_the_body_is_configuration() -> None:
     async with openai_compatible(CLOSED) as provider:
         req = _request("m", Message.user(LONE))
-        assert await _kind(lambda: provider.dispatch(req)) == "configuration"
+        assert await _kind(lambda: _chat(provider).dispatch(req)) == "configuration"
 
         async def first_chunk() -> None:
-            async for _ in await provider.dispatch_stream(req):
+            async for _ in await _chat(provider).dispatch_stream(req):
                 return
 
         assert await _kind(first_chunk) == "configuration"
@@ -76,16 +85,16 @@ async def test_lone_surrogate_in_replayed_tool_arguments_is_configuration() -> N
             Message(Role.ASSISTANT, (ToolUseBlock(id="c1", name="t", input={"k": "\udc00"}),)),
             Message(Role.USER, (ToolResultBlock(tool_use_id="c1", output="ok", is_error=False),)),
         )
-        assert await _kind(lambda: provider.dispatch(req)) == "configuration"
+        assert await _kind(lambda: _chat(provider).dispatch(req)) == "configuration"
 
 
 async def test_lone_surrogate_in_a_path_segment_or_query_value_is_configuration() -> None:
     async with gemini("key", base_url=CLOSED) as provider:
         req = _request(f"g-{LONE}", Message.user("hi"))
-        assert await _kind(lambda: provider.dispatch(req)) == "configuration"
+        assert await _kind(lambda: _chat(provider).dispatch(req)) == "configuration"
     async with azure_openai(CLOSED, "dep", f"2024-{LONE}", "key") as provider:
         req = _request("m", Message.user("hi"))
-        assert await _kind(lambda: provider.dispatch(req)) == "configuration"
+        assert await _kind(lambda: _chat(provider).dispatch(req)) == "configuration"
         assert await _kind(provider.list_models) == "configuration"
 
 
@@ -93,7 +102,7 @@ async def test_lone_surrogate_in_a_path_segment_or_query_value_is_configuration(
 async def test_well_formed_text_that_looks_like_an_escape_is_sent(text: str) -> None:
     async with openai_compatible(CLOSED) as provider:
         req = _request("m", Message.user(text))
-        assert await _kind(lambda: provider.dispatch(req)) != "configuration"
+        assert await _kind(lambda: _chat(provider).dispatch(req)) != "configuration"
 
 
 async def _serve(first: str | bytes, last: str) -> AsyncIterator[str]:
@@ -140,7 +149,7 @@ async def _serve(first: str | bytes, last: str) -> AsyncIterator[str]:
     ],
 )
 async def test_cursor_that_is_not_well_formed_is_parse(
-    make: Callable[[str], LlmProvider], page: dict[str, Any], last: dict[str, Any]
+    make: Callable[[str], Provider], page: dict[str, Any], last: dict[str, Any]
 ) -> None:
     async for base in _serve(json.dumps(page), json.dumps(last)):
         async with make(base) as provider:
@@ -217,39 +226,39 @@ _REPLAY = _request(
 )
 
 
-def _compat(base: str, options: ClientOptions) -> LlmProvider:
+def _compat(base: str, options: ClientOptions) -> Provider:
     return openai_compatible(base, options=options)
 
 
-async def _stream(provider: LlmProvider) -> None:
-    await _first(await provider.dispatch_stream(_request("m", Message.user(LONE))))
+async def _stream(provider: Provider) -> None:
+    await _first(await _chat(provider).dispatch_stream(_request("m", Message.user(LONE))))
 
 
-async def _speech_stream(provider: LlmProvider) -> None:
+async def _speech_stream(provider: Provider) -> None:
     generator = provider.speech_generator()
     assert generator is not None
     await _first(await generator.generate_speech_stream(_SPEECH))
 
 
-def _embed(provider: LlmProvider) -> Awaitable[Any]:
+def _embed(provider: Provider) -> Awaitable[Any]:
     embedder = provider.embedder()
     assert embedder is not None
     return embedder.embed(EmbeddingRequest(model="m", inputs=["ok", LONE]))
 
 
-def _image(provider: LlmProvider, *images: Base64Source) -> Awaitable[Any]:
+def _image(provider: Provider, *images: Base64Source) -> Awaitable[Any]:
     generator = provider.image_generator()
     assert generator is not None
     return generator.generate_image(ImageRequest(model="m", prompt=LONE, images=images))
 
 
-def _transcribe(provider: LlmProvider) -> Awaitable[Any]:
+def _transcribe(provider: Provider) -> Awaitable[Any]:
     transcriber = provider.transcriber()
     assert transcriber is not None
     return transcriber.transcribe(TranscriptionRequest(model="m", audio=_WAV, prompt=LONE))
 
 
-def _speech(provider: LlmProvider) -> Awaitable[Any]:
+def _speech(provider: Provider) -> Awaitable[Any]:
     generator = provider.speech_generator()
     assert generator is not None
     return generator.generate_speech(_SPEECH)
@@ -257,9 +266,9 @@ def _speech(provider: LlmProvider) -> Awaitable[Any]:
 
 #: Every operation of the attempt loop, each with one string that is not well-formed.
 _OPERATIONS: list[
-    tuple[Callable[[str, ClientOptions], LlmProvider], Callable[[LlmProvider], Awaitable[Any]]]
+    tuple[Callable[[str, ClientOptions], Provider], Callable[[Provider], Awaitable[Any]]]
 ] = [
-    (_compat, lambda p: p.dispatch(_request("m", Message.user(LONE)))),
+    (_compat, lambda p: _chat(p).dispatch(_request("m", Message.user(LONE)))),
     (_compat, _stream),
     (_compat, _embed),
     (_compat, _image),
@@ -267,10 +276,10 @@ _OPERATIONS: list[
     (_compat, _transcribe),
     (_compat, _speech),
     (_compat, _speech_stream),
-    (_compat, lambda p: p.dispatch(_REPLAY)),
+    (_compat, lambda p: _chat(p).dispatch(_REPLAY)),
     (
         lambda base, options: gemini("key", base_url=base, options=options),
-        lambda p: p.dispatch(_request(f"g-{LONE}", Message.user("hi"))),
+        lambda p: _chat(p).dispatch(_request(f"g-{LONE}", Message.user("hi"))),
     ),
 ]
 _IDS = [
@@ -295,8 +304,8 @@ async def _error(call: Callable[[], Awaitable[Any]]) -> LlmProviderError:
 
 @pytest.mark.parametrize(("make", "call"), _OPERATIONS, ids=_IDS)
 async def test_a_limiter_that_refuses_answers_before_the_text_is_encoded(
-    make: Callable[[str, ClientOptions], LlmProvider],
-    call: Callable[[LlmProvider], Awaitable[Any]],
+    make: Callable[[str, ClientOptions], Provider],
+    call: Callable[[Provider], Awaitable[Any]],
 ) -> None:
     async for base, received in _counting_server():
         async with make(base, ClientOptions(limiter=_Refusing())) as provider:
@@ -307,8 +316,8 @@ async def test_a_limiter_that_refuses_answers_before_the_text_is_encoded(
 
 @pytest.mark.parametrize(("make", "call"), _OPERATIONS, ids=_IDS)
 async def test_an_admitted_attempt_fails_as_configuration_and_sends_nothing(
-    make: Callable[[str, ClientOptions], LlmProvider],
-    call: Callable[[LlmProvider], Awaitable[Any]],
+    make: Callable[[str, ClientOptions], Provider],
+    call: Callable[[Provider], Awaitable[Any]],
 ) -> None:
     limiter = _Admitting()
     async for base, received in _counting_server():

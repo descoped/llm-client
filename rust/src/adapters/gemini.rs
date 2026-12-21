@@ -11,16 +11,16 @@ use crate::egress::{
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, MAX_MODEL_LIST_PAGES,
+    Chat, ChunkStream, ClientOptions, Embedder, ImageGenerator, MAX_MODEL_LIST_PAGES, Provider,
     SpeechGenerator, SpeechStream, Transcriber, preflight_check,
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
-    ImageRequest, ImageResponse, ImageUsage, LlmRequest, LlmResponse, Mcp, MediaSource, ModelInfo,
-    ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory,
-    SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk, TokenUsage, ToolChoice,
-    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    ChatCapability, Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest,
+    EmbeddingResponse, FinishReason, ImageRequest, ImageResponse, ImageUsage, LlmRequest,
+    LlmResponse, Mcp, MediaSource, ModelInfo, ProviderTool, ReasoningEffort, ResponseFormat, Role,
+    SafetyCategory, SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk, TokenUsage,
+    ToolChoice, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -37,11 +37,11 @@ struct Connection {
     profile: ProviderProfile,
     credential: ProviderCredential,
     egress: HttpEgress,
+    capabilities: BTreeSet<ChatCapability>,
 }
 
 pub struct GeminiProvider {
     connection: Arc<Connection>,
-    capabilities: BTreeSet<ProviderCapability>,
 }
 
 impl GeminiProvider {
@@ -60,30 +60,32 @@ impl GeminiProvider {
         })?;
         // Validate credential compatibility and header syntax eagerly without caching secret bytes.
         Connection::materialize_auth_header(&cred)?;
-        let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
-            BTreeSet::from([
-                ProviderCapability::BasicCompletion,
-                ProviderCapability::Streaming,
-                ProviderCapability::ToolUse,
-                ProviderCapability::StructuredOutputs,
-                ProviderCapability::MultiTurnReasoning,
-                ProviderCapability::PromptCaching,
-                ProviderCapability::WebSearch,
-                ProviderCapability::WebFetch,
-                ProviderCapability::CodeExecution,
-                ProviderCapability::Mcp,
-                ProviderCapability::ComputerUse,
-                ProviderCapability::FileSearch,
-            ])
-        });
+        let capabilities = options
+            .chat_capabilities_override
+            .clone()
+            .unwrap_or_else(|| {
+                BTreeSet::from([
+                    ChatCapability::Streaming,
+                    ChatCapability::ToolUse,
+                    ChatCapability::StructuredOutputs,
+                    ChatCapability::MultiTurnReasoning,
+                    ChatCapability::PromptCaching,
+                    ChatCapability::WebSearch,
+                    ChatCapability::WebFetch,
+                    ChatCapability::CodeExecution,
+                    ChatCapability::Mcp,
+                    ChatCapability::ComputerUse,
+                    ChatCapability::FileSearch,
+                ])
+            });
         let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,
                 credential: cred,
                 egress,
+                capabilities,
             }),
-            capabilities,
         })
     }
 }
@@ -178,7 +180,7 @@ impl Connection {
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for GeminiProvider {
+impl Provider for GeminiProvider {
     fn name(&self) -> &str {
         self.connection.profile.id()
     }
@@ -188,11 +190,11 @@ impl LlmProvider for GeminiProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.connection.credential.auth_mode()
+        self.connection.auth_mode()
     }
 
-    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
-        self.capabilities.clone()
+    fn chat(&self) -> Option<Arc<dyn Chat>> {
+        Some(self.connection.clone())
     }
 
     /// Without embeddings when the credential is `gcp_adc` (spec §7.2).
@@ -227,6 +229,20 @@ impl LlmProvider for GeminiProvider {
         }
     }
 
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        self.connection.list_models(cancel).await
+    }
+}
+
+#[async_trait::async_trait]
+impl Chat for Connection {
+    fn capabilities(&self) -> BTreeSet<ChatCapability> {
+        self.capabilities.clone()
+    }
+
     fn min_output_tokens(&self) -> u32 {
         1
     }
@@ -236,22 +252,23 @@ impl LlmProvider for GeminiProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        preflight_check(self, &request, false, cancel)?;
+        preflight_check(
+            self,
+            ProviderKind::Gemini,
+            self.auth_mode(),
+            &request,
+            false,
+            cancel,
+        )?;
         let body = build_gemini_body(&request)?;
-        let url = self.connection.endpoint_url(&request.model, false);
+        let url = self.endpoint_url(&request.model, false);
 
         let model = request.model.as_str();
-        self.connection
-            .egress
+        self.egress
             .unary(
                 cancel,
                 &CallSpec::dispatch(model),
-                |client| {
-                    Ok(self
-                        .connection
-                        .apply_headers(client.post(&url), false)?
-                        .json(&body))
-                },
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, model),
                 |raw_body| {
                     let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
@@ -269,22 +286,23 @@ impl LlmProvider for GeminiProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
-        preflight_check(self, &request, true, cancel)?;
+        preflight_check(
+            self,
+            ProviderKind::Gemini,
+            self.auth_mode(),
+            &request,
+            true,
+            cancel,
+        )?;
         let body = build_gemini_body(&request)?;
-        let url = self.connection.endpoint_url(&request.model, true);
+        let url = self.endpoint_url(&request.model, true);
 
         let head = self
-            .connection
             .egress
             .stream(
                 cancel,
                 &CallSpec::dispatch_stream(&request.model),
-                |client| {
-                    Ok(self
-                        .connection
-                        .apply_headers(client.post(&url), true)?
-                        .json(&body))
-                },
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
                 |resp| classify_gemini_error(resp, &request.model),
             )
             .await?;
@@ -297,11 +315,16 @@ impl LlmProvider for GeminiProvider {
             grounding: Grounding::default(),
         };
         Ok(self
-            .connection
             .egress
             .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
             }))
+    }
+}
+
+impl Connection {
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.credential.auth_mode()
     }
 
     async fn list_models(
@@ -311,7 +334,7 @@ impl LlmProvider for GeminiProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        if self.connection.credential.expose_gcp_adc().is_some() {
+        if self.credential.expose_gcp_adc().is_some() {
             return Err(LlmProviderError::configuration(
                 "list_models is not supported for Gemini Vertex (gcp_adc)",
             ));
@@ -323,14 +346,13 @@ impl LlmProvider for GeminiProvider {
         let call = CallSpec::list_models();
 
         for page in 1..=MAX_MODEL_LIST_PAGES {
-            let url = self.connection.models_url(page_token.as_deref());
+            let url = self.models_url(page_token.as_deref());
             let val: Value = self
-                .connection
                 .egress
                 .unary(
                     cancel,
                     &call,
-                    |client| self.connection.apply_auth_header(client.get(&url)),
+                    |client| self.apply_auth_header(client.get(&url)),
                     |resp| classify_gemini_error(resp, ""),
                     |raw_body| {
                         serde_json::from_slice(raw_body).map_err(|e| {

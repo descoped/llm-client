@@ -34,27 +34,30 @@ See [Providers and endpoints](providers.md), [Credentials](credentials.md), and 
 rules, credential compatibility, and secret handling.
 
 Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`)
-return `Result<Arc<dyn LlmProvider>, LlmProviderError>`. Each factory pairs with a `*_with` variant that also
+return `Result<Arc<dyn Provider>, LlmProviderError>`. Each factory pairs with a `*_with` variant that also
 takes `ClientOptions` and an optional base URL; `openai_compatible` and `azure_openai` always take their URL, so their
 variants add only `ClientOptions`.
 
 For profile-driven setup, validate `ProviderProfileParams` with `ProviderProfile::new`, build a `ProviderCredential`,
-and pass both to `create_provider`. `Arc<dyn LlmProvider>` is `Send + Sync` and clones across Tokio tasks without locks.
+and pass both to `create_provider`. `Arc<dyn Provider>` is `Send + Sync` and clones across Tokio tasks without locks.
+
+Chat is a call interface the provider gives out: `provider.chat()` returns `Option<Arc<dyn Chat>>`, and every adapter
+has one. `Chat` holds `dispatch`, `dispatch_stream`, `capabilities()` and `min_output_tokens()`.
 
 `ProviderCredential` holds keys and tokens in `zeroize::Zeroizing<String>`. Formatting a credential with `Debug` or
 `Display` prints `<redacted:kind>`, and `ProviderCredential` does not implement `Serialize`. There is no `close()`
-method because Rust wipes secret memory and drops the `reqwest` connection pool when the last `Arc<dyn LlmProvider>` and
-credential leave scope.
+method because Rust wipes secret memory and drops the `reqwest` connection pool when the last `Arc<dyn Provider>`,
+everything it gave out and the credential leave scope.
 
 ```rust
 use descoped_llm_client::{
-    ClientOptions, LlmProvider, ProviderCredential, ProviderKind, ProviderProfile,
+    ClientOptions, Provider, ProviderCredential, ProviderKind, ProviderProfile,
     ProviderProfileParams, create_provider, openai, openai_with,
 };
 use std::sync::Arc;
 
 fn build_providers(base_url: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
-    let _default_openai: Arc<dyn LlmProvider> = openai("sk-smoke-openai")?;
+    let _default_openai: Arc<dyn Provider> = openai("sk-smoke-openai")?;
     let _custom_openai =
         openai_with("sk-smoke-openai", base_url.clone(), ClientOptions::default())?;
 
@@ -90,10 +93,10 @@ parses `text()` strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<To
 `to_assistant_message()` wraps the response content verbatim for replay.
 
 ```rust
-use descoped_llm_client::{CancellationToken, LlmProvider, LlmRequest, Message};
+use descoped_llm_client::{CancellationToken, Chat, LlmRequest, Message};
 
 async fn unary_example(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let req = LlmRequest::new(
@@ -104,7 +107,7 @@ async fn unary_example(
         ],
         1024,
     );
-    let reply = provider.dispatch(req, cancel).await?;
+    let reply = chat.dispatch(req, cancel).await?;
     println!(
         "unary: {} (in={}, out={})",
         reply.text(),
@@ -137,12 +140,12 @@ images or PDFs. `Message::tool_results` bundles result blocks into one `user` me
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, ContentBlock, LlmProvider, LlmRequest, Message, ToolChoice, ToolDefinition,
+    CancellationToken, Chat, ContentBlock, LlmRequest, Message, ToolChoice, ToolDefinition,
 };
 use serde_json::{Map, Value, json};
 
 async fn tool_loop_example(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let weather = ToolDefinition::new(
@@ -158,7 +161,7 @@ async fn tool_loop_example(
     let first = LlmRequest::new("gpt-6-luna", vec![Message::user("Weather in Oslo?")], 1024)
         .with_tools(vec![weather.clone()])
         .with_tool_choice(ToolChoice::Auto);
-    let turn1 = provider.dispatch(first.clone(), cancel).await?;
+    let turn1 = chat.dispatch(first.clone(), cancel).await?;
 
     let results: Vec<ContentBlock> = turn1
         .tool_uses()
@@ -175,7 +178,7 @@ async fn tool_loop_example(
     let second = LlmRequest::new("gpt-6-luna", messages, 1024)
         .with_tools(vec![weather])
         .with_tool_choice(ToolChoice::None);
-    let turn2 = provider.dispatch(second, cancel).await?;
+    let turn2 = chat.dispatch(second, cancel).await?;
     println!("{} finish={:?}", turn2.text(), turn2.finish_reason);
     Ok(())
 }
@@ -222,13 +225,13 @@ rather than byte indexing.
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, ContentBlock, LlmProvider, LlmRequest, Message, ProviderTool, UserLocation,
+    CancellationToken, Chat, ContentBlock, LlmRequest, Message, ProviderTool, UserLocation,
     WebSearch,
 };
 use serde_json::Value;
 
 async fn web_search_example(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let search = WebSearch {
@@ -243,7 +246,7 @@ async fn web_search_example(
     let question = Message::user("What is the newest stable Rust?");
     let request = LlmRequest::new("gpt-6-luna", vec![question], 1024)
         .with_provider_tools(vec![ProviderTool::WebSearch(search)]);
-    let reply = provider.dispatch(request, cancel).await?;
+    let reply = chat.dispatch(request, cancel).await?;
 
     for block in &reply.content {
         match block {
@@ -287,20 +290,20 @@ Enable computer use with `with_computer_use(ComputerUse::new(ComputerEnvironment
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, ComputerEnvironment, ComputerUse, ContentBlock, LlmProvider, LlmRequest,
+    CancellationToken, Chat, ComputerEnvironment, ComputerUse, ContentBlock, LlmRequest,
     MediaSource, Message, ToolUseRef,
 };
 use serde_json::{Map, Value};
 
 async fn computer_use_example(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut messages = vec![Message::user("Click the green button.")];
     for _ in 0..10 {
         let request = LlmRequest::new("gpt-6-luna", messages.clone(), 1024)
             .with_computer_use(ComputerUse::new(ComputerEnvironment::Browser));
-        let reply = provider.dispatch(request, cancel).await?;
+        let reply = chat.dispatch(request, cancel).await?;
         let calls = reply.tool_uses();
         if calls.is_empty() {
             println!("{}", reply.text());
@@ -348,17 +351,17 @@ provider with `create_provider` to replay thinking text on subsequent turns.
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, ContentBlock, LlmProvider, LlmRequest, Message, ReasoningEffort,
+    CancellationToken, Chat, ContentBlock, LlmRequest, Message, ReasoningEffort,
 };
 
 async fn reasoning_example(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     cancel: &CancellationToken,
 ) -> Result<Vec<Message>, Box<dyn std::error::Error>> {
     let mut messages = vec![Message::system("Be concise."), Message::user("Hi")];
     let request = LlmRequest::new("gpt-6.2-sol", messages.clone(), 64)
         .with_reasoning(ReasoningEffort::Max);
-    let reply = provider.dispatch(request, cancel).await?;
+    let reply = chat.dispatch(request, cancel).await?;
     for block in &reply.content {
         if let ContentBlock::Thinking { text, signature, encrypted } = block {
             println!(
@@ -396,7 +399,7 @@ response. `CoercionError` has variants `NoToolUseBlock` and `ToolNameMismatch { 
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, LlmProvider, LlmRequest, Message, ResponseFormat, validate_dialect,
+    CancellationToken, Chat, LlmRequest, Message, ResponseFormat, validate_dialect,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -408,7 +411,7 @@ struct Answer {
 }
 
 async fn structured_output_example(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let schema = json!({
@@ -427,7 +430,7 @@ async fn structured_output_example(
             name: "smoke_answer".into(),
             schema,
         });
-    let reply = provider.dispatch(request, cancel).await?;
+    let reply = chat.dispatch(request, cancel).await?;
     let answer: Answer = serde_json::from_value(reply.parse_json()?)?;
     println!("{answer:?}");
     Ok(())
@@ -580,15 +583,15 @@ folded `LlmResponse`. `collect_stream` drops the stream on return or error, and 
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, LlmProvider, LlmRequest, Message, StreamingChunk, collect_stream,
+    CancellationToken, Chat, LlmRequest, Message, StreamingChunk, collect_stream,
 };
 
 async fn streaming_example(
-    provider: &dyn LlmProvider,
+    chat: &dyn Chat,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let req = LlmRequest::new("gpt-6-luna", vec![Message::user("Stream PONG.")], 1024);
-    let stream = provider.dispatch_stream(req, cancel).await?;
+    let stream = chat.dispatch_stream(req, cancel).await?;
     let mut deltas = Vec::new();
     let final_reply = collect_stream(stream, |chunk| {
         if let StreamingChunk::TextDelta { text } = chunk {
@@ -675,9 +678,10 @@ async fn retry_and_limiter_example(base_url: String) -> Result<(), Box<dyn std::
         ..Default::default()
     };
     let provider = openai_with("sk-tck-openai", Some(base_url), options)?;
+    let chat = provider.chat().ok_or("the provider has no chat")?;
 
     let request = LlmRequest::new("gpt-6.2-sol", vec![Message::user("Ping")], 32);
-    let reply = provider.dispatch(request, &CancellationToken::new()).await?;
+    let reply = chat.dispatch(request, &CancellationToken::new()).await?;
     let key = CallInfo {
         operation: Operation::Dispatch,
         provider: "openai".into(),
@@ -715,6 +719,7 @@ use std::time::Duration;
 
 async fn cancellation_example(base_url: String) -> Result<(), Box<dyn std::error::Error>> {
     let provider = openai_with("sk-tck-openai", Some(base_url), ClientOptions::default())?;
+    let chat = provider.chat().ok_or("the provider has no chat")?;
     let token = CancellationToken::new();
     let cancel_handle = token.clone();
     tokio::spawn(async move {
@@ -723,7 +728,7 @@ async fn cancellation_example(base_url: String) -> Result<(), Box<dyn std::error
     });
 
     let req = LlmRequest::new("gpt-6.2-sol", vec![Message::user("Slow call")], 64);
-    let err = provider.dispatch(req, &token).await.unwrap_err();
+    let err = chat.dispatch(req, &token).await.unwrap_err();
     println!("cancel result: kind={} ({})", err.kind_str(), classify_error(&err));
     Ok(())
 }
@@ -741,14 +746,13 @@ See [Observer](observer.md) and [Cassettes](cassettes.md) for event payloads, sa
 
 Implement `LlmObserver` (`Send + Sync + Debug`, with default no-op `on_attempt_end` and `on_call_end`) and attach it
 through `ClientOptions { observer: Some(Arc::new(...)), ..Default::default() }` on `create_provider` or any `*_with`
-factory. Wrap an `Arc<dyn LlmProvider>` in `RecordingProvider::new`, export an `LlmCassette` with `into_cassette`, and
-replay offline with `ReplayProvider::from_cassette`.
+factory. Wrap an `Arc<dyn Provider>` in `RecordingProvider::new`, whose chat records each successful unary `dispatch`,
+export an `LlmCassette` with `into_cassette`, and replay offline through the chat of `ReplayProvider::from_cassette`.
 
 ```rust
 use descoped_llm_client::{
-    AttemptEndEvent, CallEndEvent, CancellationToken, ClientOptions, LlmObserver, LlmProvider,
-    LlmRequest, Message, ProviderKind, ReasoningEffort, RecordingProvider, ReplayProvider,
-    openai_with,
+    AttemptEndEvent, CallEndEvent, CancellationToken, ClientOptions, LlmObserver, LlmRequest,
+    Message, Provider, ProviderKind, ReasoningEffort, RecordingProvider, ReplayProvider, openai_with,
 };
 use std::sync::Arc;
 
@@ -787,11 +791,13 @@ async fn observer_and_cassette_example(base_url: String) -> Result<(), Box<dyn s
     .with_reasoning(ReasoningEffort::Low);
 
     let cancel = CancellationToken::new();
-    let live_reply = recorder.dispatch(req.clone(), &cancel).await?;
+    let chat = recorder.chat().ok_or("the provider has no chat")?;
+    let live_reply = chat.dispatch(req.clone(), &cancel).await?;
 
     let cassette = recorder.into_cassette("openai-greeting");
     let replayer = ReplayProvider::from_cassette(ProviderKind::Openai, &cassette);
-    let replayed = replayer.dispatch(req, &cancel).await?;
+    let replay = replayer.chat().ok_or("a replay provider has a chat")?;
+    let replayed = replay.dispatch(req, &cancel).await?;
     assert_eq!(live_reply, replayed);
     println!("replay matched: {}", replayed.text());
     Ok(())

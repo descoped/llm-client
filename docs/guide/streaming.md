@@ -40,7 +40,9 @@ async def main() -> None:
     async with openai_compatible(
         os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"]
     ) as provider:
-        stream = await provider.dispatch_stream(request)
+        chat = provider.chat()
+        assert chat is not None
+        stream = await chat.dispatch_stream(request)
         response = await collect_stream(stream, on_chunk)
 
     print()
@@ -134,6 +136,6 @@ When a vendor terminates a stream with an error event, preceding chunks are deli
 Cancelling a stream discards undelivered chunks.
 
 `collect_stream` closes the stream in a `finally` block even when `on_chunk` or the aggregator raises. In Python,
-`dispatch_stream` returns a `ChunkStream` (typed as `AsyncIterator[StreamingChunk]` on `LlmProvider`) supporting
+`dispatch_stream` returns a `ChunkStream` (typed as `AsyncIterator[StreamingChunk]` on `Chat`) supporting
 `aclose()` and `async with`. When iterating manually and stopping early, close the stream explicitly so any attached
 [observer](observer.md) records the outcome as `abandoned`.

@@ -16,12 +16,12 @@ import (
 // AimdLimiter's queue under the runtime's timers.
 
 // unreachableProvider fails every attempt as a transport error: nothing listens on port 1.
-func unreachableProvider(t *testing.T, opts ClientOptions) LlmProvider {
+func unreachableProvider(t *testing.T, opts ClientOptions) Provider {
 	t.Helper()
 	return loopbackProvider(t, "http://127.0.0.1:1", opts)
 }
 
-func loopbackProvider(t *testing.T, baseURL string, opts ClientOptions) LlmProvider {
+func loopbackProvider(t *testing.T, baseURL string, opts ClientOptions) Provider {
 	t.Helper()
 	profile, err := NewProviderProfile(ProviderProfileParams{ID: "loopback", Kind: ProviderKindOpenAICompatible, BaseURL: &baseURL})
 	if err != nil {
@@ -43,7 +43,7 @@ func dispatchObserved(t *testing.T, opts ClientOptions) (*LlmProviderError, []At
 	t.Helper()
 	observer := &recordingObserver{}
 	opts.Observer = observer
-	_, err := unreachableProvider(t, opts).Dispatch(context.Background(), pingRequest())
+	_, err := chatOf(t, unreachableProvider(t, opts)).Dispatch(context.Background(), pingRequest())
 	var pe *LlmProviderError
 	if err != nil && !errors.As(err, &pe) {
 		t.Fatalf("not an LlmProviderError: %v", err)
@@ -83,7 +83,7 @@ func TestPanickingOnSuccessIsIgnored(t *testing.T) {
 	defer server.Close()
 	opts := DefaultClientOptions()
 	opts.RetryPolicy = panickingRecorder{}
-	resp, err := loopbackProvider(t, server.URL, opts).Dispatch(context.Background(), pingRequest())
+	resp, err := chatOf(t, loopbackProvider(t, server.URL, opts)).Dispatch(context.Background(), pingRequest())
 	if err != nil {
 		t.Fatalf("want the call to succeed, got %v", err)
 	}
@@ -386,7 +386,7 @@ func TestClosedStreamReleasesItsPermitAsCancelled(t *testing.T) {
 	limiter := &outcomeLimiter{}
 	opts := DefaultClientOptions()
 	opts.Limiter = limiter
-	stream, err := loopbackProvider(t, server.URL, opts).DispatchStream(context.Background(), pingRequest())
+	stream, err := chatOf(t, loopbackProvider(t, server.URL, opts)).DispatchStream(context.Background(), pingRequest())
 	if err != nil {
 		t.Fatal(err)
 	}

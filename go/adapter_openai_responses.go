@@ -14,13 +14,13 @@ const OpenAIDefaultBaseURL = "https://api.openai.com"
 
 // OpenAIResponsesProvider implements the vendor OpenAI Responses API (/v1/responses).
 type OpenAIResponsesProvider struct {
-	profile      *ProviderProfile
-	authMode     ProviderAuthMode
-	mu           sync.RWMutex
-	authHeader   *secretBytes
-	closed       bool
-	egress       *httpEgress
-	capabilities CapabilitySet
+	profile          *ProviderProfile
+	authMode         ProviderAuthMode
+	mu               sync.RWMutex
+	authHeader       *secretBytes
+	closed           bool
+	egress           *httpEgress
+	chatCapabilities ChatCapabilitySet
 }
 
 func NewOpenAIResponsesProvider(
@@ -39,8 +39,7 @@ func NewOpenAIResponsesProvider(
 		return nil, err
 	}
 
-	caps := providerCapabilities(options,
-		CapabilityBasicCompletion,
+	caps := advertisedCapabilities(options,
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
@@ -55,11 +54,11 @@ func NewOpenAIResponsesProvider(
 	)
 
 	return &OpenAIResponsesProvider{
-		profile:      profile,
-		authMode:     cred.AuthMode(),
-		authHeader:   newSecretBytes(authHeader),
-		egress:       newHTTPEgress(options, profile),
-		capabilities: caps,
+		profile:          profile,
+		authMode:         cred.AuthMode(),
+		authHeader:       newSecretBytes(authHeader),
+		egress:           newHTTPEgress(options, profile),
+		chatCapabilities: caps,
 	}, nil
 }
 
@@ -76,11 +75,18 @@ func (p *OpenAIResponsesProvider) Close() error {
 	return nil
 }
 
-func (p *OpenAIResponsesProvider) Name() string                { return p.profile.ID() }
-func (p *OpenAIResponsesProvider) Kind() ProviderKind          { return ProviderKindOpenAI }
-func (p *OpenAIResponsesProvider) AuthMode() ProviderAuthMode  { return p.authMode }
-func (p *OpenAIResponsesProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
-func (p *OpenAIResponsesProvider) MinOutputTokens() uint32     { return 16 }
+func (p *OpenAIResponsesProvider) Name() string               { return p.profile.ID() }
+func (p *OpenAIResponsesProvider) Kind() ProviderKind         { return ProviderKindOpenAI }
+func (p *OpenAIResponsesProvider) AuthMode() ProviderAuthMode { return p.authMode }
+
+// Chat returns the provider's chat, over the Responses API; it always has one.
+func (p *OpenAIResponsesProvider) Chat() (Chat, bool) { return responsesChat{p}, true }
+
+// responsesChat is what OpenAIResponsesProvider.Chat gives out: its calls go through the provider's connection.
+type responsesChat struct{ p *OpenAIResponsesProvider }
+
+func (c responsesChat) Capabilities() ChatCapabilitySet { return c.p.chatCapabilities.Clone() }
+func (c responsesChat) MinOutputTokens() uint32         { return 16 }
 
 func (p *OpenAIResponsesProvider) String() string {
 	if p == nil {
@@ -187,14 +193,15 @@ func (p *OpenAIResponsesProvider) applyHeaders(req *http.Request, stream bool) e
 	return nil
 }
 
-func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, false); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, false); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildResponsesBody(req, false)
@@ -230,14 +237,15 @@ func (p *OpenAIResponsesProvider) attemptRequest(req LlmRequest, body map[string
 	}.build
 }
 
-func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+func (c responsesChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := PreflightCheck(ctx, p, req, true); err != nil {
+	if err := PreflightCheck(ctx, c, p.Kind(), p.AuthMode(), req, true); err != nil {
 		return nil, err
 	}
 	bodyMap, err := buildResponsesBody(req, true)

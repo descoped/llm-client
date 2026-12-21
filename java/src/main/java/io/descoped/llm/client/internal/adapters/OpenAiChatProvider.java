@@ -1,6 +1,8 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.Chat;
+import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
@@ -9,25 +11,24 @@ import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.ImageGenerator;
-import io.descoped.llm.client.SpeechGenerator;
-import io.descoped.llm.client.SpeechRequest;
-import io.descoped.llm.client.SpeechResponse;
-import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
-import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.Provider;
 import io.descoped.llm.client.ProviderAuthMode;
-import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ResponseFormat;
 import io.descoped.llm.client.SafetyCategory;
+import io.descoped.llm.client.SpeechGenerator;
+import io.descoped.llm.client.SpeechRequest;
+import io.descoped.llm.client.SpeechResponse;
+import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
@@ -67,23 +68,22 @@ import org.jspecify.annotations.Nullable;
  * OpenAI Chat Completions dialect adapter covering {@code openai_compatible} (generic / loopback /
  * Azure) and {@code openrouter} ({@code spec/v0.1.md} §7).
  */
-public final class OpenAiChatProvider implements LlmProvider {
+public final class OpenAiChatProvider implements Provider {
     /** Default OpenRouter API base URL. */
     public static final String OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 
-    private static final Set<ProviderCapability> DEFAULT_CAPABILITIES =
+    private static final Set<ChatCapability> DEFAULT_CAPABILITIES =
             Collections.unmodifiableSet(
                     EnumSet.of(
-                            ProviderCapability.BASIC_COMPLETION,
-                            ProviderCapability.STREAMING,
-                            ProviderCapability.TOOL_USE,
-                            ProviderCapability.STRUCTURED_OUTPUTS,
-                            ProviderCapability.MULTI_TURN_REASONING));
+                            ChatCapability.STREAMING,
+                            ChatCapability.TOOL_USE,
+                            ChatCapability.STRUCTURED_OUTPUTS,
+                            ChatCapability.MULTI_TURN_REASONING));
 
-    private static final Set<ProviderCapability> OPENROUTER_CAPABILITIES =
+    private static final Set<ChatCapability> OPENROUTER_CAPABILITIES =
             Stream.concat(
                             DEFAULT_CAPABILITIES.stream(),
-                            Stream.of(ProviderCapability.WEB_SEARCH, ProviderCapability.WEB_FETCH))
+                            Stream.of(ChatCapability.WEB_SEARCH, ChatCapability.WEB_FETCH))
                     .collect(Collectors.toUnmodifiableSet());
 
     /** Chat Completions dialect specialization. */
@@ -101,8 +101,9 @@ public final class OpenAiChatProvider implements LlmProvider {
     private final AdapterSupport.AuthHeaderApplier authApplier;
     private final ChatDialect dialect;
     private final HttpEgress egress;
-    private final Set<ProviderCapability> capabilities;
+    private final Set<ChatCapability> capabilities;
     private final ProviderLifecycle lifecycle;
+    private final Chat chat = new CompletionsChat();
 
     /**
      * Constructs a Chat Completions adapter.
@@ -126,8 +127,8 @@ public final class OpenAiChatProvider implements LlmProvider {
         this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
-                options.capabilitiesOverride() != null
-                        ? options.capabilitiesOverride()
+                options.chatCapabilitiesOverride() != null
+                        ? options.chatCapabilitiesOverride()
                         : dialect == ChatDialect.OPENROUTER
                                 ? OPENROUTER_CAPABILITIES
                                 : DEFAULT_CAPABILITIES;
@@ -296,72 +297,80 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     @Override
-    public Set<ProviderCapability> capabilities() {
-        return capabilities;
+    public Optional<Chat> chat() {
+        return Optional.of(chat);
     }
 
-    @Override
-    public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-        lifecycle.preflight(this, request, false, cancel);
-        JsonValue.JsonObject wire = buildBody(request, false, dialect, profile, egress.options());
-        String model = request.model();
-        boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
-        return egress.unary(
-                cancel,
-                HttpEgress.CallSpec.dispatch(model),
-                // Built at each attempt, once it is admitted (spec §6.2.1).
-                () ->
-                        buildHttpRequest(
-                                endpointUri("chat/completions"),
-                                AdapterSupport.jsonBody(wire),
-                                false),
-                resp -> classifyError(resp, model),
-                body -> {
-                    JsonValue val = AdapterSupport.parseJson(body, "Chat Completions");
-                    Optional<JsonValue.JsonObject> errObj =
-                            val.asObject().flatMap(o -> o.getObject("error"));
-                    if (errObj.isPresent()) {
-                        throw classifyErrorObject(errObj.get(), body, model, isOpenRouter)
-                                .toException();
-                    }
-                    Optional<JsonValue.JsonObject> choiceErr =
-                            isOpenRouter ? choiceError(val) : Optional.empty();
-                    if (choiceErr.isPresent()) {
-                        JsonValue envelope =
-                                JsonValue.objectBuilder().put("error", choiceErr.get()).build();
-                        throw classifyErrorObject(
-                                        choiceErr.get(),
-                                        JsonCodec.stringify(envelope)
-                                                .getBytes(StandardCharsets.UTF_8),
-                                        model,
-                                        true)
-                                .toException();
-                    }
-                    return parseBody(val, model, isOpenRouter);
-                },
-                LlmResponse::usage);
-    }
+    /** The chat this provider gives out; closing the provider ends it. */
+    private final class CompletionsChat implements Chat {
+        @Override
+        public Set<ChatCapability> capabilities() {
+            return capabilities;
+        }
 
-    @Override
-    public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
-        lifecycle.preflight(this, request, true, cancel);
-        JsonValue.JsonObject wire = buildBody(request, true, dialect, profile, egress.options());
-        HttpEgress.StreamHead head =
-                egress.stream(
-                        cancel,
-                        HttpEgress.CallSpec.dispatchStream(request.model()),
-                        // Built at each attempt, once it is admitted (spec §6.2.1).
-                        () ->
-                                buildHttpRequest(
-                                        endpointUri("chat/completions"),
-                                        AdapterSupport.jsonBody(wire),
-                                        true),
-                        resp -> classifyError(resp, request.model()));
+        @Override
+        public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+            lifecycle.preflight(this, kind(), authMode, request, false, cancel);
+            JsonValue.JsonObject wire = buildBody(request, false, dialect, profile, egress.options());
+            String model = request.model();
+            boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
+            return egress.unary(
+                    cancel,
+                    HttpEgress.CallSpec.dispatch(model),
+                    // Built at each attempt, once it is admitted (spec §6.2.1).
+                    () ->
+                            buildHttpRequest(
+                                    endpointUri("chat/completions"),
+                                    AdapterSupport.jsonBody(wire),
+                                    false),
+                    resp -> classifyError(resp, model),
+                    body -> {
+                        JsonValue val = AdapterSupport.parseJson(body, "Chat Completions");
+                        Optional<JsonValue.JsonObject> errObj =
+                                val.asObject().flatMap(o -> o.getObject("error"));
+                        if (errObj.isPresent()) {
+                            throw classifyErrorObject(errObj.get(), body, model, isOpenRouter)
+                                    .toException();
+                        }
+                        Optional<JsonValue.JsonObject> choiceErr =
+                                isOpenRouter ? choiceError(val) : Optional.empty();
+                        if (choiceErr.isPresent()) {
+                            JsonValue envelope =
+                                    JsonValue.objectBuilder().put("error", choiceErr.get()).build();
+                            throw classifyErrorObject(
+                                            choiceErr.get(),
+                                            JsonCodec.stringify(envelope)
+                                                    .getBytes(StandardCharsets.UTF_8),
+                                            model,
+                                            true)
+                                    .toException();
+                        }
+                        return parseBody(val, model, isOpenRouter);
+                    },
+                    LlmResponse::usage);
+        }
 
-        List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        ChatStreamTranslator translator =
-                new ChatStreamTranslator(dialect == ChatDialect.OPENROUTER, request.model());
-        return egress.openSseStream(head, initial, cancel, translator::translate);
+        @Override
+        public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+            lifecycle.preflight(this, kind(), authMode, request, true, cancel);
+            JsonValue.JsonObject wire = buildBody(request, true, dialect, profile, egress.options());
+            HttpEgress.StreamHead head =
+                    egress.stream(
+                            cancel,
+                            HttpEgress.CallSpec.dispatchStream(request.model()),
+                            // Built at each attempt, once it is admitted (spec §6.2.1).
+                            () ->
+                                    buildHttpRequest(
+                                            endpointUri("chat/completions"),
+                                            AdapterSupport.jsonBody(wire),
+                                            true),
+                            resp -> classifyError(resp, request.model()));
+
+            List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
+            ChatStreamTranslator translator =
+                    new ChatStreamTranslator(dialect == ChatDialect.OPENROUTER, request.model());
+            return egress.openSseStream(head, initial, cancel, translator::translate);
+        }
     }
 
     @Override

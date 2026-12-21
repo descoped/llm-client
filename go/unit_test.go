@@ -144,7 +144,7 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 	}
 	defer prov.Close()
 
-	_, err = prov.DispatchStream(context.Background(), LlmRequest{
+	_, err = chatOf(t, prov).DispatchStream(context.Background(), LlmRequest{
 		Model:     "gpt-6.2-sol",
 		Messages:  []Message{UserMessage("hi")},
 		MaxTokens: 32,
@@ -185,7 +185,7 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 	stallProv, _ := CreateProvider(stallProf, cred, opts)
 	defer stallProv.Close()
 
-	_, err = stallProv.DispatchStream(context.Background(), LlmRequest{
+	_, err = chatOf(t, stallProv).DispatchStream(context.Background(), LlmRequest{
 		Model:     "gpt-6.2-sol",
 		Messages:  []Message{UserMessage("hi")},
 		MaxTokens: 32,
@@ -609,7 +609,7 @@ func TestProviderRedactionCanary(t *testing.T) {
 	const key = "sk-fmt-canary-31337"
 	opts := DefaultClientOptions()
 	opts.Observer = &recordingObserver{}
-	observed := func(name string, build func(...DirectOption) (LlmProvider, error)) holderCase {
+	observed := func(name string, build func(...DirectOption) (Provider, error)) holderCase {
 		prov, err := build(WithClientOptions(opts))
 		if err != nil {
 			t.Fatalf("%s with observer: %v", name, err)
@@ -628,20 +628,20 @@ func TestProviderRedactionCanary(t *testing.T) {
 	defer plain.Close()
 	holderCred, _ := NewAPIKeyCredential(key)
 	defer holderCred.Close()
-	type callerWithProvider struct{ prov LlmProvider }
+	type callerWithProvider struct{ prov Provider }
 	type callerWithCredential struct{ cred *ProviderCredential }
 	holders := []holderCase{
-		observed("OpenAI", func(o ...DirectOption) (LlmProvider, error) { return OpenAI(key, o...) }),
-		observed("Gemini", func(o ...DirectOption) (LlmProvider, error) { return Gemini(key, o...) }),
-		observed("GeminiVertex", func(o ...DirectOption) (LlmProvider, error) {
+		observed("OpenAI", func(o ...DirectOption) (Provider, error) { return OpenAI(key, o...) }),
+		observed("Gemini", func(o ...DirectOption) (Provider, error) { return Gemini(key, o...) }),
+		observed("GeminiVertex", func(o ...DirectOption) (Provider, error) {
 			return GeminiVertex("demo-proj", "europe-west4", key, o...)
 		}),
-		observed("Anthropic", func(o ...DirectOption) (LlmProvider, error) { return Anthropic(key, o...) }),
-		observed("OpenRouter", func(o ...DirectOption) (LlmProvider, error) { return OpenRouter(key, o...) }),
-		observed("OpenAICompatible", func(o ...DirectOption) (LlmProvider, error) {
+		observed("Anthropic", func(o ...DirectOption) (Provider, error) { return Anthropic(key, o...) }),
+		observed("OpenRouter", func(o ...DirectOption) (Provider, error) { return OpenRouter(key, o...) }),
+		observed("OpenAICompatible", func(o ...DirectOption) (Provider, error) {
 			return OpenAICompatible("https://compat.example.com", key, o...)
 		}),
-		observed("AzureOpenAI", func(o ...DirectOption) (LlmProvider, error) {
+		observed("AzureOpenAI", func(o ...DirectOption) (Provider, error) {
 			return AzureOpenAI("https://example.openai.azure.com", "dep", "2024-10-21", key, o...)
 		}),
 		{"CreateProvider+observer", created},
@@ -732,17 +732,17 @@ func TestStrictJSONProfileCassetteAndDuplicateKeys(t *testing.T) {
 		t.Fatal("expected error for uppercase KIND in ContentBlock")
 	}
 
-	// 4. Null rejection on LlmResponse.content, CapabilitySet, ModelSpec.aliases elements, TokenUsage fields.
+	// 4. Null rejection on LlmResponse.content, ChatCapabilitySet, ModelSpec.aliases elements, TokenUsage fields.
 	var resp LlmResponse
 	if err := json.Unmarshal([]byte(`{"content":null,"finish_reason":{"kind":"end_turn"},"usage":{"input_tokens":1,"output_tokens":1,"cached_tokens":0},"model_id":"m"}`), &resp); err == nil {
 		t.Fatal("expected error for null LlmResponse.content")
 	}
-	var caps CapabilitySet
+	var caps ChatCapabilitySet
 	if err := json.Unmarshal([]byte(`null`), &caps); err == nil {
-		t.Fatal("expected error for null CapabilitySet")
+		t.Fatal("expected error for null ChatCapabilitySet")
 	}
 	var ms ModelSpec
-	if err := json.Unmarshal([]byte(`{"provider":"openai","id":"m1","aliases":["a",null],"context_window":1000,"max_output":100,"capabilities":["basic_completion"]}`), &ms); err == nil {
+	if err := json.Unmarshal([]byte(`{"provider":"openai","id":"m1","aliases":["a",null],"context_window":1000,"max_output":100,"capabilities":["streaming"]}`), &ms); err == nil {
 		t.Fatal("expected error for null element in ModelSpec.aliases")
 	}
 	var tu TokenUsage
@@ -755,13 +755,13 @@ func TestStrictJSONProfileCassetteAndDuplicateKeys(t *testing.T) {
 
 	// 5. Strict LlmCassette and CassetteEntry unmarshaling.
 	var cas LlmCassette
-	if err := json.Unmarshal([]byte(`{"scenario":"s","capabilities":["basic_completion"],"entries":[],"extra":true}`), &cas); err == nil {
+	if err := json.Unmarshal([]byte(`{"scenario":"s","capabilities":["streaming"],"entries":[],"extra":true}`), &cas); err == nil {
 		t.Fatal("expected error for unknown field on LlmCassette")
 	}
 	if err := json.Unmarshal([]byte(`{"scenario":"s","capabilities":null,"entries":[]}`), &cas); err == nil {
 		t.Fatal("expected error for null capabilities on LlmCassette")
 	}
-	if err := json.Unmarshal([]byte(`{"scenario":"s","capabilities":["basic_completion"],"entries":[{"request_digest":"abc","request_digest":"def","response":{"content":[],"finish_reason":{"kind":"end_turn"},"usage":{"input_tokens":0,"output_tokens":0,"cached_tokens":0},"model_id":"m"}}]}`), &cas); err == nil {
+	if err := json.Unmarshal([]byte(`{"scenario":"s","capabilities":["streaming"],"entries":[{"request_digest":"abc","request_digest":"def","response":{"content":[],"finish_reason":{"kind":"end_turn"},"usage":{"input_tokens":0,"output_tokens":0,"cached_tokens":0},"model_id":"m"}}]}`), &cas); err == nil {
 		t.Fatal("expected error for duplicate key in CassetteEntry")
 	}
 
@@ -981,7 +981,7 @@ func TestObserverReportsSafeHeadersAndContainsFaults(t *testing.T) {
 		t.Fatalf("CreateProvider: %v", err)
 	}
 	defer prov.Close()
-	_, wantErr := prov.Dispatch(context.Background(), req)
+	_, wantErr := chatOf(t, prov).Dispatch(context.Background(), req)
 	if wantErr == nil || len(rec.attempts) != 1 || len(rec.calls) != 1 {
 		t.Fatalf("want one error, one attempt, one call; got err=%v attempts=%d calls=%d", wantErr, len(rec.attempts), len(rec.calls))
 	}
@@ -1000,7 +1000,7 @@ func TestObserverReportsSafeHeadersAndContainsFaults(t *testing.T) {
 		t.Fatalf("CreateProvider: %v", err)
 	}
 	defer prov2.Close()
-	_, gotErr := prov2.Dispatch(context.Background(), req)
+	_, gotErr := chatOf(t, prov2).Dispatch(context.Background(), req)
 	if gotErr == nil || gotErr.Error() != wantErr.Error() {
 		t.Fatalf("faulty observer changed the result: got %v, want %v", gotErr, wantErr)
 	}
@@ -1042,7 +1042,7 @@ func TestObserverGetsTheCallersContext(t *testing.T) {
 	}
 	defer prov.Close()
 	ctx := context.WithValue(context.Background(), requestIDKey{}, "req-7")
-	stream, err := prov.DispatchStream(ctx, LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16})
+	stream, err := chatOf(t, prov).DispatchStream(ctx, LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("DispatchStream: %v", err)
 	}
@@ -1145,7 +1145,7 @@ func hardeningCloseDuringRetrySleep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOpenAIResponsesProvider: %v", err)
 	}
-	_, err = provToClose.Dispatch(context.Background(), LlmRequest{
+	_, err = chatOf(t, provToClose).Dispatch(context.Background(), LlmRequest{
 		Model:     "gpt-6.2-sol",
 		Messages:  []Message{UserMessage("hi")},
 		MaxTokens: 32,
@@ -1197,17 +1197,19 @@ func hardeningResponsesTypeFallback(t *testing.T) {
 func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	// 1. All 7 factories succeed with valid arguments and support WithClientOptions (WithBaseURL on the five with a vendor default).
 	var customOpts ClientOptions = DefaultClientOptions()
-	customOpts.CapabilitiesOverride = NewCapabilitySet(CapabilityBasicCompletion)
+	// An empty override is set: a chat with no capabilities, not the adapter's defaults.
+	customOpts.ChatCapabilitiesOverride = NewChatCapabilitySet()
 
 	openaiProv, err := OpenAI("sk-openai-direct-secret", WithBaseURL("http://127.0.0.1:9999"), WithClientOptions(customOpts))
 	if err != nil {
 		t.Fatalf("OpenAI factory failed: %v", err)
 	}
-	if openaiProv.Kind() != ProviderKindOpenAI || openaiProv.AuthMode() != AuthModeAPIKey || openaiProv.MinOutputTokens() != 16 {
-		t.Fatalf("unexpected OpenAI provider metadata: kind=%s auth=%s min=%d", openaiProv.Kind(), openaiProv.AuthMode(), openaiProv.MinOutputTokens())
+	openaiChat := chatOf(t, openaiProv)
+	if openaiProv.Kind() != ProviderKindOpenAI || openaiProv.AuthMode() != AuthModeAPIKey || openaiChat.MinOutputTokens() != 16 {
+		t.Fatalf("unexpected OpenAI provider metadata: kind=%s auth=%s min=%d", openaiProv.Kind(), openaiProv.AuthMode(), openaiChat.MinOutputTokens())
 	}
-	if !openaiProv.Capabilities().Has(CapabilityBasicCompletion) || openaiProv.Capabilities().Has(CapabilityStreaming) {
-		t.Fatalf("expected CapabilitiesOverride to apply on OpenAI factory, got %v", openaiProv.Capabilities().Sorted())
+	if caps := openaiChat.Capabilities(); len(caps) != 0 {
+		t.Fatalf("expected the empty ChatCapabilitiesOverride to apply on OpenAI factory, got %v", caps.Sorted())
 	}
 	closeAndAssertSecretWiped(t, "OpenAI", openaiProv, openaiProv.(*OpenAIResponsesProvider).authHeader.b)
 
@@ -1303,7 +1305,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 }
 
 // closeAndAssertSecretWiped closes the provider and checks that every byte of its secret, backing, is zero.
-func closeAndAssertSecretWiped(t *testing.T, label string, prov LlmProvider, backing []byte) {
+func closeAndAssertSecretWiped(t *testing.T, label string, prov Provider, backing []byte) {
 	t.Helper()
 	_ = prov.Close()
 	for i, b := range backing {
@@ -1314,7 +1316,7 @@ func closeAndAssertSecretWiped(t *testing.T, label string, prov LlmProvider, bac
 }
 
 // assertDirectFactoryMode checks the kind and the auth mode of a provider a direct factory made.
-func assertDirectFactoryMode(t *testing.T, label string, prov LlmProvider, kind ProviderKind, auth ProviderAuthMode) {
+func assertDirectFactoryMode(t *testing.T, label string, prov Provider, kind ProviderKind, auth ProviderAuthMode) {
 	t.Helper()
 	if prov.Kind() != kind || prov.AuthMode() != auth {
 		t.Fatalf("unexpected %s metadata: kind=%s auth=%s", label, prov.Kind(), prov.AuthMode())
@@ -1347,13 +1349,13 @@ func TestClosedProviderOrderAcrossAllProviders(t *testing.T) {
 	}
 	replayProv := NewReplayProvider(ProviderKindOpenAI, LlmCassette{
 		Scenario:     "closed-test",
-		Capabilities: NewCapabilitySet(CapabilityBasicCompletion),
+		Capabilities: NewChatCapabilitySet(),
 		Entries:      []CassetteEntry{},
 	})
 
 	providers := []struct {
 		name string
-		prov LlmProvider
+		prov Provider
 	}{
 		{"openai", openaiProv},
 		{"openai_compatible_keyless", chatKeyless},
@@ -1383,7 +1385,7 @@ func TestClosedProviderOrderAcrossAllProviders(t *testing.T) {
 
 // assertClosedProviderOrder closes the provider, then checks that a cancelled context beats closed and that closed
 // beats pre-flight, on Dispatch, DispatchStream and ListModels.
-func assertClosedProviderOrder(t *testing.T, cancelledCtx context.Context, name string, prov LlmProvider, invalidReq LlmRequest) {
+func assertClosedProviderOrder(t *testing.T, cancelledCtx context.Context, name string, prov Provider, invalidReq LlmRequest) {
 	t.Helper()
 	if err := prov.Close(); err != nil {
 		t.Fatalf("%s Close: %v", name, err)
@@ -1391,10 +1393,10 @@ func assertClosedProviderOrder(t *testing.T, cancelledCtx context.Context, name 
 
 	// Cancelled beats closed on Dispatch, DispatchStream, ListModels.
 	var pe *LlmProviderError
-	if _, err := prov.Dispatch(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+	if _, err := chatOf(t, prov).Dispatch(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
 		t.Fatalf("%s Dispatch(cancelled after close): expected cancelled, got %v", name, err)
 	}
-	if _, err := prov.DispatchStream(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+	if _, err := chatOf(t, prov).DispatchStream(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
 		t.Fatalf("%s DispatchStream(cancelled after close): expected cancelled, got %v", name, err)
 	}
 	if _, err := prov.ListModels(cancelledCtx); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
@@ -1402,10 +1404,10 @@ func assertClosedProviderOrder(t *testing.T, cancelledCtx context.Context, name 
 	}
 
 	// Closed beats pre-flight on Dispatch, DispatchStream, and fails closed on ListModels.
-	if _, err := prov.Dispatch(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+	if _, err := chatOf(t, prov).Dispatch(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
 		t.Fatalf("%s Dispatch(closed): expected configuration('closed'), got %v", name, err)
 	}
-	if _, err := prov.DispatchStream(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+	if _, err := chatOf(t, prov).DispatchStream(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
 		t.Fatalf("%s DispatchStream(closed): expected configuration('closed'), got %v", name, err)
 	}
 	if _, err := prov.ListModels(context.Background()); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
@@ -1567,7 +1569,7 @@ func TestListModelsMalformedAndRecordingDelegation(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(tc.body))
 		}))
-		var prov LlmProvider
+		var prov Provider
 		var err error
 		switch tc.kind {
 		case ProviderKindOpenAI:
@@ -1762,7 +1764,7 @@ func TestNonFiniteSamplingFailsPreflight(t *testing.T) {
 		"NaN top_p":            {TopP: &nan},
 	} {
 		req := LlmRequest{Model: "m", MaxTokens: 16, Messages: []Message{UserMessage("hi")}, Sampling: sampling}
-		err := PreflightCheck(context.Background(), prov, req, false)
+		err := PreflightCheck(context.Background(), chatOf(t, prov), prov.Kind(), prov.AuthMode(), req, false)
 		var pe *LlmProviderError
 		if !errors.As(err, &pe) || pe.KindStr() != "configuration" {
 			t.Errorf("%s: expected a configuration error, got %v", name, err)
@@ -1770,7 +1772,7 @@ func TestNonFiniteSamplingFailsPreflight(t *testing.T) {
 	}
 	temp, topP := 0.7, 1.0
 	req := LlmRequest{Model: "m", MaxTokens: 16, Messages: []Message{UserMessage("hi")}, Sampling: Sampling{Temperature: &temp, TopP: &topP}}
-	if err := PreflightCheck(context.Background(), prov, req, false); err != nil {
+	if err := PreflightCheck(context.Background(), chatOf(t, prov), prov.Kind(), prov.AuthMode(), req, false); err != nil {
 		t.Errorf("finite sampling values must pass: %v", err)
 	}
 }
@@ -1824,13 +1826,13 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 	for name, mutate := range cases {
 		req := base()
 		mutate(&req)
-		err := PreflightCheck(context.Background(), prov, req, false)
+		err := PreflightCheck(context.Background(), chatOf(t, prov), prov.Kind(), prov.AuthMode(), req, false)
 		var pe *LlmProviderError
 		if !errors.As(err, &pe) || pe.KindStr() != "configuration" {
 			t.Errorf("%s: expected a configuration error, got %v", name, err)
 		}
 	}
-	if err := PreflightCheck(context.Background(), prov, base(), false); err != nil {
+	if err := PreflightCheck(context.Background(), chatOf(t, prov), prov.Kind(), prov.AuthMode(), base(), false); err != nil {
 		t.Errorf("a plain value request must pass: %v", err)
 	}
 
@@ -1978,7 +1980,7 @@ func TestCassetteResponsesAreCopies(t *testing.T) {
 	sig, cost := "sig", "0.01"
 	source := LlmCassette{
 		Scenario:     "copies",
-		Capabilities: NewCapabilitySet(CapabilityBasicCompletion),
+		Capabilities: NewChatCapabilitySet(),
 		Entries: []CassetteEntry{{RequestDigest: digest, Response: LlmResponse{
 			Content: []ContentBlock{ToolUseBlock{
 				ID: "t1", Name: "get_weather", Signature: &sig,
@@ -1990,7 +1992,7 @@ func TestCassetteResponsesAreCopies(t *testing.T) {
 		}}},
 	}
 	rec := NewRecordingProvider(NewReplayProvider(ProviderKindOpenAI, source))
-	resp, err := rec.Dispatch(ctx, req)
+	resp, err := chatOf(t, rec).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -2039,4 +2041,14 @@ func TestPointerFileFilterIsRefused(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
 		t.Fatalf("want a configuration error, got %v", err)
 	}
+}
+
+// chatOf is the chat of provider, which every adapter gives out.
+func chatOf(t testing.TB, provider Provider) Chat {
+	t.Helper()
+	chat, ok := provider.Chat()
+	if !ok {
+		t.Fatalf("%s has no chat", provider.Name())
+	}
+	return chat
 }

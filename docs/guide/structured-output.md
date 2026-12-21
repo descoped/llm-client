@@ -99,7 +99,9 @@ async def main() -> None:
         os.environ["OPENAI_API_KEY"],
         base_url=os.environ.get("OPENAI_BASE_URL"),
     ) as provider:
-        response = await provider.dispatch(request)
+        chat = provider.chat()
+        assert chat is not None
+        response = await chat.dispatch(request)
         data = response.parse_json()
         print(data)
 

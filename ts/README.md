@@ -18,7 +18,7 @@ pnpm add @descoped/llm-client
 
 ## Quickstart (Unary)
 
-Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) validate credentials and profiles eagerly and return an `LlmProvider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`. A key you pass as a JavaScript `string` is your copy, and the library cannot wipe it. The `using` declarations below need TypeScript 5.2+ and a runtime with `Symbol.dispose` (Node 24 has it); call `close()` yourself otherwise.
+Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) validate credentials and profiles eagerly and return a `Provider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`. A provider makes no call of its own apart from `listModels()`: each kind of call goes through an interface it gives out, `chat` for conversations (`dispatch`, `dispatchStream`), and `embedder`, `transcriber`, `imageGenerator` and `speechGenerator` where the provider has them. A property left out means the provider does not offer that kind of call; every adapter has a `chat`. A key you pass as a JavaScript `string` is your copy, and the library cannot wipe it. The `using` declarations below need TypeScript 5.2+ and a runtime with `Symbol.dispose` (Node 24 has it); call `close()` yourself otherwise.
 
 ```ts
 import {
@@ -30,8 +30,12 @@ import {
 } from "@descoped/llm-client";
 
 using provider = openai(process.env["OPENAI_API_KEY"]!);
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 
-const response = await provider.dispatch(
+const response = await chat.dispatch(
   createRequest({
     model: "gpt-6-luna",
     max_tokens: 256,
@@ -58,9 +62,13 @@ import {
 } from "@descoped/llm-client";
 
 using provider = anthropic(process.env["ANTHROPIC_API_KEY"]!);
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 
 const controller = new AbortController();
-const stream = await provider.dispatchStream(
+const stream = await chat.dispatchStream(
   createRequest({
     model: "claude-sonnet-4-6",
     max_tokens: 512,
@@ -96,6 +104,10 @@ import {
 } from "@descoped/llm-client";
 
 using provider = openai(process.env["OPENAI_API_KEY"]!);
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 
 const getWeather: ToolDefinition = {
   name: "get_weather",
@@ -111,7 +123,7 @@ const getWeather: ToolDefinition = {
 };
 
 const prompt = userMessage("What is the weather in Oslo?");
-const firstTurn = await provider.dispatch(
+const firstTurn = await chat.dispatch(
   createRequest({
     model: "gpt-6-luna",
     max_tokens: 256,
@@ -126,7 +138,7 @@ if (toolCalls.length > 0) {
   const results = toolCalls.map((call) =>
     toolResultBlock(call, JSON.stringify({ temp_c: 4, condition: "clear" })),
   );
-  const followUp = await provider.dispatch(
+  const followUp = await chat.dispatch(
     createRequest({
       model: "gpt-6-luna",
       max_tokens: 256,
@@ -151,8 +163,12 @@ import {
 } from "@descoped/llm-client";
 
 using provider = gemini(process.env["GEMINI_API_KEY"]!);
+const chat = provider.chat;
+if (chat === undefined) {
+  throw new Error("the provider has no chat");
+}
 
-const response = await provider.dispatch(
+const response = await chat.dispatch(
   createRequest({
     model: "gemini-3.5-flash-lite",
     max_tokens: 256,
@@ -203,6 +219,8 @@ Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptio
 
 ## Cassette Recording & Deterministic Replay
 
+`RecordingProvider` gives out what the provider it wraps gives out; its `chat` records each successful unary `dispatch`. The `chat` of a `ReplayProvider` serves the recorded answers with no network access.
+
 ```ts
 import {
   createRequest,
@@ -222,12 +240,16 @@ const request = createRequest({
   messages: [userMessage("Say hello.")],
 });
 
-const liveResponse = await recorder.dispatch(request);
+const recordingChat = recorder.chat;
+if (recordingChat === undefined) {
+  throw new Error("the recorded provider has no chat");
+}
+const liveResponse = await recordingChat.dispatch(request);
 const cassette = recorder.toCassette("hello-turn-1");
 
 // Replay offline in tests using RFC 8785 JCS + SHA-256 request digests:
 using replayer = ReplayProvider.fromCassette("openai", cassette);
-const replayedResponse = await replayer.dispatch(request);
+const replayedResponse = await replayer.chat.dispatch(request);
 console.log(responseText(liveResponse) === responseText(replayedResponse));
 ```
 
@@ -270,7 +292,7 @@ const catalog = [
     aliases: ["luna"],
     context_window: 200_000,
     max_output: 16_384,
-    capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+    capabilities: ["streaming", "tool_use", "structured_outputs"],
   }),
   parseModelSpec({
     provider: "gemini",
@@ -278,7 +300,7 @@ const catalog = [
     aliases: ["flash-lite"],
     context_window: 1_048_576,
     max_output: 65_536,
-    capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+    capabilities: ["streaming", "tool_use", "structured_outputs"],
   }),
   parseModelSpec({
     provider: "anthropic",
@@ -286,7 +308,7 @@ const catalog = [
     aliases: ["sonnet"],
     context_window: 200_000,
     max_output: 16_384,
-    capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+    capabilities: ["streaming", "tool_use", "structured_outputs"],
   }),
 ];
 

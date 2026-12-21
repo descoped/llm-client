@@ -87,7 +87,11 @@ describe("ts/README.md quickstart snippets", () => {
       },
       async (baseUrl) => {
         using provider = openai("sk-readme-test", { base_url: baseUrl });
-        const response = await provider.dispatch(
+        const chat = provider.chat;
+        if (chat === undefined) {
+          throw new Error("the provider has no chat");
+        }
+        const response = await chat.dispatch(
           createRequest({
             model: "gpt-6-luna",
             max_tokens: 256,
@@ -135,8 +139,12 @@ describe("ts/README.md quickstart snippets", () => {
       },
       async (baseUrl) => {
         using provider = anthropic("sk-ant-readme-test", { base_url: baseUrl });
+        const chat = provider.chat;
+        if (chat === undefined) {
+          throw new Error("the provider has no chat");
+        }
         const controller = new AbortController();
-        const stream = await provider.dispatchStream(
+        const stream = await chat.dispatchStream(
           createRequest({
             model: "claude-sonnet-4-6",
             max_tokens: 512,
@@ -212,6 +220,10 @@ describe("ts/README.md quickstart snippets", () => {
       },
       async (baseUrl) => {
         using provider = openai("sk-readme-tool", { base_url: baseUrl });
+        const chat = provider.chat;
+        if (chat === undefined) {
+          throw new Error("the provider has no chat");
+        }
         const getWeather: ToolDefinition = {
           name: "get_weather",
           description: "Fetch current weather for a city",
@@ -226,7 +238,7 @@ describe("ts/README.md quickstart snippets", () => {
         };
 
         const prompt = userMessage("What is the weather in Oslo?");
-        const firstTurn = await provider.dispatch(
+        const firstTurn = await chat.dispatch(
           createRequest({
             model: "gpt-6-luna",
             max_tokens: 256,
@@ -241,7 +253,7 @@ describe("ts/README.md quickstart snippets", () => {
         const results = toolCalls.map((call) =>
           toolResultBlock(call, JSON.stringify({ temp_c: 4, condition: "clear" })),
         );
-        const followUp = await provider.dispatch(
+        const followUp = await chat.dispatch(
           createRequest({
             model: "gpt-6-luna",
             max_tokens: 256,
@@ -281,7 +293,11 @@ describe("ts/README.md quickstart snippets", () => {
       },
       async (baseUrl) => {
         using provider = gemini("gem-readme-test", { base_url: baseUrl });
-        const response = await provider.dispatch(
+        const chat = provider.chat;
+        if (chat === undefined) {
+          throw new Error("the provider has no chat");
+        }
+        const response = await chat.dispatch(
           createRequest({
             model: "gemini-3.5-flash-lite",
             max_tokens: 256,
@@ -341,11 +357,15 @@ describe("ts/README.md quickstart snippets", () => {
           messages: [userMessage("Say hello.")],
         });
 
-        const liveResponse = await recorder.dispatch(request);
+        const recordingChat = recorder.chat;
+        if (recordingChat === undefined) {
+          throw new Error("the recorded provider has no chat");
+        }
+        const liveResponse = await recordingChat.dispatch(request);
         const cassette = recorder.toCassette("hello-turn-1");
 
         using replayer = ReplayProvider.fromCassette("openai", cassette);
-        const replayedResponse = await replayer.dispatch(request);
+        const replayedResponse = await replayer.chat.dispatch(request);
         expect(responseText(liveResponse)).toBe(responseText(replayedResponse));
       },
     );
@@ -394,7 +414,7 @@ describe("ts/README.md quickstart snippets", () => {
             aliases: ["luna"],
             context_window: 200_000,
             max_output: 16_384,
-            capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+            capabilities: ["streaming", "tool_use", "structured_outputs"],
           }),
           parseModelSpec({
             provider: "gemini",
@@ -402,7 +422,7 @@ describe("ts/README.md quickstart snippets", () => {
             aliases: ["flash-lite"],
             context_window: 1_048_576,
             max_output: 65_536,
-            capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+            capabilities: ["streaming", "tool_use", "structured_outputs"],
           }),
           parseModelSpec({
             provider: "anthropic",
@@ -410,7 +430,7 @@ describe("ts/README.md quickstart snippets", () => {
             aliases: ["sonnet"],
             context_window: 200_000,
             max_output: 16_384,
-            capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+            capabilities: ["streaming", "tool_use", "structured_outputs"],
           }),
         ];
 

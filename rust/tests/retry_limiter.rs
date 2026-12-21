@@ -4,8 +4,8 @@
 
 use descoped_llm_client::{
     AimdCore, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome, CallEndEvent, CallInfo,
-    CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProvider, LlmProviderError,
-    LlmRequest, Message, Operation, Permit, ProviderKind, ProviderProfile, ProviderProfileParams,
+    CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProviderError, LlmRequest, Message,
+    Operation, Permit, Provider, ProviderKind, ProviderProfile, ProviderProfileParams,
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
     RetryPolicy, RetrySource, collect_stream, create_provider,
 };
@@ -25,7 +25,7 @@ impl LlmObserver for Attempts {
 }
 
 /// A provider whose every attempt fails as a transport error: nothing listens on port 1.
-fn unreachable_provider(options: ClientOptions) -> Arc<dyn LlmProvider> {
+fn unreachable_provider(options: ClientOptions) -> Arc<dyn Provider> {
     let profile = ProviderProfile::new(
         ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
             .with_base_url("http://127.0.0.1:1"),
@@ -47,6 +47,8 @@ async fn dispatch_observed(
         ..options
     });
     let result = provider
+        .chat()
+        .expect("a chat provider")
         .dispatch(request(), &CancellationToken::new())
         .await
         .map(|_| ());
@@ -141,6 +143,8 @@ async fn a_panicking_on_success_is_ignored() {
     };
     let response = create_provider(profile, None, options)
         .unwrap()
+        .chat()
+        .expect("a chat provider")
         .dispatch(request(), &CancellationToken::new())
         .await
         .unwrap();
@@ -518,6 +522,8 @@ async fn the_largest_durations_do_not_panic() {
 
     let (base_url, server) = answer_once("application/json", PONG);
     let unary = provider(base_url)
+        .chat()
+        .expect("a chat provider")
         .dispatch(request(), &cancel)
         .await
         .unwrap();
@@ -529,6 +535,8 @@ async fn the_largest_durations_do_not_panic() {
         "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
     );
     let stream = provider(base_url)
+        .chat()
+        .expect("a chat provider")
         .dispatch_stream(request(), &cancel)
         .await
         .unwrap();
@@ -608,6 +616,8 @@ async fn the_observer_sees_the_callers_context() {
     let provider = create_provider(profile, None, options).unwrap();
     WithRequestId(Box::pin(async {
         let stream = provider
+            .chat()
+            .expect("a chat provider")
             .dispatch_stream(request(), &CancellationToken::new())
             .await
             .unwrap();

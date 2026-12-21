@@ -25,7 +25,7 @@ dedicated Responses adapter.
 | Facade and factories | `lib.rs`, `adapters/mod.rs` | `index.ts`, `adapters/index.ts` | `__init__.py`, `factories.py`, `adapters/__init__.py` | `LlmProviders.java` | `adapter_common.go` |
 | Core types and errors | `types.rs`, `error.rs` | `types.ts`, `error.ts`, `exhaustive.ts` | `types.py`, `error.py` | Root package types, `json/`, `error/` | `types.go`, `errors.go` |
 | Profile and credential | `profile.rs`, `credential.rs` | `profile.ts`, `credential.ts` | `profile.py`, `credential.py` | `ProviderProfile*.java`, `ProviderCredential.java`, `*Secret*.java` | `profile.go`, `credential.go` |
-| Provider and preflight | `provider.rs` | `provider.ts` | `provider.py` | `LlmProvider.java`, `ClientOptions.java`, `Preflight.java` | `provider.go` |
+| Provider, chat and preflight | `provider.rs` | `provider.ts` | `provider.py` | `Provider.java`, `Chat.java`, `ClientOptions.java`, `Preflight.java` | `provider.go` |
 | Model routing | `routing.rs` | `routing.ts` | `routing.py` | `routing/ModelRouter.java` | `routing.go` |
 | Schema and coercion | `schema.rs` | `schema.ts` | `schema.py` | `schema/SchemaValidator.java`, `schema/ToolCoercion.java` | `schema.go` |
 | Wire adapters | `adapters/openai_responses.rs`, `openai_chat.rs`, `gemini.rs`, `anthropic.rs` | `adapters/openai_responses.ts`, `openai_chat.ts`, `gemini.ts`, `anthropic.ts`, `shared.ts` | `adapters/openai_responses.py`, `openai_chat.py`, `gemini.py`, `anthropic.py`, `_common.py` | `internal/adapters/` (`*Provider.java`, `AdapterSupport.java`) | `adapter_openai_responses.go`, `adapter_openai_chat.go`, `adapter_gemini.go`, `adapter_anthropic.go` |

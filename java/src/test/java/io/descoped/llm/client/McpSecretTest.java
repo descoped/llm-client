@@ -105,14 +105,14 @@ final class McpSecretTest {
         token.close();
         // A port nothing listens on: a call that went out would fail as transport, not
         // configuration.
-        try (LlmProvider provider =
+        try (Provider provider =
                 LlmProviders.anthropic(
                         "sk-ant-test",
                         "http://127.0.0.1:9",
                         ClientOptions.builder().observer(observer).build())) {
             CancellationToken none = CancellationToken.none();
             LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> provider.dispatch(request, none));
+                    assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request, none));
             assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
             assertFalse(ex.getMessage().contains(TOKEN));
         }

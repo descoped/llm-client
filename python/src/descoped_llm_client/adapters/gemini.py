@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Any, assert_never
 from urllib.parse import quote
 
+from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     as_token_count,
     as_token_count_or_none,
@@ -64,18 +65,18 @@ from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
     CancellationToken,
+    Chat,
     ClientOptions,
     Embedder,
     ImageGenerator,
-    LlmProvider,
+    Provider,
     SpeechGenerator,
     Transcriber,
-    coerce_request,
-    preflight_check,
 )
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     Base64Source,
+    ChatCapability,
     Citation,
     CitationChunk,
     CodeExecution,
@@ -100,7 +101,6 @@ from descoped_llm_client.types import (
     ModelIdChunk,
     ModelInfo,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     ProviderTool,
     ProviderToolBlock,
@@ -144,25 +144,24 @@ from descoped_llm_client.types import (
 
 GEMINI_DEFAULT_BASE_URL: str = "https://generativelanguage.googleapis.com"
 
-_DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
+_DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
     {
-        ProviderCapability.BASIC_COMPLETION,
-        ProviderCapability.STREAMING,
-        ProviderCapability.TOOL_USE,
-        ProviderCapability.STRUCTURED_OUTPUTS,
-        ProviderCapability.MULTI_TURN_REASONING,
-        ProviderCapability.PROMPT_CACHING,
-        ProviderCapability.WEB_SEARCH,
-        ProviderCapability.WEB_FETCH,
-        ProviderCapability.CODE_EXECUTION,
-        ProviderCapability.MCP,
-        ProviderCapability.COMPUTER_USE,
-        ProviderCapability.FILE_SEARCH,
+        ChatCapability.STREAMING,
+        ChatCapability.TOOL_USE,
+        ChatCapability.STRUCTURED_OUTPUTS,
+        ChatCapability.MULTI_TURN_REASONING,
+        ChatCapability.PROMPT_CACHING,
+        ChatCapability.WEB_SEARCH,
+        ChatCapability.WEB_FETCH,
+        ChatCapability.CODE_EXECUTION,
+        ChatCapability.MCP,
+        ChatCapability.COMPUTER_USE,
+        ChatCapability.FILE_SEARCH,
     }
 )
 
 
-class GeminiProvider(LlmProvider):
+class GeminiProvider(Provider):
     """Google Gemini Developer API and Vertex AI adapter."""
 
     def __init__(
@@ -194,11 +193,6 @@ class GeminiProvider(LlmProvider):
         self._profile = profile
         self._credential: ProviderCredential = cloned
         self._auth_mode = cloned.auth_mode()
-        self._capabilities = (
-            opts.capabilities_override
-            if opts.capabilities_override is not None
-            else _DEFAULT_CAPABILITIES
-        )
         try:
             self._egress = HttpEgress(opts, profile)
         except BaseException:
@@ -206,6 +200,21 @@ class GeminiProvider(LlmProvider):
             cloned.close()
             raise
         self._closed: bool = False
+        self._chat = HttpChat(
+            ChatConnection(
+                kind=ProviderKind.GEMINI,
+                auth_mode=self._auth_mode,
+                capabilities=(
+                    opts.chat_capabilities_override
+                    if opts.chat_capabilities_override is not None
+                    else _DEFAULT_CAPABILITIES
+                ),
+                min_output_tokens=1,
+                is_closed=lambda: self._closed,
+                send=self._send,
+                open_stream=self._open_stream,
+            )
+        )
 
     def _endpoint_url(self, model: str, *, stream: bool) -> str:
         action = "streamGenerateContent?alt=sse" if stream else "generateContent"
@@ -274,8 +283,8 @@ class GeminiProvider(LlmProvider):
     def auth_mode(self) -> ProviderAuthMode:
         return self._auth_mode
 
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return self._capabilities
+    def chat(self) -> Chat:
+        return self._chat
 
     def embedder(self) -> Embedder | None:
         """None when the credential is `gcp_adc` (spec §7.2)."""
@@ -360,20 +369,7 @@ class GeminiProvider(LlmProvider):
             )
         )
 
-    def min_output_tokens(self) -> int:
-        return 1
-
-    async def dispatch(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> LlmResponse:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, False, cancel)
+    async def _send(self, req: LlmRequest, cancel: CancellationToken | None) -> LlmResponse:
         body = _build_gemini_body(req)
 
         model = req.model
@@ -402,17 +398,7 @@ class GeminiProvider(LlmProvider):
             lambda response: response.usage,
         )
 
-    async def dispatch_stream(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> ChunkStream:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, True, cancel)
+    async def _open_stream(self, req: LlmRequest, cancel: CancellationToken | None) -> ChunkStream:
         body = _build_gemini_body(req)
 
         head = await self._egress.stream(
@@ -787,7 +773,7 @@ def _provider_tool(provider_tool: ProviderTool) -> dict[str, Any]:
             return _wire_mcp_servers(provider_tool)
         case ToolSearch():
             # Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
-            raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_SEARCH)
+            raise LlmProviderError.capability_unsupported(ChatCapability.TOOL_SEARCH)
         case _:
             assert_never(provider_tool)
 

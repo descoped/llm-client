@@ -74,11 +74,11 @@ final class RetryLimiterTest {
                                 .build());
         LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
         CancellationToken cancel = CancellationToken.create();
-        try (LlmProvider provider =
+        try (Provider provider =
                 LlmProviders.create(profile, null, options.observer(observer).build())) {
             LlmProviderException ex =
                     assertThrows(
-                            LlmProviderException.class, () -> provider.dispatch(request, cancel));
+                            LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request, cancel));
             return new Observed(ex.error(), List.copyOf(observer.events));
         }
     }
@@ -145,12 +145,12 @@ final class RetryLimiterTest {
                                 return null;
                             });
             requestId.set("req-7");
-            try (LlmProvider provider =
+            try (Provider provider =
                             LlmProviders.openaiCompatible(
                                     "http://127.0.0.1:" + listener.getLocalPort(),
                                     ClientOptions.builder().observer(observer).build());
                     var stream =
-                            provider.dispatchStream(
+                            provider.chat().orElseThrow().dispatchStream(
                                     LlmRequest.builder("m", List.of(Message.user("ping")), 16)
                                             .build())) {
                 stream.collect(_ -> {});
@@ -331,12 +331,12 @@ final class RetryLimiterTest {
                                             "loopback", ProviderKind.OPENAI_COMPATIBLE)
                                     .baseUrl("http://127.0.0.1:" + listener.getLocalPort())
                                     .build());
-            try (LlmProvider provider =
+            try (Provider provider =
                     LlmProviders.create(
                             profile, null, ClientOptions.builder().retryPolicy(throwing).build())) {
                 assertEquals(
                         "pong",
-                        provider.dispatch(
+                        provider.chat().orElseThrow().dispatch(
                                         LlmRequest.builder("m", List.of(Message.user("ping")), 16)
                                                 .build(),
                                         CancellationToken.create())
