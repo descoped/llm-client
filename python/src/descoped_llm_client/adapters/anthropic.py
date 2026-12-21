@@ -246,7 +246,6 @@ class AnthropicProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_anthropic_body(req, stream=False)
-        url = self._endpoint_url()
         mcp = has_mcp(req)
 
         model = req.model
@@ -263,8 +262,12 @@ class AnthropicProvider(LlmProvider):
         return await self._egress.unary(
             cancel,
             CallSpec.dispatch(model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False, mcp=mcp), content=json_body(body)
+                "POST",
+                self._endpoint_url(),
+                headers=self._headers(stream=False, mcp=mcp),
+                content=json_body(body),
             ),
             lambda resp: _classify_anthropic_error(resp, model),
             parse,
@@ -283,14 +286,17 @@ class AnthropicProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_anthropic_body(req, stream=True)
-        url = self._endpoint_url()
         mcp = has_mcp(req)
 
         head = await self._egress.stream(
             cancel,
             CallSpec.dispatch_stream(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True, mcp=mcp), content=json_body(body)
+                "POST",
+                self._endpoint_url(),
+                headers=self._headers(stream=True, mcp=mcp),
+                content=json_body(body),
             ),
             lambda resp: _classify_anthropic_error(resp, req.model),
         )
@@ -314,12 +320,12 @@ class AnthropicProvider(LlmProvider):
         call = CallSpec.list_models()
 
         for page in range(1, MAX_MODEL_LIST_PAGES + 1):
-            url = self._models_url(after_id)
             val = await self._egress.unary(
                 cancel,
                 call,
-                lambda client, _url=url: client.build_request(
-                    "GET", _url, headers=self._auth_and_version_headers()
+                # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+                lambda client, _cursor=after_id: client.build_request(
+                    "GET", self._models_url(_cursor), headers=self._auth_and_version_headers()
                 ),
                 lambda resp: _classify_anthropic_error(resp, ""),
                 _parse_models_page,

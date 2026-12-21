@@ -60,16 +60,16 @@ export class HttpTranscriber implements Transcriber {
   ): Promise<TranscriptionResponse> {
     const connection = this.#connection;
     const audio = preflight(connection, request, signal);
-    const { contentType, body } = connection.body(request, audio);
-    const url = connection.url(request.model);
+    const body = connection.body(request, audio);
     return connection.egress.unary(
       signal,
       CallSpec.transcribe(request.model),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: connection.url(request.model),
         method: "POST",
-        headers: { ...connection.headers(), "content-type": contentType },
-        body,
+        headers: { ...connection.headers(), "content-type": body.contentType },
+        body: body.encode(),
       }),
       (resp) => connection.classifyError(resp, request.model),
       (raw) => complete(request, connection.read(raw, request)),

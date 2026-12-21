@@ -522,9 +522,6 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 	if err := refuseNonValueVariants(req); err != nil {
 		return err
 	}
-	if !wellFormedText(reflect.ValueOf(req), map[visit]bool{}) {
-		return NewConfigurationError(errNotWellFormed)
-	}
 	return nil
 }
 
@@ -852,16 +849,24 @@ type visit struct {
 	length int
 }
 
+// credentialPointer is the type wellFormedText does not enter.
+var credentialPointer = reflect.TypeFor[*ProviderCredential]()
+
 // errNotWellFormed is the configuration error for text that is not well-formed Unicode.
 const errNotWellFormed = "request is not encodable: a string is not well-formed Unicode"
 
 // wellFormedText reports whether every string reachable from v is valid UTF-8 (spec §7,
 // "Well-formed text"): encoding/json would send each invalid byte as U+FFFD without a word. Every
-// string of a request goes through here, in one pass before any network call; byte slices are
+// string of a request goes through here, in one pass as the request is built for an attempt; byte slices are
 // opaque values, not text. It reads values only, never through Interface, so unexported fields
 // are read too. seen holds the maps, slices and pointers already entered, so that a value that
-// contains itself ends the walk; encoding/json then reports the cycle.
+// contains itself ends the walk; encoding/json then reports the cycle. A credential, such as an MCP
+// server's authorization, is not entered: it holds a secret, not text of the request, its token is
+// printable ASCII from the start, and the caller may close it while the call runs.
 func wellFormedText(v reflect.Value, seen map[visit]bool) bool {
+	if v.Kind() == reflect.Pointer && v.Type() == credentialPointer {
+		return true
+	}
 	switch v.Kind() {
 	case reflect.Map, reflect.Slice, reflect.Pointer:
 		if v.IsNil() {

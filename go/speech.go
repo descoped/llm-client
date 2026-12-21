@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 )
 
 // SpeechGenerator reads a text aloud, with the provider's credential, limiter, retry policy and observer
@@ -274,22 +273,8 @@ func (g *httpSpeechGenerator) GenerateSpeech(ctx context.Context, req SpeechRequ
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := g.url(req)
-	if err != nil {
-		return nil, err
-	}
 	return unaryTypedCall(g.egress, ctx, generateSpeechCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload.content))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := g.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			httpReq.Header.Set("Content-Type", payload.contentType)
-			return httpReq, nil
-		},
+		g.request(req, payload, g.url, false),
 		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
 		func(contentType string, raw []byte) (*SpeechResponse, error) { return g.read(contentType, raw, req) },
 		speechCallUsage,
@@ -310,23 +295,9 @@ func (g *httpSpeechGenerator) GenerateSpeechStream(ctx context.Context, req Spee
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := g.streamURL(req)
-	if err != nil {
-		return nil, err
-	}
 	call := generateSpeechStreamCall(req.Model)
 	head, err := g.egress.stream(ctx, call,
-		func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload.content))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := g.applyHeaders(httpReq, g.streamEvents); err != nil {
-				return nil, err
-			}
-			httpReq.Header.Set("Content-Type", payload.contentType)
-			return httpReq, nil
-		},
+		g.request(req, payload, g.streamURL, g.streamEvents),
 		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
 	)
 	if err != nil {
@@ -365,7 +336,6 @@ func checkSpeechRequest(kind ProviderKind, req SpeechRequest) error {
 	if !req.Format.IsValid() {
 		return NewConfigurationError("request.format must be wav, pcm or mp3")
 	}
-	texts := []string{req.Model, req.Input}
 	for _, field := range []struct {
 		name  string
 		value *string
@@ -376,7 +346,6 @@ func checkSpeechRequest(kind ProviderKind, req SpeechRequest) error {
 		if *field.value == "" {
 			return NewConfigurationError("request." + field.name + " must not be empty")
 		}
-		texts = append(texts, *field.value)
 	}
 	if req.Speed != nil && (math.IsNaN(*req.Speed) || math.IsInf(*req.Speed, 0) || *req.Speed <= 0) {
 		return NewConfigurationError("request.speed must be a finite number above 0")
@@ -385,12 +354,36 @@ func checkSpeechRequest(kind ProviderKind, req SpeechRequest) error {
 		return NewConfigurationError(
 			"this provider has no field for request.speed; ask for a pace in request.instructions")
 	}
-	for _, text := range texts {
-		if !utf8.ValidString(text) {
-			return NewConfigurationError(errNotWellFormed)
-		}
-	}
 	return nil
+}
+
+// request builds the request of a call at each attempt, once it is admitted (spec §6.2.1): its text checked, its
+// URL written and its body encoded.
+func (g *httpSpeechGenerator) request(
+	req SpeechRequest, payload callBody, url func(SpeechRequest) (string, error), events bool,
+) func(context.Context) (*http.Request, error) {
+	return func(reqCtx context.Context) (*http.Request, error) {
+		if err := requireWellFormed(req); err != nil {
+			return nil, err
+		}
+		endpoint, err := url(req)
+		if err != nil {
+			return nil, err
+		}
+		content, err := payload.encode()
+		if err != nil {
+			return nil, err
+		}
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		if err := g.applyHeaders(httpReq, events); err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", payload.contentType)
+		return httpReq, nil
+	}
 }
 
 // checkSpeechStreamRequest is checkSpeechRequest, and wav on Gemini, whose pieces do not join into one file.

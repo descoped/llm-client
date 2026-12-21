@@ -197,15 +197,14 @@ export class OpenAiResponsesProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
     const body = buildResponsesBody(request, false);
-    const url = this.#endpointUrl();
 
     return this.#egress.unary(
       signal,
       CallSpec.dispatch(request.model),
+      // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl(),
         method: "POST",
         headers: {
           authorization: this.#buildAuthHeader(),
@@ -237,15 +236,14 @@ export class OpenAiResponsesProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
     const body = buildResponsesBody(request, true);
-    const url = this.#endpointUrl();
 
     const head = await this.#egress.stream(
       signal,
       CallSpec.dispatchStream(request.model),
+      // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl(),
         method: "POST",
         headers: {
           authorization: this.#buildAuthHeader(),
@@ -269,12 +267,12 @@ export class OpenAiResponsesProvider implements LlmProvider {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    const url = this.#modelsUrl();
     return this.#egress.unary(
       signal,
       CallSpec.listModels(),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#modelsUrl(),
         method: "GET",
         headers: {
           authorization: this.#buildAuthHeader(),

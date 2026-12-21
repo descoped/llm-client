@@ -372,7 +372,6 @@ class GeminiProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_gemini_body(req)
-        url = self._endpoint_url(req.model, stream=False)
 
         model = req.model
 
@@ -388,8 +387,12 @@ class GeminiProvider(LlmProvider):
         return await self._egress.unary(
             cancel,
             CallSpec.dispatch(model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), content=json_body(body)
+                "POST",
+                self._endpoint_url(req.model, stream=False),
+                headers=self._headers(stream=False),
+                content=json_body(body),
             ),
             lambda resp: _classify_gemini_error(resp, model),
             parse,
@@ -408,13 +411,16 @@ class GeminiProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_gemini_body(req)
-        url = self._endpoint_url(req.model, stream=True)
 
         head = await self._egress.stream(
             cancel,
             CallSpec.dispatch_stream(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True), content=json_body(body)
+                "POST",
+                self._endpoint_url(req.model, stream=True),
+                headers=self._headers(stream=True),
+                content=json_body(body),
             ),
             lambda resp: _classify_gemini_error(resp, req.model),
         )
@@ -442,12 +448,12 @@ class GeminiProvider(LlmProvider):
         call = CallSpec.list_models()
 
         for page in range(1, MAX_MODEL_LIST_PAGES + 1):
-            url = self._models_url(page_token)
             val = await self._egress.unary(
                 cancel,
                 call,
-                lambda client, _url=url: client.build_request(
-                    "GET", _url, headers=self._auth_headers()
+                # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+                lambda client, _cursor=page_token: client.build_request(
+                    "GET", self._models_url(_cursor), headers=self._auth_headers()
                 ),
                 lambda resp: _classify_gemini_error(resp, ""),
                 _parse_models_page,

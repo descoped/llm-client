@@ -10,6 +10,7 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.json.JsonValue;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Objects;
@@ -33,7 +34,8 @@ public final class HttpEmbedder implements Embedder {
 
         URI uri(String model);
 
-        byte[] body(EmbeddingRequest request);
+        /** The body with the provider options in it, which the attempt encodes. */
+        JsonValue.JsonObject body(EmbeddingRequest request);
 
         HttpRequest post(URI uri, byte[] body);
 
@@ -59,14 +61,16 @@ public final class HttpEmbedder implements Embedder {
         connection.checkNotClosed();
         checkRequest(request);
         String model = request.model();
-        byte[] payload = connection.body(request);
-        URI uri = connection.uri(model);
+        JsonValue.JsonObject wire = connection.body(request);
         return connection
                 .egress()
                 .unary(
                         cancel,
                         HttpEgress.CallSpec.embed(model),
-                        () -> connection.post(uri, payload),
+                        // Built at each attempt, once it is admitted (spec §6.2.1).
+                        () ->
+                                connection.post(
+                                        connection.uri(model), AdapterSupport.jsonBody(wire)),
                         resp ->
                                 connection
                                         .textTooLong(resp, model)

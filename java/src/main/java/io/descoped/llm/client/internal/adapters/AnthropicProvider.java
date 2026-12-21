@@ -195,17 +195,17 @@ public final class AnthropicProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        URI uri = endpointUri();
         boolean mcp = hasMcp(request);
 
         String model = request.model();
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                // Built at each attempt, once it is admitted: an MCP server's token is read
+                // then (spec §6.2.1).
                 () ->
                         buildHttpRequest(
-                                uri,
+                                endpointUri(),
                                 AdapterSupport.jsonBody(buildBody(request, false)),
                                 false,
                                 mcp),
@@ -231,17 +231,17 @@ public final class AnthropicProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        URI uri = endpointUri();
         boolean mcp = hasMcp(request);
 
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
-                        // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                        // Built at each attempt, once it is admitted: an MCP server's token is
+                        // read then (spec §6.2.1).
                         () ->
                                 buildHttpRequest(
-                                        uri,
+                                        endpointUri(),
                                         AdapterSupport.jsonBody(buildBody(request, true)),
                                         true,
                                         mcp),
@@ -264,12 +264,13 @@ public final class AnthropicProvider implements LlmProvider {
         HttpEgress.CallSpec call = HttpEgress.CallSpec.listModels();
 
         for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
-            URI uri = modelsUri(afterId);
+            String cursor = afterId;
             JsonValue parsed =
                     egress.unary(
                             cancel,
                             call,
-                            () -> buildGetRequest(uri),
+                            // Built at each attempt, once it is admitted (spec §6.2.1).
+                            () -> buildGetRequest(modelsUri(cursor)),
                             resp -> classifyError(resp, ""),
                             body -> {
                                 try {

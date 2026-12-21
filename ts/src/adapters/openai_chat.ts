@@ -295,20 +295,18 @@ export class OpenAiChatProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = jsonBody(
-      buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options),
-    );
-    const url = this.#endpointUrl("chat/completions");
+    const body = buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options);
 
     const isOpenRouter = this.#dialect === "openrouter";
     return this.#egress.unary(
       signal,
       CallSpec.dispatch(request.model),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl("chat/completions"),
         method: "POST",
         headers: this.#buildHeaders(false),
-        body,
+        body: jsonBody(body),
       }),
       (resp) => this.#classifyError(resp, request.model),
       (raw) => {
@@ -348,19 +346,17 @@ export class OpenAiChatProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = jsonBody(
-      buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options),
-    );
-    const url = this.#endpointUrl("chat/completions");
+    const body = buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options);
 
     const head = await this.#egress.stream(
       signal,
       CallSpec.dispatchStream(request.model),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl("chat/completions"),
         method: "POST",
         headers: this.#buildHeaders(true),
-        body,
+        body: jsonBody(body),
       }),
       (resp) => this.#classifyError(resp, request.model),
     );
@@ -377,12 +373,12 @@ export class OpenAiChatProvider implements LlmProvider {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    const url = this.#modelsUrl();
     return this.#egress.unary(
       signal,
       CallSpec.listModels(),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#modelsUrl(),
         method: "GET",
         headers: this.#buildAuthAndVendorHeaders(),
       }),

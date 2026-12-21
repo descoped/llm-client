@@ -32,7 +32,7 @@ final class Embeddings {
      *
      * @param preferences OpenRouter's {@code provider} object, or {@code null}
      */
-    static byte[] openAiBody(
+    static JsonValue.JsonObject openAiBody(
             EmbeddingRequest request, String encodingFormat, @Nullable JsonValue preferences) {
         JsonValue.JsonObject.Builder body =
                 JsonValue.objectBuilder()
@@ -53,16 +53,14 @@ final class Embeddings {
         if (preferences != null) {
             body.put("provider", preferences);
         }
-        return AdapterSupport.jsonBody(
-                ProviderOptions.addTo(body.build(), request.providerOptions()));
+        return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
     /** One entry per text: several texts as parts of one {@code content} come back as one vector. */
-    static byte[] geminiBody(EmbeddingRequest request) {
+    static JsonValue.JsonObject geminiBody(EmbeddingRequest request) {
         List<JsonValue> requests =
                 request.inputs().stream().map(text -> geminiEntry(request, text)).toList();
-        return AdapterSupport.jsonBody(
-                JsonValue.objectBuilder().put("requests", JsonValue.array(requests)).build());
+        return JsonValue.objectBuilder().put("requests", JsonValue.array(requests)).build();
     }
 
     private static JsonValue geminiEntry(EmbeddingRequest request, String text) {

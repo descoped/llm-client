@@ -225,14 +225,17 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        URI uri = endpointUri(request.model(), false);
-
         String model = request.model();
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
-                () -> buildHttpRequest(uri, AdapterSupport.jsonBody(buildBody(request)), false),
+                // Built at each attempt, once it is admitted: an MCP server's token is read
+                // then (spec §6.2.1).
+                () ->
+                        buildHttpRequest(
+                                endpointUri(model, false),
+                                AdapterSupport.jsonBody(buildBody(request)),
+                                false),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -254,16 +257,18 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        URI uri = endpointUri(request.model(), true);
 
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
-                        // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                        // Built at each attempt, once it is admitted: an MCP server's token is
+                        // read then (spec §6.2.1).
                         () ->
                                 buildHttpRequest(
-                                        uri, AdapterSupport.jsonBody(buildBody(request)), true),
+                                        endpointUri(request.model(), true),
+                                        AdapterSupport.jsonBody(buildBody(request)),
+                                        true),
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
@@ -288,12 +293,13 @@ public final class GeminiProvider implements LlmProvider {
         HttpEgress.CallSpec call = HttpEgress.CallSpec.listModels();
 
         for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
-            URI uri = modelsUri(pageToken);
+            String token = pageToken;
             JsonValue parsed =
                     egress.unary(
                             cancel,
                             call,
-                            () -> buildGetRequest(uri),
+                            // Built at each attempt, once it is admitted (spec §6.2.1).
+                            () -> buildGetRequest(modelsUri(token)),
                             resp -> classifyError(resp, ""),
                             body -> {
                                 try {
@@ -467,7 +473,7 @@ public final class GeminiProvider implements LlmProvider {
         }
 
         @Override
-        public byte[] body(EmbeddingRequest request) {
+        public JsonValue.JsonObject body(EmbeddingRequest request) {
             return Embeddings.geminiBody(request);
         }
 
@@ -505,7 +511,7 @@ public final class GeminiProvider implements LlmProvider {
 
         @Override
         public HttpRequest post(URI uri, CallBody body) {
-            return buildHttpRequest(uri, body.contentType(), body.content(), false);
+            return buildHttpRequest(uri, body.contentType(), body.encode(), false);
         }
 
         @Override
@@ -563,7 +569,7 @@ public final class GeminiProvider implements LlmProvider {
 
         @Override
         public HttpRequest postStream(URI uri, CallBody body) {
-            return buildHttpRequest(uri, body.contentType(), body.content(), true);
+            return buildHttpRequest(uri, body.contentType(), body.encode(), true);
         }
 
         @Override

@@ -226,15 +226,14 @@ export class GeminiProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
     const body = buildGeminiBody(request);
-    const url = this.#endpointUrl(request.model, false);
 
     return this.#egress.unary(
       signal,
       CallSpec.dispatch(request.model),
+      // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl(request.model, false),
         method: "POST",
         headers: this.#buildHeaders(false),
         body: jsonBody(body),
@@ -263,15 +262,14 @@ export class GeminiProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
     const body = buildGeminiBody(request);
-    const url = this.#endpointUrl(request.model, true);
 
     const head = await this.#egress.stream(
       signal,
       CallSpec.dispatchStream(request.model),
+      // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl(request.model, true),
         method: "POST",
         headers: this.#buildHeaders(true),
         body: jsonBody(body),
@@ -303,12 +301,13 @@ export class GeminiProvider implements LlmProvider {
     const call = CallSpec.listModels();
 
     for (let page = 1; page <= MAX_MODEL_LIST_PAGES; page++) {
-      const url = this.#modelsUrl(pageToken);
+      const cursor = pageToken;
       const val = await this.#egress.unary(
         signal,
         call,
+        // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
         () => ({
-          url,
+          url: this.#modelsUrl(cursor),
           method: "GET",
           headers: this.#buildAuthHeaders(),
         }),

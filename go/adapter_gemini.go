@@ -249,11 +249,14 @@ func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	if err != nil {
 		return nil, err
 	}
-	endpoint := p.endpointURL(req.Model, false)
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			endpoint := p.endpointURL(req.Model, false)
 			bodyBytes, err := attemptBody(bodyMap, "Gemini request")
 			if err != nil {
 				return nil, err
@@ -293,11 +296,14 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 	if err != nil {
 		return nil, err
 	}
-	endpoint := p.endpointURL(req.Model, true)
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			endpoint := p.endpointURL(req.Model, true)
 			bodyBytes, err := attemptBody(bodyMap, "Gemini stream request")
 			if err != nil {
 				return nil, err
@@ -413,9 +419,9 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	call := listModelsCall()
 
 	for page := 1; page <= MaxModelListPages; page++ {
-		endpoint := p.modelsURL(pageToken)
 		pageBody, err := unaryCall(p.egress, ctx, call,
 			func(reqCtx context.Context) (*http.Request, error) {
+				endpoint := p.modelsURL(pageToken)
 				httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 				if err != nil {
 					return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))

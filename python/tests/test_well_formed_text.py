@@ -14,13 +14,25 @@ from typing import Any
 import pytest
 
 from descoped_llm_client import (
+    AttemptOutcome,
+    Base64Source,
+    CallInfo,
+    CancellationToken,
+    ClientOptions,
+    EmbeddingRequest,
+    ImageRequest,
     LlmProvider,
     LlmProviderError,
     LlmRequest,
     Message,
+    RateLimitedErrorDetail,
+    RateLimitReason,
     Role,
+    SpeechFormat,
+    SpeechRequest,
     ToolResultBlock,
     ToolUseBlock,
+    TranscriptionRequest,
     anthropic,
     azure_openai,
     gemini,
@@ -141,3 +153,169 @@ async def test_cursor_of_bytes_that_are_not_utf8_is_parse() -> None:
     async for base in _serve(first, last):
         async with anthropic("sk-ant-test", base_url=base) as provider:
             assert await _kind(provider.list_models) == "parse"
+
+
+# spec §6.2.1, step 2: the request is written, its URL and its encoded body included, only once the
+# attempt is admitted. So the answer to text that is not well-formed is the same on every
+# operation: a limiter that refuses answers first, and one that admits gets its permit back with
+# ``configuration``.
+
+
+class _Refusing:
+    async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> _Permit:
+        raise LlmProviderError.rate_limited(RateLimitReason.LIMITER)
+
+
+class _Permit:
+    def __init__(self, released: list[AttemptOutcome]) -> None:
+        self._released = released
+
+    def release(self, outcome: AttemptOutcome) -> None:
+        self._released.append(outcome)
+
+
+class _Admitting:
+    def __init__(self) -> None:
+        self.released: list[AttemptOutcome] = []
+
+    async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> _Permit:
+        return _Permit(self.released)
+
+
+async def _counting_server() -> AsyncIterator[tuple[str, list[int]]]:
+    """A server that counts the requests it gets and answers each with a 500."""
+    received = [0]
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        received[0] += 1
+        writer.write(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}", received
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def _first(stream: Any) -> None:
+    async for _ in stream:
+        return
+
+
+_PNG = Base64Source(media_type="image/png", data="iVBORw0KGgo=")
+_WAV = Base64Source(media_type="audio/wav", data="UklGRg==")
+_SPEECH = SpeechRequest(model="m", input=LONE, format=SpeechFormat.MP3)
+_REPLAY = _request(
+    "m",
+    Message.user("hi"),
+    Message(Role.ASSISTANT, (ToolUseBlock(id="c1", name="t", input={"k": LONE}),)),
+    Message(Role.USER, (ToolResultBlock(tool_use_id="c1", output="ok", is_error=False),)),
+)
+
+
+def _compat(base: str, options: ClientOptions) -> LlmProvider:
+    return openai_compatible(base, options=options)
+
+
+async def _stream(provider: LlmProvider) -> None:
+    await _first(await provider.dispatch_stream(_request("m", Message.user(LONE))))
+
+
+async def _speech_stream(provider: LlmProvider) -> None:
+    generator = provider.speech_generator()
+    assert generator is not None
+    await _first(await generator.generate_speech_stream(_SPEECH))
+
+
+def _embed(provider: LlmProvider) -> Awaitable[Any]:
+    embedder = provider.embedder()
+    assert embedder is not None
+    return embedder.embed(EmbeddingRequest(model="m", inputs=["ok", LONE]))
+
+
+def _image(provider: LlmProvider, *images: Base64Source) -> Awaitable[Any]:
+    generator = provider.image_generator()
+    assert generator is not None
+    return generator.generate_image(ImageRequest(model="m", prompt=LONE, images=images))
+
+
+def _transcribe(provider: LlmProvider) -> Awaitable[Any]:
+    transcriber = provider.transcriber()
+    assert transcriber is not None
+    return transcriber.transcribe(TranscriptionRequest(model="m", audio=_WAV, prompt=LONE))
+
+
+def _speech(provider: LlmProvider) -> Awaitable[Any]:
+    generator = provider.speech_generator()
+    assert generator is not None
+    return generator.generate_speech(_SPEECH)
+
+
+#: Every operation of the attempt loop, each with one string that is not well-formed.
+_OPERATIONS: list[
+    tuple[Callable[[str, ClientOptions], LlmProvider], Callable[[LlmProvider], Awaitable[Any]]]
+] = [
+    (_compat, lambda p: p.dispatch(_request("m", Message.user(LONE)))),
+    (_compat, _stream),
+    (_compat, _embed),
+    (_compat, _image),
+    (_compat, lambda p: _image(p, _PNG)),
+    (_compat, _transcribe),
+    (_compat, _speech),
+    (_compat, _speech_stream),
+    (_compat, lambda p: p.dispatch(_REPLAY)),
+    (
+        lambda base, options: gemini("key", base_url=base, options=options),
+        lambda p: p.dispatch(_request(f"g-{LONE}", Message.user("hi"))),
+    ),
+]
+_IDS = [
+    "dispatch",
+    "dispatch_stream",
+    "embed",
+    "generate_image",
+    "generate_image, an edit",
+    "transcribe",
+    "generate_speech",
+    "generate_speech_stream",
+    "dispatch, JSON inside a string",
+    "dispatch, the model in the URL",
+]
+
+
+async def _error(call: Callable[[], Awaitable[Any]]) -> LlmProviderError:
+    with pytest.raises(LlmProviderError) as caught:
+        await call()
+    return caught.value
+
+
+@pytest.mark.parametrize(("make", "call"), _OPERATIONS, ids=_IDS)
+async def test_a_limiter_that_refuses_answers_before_the_text_is_encoded(
+    make: Callable[[str, ClientOptions], LlmProvider],
+    call: Callable[[LlmProvider], Awaitable[Any]],
+) -> None:
+    async for base, received in _counting_server():
+        async with make(base, ClientOptions(limiter=_Refusing())) as provider:
+            error = await _error(lambda: call(provider))
+        assert error.detail == RateLimitedErrorDetail(reason=RateLimitReason.LIMITER)
+        assert received == [0]
+
+
+@pytest.mark.parametrize(("make", "call"), _OPERATIONS, ids=_IDS)
+async def test_an_admitted_attempt_fails_as_configuration_and_sends_nothing(
+    make: Callable[[str, ClientOptions], LlmProvider],
+    call: Callable[[LlmProvider], Awaitable[Any]],
+) -> None:
+    limiter = _Admitting()
+    async for base, received in _counting_server():
+        async with make(base, ClientOptions(limiter=limiter)) as provider:
+            error = await _error(lambda: call(provider))
+        assert error.kind == "configuration"
+        assert received == [0]
+    assert len(limiter.released) == 1
+    released = limiter.released[0].error
+    assert released is not None and released.kind == "configuration"

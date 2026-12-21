@@ -216,11 +216,14 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 	if err != nil {
 		return nil, err
 	}
-	url := p.endpointURL()
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			url := p.endpointURL()
 			bodyBytes, err := attemptBody(bodyMap, "Responses request")
 			if err != nil {
 				return nil, err
@@ -260,11 +263,14 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 	if err != nil {
 		return nil, err
 	}
-	url := p.endpointURL()
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			url := p.endpointURL()
 			bodyBytes, err := attemptBody(bodyMap, "Responses stream request")
 			if err != nil {
 				return nil, err
@@ -300,9 +306,9 @@ func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	endpoint := p.modelsURL()
 	return unaryCall(p.egress, ctx, listModelsCall(),
 		func(reqCtx context.Context) (*http.Request, error) {
+			endpoint := p.modelsURL()
 			authVal, err := p.authHeaderString()
 			if err != nil {
 				return nil, err

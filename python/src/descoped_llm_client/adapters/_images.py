@@ -76,16 +76,16 @@ class HttpImageGenerator(ImageGenerator):
     ) -> ImageResponse:
         connection = self._connection
         req = _preflight(connection, request, cancel)
-        content_type, content = connection.body(req)
-        url = connection.url(req)
+        body = connection.body(req)
         return await connection.egress.unary(
             cancel,
             CallSpec.generate_image(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
-                url,
-                headers={**connection.headers(), "content-type": content_type},
-                content=content,
+                connection.url(req),
+                headers={**connection.headers(), "content-type": body.content_type},
+                content=body.encode(),
             ),
             lambda resp: connection.classify_error(resp, req.model),
             lambda raw_body: connection.read(raw_body, req.model),

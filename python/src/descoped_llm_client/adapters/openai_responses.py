@@ -298,7 +298,6 @@ class OpenAiResponsesProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_responses_body(req, stream=False)
-        url = self._endpoint_url()
 
         model = req.model
 
@@ -314,8 +313,12 @@ class OpenAiResponsesProvider(LlmProvider):
         return await self._egress.unary(
             cancel,
             CallSpec.dispatch(model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), content=json_body(body)
+                "POST",
+                self._endpoint_url(),
+                headers=self._headers(stream=False),
+                content=json_body(body),
             ),
             lambda resp: _classify_openai_error(resp, model),
             parse,
@@ -334,13 +337,16 @@ class OpenAiResponsesProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_responses_body(req, stream=True)
-        url = self._endpoint_url()
 
         head = await self._egress.stream(
             cancel,
             CallSpec.dispatch_stream(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True), content=json_body(body)
+                "POST",
+                self._endpoint_url(),
+                headers=self._headers(stream=True),
+                content=json_body(body),
             ),
             lambda resp: _classify_openai_error(resp, req.model),
         )
@@ -357,11 +363,13 @@ class OpenAiResponsesProvider(LlmProvider):
             raise LlmProviderError.cancelled()
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
-        url = self._models_url()
         return await self._egress.unary(
             cancel,
             CallSpec.list_models(),
-            lambda client: client.build_request("GET", url, headers=self._auth_headers()),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+            lambda client: client.build_request(
+                "GET", self._models_url(), headers=self._auth_headers()
+            ),
             lambda resp: _classify_openai_error(resp, ""),
             lambda raw_body: parse_openai_models_list(raw_body, include_openrouter_fields=False),
             lambda _models: None,

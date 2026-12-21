@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 )
 
 // ImageGenerator makes an image from a text, or from a text and images, with the provider's credential, limiter,
@@ -225,13 +224,21 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := g.url(req)
-	if err != nil {
-		return nil, err
-	}
 	return unaryCall(g.egress, ctx, generateImageCall(req.Model),
+		// Built at each attempt, once admitted (spec §6.2.1).
 		func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload.content))
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			endpoint, err := g.url(req)
+			if err != nil {
+				return nil, err
+			}
+			content, err := payload.encode()
+			if err != nil {
+				return nil, err
+			}
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 			}
@@ -270,7 +277,6 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 	if req.Size != nil && (req.Size.Width < 1 || req.Size.Height < 1) {
 		return NewConfigurationError("request.size must be at least 1 pixel each way")
 	}
-	texts := []string{req.Model, req.Prompt}
 	for _, field := range []struct {
 		name  string
 		value *string
@@ -281,7 +287,6 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 		if *field.value == "" {
 			return NewConfigurationError("request." + field.name + " must not be empty")
 		}
-		texts = append(texts, *field.value)
 	}
 	if req.Count != nil && *req.Count < 1 {
 		return NewConfigurationError("request.count must be at least 1")
@@ -301,14 +306,6 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 	for _, image := range req.Images {
 		if err := checkImageSource(kind, image); err != nil {
 			return err
-		}
-		if source, ok := image.(URLSource); ok {
-			texts = append(texts, source.URL)
-		}
-	}
-	for _, text := range texts {
-		if !utf8.ValidString(text) {
-			return NewConfigurationError(errNotWellFormed)
 		}
 	}
 	return nil

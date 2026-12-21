@@ -90,13 +90,13 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         checkRequest(request);
         String model = request.model();
         CallBody payload = connection.speechBody(request);
-        URI uri = connection.speechUri(request);
         return connection
                 .egress()
                 .unaryTyped(
                         cancel,
                         HttpEgress.CallSpec.generateSpeech(model),
-                        () -> connection.post(uri, payload),
+                        // Built at each attempt, once it is admitted (spec §6.2.1).
+                        () -> connection.post(connection.speechUri(request), payload),
                         resp -> connection.classifySpeechError(resp, model),
                         (type, body) -> connection.readSpeech(type, body, request),
                         HttpSpeechGenerator::callUsage);
@@ -116,7 +116,6 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         }
         String model = request.model();
         CallBody payload = connection.speechBody(request);
-        URI uri = connection.speechStreamUri(request);
         HttpEgress.CallSpec call = HttpEgress.CallSpec.generateSpeechStream(model);
         HttpEgress.StreamHead head =
                 connection
@@ -124,7 +123,10 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                         .stream(
                                 cancel,
                                 call,
-                                () -> connection.postStream(uri, payload),
+                                // Built at each attempt, once it is admitted (spec §6.2.1).
+                                () ->
+                                        connection.postStream(
+                                                connection.speechStreamUri(request), payload),
                                 resp -> connection.classifySpeechError(resp, model));
         return connection.readSpeechStream(head, call, request, cancel);
     }

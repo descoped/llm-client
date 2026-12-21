@@ -4,8 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   anthropic,
   azureOpenai,
+  type AttemptOutcome,
+  type ClientOptions,
   createRequest,
   gemini,
+  type Limiter,
   LlmClientError,
   type LlmProvider,
   type Message,
@@ -21,13 +24,17 @@ const CLOSED = "http://127.0.0.1:1";
 const LONE = "a\ud800b";
 
 async function kindOf(call: () => Promise<unknown>): Promise<string> {
+  return (await errorOf(call))?.kind ?? "ok";
+}
+
+async function errorOf(call: () => Promise<unknown>): Promise<LlmClientError | undefined> {
   try {
     await call();
   } catch (err) {
     expect(err).toBeInstanceOf(LlmClientError);
-    return (err as LlmClientError).kind;
+    return err as LlmClientError;
   }
-  return "ok";
+  return undefined;
 }
 
 function request(model: string, messages: Message[]) {
@@ -140,5 +147,87 @@ describe("well-formed pagination cursors", () => {
     last = '{"models":[{"name":"models/gemini-n"}]}';
     answered = false;
     expect(await listKind(gemini("key", { base_url: base }))).toBe("parse");
+  });
+});
+
+// spec §6.2.1, step 2: the request is written, its URL and its encoded body included, only once the
+// attempt is admitted. So the answer to text that is not well-formed is the same on every operation:
+// a limiter that refuses answers first, and one that admits gets its permit back with `configuration`.
+describe("well-formed text is checked once an attempt is admitted", () => {
+  let server: Server;
+  let base: string;
+  let received = 0;
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      received += 1;
+      res.writeHead(500).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const PNG = { kind: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } as const;
+  const WAV = { kind: "base64", media_type: "audio/wav", data: "UklGRg==" } as const;
+
+  const first = async (stream: AsyncIterable<unknown>) => {
+    for await (const chunk of stream) {
+      return chunk;
+    }
+    return undefined;
+  };
+
+  const compat = (options: ClientOptions) => openaiCompatible(base, undefined, options);
+  const chat = request("m", [userMessage(LONE)]);
+  const speech = { model: "m", input: LONE, format: "mp3" } as const;
+  const replay = request("m", [
+    userMessage("hi"),
+    { role: "assistant", content: [{ kind: "tool_use", id: "c1", name: "t", input: { k: LONE } }] },
+    { role: "user", content: [{ kind: "tool_result", tool_use_id: "c1", output: "ok", is_error: false }] },
+  ]);
+
+  // Every operation of the attempt loop, each with one string that is not well-formed.
+  const operations: ReadonlyArray<readonly [string, (options: ClientOptions) => Promise<unknown>]> = [
+    ["dispatch", (o) => compat(o).dispatch(chat)],
+    ["dispatch_stream", async (o) => first(await compat(o).dispatchStream(chat))],
+    ["embed", (o) => compat(o).embedder!.embed({ model: "m", inputs: ["ok", LONE] })],
+    ["generate_image", (o) => compat(o).imageGenerator!.generateImage({ model: "m", prompt: LONE })],
+    [
+      "generate_image, an edit",
+      (o) => compat(o).imageGenerator!.generateImage({ model: "m", prompt: LONE, images: [PNG] }),
+    ],
+    ["transcribe", (o) => compat(o).transcriber!.transcribe({ model: "m", audio: WAV, prompt: LONE })],
+    ["generate_speech", (o) => compat(o).speechGenerator!.generateSpeech(speech)],
+    ["generate_speech_stream", async (o) => first(await compat(o).speechGenerator!.generateSpeechStream(speech))],
+    ["dispatch, JSON inside a string", (o) => compat(o).dispatch(replay)],
+    [
+      "dispatch, the model in the URL",
+      (o) => gemini("key", { base_url: base, ...o }).dispatch(request(`g-${LONE}`, [userMessage("hi")])),
+    ],
+  ];
+
+  it.each(operations)("%s: a limiter that refuses answers first", async (_name, call) => {
+    received = 0;
+    const refusing: Limiter = { acquire: () => Promise.reject(LlmClientError.rateLimited("limiter")) };
+    const error = await errorOf(() => call({ limiter: refusing }));
+    expect(error?.error).toEqual({ kind: "rate_limited", reason: "limiter" });
+    expect(received).toBe(0);
+  });
+
+  it.each(operations)("%s: an admitted attempt fails as configuration, sends nothing", async (_name, call) => {
+    received = 0;
+    const released: AttemptOutcome[] = [];
+    const admitting: Limiter = {
+      acquire: () => Promise.resolve({ release: (outcome: AttemptOutcome) => released.push(outcome) }),
+    };
+    const error = await errorOf(() => call({ limiter: admitting }));
+    expect(error?.kind).toBe("configuration");
+    expect(received).toBe(0);
+    expect(released).toHaveLength(1);
+    expect(released[0]?.error?.kind).toBe("configuration");
   });
 });

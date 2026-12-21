@@ -62,13 +62,13 @@ public final class HttpImageGenerator implements ImageGenerator {
         request.images().forEach(this::checkImage);
         String model = request.model();
         CallBody payload = connection.imageBody(request);
-        URI uri = connection.imageUri(request);
         return connection
                 .egress()
                 .unary(
                         cancel,
                         HttpEgress.CallSpec.generateImage(model),
-                        () -> connection.post(uri, payload),
+                        // Built at each attempt, once it is admitted (spec §6.2.1).
+                        () -> connection.post(connection.imageUri(request), payload),
                         resp -> connection.classifyImageError(resp, model),
                         body -> connection.readImages(body, model),
                         HttpImageGenerator::callUsage);

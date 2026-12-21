@@ -102,19 +102,21 @@ export class HttpSpeechGenerator implements SpeechGenerator {
   }
 }
 
-/** Builds the request of a call, once per attempt; the body is made before the first. */
+/**
+ * Writes the request of a call at each attempt, once it is admitted (spec §6.2.1, step 2); the body is made and
+ * checked before the first.
+ */
 function requestBuilder(
   connection: SpeechConnection,
   request: SpeechRequest,
   stream: boolean,
 ): () => OutboundRequest {
-  const { contentType, body } = connection.body(request);
-  const url = connection.url(request, stream);
+  const body = connection.body(request);
   return () => ({
-    url,
+    url: connection.url(request, stream),
     method: "POST",
-    headers: { ...connection.headers(stream), "content-type": contentType },
-    body,
+    headers: { ...connection.headers(stream), "content-type": body.contentType },
+    body: body.encode(),
   });
 }
 

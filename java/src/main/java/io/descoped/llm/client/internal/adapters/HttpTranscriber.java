@@ -63,13 +63,13 @@ public final class HttpTranscriber implements Transcriber {
         Transcriptions.Audio audio = checkAudio(request.audio());
         String model = request.model();
         CallBody payload = connection.transcriptionBody(request, audio);
-        URI uri = connection.transcriptionUri(model);
         return connection
                 .egress()
                 .unary(
                         cancel,
                         HttpEgress.CallSpec.transcribe(model),
-                        () -> connection.post(uri, payload),
+                        // Built at each attempt, once it is admitted (spec §6.2.1).
+                        () -> connection.post(connection.transcriptionUri(model), payload),
                         resp -> connection.classifyError(resp, model),
                         body ->
                                 Transcriptions.complete(
