@@ -14,7 +14,6 @@ import io.descoped.llm.client.observer.LlmObserver;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.Span;
-import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.HistogramPointData;
@@ -104,7 +103,7 @@ class OpenTelemetryObserverTest {
                                 SdkMeterProvider.builder().registerMetricReader(reader).build())
                         .build()) {
             Span parent = sdk.getTracer("app").spanBuilder("handle request").startSpan();
-            try (Scope _ = parent.makeCurrent()) {
+            try (var _ = parent.makeCurrent()) {
                 assertEquals("hi", streamAfterA429(new OpenTelemetryObserver(sdk)));
             }
 
