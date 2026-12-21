@@ -186,6 +186,45 @@ func TestCallerChunkStreamCloseStopsTheSequence(t *testing.T) {
 	stopped(t, returned, "break in All")
 }
 
+// recovered runs f and gives what it panicked with, nil when it did not.
+func recovered(f func()) (p any) {
+	defer func() { p = recover() }()
+	f()
+	return nil
+}
+
+func TestCallerChunkStreamPanicReachesTheConsumer(t *testing.T) {
+	// A panic while the consumer waits for the chunk is raised again by Next, as iter.Pull2's next does.
+	stream := llmclient.NewChunkStream(context.Background(), func(yield func(llmclient.StreamingChunk, error) bool) {
+		if yield(llmclient.TextDeltaChunk{Text: "first"}, nil) {
+			panic("boom")
+		}
+	})
+	if _, ok, err := stream.Next(); !ok || err != nil {
+		t.Fatalf("Next: %v, %v", ok, err)
+	}
+	if p := recovered(func() { _, _, _ = stream.Next() }); p != "boom" {
+		t.Fatalf("Next panicked with %v, want boom", p)
+	}
+	if p := recovered(func() { _ = stream.Close() }); p != nil {
+		t.Errorf("Close after Next raised the panic panicked again: %v", p)
+	}
+
+	// A sequence that yields after yield returned false panics (the runtime's check of a range over a function)
+	// once the consumer has stopped reading: Close raises it, as iter.Pull2's stop does.
+	stream = llmclient.NewChunkStream(context.Background(), func(yield func(llmclient.StreamingChunk, error) bool) {
+		for {
+			yield(llmclient.TextDeltaChunk{Text: "again"}, nil)
+		}
+	})
+	if _, ok, err := stream.Next(); !ok || err != nil {
+		t.Fatalf("Next: %v, %v", ok, err)
+	}
+	if p := recovered(func() { _ = stream.Close() }); p == nil {
+		t.Fatal("Close did not raise the sequence's panic")
+	}
+}
+
 func TestCallerChunkStreamCancelled(t *testing.T) {
 	// Cancelled while the sequence waits: Next gives cancelled, and the sequence returns.
 	ctx, cancel := context.WithCancel(context.Background())

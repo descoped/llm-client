@@ -126,6 +126,9 @@ func (o ClientOptions) withDefaults() ClientOptions {
 type chunkItem[C any] struct {
 	chunk C
 	err   error
+	// panicked is what a caller's sequence panicked with (NewChunkStream, NewSpeechStream): the consumer panics
+	// with it again, as iter.Pull2's next does.
+	panicked any
 }
 
 // chunkKind is what the egress and the observer read of the chunks of one kind of stream.
@@ -180,9 +183,24 @@ func sequenceReader[C any](ctx context.Context, seq iter.Seq2[C, error], kind ch
 	ch := make(chan chunkItem[C])
 	stop := make(chan struct{})
 	returned := make(chan struct{})
+	// Written by the goroutine before it closes returned, read by Close after it: a panic of the sequence that no
+	// Next or All has raised again yet is raised by Close, as iter.Pull2's stop does.
+	var panicked any
+	var delivered bool
 	go func() {
 		defer close(returned)
 		defer close(ch)
+		defer func() {
+			if p := recover(); p != nil {
+				panicked = p
+				select {
+				case ch <- chunkItem[C]{panicked: p}:
+					delivered = true
+				case <-stop:
+				case <-ctx.Done():
+				}
+			}
+		}()
 		for chunk, err := range seq {
 			select {
 			case ch <- chunkItem[C]{chunk: chunk, err: err}:
@@ -199,6 +217,9 @@ func sequenceReader[C any](ctx context.Context, seq iter.Seq2[C, error], kind ch
 	return newChunkReader(ctx, ch, func() {
 		close(stop)
 		<-returned
+		if panicked != nil && !delivered {
+			panic(panicked)
+		}
 	}, kind)
 }
 
@@ -233,6 +254,10 @@ func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
 	}
 	select {
 	case item, ok := <-s.ch:
+		if item.panicked != nil {
+			s.done = true
+			panic(item.panicked)
+		}
 		s.done = !ok || item.err != nil
 		if s.ctx.Err() != nil {
 			s.done = true
@@ -321,9 +346,12 @@ type ChunkStream struct {
 //   - chunks runs in a goroutine of its own and hands over one chunk at a time, when the consumer asks for it;
 //   - an error ends the stream after the chunks before it, and the end of chunks ends it cleanly;
 //   - once ctx is done, Next gives cancelled instead of a chunk, and yield returns false;
-//   - Close makes yield return false and waits for chunks to return, as the stop function of iter.Pull2 does.
+//   - Close makes yield return false and waits for chunks to return, as the stop function of iter.Pull2 does;
+//   - a panic in chunks is raised again by the Next or All that waits for the chunk, or else by Close, as
+//     iter.Pull2 does.
 //
-// So chunks returns when yield returns false, and a wait of its own ends when ctx is done. A nil chunks gives a
+// So chunks returns when yield returns false, and a wait of its own ends when ctx is done. Read the stream to its
+// end or Close it: until then, or until ctx is done, the goroutine running chunks waits. A nil chunks gives a
 // stream that fails every call with configuration.
 func NewChunkStream(ctx context.Context, chunks iter.Seq2[StreamingChunk, error]) *ChunkStream {
 	if chunks == nil {

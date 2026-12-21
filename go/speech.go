@@ -109,7 +109,8 @@ type SpeechStream struct {
 
 // NewSpeechStream makes the SpeechStream of a SpeechGenerator of your own from chunks, read as NewChunkStream reads
 // its chunks: one at a time in a goroutine of its own, ended by an error, cancelled when ctx is done, and stopped by
-// Close, which waits for chunks to return. A nil chunks gives a stream that fails every call with configuration.
+// Close, which waits for chunks to return; a panic in chunks is raised again in the consumer. A nil chunks gives a
+// stream that fails every call with configuration.
 func NewSpeechStream(ctx context.Context, chunks iter.Seq2[SpeechChunk, error]) *SpeechStream {
 	if chunks == nil {
 		return &SpeechStream{}
