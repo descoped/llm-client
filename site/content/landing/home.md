@@ -167,7 +167,7 @@ stable-diffusion.cpp.
 | Call | What it does | Hosted vendors | On your own machine |
 |---|---|---|---|
 | `embedder()` | Turns texts into vectors | OpenAI, Gemini, OpenRouter, Azure OpenAI | Ollama, LM Studio, llama.cpp |
-| `transcriber()` | Turns a recording into text, with word times and speakers | OpenAI, Gemini, OpenRouter | OpenAI-compatible servers |
+| `transcriber()` | Turns a recording into text, with word times, and speakers where the vendor has them | OpenAI, Gemini, OpenRouter | OpenAI-compatible servers |
 | `speech_generator()` | Reads a text aloud, whole or as a stream | Gemini, OpenRouter | llama.cpp with Qwen3-TTS |
 | `image_generator()` | Makes images from a text and changes images you have | OpenAI, Gemini, OpenRouter | Diffusion models in stable-diffusion.cpp |
 

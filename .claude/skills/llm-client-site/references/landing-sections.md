@@ -7,14 +7,14 @@ without its place in the code or a run.
 
 ## Contents
 
-- 1 to 5: the call, how it travels and its result
-- 6 to 9: what the library does around the call
-- 10 to 13: how it is built and how to start
+- 1 to 7: the call, how it travels, its result and what else a provider offers
+- 8 to 11: what the library does around the call
+- 12 to 15: how it is built and how to start
 
 ## 1 One call that works with every vendor (row-wide, code beside text; no figure, the topology follows in section 2)
 
 - **Question**: What do I write to get an answer from a model?
-- **About**: one request type, one response type, one call (`dispatch`, `dispatch_stream`). The five provider kinds and
+- **About**: one request type, one response type, one call (`dispatch`, `dispatch_stream`). The provider kinds and
   the wire each one speaks: `anthropic` (Messages), `openai` (Responses), `openai_compatible` (Chat Completions, Azure,
   a local server on loopback), `gemini` (Developer API and Vertex), `openrouter`. The caller supplies `model` and
   `max_tokens` every time.
@@ -58,22 +58,22 @@ without its place in the code or a run.
 - **Code**: sse and aggregator files, the streaming TCK scenarios (`streaming-tool-call-parity`).
 - **Figure**: chunks arrive on a line and fold into the response, ending at the same box as the plain call.
 
-## 5a Embeddings, transcription, speech and images from the same provider (row-wide; a table beside the text)
+## 6 Embeddings, transcription, speech and images from the same provider (row-wide; a table beside the text)
 
 - **Question**: Can I use the same library for embeddings, audio and images?
 - **About**: the embedder, transcriber, speech generator and image generator a provider gives out where its vendor
   offers one; the hosted vendors and the servers on your own machine (diffusion models included) for each.
-- **Code**: the four interfaces and their adapters; `docs/guide/embeddings.md`, `transcription.md`, `speech.md`,
-  `images.md` hold the tables.
+- **Code**: the embedder, transcriber, speech generator and image generator and their adapters;
+  `docs/guide/embeddings.md`, `transcription.md`, `speech.md` and `images.md` hold the tables.
 
-## 5b Tools the vendor runs during a call (row-wide; a table beside the text)
+## 7 Tools the vendor runs during a call (row-wide; a table beside the text)
 
 - **Question**: Can the model search the web, run code or call MCP servers through this library?
 - **About**: `provider_tools` and the vendors of each tool, computer use, images and PDFs in tool results, strict
   tools.
 - **Code**: the provider tool types and adapters; `docs/guide/provider-tools.md` and `computer-use.md`.
 
-## 6 Checked before anything is sent (row-thirds)
+## 8 Checked before anything is sent (row-thirds)
 
 - **Question**: What does the library refuse, and what does it do with my key?
 - **About**: three groups of refusals before any network call: parameters (unknown keys, empty or duplicate tool names,
@@ -82,7 +82,7 @@ without its place in the code or a run.
   each provider keeps its own copy and wipes it on close.
 - **Code**: preflight, profile and credential files, the secrets lines of the invariants, the preflight scenarios.
 
-## 7 Retries, timeouts and cancellation (row-thirds)
+## 9 Retries, timeouts and cancellation (row-thirds)
 
 - **Question**: What happens when the network or the vendor is slow or says no?
 - **About**: timeouts and their names (connect, unary deadline, awaiting response, stream idle) with defaults read from
@@ -90,7 +90,7 @@ without its place in the code or a run.
   cancellation as one error kind in every language.
 - **Code**: egress files, retry-policy vectors, the cancel scenarios.
 
-## 8 Watch every attempt with one hook (row-wide, code)
+## 10 Watch every attempt with one hook (row-wide, code)
 
 - **Question**: How do I see what the client did without changing my calls?
 - **About**: `ClientOptions.observer`, two callbacks: attempt end (status, safe headers, duration, the wait before a
@@ -98,23 +98,23 @@ without its place in the code or a run.
   observer that fails never changes a call. Metrics, traces and logs are built on it by the caller.
 - **Code**: spec §6.5, the observer files, the observer scenarios.
 
-## 9 Test your code without a network (row-wide, code)
+## 11 Test your code without a network (row-wide, code)
 
 - **Question**: How do I test code that calls a model?
 - **About**: `RecordingProvider` and `ReplayProvider`; a cassette written in one language replays in another (spec §6.4);
   replay is deterministic and refuses a request it has no answer for.
 - **Code**: cassette files and vectors.
 
-## 10 One specification and one test suite for every language (row-halves, then a figure)
+## 12 One specification and one test suite for every language (row-halves, then a figure)
 
 - **Question**: Why should I trust that they behave the same?
-- **About**: the order a change takes (spec, shared tests, Rust, then the other four); Layer 1 vectors, Layer 2 wire
-  scenarios against a loopback server, the parity gate. This is the section for why the repository is built as it is.
+- **About**: the order a change takes (spec, shared tests, Rust, then the other languages); Layer 1 vectors, Layer 2
+  wire scenarios against a loopback server, the parity gate. This is the section for why the repository is built as it is.
   Do not write case counts.
 - **Code**: `spec/`, `tck/`, `tck/verify_parity.py`, the justfile.
-- **Figure**: one specification feeds one test suite that checks five implementations.
+- **Figure**: one specification feeds one test suite that checks every implementation.
 
-## 11 What llm-client leaves out on purpose (row-thirds)
+## 13 What llm-client leaves out on purpose (row-thirds)
 
 - **Question**: What will I have to build myself?
 - **About**: facts of scope, not apologies: no chains, prompt templates, memory stores, retrieval
@@ -123,14 +123,14 @@ without its place in the code or a run.
   stream back.
 - **Code**: the invariants in `.claude/CLAUDE.md`, the facade.
 
-## 12 Written for developers and AI assistants (row-wide)
+## 14 Written for developers and AI assistants (row-wide)
 
 - **Question**: Can an assistant write correct code with this from the docs alone?
-- **About**: `llms.txt`, a description on every page, complete examples in all five languages, the name table, closed
+- **About**: `llms.txt`, a description on every page, complete examples in every language, the name table, closed
   vocabularies listed in full, the normative specification. Say what is true; do not name a particular assistant.
 - **Code**: the site's `llms.txt` route and the docs.
 
-## 13 Add it to your project (row-wide, code)
+## 15 Add it to your project (row-wide, code)
 
 - **Question**: How do I start?
 - **About**: nothing is published to a registry yet; show the from-source install for each language and the first call,
