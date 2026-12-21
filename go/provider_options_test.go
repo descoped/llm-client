@@ -30,11 +30,15 @@ func TestProviderOptionsTakeAnyGoValue(t *testing.T) {
 		t.Errorf("the caller's preferences changed: %v", preferences)
 	}
 
-	for _, value := range []any{func() {}, "\xff"} {
-		_, err := withProviderOptions(map[string]any{}, map[string]any{"x": value})
-		var refused *LlmProviderError
-		if !errors.As(err, &refused) || refused.Kind != ErrKindConfiguration {
-			t.Errorf("%T: got %v, want a configuration error", value, err)
-		}
+	_, err = withProviderOptions(map[string]any{}, map[string]any{"x": func() {}})
+	var refused *LlmProviderError
+	if !errors.As(err, &refused) || refused.Kind != ErrKindConfiguration {
+		t.Errorf("a func: got %v, want a configuration error", err)
+	}
+
+	// Text that is not UTF-8 is refused when the request is built for an attempt (spec §6.2.1).
+	request := EmbeddingRequest{Model: "m", Inputs: []string{"a"}, ProviderOptions: map[string]any{"x": "\xff"}}
+	if err := requireWellFormed(request); !errors.As(err, &refused) || refused.Kind != ErrKindConfiguration {
+		t.Errorf("text that is not UTF-8: got %v, want a configuration error", err)
 	}
 }

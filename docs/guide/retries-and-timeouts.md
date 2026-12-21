@@ -49,7 +49,9 @@ error and a delay hint.
 ```mermaid
 flowchart TD
     admit["Limiter admits the attempt (when one is set)"] -->|"Refused"| refused["Return rate_limited (reason limiter)"]
-    admit -->|"Admitted"| send["Send HTTP attempt"]
+    admit -->|"Admitted"| build["Build the request: URL, headers, encoded body"]
+    build -->|"Fails"| bfail["Release the permit, return the build's error"]
+    build -->|"Built"| send["Send HTTP attempt"]
     send --> classify["Classify: typed error and delay hint"]
     classify --> release["Release the permit with the outcome"]
     release --> kind{"Failed before a 2xx head, and retryable in kind?"}
@@ -68,6 +70,10 @@ flowchart TD
   head. Once a vendor has answered `2xx`, nothing is sent twice and no stream chunk is repeated. A request ended by
   a `5xx` or a connection reset may already have run at the vendor, and been billed; a policy that retries it sends
   it again.
+- **Built after admission.** Every operation builds its request inside the attempt, after the limiter admits it: the
+  URL, the headers with the credential, and the body encoded to bytes. A provider or MCP credential closed while the
+  attempt waited, or text that is not well-formed Unicode, fails there as `configuration`; nothing is sent and the
+  permit is released with that error. A limiter that refuses the attempt answers first.
 - **One release per permit.** A unary attempt releases its permit when its response is parsed or fails. A stream
   releases it when the stream ends or fails, and a stream closed early is released as `cancelled` with its `2xx`
   status. Every path releases exactly once, cancellation included.

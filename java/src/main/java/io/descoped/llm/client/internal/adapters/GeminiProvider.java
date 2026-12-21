@@ -225,14 +225,15 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        URI uri = endpointUri(request.model(), false);
-
+        McpTokens.Slots tokens = new McpTokens.Slots();
+        JsonValue.JsonObject wire = buildBody(request, tokens);
         String model = request.model();
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
-                () -> buildHttpRequest(uri, AdapterSupport.jsonBody(buildBody(request)), false),
+                // Built at each attempt, once it is admitted: an MCP server's token is read
+                // then (spec §6.2.1).
+                () -> buildHttpRequest(endpointUri(model, false), tokens.encode(wire), false),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -254,16 +255,20 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        URI uri = endpointUri(request.model(), true);
+        McpTokens.Slots tokens = new McpTokens.Slots();
+        JsonValue.JsonObject wire = buildBody(request, tokens);
 
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
-                        // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                        // Built at each attempt, once it is admitted: an MCP server's token is
+                        // read then (spec §6.2.1).
                         () ->
                                 buildHttpRequest(
-                                        uri, AdapterSupport.jsonBody(buildBody(request)), true),
+                                        endpointUri(request.model(), true),
+                                        tokens.encode(wire),
+                                        true),
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
@@ -288,12 +293,13 @@ public final class GeminiProvider implements LlmProvider {
         HttpEgress.CallSpec call = HttpEgress.CallSpec.listModels();
 
         for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
-            URI uri = modelsUri(pageToken);
+            String token = pageToken;
             JsonValue parsed =
                     egress.unary(
                             cancel,
                             call,
-                            () -> buildGetRequest(uri),
+                            // Built at each attempt, once it is admitted (spec §6.2.1).
+                            () -> buildGetRequest(modelsUri(token)),
                             resp -> classifyError(resp, ""),
                             body -> {
                                 try {
@@ -467,7 +473,7 @@ public final class GeminiProvider implements LlmProvider {
         }
 
         @Override
-        public byte[] body(EmbeddingRequest request) {
+        public JsonValue.JsonObject body(EmbeddingRequest request) {
             return Embeddings.geminiBody(request);
         }
 
@@ -505,7 +511,7 @@ public final class GeminiProvider implements LlmProvider {
 
         @Override
         public HttpRequest post(URI uri, CallBody body) {
-            return buildHttpRequest(uri, body.contentType(), body.content(), false);
+            return buildHttpRequest(uri, body.contentType(), body.encode(), false);
         }
 
         @Override
@@ -563,7 +569,7 @@ public final class GeminiProvider implements LlmProvider {
 
         @Override
         public HttpRequest postStream(URI uri, CallBody body) {
-            return buildHttpRequest(uri, body.contentType(), body.content(), true);
+            return buildHttpRequest(uri, body.contentType(), body.encode(), true);
         }
 
         @Override
@@ -641,7 +647,7 @@ public final class GeminiProvider implements LlmProvider {
         };
     }
 
-    private static JsonValue.JsonObject buildBody(LlmRequest request) {
+    private static JsonValue.JsonObject buildBody(LlmRequest request, McpTokens.Slots tokens) {
         Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
 
         Map<String, String> idToName = new HashMap<>();
@@ -843,7 +849,7 @@ public final class GeminiProvider implements LlmProvider {
                             .build());
         }
         for (ProviderTool tool : request.providerTools()) {
-            tools.add(wireProviderTool(tool));
+            tools.add(wireProviderTool(tool, tokens));
         }
         if (request.computerUse() != null) {
             tools.add(
@@ -941,7 +947,8 @@ public final class GeminiProvider implements LlmProvider {
         return wire.build();
     }
 
-    private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {
+    private static JsonValue.JsonObject wireProviderTool(
+            ProviderTool tool, McpTokens.Slots tokens) {
         return switch (tool) {
             case ProviderTool.WebSearch _ -> toolEntry("googleSearch", JsonValue.objectBuilder());
             case ProviderTool.WebFetch _ -> toolEntry("urlContext", JsonValue.objectBuilder());
@@ -959,7 +966,7 @@ public final class GeminiProvider implements LlmProvider {
                 }
                 yield toolEntry("fileSearch", options);
             }
-            case ProviderTool.Mcp(var servers) -> mcpServers(servers);
+            case ProviderTool.Mcp(var servers) -> mcpServers(servers, tokens);
             // Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
             case ProviderTool.ToolSearch _ ->
                     throw new LlmProviderError.CapabilityUnsupported(tool.capability())
@@ -973,16 +980,16 @@ public final class GeminiProvider implements LlmProvider {
     }
 
     /** One {@code tools} entry with every MCP server, the token as a bearer header (spec §7). */
-    private static JsonValue.JsonObject mcpServers(List<McpServer> servers) {
+    private static JsonValue.JsonObject mcpServers(
+            List<McpServer> servers, McpTokens.Slots tokens) {
         List<JsonValue> wire = new ArrayList<>(servers.size());
         for (McpServer server : servers) {
             JsonValue.JsonObject.Builder transport =
                     JsonValue.objectBuilder().put("url", server.url());
-            String token = McpTokens.token(server);
+            String token = tokens.slot(server, "Bearer ");
             if (token != null) {
                 transport.put(
-                        "headers",
-                        JsonValue.objectBuilder().put("Authorization", "Bearer " + token).build());
+                        "headers", JsonValue.objectBuilder().put("Authorization", token).build());
             }
             wire.add(
                     JsonValue.objectBuilder()

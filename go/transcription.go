@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 // Transcriber turns a recording into text, with the provider's credential, limiter, retry policy and observer
@@ -169,13 +168,21 @@ func (t *httpTranscriber) Transcribe(ctx context.Context, req TranscriptionReque
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := t.url(req.Model)
-	if err != nil {
-		return nil, err
-	}
 	return unaryCall(t.egress, ctx, transcribeCall(req.Model),
+		// Built at each attempt, once admitted (spec §6.2.1).
 		func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload.content))
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			endpoint, err := t.url(req.Model)
+			if err != nil {
+				return nil, err
+			}
+			content, err := payload.encode()
+			if err != nil {
+				return nil, err
+			}
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 			}
@@ -262,16 +269,6 @@ func checkTranscriptionRequest(kind ProviderKind, req TranscriptionRequest) (rec
 	audio, err := checkRecording(kind, fields, req.Audio)
 	if err != nil {
 		return recording{}, err
-	}
-	texts := append([]string{req.Model, audio.url}, req.Languages...)
-	texts = append(texts, req.Vocabulary...)
-	if req.Prompt != nil {
-		texts = append(texts, *req.Prompt)
-	}
-	for _, text := range texts {
-		if !utf8.ValidString(text) {
-			return recording{}, NewConfigurationError(errNotWellFormed)
-		}
 	}
 	return audio, nil
 }

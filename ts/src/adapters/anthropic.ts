@@ -162,15 +162,14 @@ export class AnthropicProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
     const body = buildAnthropicBody(request, false);
-    const url = this.#endpointUrl();
 
     return this.#egress.unary(
       signal,
       CallSpec.dispatch(request.model),
+      // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl(),
         method: "POST",
         headers: this.#buildHeaders(false, hasMcp(request)),
         body: jsonBody(body),
@@ -199,15 +198,14 @@ export class AnthropicProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
     const body = buildAnthropicBody(request, true);
-    const url = this.#endpointUrl();
 
     const head = await this.#egress.stream(
       signal,
       CallSpec.dispatchStream(request.model),
+      // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: this.#endpointUrl(),
         method: "POST",
         headers: this.#buildHeaders(true, hasMcp(request)),
         body: jsonBody(body),
@@ -234,12 +232,13 @@ export class AnthropicProvider implements LlmProvider {
     const call = CallSpec.listModels();
 
     for (let page = 1; page <= MAX_MODEL_LIST_PAGES; page++) {
-      const url = this.#modelsUrl(afterId);
+      const cursor = afterId;
       const val = await this.#egress.unary(
         signal,
         call,
+        // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
         () => ({
-          url,
+          url: this.#modelsUrl(cursor),
           method: "GET",
           headers: this.#buildAuthAndVersionHeaders(false),
         }),

@@ -231,12 +231,15 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 	if err != nil {
 		return nil, err
 	}
-	endpoint := p.endpointURL()
 	mcp := hasMCP(req)
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			endpoint := p.endpointURL()
 			bodyBytes, err := attemptBody(bodyMap, "Anthropic request")
 			if err != nil {
 				return nil, err
@@ -276,12 +279,15 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 	if err != nil {
 		return nil, err
 	}
-	endpoint := p.endpointURL()
 	mcp := hasMCP(req)
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
-			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			// Built at each attempt, once admitted: the text checked, an MCP server's token read (spec §6.2.1).
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			endpoint := p.endpointURL()
 			bodyBytes, err := attemptBody(bodyMap, "Anthropic stream request")
 			if err != nil {
 				return nil, err
@@ -324,9 +330,9 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	call := listModelsCall()
 
 	for page := 1; page <= MaxModelListPages; page++ {
-		endpoint := p.modelsURL(afterID)
 		pageBody, err := unaryCall(p.egress, ctx, call,
 			func(reqCtx context.Context) (*http.Request, error) {
+				endpoint := p.modelsURL(afterID)
 				httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 				if err != nil {
 					return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))

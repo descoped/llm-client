@@ -48,12 +48,17 @@ export class HttpEmbedder implements Embedder {
   async embed(unchecked: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
     const connection = this.#connection;
     const request = preflight(connection, unchecked, signal);
-    const body = jsonBody(connection.body(request));
-    const url = connection.url(request.model);
+    const body = connection.body(request);
     return connection.egress.unary(
       signal,
       CallSpec.embed(request.model),
-      () => ({ url, method: "POST", headers: connection.headers(), body }),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+      () => ({
+        url: connection.url(request.model),
+        method: "POST",
+        headers: connection.headers(),
+        body: jsonBody(body),
+      }),
       (resp) =>
         connection.textTooLong(resp, request.model) ??
         connection.classifyError(resp, request.model),

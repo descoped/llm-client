@@ -352,26 +352,9 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Chat Completions request: %v", err))
-	}
-	endpoint, err := p.endpointURL("chat/completions")
-	if err != nil {
-		return nil, err
-	}
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, false); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.chatRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := decodeJSONMap(rawBody)
@@ -411,26 +394,9 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Chat Completions stream request: %v", err))
-	}
-	endpoint, err := p.endpointURL("chat/completions")
-	if err != nil {
-		return nil, err
-	}
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
-		func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyHeaders(httpReq, true); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		},
+		p.chatRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
 	)
 	if err != nil {
@@ -443,6 +409,32 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 		model:        req.Model,
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
+}
+
+// chatRequest builds the request of a dispatch at each attempt, once it is admitted (spec §6.2.1): its text
+// checked, its URL written and its body encoded.
+func (p *OpenAIChatProvider) chatRequest(req LlmRequest, body map[string]any, stream bool) func(context.Context) (*http.Request, error) {
+	return func(reqCtx context.Context) (*http.Request, error) {
+		if err := requireWellFormed(req); err != nil {
+			return nil, err
+		}
+		endpoint, err := p.endpointURL("chat/completions")
+		if err != nil {
+			return nil, err
+		}
+		bodyBytes, err := attemptBody(body, "Chat Completions request")
+		if err != nil {
+			return nil, err
+		}
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		if err := p.applyHeaders(httpReq, stream); err != nil {
+			return nil, err
+		}
+		return httpReq, nil
+	}
 }
 
 func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any, error) {
@@ -561,12 +553,12 @@ func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	endpoint, err := p.modelsURL()
-	if err != nil {
-		return nil, err
-	}
 	return unaryCall(p.egress, ctx, listModelsCall(),
 		func(reqCtx context.Context) (*http.Request, error) {
+			endpoint, err := p.modelsURL()
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))

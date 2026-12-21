@@ -7308,6 +7308,72 @@
           "model_id": "claude-haiku-5-5"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/err-provider-options-before-admission",
+      "description": "provider_options that would replace a field are refused pre-flight, before the limiter is asked: the recording limiter sees no acquire, also with an MCP server's token in the request",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "model": "claude-other"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        },
+        "limiter_events": []
+      }
     }
   ]
 }

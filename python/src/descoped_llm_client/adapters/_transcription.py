@@ -76,16 +76,16 @@ class HttpTranscriber(Transcriber):
     ) -> TranscriptionResponse:
         connection = self._connection
         req, audio = _preflight(connection, request, cancel)
-        content_type, content = connection.body(req, audio)
-        url = connection.url(req.model)
+        body = connection.body(req, audio)
         return await connection.egress.unary(
             cancel,
             CallSpec.transcribe(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
-                url,
-                headers={**connection.headers(), "content-type": content_type},
-                content=content,
+                connection.url(req.model),
+                headers={**connection.headers(), "content-type": body.content_type},
+                content=body.encode(),
             ),
             lambda resp: connection.classify_error(resp, req.model),
             lambda raw_body: _complete(req, connection.read(raw_body, req.model)),

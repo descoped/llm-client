@@ -59,12 +59,15 @@ class HttpEmbedder(Embedder):
         connection = self._connection
         req = _preflight(connection, request, cancel)
         body = connection.body(req)
-        url = connection.url(req.model)
         return await connection.egress.unary(
             cancel,
             CallSpec.embed(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=connection.headers(), content=json_body(body)
+                "POST",
+                connection.url(req.model),
+                headers=connection.headers(),
+                content=json_body(body),
             ),
             lambda resp: (
                 connection.text_too_long(resp, req.model)

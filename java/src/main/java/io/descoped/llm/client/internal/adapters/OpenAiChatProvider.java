@@ -314,17 +314,18 @@ public final class OpenAiChatProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        byte[] payload =
-                AdapterSupport.jsonBody(
-                        buildBody(request, false, dialect, profile, egress.options()));
-        URI uri = endpointUri("chat/completions");
-
+        JsonValue.JsonObject wire = buildBody(request, false, dialect, profile, egress.options());
         String model = request.model();
         boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                () -> buildHttpRequest(uri, payload, false),
+                // Built at each attempt, once it is admitted (spec §6.2.1).
+                () ->
+                        buildHttpRequest(
+                                endpointUri("chat/completions"),
+                                AdapterSupport.jsonBody(wire),
+                                false),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -366,16 +367,17 @@ public final class OpenAiChatProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        byte[] payload =
-                AdapterSupport.jsonBody(
-                        buildBody(request, true, dialect, profile, egress.options()));
-        URI uri = endpointUri("chat/completions");
-
+        JsonValue.JsonObject wire = buildBody(request, true, dialect, profile, egress.options());
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
-                        () -> buildHttpRequest(uri, payload, true),
+                        // Built at each attempt, once it is admitted (spec §6.2.1).
+                        () ->
+                                buildHttpRequest(
+                                        endpointUri("chat/completions"),
+                                        AdapterSupport.jsonBody(wire),
+                                        true),
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
@@ -389,12 +391,11 @@ public final class OpenAiChatProvider implements LlmProvider {
         Objects.requireNonNull(cancel, "cancel");
         cancel.throwIfCancelled();
         checkNotClosed();
-        URI uri = modelsUri();
-
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.listModels(),
-                () -> buildGetRequest(uri),
+                // Built at each attempt, once it is admitted (spec §6.2.1).
+                () -> buildGetRequest(modelsUri()),
                 resp -> classifyError(resp, ""),
                 body ->
                         AdapterSupport.parseOpenAiModelsList(
@@ -460,7 +461,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         }
 
         @Override
-        public byte[] body(EmbeddingRequest request) {
+        public JsonValue.JsonObject body(EmbeddingRequest request) {
             return switch (dialect) {
                 case OPENROUTER ->
                         Embeddings.openAiBody(
@@ -511,7 +512,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
         @Override
         public HttpRequest post(URI uri, CallBody body) {
-            return buildHttpRequest(uri, body.contentType(), body.content(), false);
+            return buildHttpRequest(uri, body.contentType(), body.encode(), false);
         }
 
         @Override

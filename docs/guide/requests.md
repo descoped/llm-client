@@ -214,7 +214,7 @@ flowchart LR
     MD --> PT["Provider tool options the provider can be sent"]
     PT --> CU["Computer use and results the provider can be sent"]
     CU --> PO["Provider options add to the body"]
-    PO --> HTTP["Encode body & send HTTP"]
+    PO --> HTTP["Attempt loop: admit, encode body, send HTTP"]
 ```
 
 A cancelled token returns `cancelled`, a missing advertised capability returns `capability_unsupported`, and every

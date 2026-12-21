@@ -5,9 +5,14 @@ import type { JsonObject } from "../types.js";
 import { optionParts, withOptions } from "./provider_options.js";
 import { jsonBody, requireWellFormed } from "./shared.js";
 
+/**
+ * A body made and checked before the first attempt, `provider_options` merged in (spec §2.5, step 13). `encode`
+ * writes its bytes at each attempt, once the attempt is admitted (spec §6.2.1, step 2); text in it that is not
+ * well-formed fails there as `configuration`. Every attempt of a call sends the same bytes.
+ */
 export interface CallBody {
   readonly contentType: string;
-  readonly body: string | Buffer;
+  encode(): string | Buffer;
 }
 
 export interface FilePart {
@@ -22,7 +27,8 @@ interface HasOptions {
 }
 
 export function jsonCallBody(body: Record<string, unknown>, request: HasOptions): CallBody {
-  return { contentType: "application/json", body: jsonBody(withOptions(body, request)) };
+  const merged = withOptions(body, request);
+  return { contentType: "application/json", encode: () => jsonBody(merged) };
 }
 
 /** A form (RFC 7578): the text parts, then the provider options, then the files. */
@@ -32,6 +38,7 @@ export function formCallBody(
   request: HasOptions,
 ): CallBody {
   const taken = [...fields.map(([name]) => name), ...files.map(({ name }) => name)];
+  const texts = [...fields, ...optionParts(request, taken)];
   const boundary = randomBytes(32).toString("hex");
   const part = (name: string, rest: string): Buffer =>
     Buffer.from(
@@ -41,16 +48,15 @@ export function formCallBody(
     );
   return {
     contentType: `multipart/form-data; boundary=${boundary}`,
-    body: Buffer.concat([
-      ...[...fields, ...optionParts(request, taken)].map(([name, value]) =>
-        part(name, `\r\n\r\n${value}`),
-      ),
-      ...files.flatMap(({ name, filename, mediaType, bytes }) => [
-        part(name, `; filename="${filename}"\r\nContent-Type: ${mediaType}\r\n`),
-        bytes,
-        Buffer.from("\r\n"),
+    encode: () =>
+      Buffer.concat([
+        ...texts.map(([name, value]) => part(name, `\r\n\r\n${value}`)),
+        ...files.flatMap(({ name, filename, mediaType, bytes }) => [
+          part(name, `; filename="${filename}"\r\nContent-Type: ${mediaType}\r\n`),
+          bytes,
+          Buffer.from("\r\n"),
+        ]),
+        Buffer.from(`--${boundary}--\r\n`),
       ]),
-      Buffer.from(`--${boundary}--\r\n`),
-    ]),
   };
 }

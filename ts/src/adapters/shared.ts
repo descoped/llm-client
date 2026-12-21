@@ -48,7 +48,7 @@ export function compareCodePoints(a: string, b: string): number {
 const NOT_WELL_FORMED = "request is not encodable: a string is not well-formed Unicode";
 
 /** A lone surrogate as `JSON.stringify` writes it: `\udxxx` after an even run of backslashes. */
-const LONE_SURROGATE_ESCAPE = /(?:^|[^\\])(?:\\\\)*\\ud[89a-f][0-9a-f]{2}/;
+const LONE_SURROGATE_ESCAPE = /(?<=(?:^|[^\\])(?:\\\\)*)\\u(d[89a-f][0-9a-f]{2})/;
 
 /** Refuses JSON text that holds a string with a lone surrogate (spec §7, "Well-formed text"). */
 function requireWellFormedJson(text: string): string {
@@ -76,12 +76,18 @@ export function requireWellFormed(text: string): string {
   return text;
 }
 
+const LONE_SURROGATE_ESCAPES = new RegExp(LONE_SURROGATE_ESCAPE.source, "g");
+
 /**
  * JSON written into a string value of a vendor's wire (spec §7, "JSON inside a string"): no
- * whitespace, object keys sorted by code point at every level, non-ASCII text as itself.
+ * whitespace, object keys sorted by code point at every level, non-ASCII text as itself. A lone
+ * surrogate is written as itself too, so the body that holds it is refused when it is encoded for
+ * an attempt (spec §6.2.1, step 2), never sent as an escape.
  */
 export function jsonInString(value: unknown): string {
-  return requireWellFormedJson(writeInString(value));
+  return writeInString(value).replace(LONE_SURROGATE_ESCAPES, (_escape, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
 }
 
 function writeInString(value: unknown): string {

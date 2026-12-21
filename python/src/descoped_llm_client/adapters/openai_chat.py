@@ -509,7 +509,6 @@ class OpenAiChatProvider(LlmProvider):
             reasoning_field=self._profile.reasoning_field,
             options=self._egress.options,
         )
-        url = self._endpoint_url()
 
         model = req.model
         is_openrouter = self._dialect is _ChatDialect.OPENROUTER
@@ -542,8 +541,12 @@ class OpenAiChatProvider(LlmProvider):
         return await self._egress.unary(
             cancel,
             CallSpec.dispatch(model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), content=json_body(body)
+                "POST",
+                self._endpoint_url(),
+                headers=self._headers(stream=False),
+                content=json_body(body),
             ),
             lambda resp: self._classify_error(resp, model),
             parse,
@@ -568,13 +571,16 @@ class OpenAiChatProvider(LlmProvider):
             reasoning_field=self._profile.reasoning_field,
             options=self._egress.options,
         )
-        url = self._endpoint_url()
 
         head = await self._egress.stream(
             cancel,
             CallSpec.dispatch_stream(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True), content=json_body(body)
+                "POST",
+                self._endpoint_url(),
+                headers=self._headers(stream=True),
+                content=json_body(body),
             ),
             lambda resp: self._classify_error(resp, req.model),
         )
@@ -594,12 +600,12 @@ class OpenAiChatProvider(LlmProvider):
             raise LlmProviderError.cancelled()
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
-        url = self._models_url()
         return await self._egress.unary(
             cancel,
             CallSpec.list_models(),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "GET", url, headers=self._auth_and_vendor_headers()
+                "GET", self._models_url(), headers=self._auth_and_vendor_headers()
             ),
             lambda resp: self._classify_error(resp, ""),
             lambda raw_body: parse_openai_models_list(

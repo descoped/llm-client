@@ -4,8 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   anthropic,
   azureOpenai,
+  type AttemptOutcome,
+  type ClientOptions,
   createRequest,
   gemini,
+  type Limiter,
   LlmClientError,
   type LlmProvider,
   type Message,
@@ -21,13 +24,17 @@ const CLOSED = "http://127.0.0.1:1";
 const LONE = "a\ud800b";
 
 async function kindOf(call: () => Promise<unknown>): Promise<string> {
+  return (await errorOf(call))?.kind ?? "ok";
+}
+
+async function errorOf(call: () => Promise<unknown>): Promise<LlmClientError | undefined> {
   try {
     await call();
   } catch (err) {
     expect(err).toBeInstanceOf(LlmClientError);
-    return (err as LlmClientError).kind;
+    return err as LlmClientError;
   }
-  return "ok";
+  return undefined;
 }
 
 function request(model: string, messages: Message[]) {
@@ -140,5 +147,155 @@ describe("well-formed pagination cursors", () => {
     last = '{"models":[{"name":"models/gemini-n"}]}';
     answered = false;
     expect(await listKind(gemini("key", { base_url: base }))).toBe("parse");
+  });
+});
+
+// spec §6.2.1, step 2: the request is written, its URL and its encoded body included, only once the
+// attempt is admitted. So the answer to text that is not well-formed is the same on every operation:
+// a limiter that refuses answers first, and one that admits gets its permit back with `configuration`.
+describe("well-formed text is checked once an attempt is admitted", () => {
+  let server: Server;
+  let base: string;
+  let received = 0;
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      received += 1;
+      res.writeHead(500).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const PNG = { kind: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } as const;
+  const WAV = { kind: "base64", media_type: "audio/wav", data: "UklGRg==" } as const;
+
+  const first = async (stream: AsyncIterable<unknown>) => {
+    for await (const chunk of stream) {
+      return chunk;
+    }
+    return undefined;
+  };
+
+  const compat = (options: ClientOptions) => openaiCompatible(base, undefined, options);
+  const chat = request("m", [userMessage(LONE)]);
+  const speech = { model: "m", input: LONE, format: "mp3" } as const;
+  const replay = request("m", [
+    userMessage("hi"),
+    { role: "assistant", content: [{ kind: "tool_use", id: "c1", name: "t", input: { k: LONE } }] },
+    { role: "user", content: [{ kind: "tool_result", tool_use_id: "c1", output: "ok", is_error: false }] },
+  ]);
+
+  // Every operation of the attempt loop, each with one string that is not well-formed.
+  const operations: ReadonlyArray<readonly [string, (options: ClientOptions) => Promise<unknown>]> = [
+    ["dispatch", (o) => compat(o).dispatch(chat)],
+    ["dispatch_stream", async (o) => first(await compat(o).dispatchStream(chat))],
+    ["embed", (o) => compat(o).embedder!.embed({ model: "m", inputs: ["ok", LONE] })],
+    ["generate_image", (o) => compat(o).imageGenerator!.generateImage({ model: "m", prompt: LONE })],
+    [
+      "generate_image, an edit",
+      (o) => compat(o).imageGenerator!.generateImage({ model: "m", prompt: LONE, images: [PNG] }),
+    ],
+    ["transcribe", (o) => compat(o).transcriber!.transcribe({ model: "m", audio: WAV, prompt: LONE })],
+    ["generate_speech", (o) => compat(o).speechGenerator!.generateSpeech(speech)],
+    ["generate_speech_stream", async (o) => first(await compat(o).speechGenerator!.generateSpeechStream(speech))],
+    ["dispatch, JSON inside a string", (o) => compat(o).dispatch(replay)],
+    [
+      "dispatch, the model in the URL",
+      (o) => gemini("key", { base_url: base, ...o }).dispatch(request(`g-${LONE}`, [userMessage("hi")])),
+    ],
+  ];
+
+  it.each(operations)("%s: a limiter that refuses answers first", async (_name, call) => {
+    received = 0;
+    const refusing: Limiter = { acquire: () => Promise.reject(LlmClientError.rateLimited("limiter")) };
+    const error = await errorOf(() => call({ limiter: refusing }));
+    expect(error?.error).toEqual({ kind: "rate_limited", reason: "limiter" });
+    expect(received).toBe(0);
+  });
+
+  it.each(operations)("%s: an admitted attempt fails as configuration, sends nothing", async (_name, call) => {
+    received = 0;
+    const released: AttemptOutcome[] = [];
+    const admitting: Limiter = {
+      acquire: () => Promise.resolve({ release: (outcome: AttemptOutcome) => released.push(outcome) }),
+    };
+    const error = await errorOf(() => call({ limiter: admitting }));
+    expect(error?.kind).toBe("configuration");
+    expect(received).toBe(0);
+    expect(released).toHaveLength(1);
+    expect(released[0]?.error?.kind).toBe("configuration");
+  });
+});
+
+// A vendor's answer may hold a lone surrogate written as an escape in a tool call's arguments. It
+// reaches the caller as it is, as in Python and Java: only a request refuses text that is not
+// well-formed (spec §7).
+describe("lone surrogates in a vendor's answer", () => {
+  let server: Server;
+  let base: string;
+  let events = "";
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(events);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  async function streamedArgs(provider: LlmProvider): Promise<string> {
+    let args = "";
+    for await (const chunk of await provider.dispatchStream(request("m", [userMessage("hi")]))) {
+      if (chunk.kind === "tool_use_delta") {
+        args += chunk.partial_args;
+      }
+    }
+    return args;
+  }
+
+  it("passes a Gemini function call's arguments on as they are", async () => {
+    const answer = {
+      candidates: [
+        {
+          content: { role: "model", parts: [{ functionCall: { name: "t", args: { k: "x\\ud800" } } }] },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+    };
+    events = `data: ${JSON.stringify(answer).replace("x\\\\ud800", "x\\ud800")}\n\n`;
+    expect(await streamedArgs(gemini("key", { base_url: base }))).toBe('{"k":"x\ud800"}');
+  });
+
+  it("passes an OpenAI computer call's actions on as they are", async () => {
+    const item = { id: "cu_1", type: "computer_call", call_id: "call_1" };
+    const done = { ...item, status: "completed", actions: [{ type: "type", text: "x\\ud800" }] };
+    const event = (type: string, body: Record<string, unknown>) =>
+      `event: ${type}\ndata: ${JSON.stringify({ type, ...body }).replace("x\\\\ud800", "x\\ud800")}\n\n`;
+    events =
+      event("response.output_item.added", { output_index: 0, item: { ...item, status: "in_progress" } }) +
+      event("response.output_item.done", { output_index: 0, item: done }) +
+      event("response.completed", {
+        response: {
+          id: "r",
+          status: "completed",
+          model: "m",
+          output: [done],
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      });
+    expect(await streamedArgs(openai("sk-test", { base_url: base }))).toBe(
+      '{"actions":[{"text":"x\ud800","type":"type"}]}',
+    );
   });
 });

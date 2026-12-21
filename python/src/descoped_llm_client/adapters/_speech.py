@@ -89,16 +89,16 @@ class HttpSpeechGenerator(SpeechGenerator):
     ) -> SpeechResponse:
         connection = self._connection
         req = _preflight(connection, request, cancel)
-        content_type, content = connection.body(req)
-        url = connection.url(req)
+        body = connection.body(req)
         return await connection.egress.unary_typed(
             cancel,
             CallSpec.generate_speech(req.model),
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
-                url,
-                headers={**connection.headers(), "content-type": content_type},
-                content=content,
+                connection.url(req),
+                headers={**connection.headers(), "content-type": body.content_type},
+                content=body.encode(),
             ),
             lambda resp: connection.classify_error(resp, req.model),
             lambda answer_type, raw_body: connection.read(answer_type, raw_body, req),
@@ -118,18 +118,18 @@ class HttpSpeechGenerator(SpeechGenerator):
                 "file and every later piece raw samples; ask for pcm or mp3"
             )
         streaming = connection.streaming
-        content_type, content = connection.body(req)
-        url = streaming.url(req)
+        body = connection.body(req)
         call = CallSpec.generate_speech_stream(req.model)
         egress = connection.egress
         head = await egress.stream(
             cancel,
             call,
+            # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
-                url,
-                headers={**streaming.headers(), "content-type": content_type},
-                content=content,
+                streaming.url(req),
+                headers={**streaming.headers(), "content-type": body.content_type},
+                content=body.encode(),
             ),
             lambda resp: connection.classify_error(resp, req.model),
         )

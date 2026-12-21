@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -489,6 +490,17 @@ func (t mcpToken) MarshalJSON() ([]byte, error) {
 	}
 	defer clear(token)
 	return marshalJSONNoEscape(t.prefix + string(token))
+}
+
+// requireWellFormed refuses a request that holds text that is not well-formed Unicode (spec §7,
+// "Well-formed text"). encoding/json would write such text with U+FFFD in its place, so each build
+// closure checks the call's request before it writes the URL and encodes the body: in step 2 of the
+// attempt loop, once the attempt is admitted (spec §6.2.1), whatever the operation.
+func requireWellFormed(request any) error {
+	if !wellFormedText(reflect.ValueOf(request), map[visit]bool{}) {
+		return NewConfigurationError(errNotWellFormed)
+	}
+	return nil
 }
 
 // attemptBody encodes a request body for one attempt and reads each MCP server's token as it does: a

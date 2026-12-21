@@ -319,6 +319,23 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **TypeScript, Python, Java and Go:** every operation builds its request inside the attempt, once the limiter has
+  admitted it, as the [attempt loop](spec/v0.1.md#621-the-attempt-loop) says: the URL, the headers and the body
+  encoded to bytes. Text that is not [well-formed](spec/v0.1.md#common-request-and-sampling-rules), such as a lone
+  surrogate or bytes that are not UTF-8, now gives the same error on every operation and in every language: a limiter
+  that refuses the attempt answers first with `rate_limited` (`limiter`), and an admitted attempt fails as
+  `configuration`, sends nothing and releases its permit with that error. Until now TypeScript, Java and Go encoded the
+  body of `openai_compatible` and `openrouter` chat, `embed`, `generate_image`, `transcribe`, `generate_speech` and
+  `generate_speech_stream` before admission, and Python that of images, speech and speech to text; Go checked the text
+  of every operation in pre-flight; and a model name in a Gemini URL, or an Azure deployment or API version, failed
+  before admission everywhere. The pre-flight checks stay before the first attempt, a multipart body keeps one
+  boundary for all attempts of a call, and the bytes on the wire are the same. In Java, `dispatch` and
+  `dispatch_stream` of `openai`, `anthropic` and `gemini` put their body together before the first attempt again, so
+  `provider_options` that cannot be merged are refused pre-flight there too, before the limiter is asked; each
+  attempt writes only the token of each MCP server into the place the body keeps for it. TypeScript now writes a lone surrogate in JSON inside
+  a string as it is, as Python and Java do, so the encoding of the body refuses it, and tool arguments read from a
+  vendor's answer no longer fail as `configuration` on one. Rust is not affected: a Rust `String` cannot hold such
+  text.
 - **TypeScript, Java and Go:** an MCP server's `authorization` is read at every attempt of a call, as the
   [spec](spec/v0.1.md#24-conversation-request-and-response-types) says. A credential the caller closes during the call,
   such as while it waits to retry a `429`, ends the call as `configuration`, and that attempt is not sent. Until now

@@ -53,16 +53,16 @@ export class HttpImageGenerator implements ImageGenerator {
   async generateImage(unchecked: ImageRequest, signal?: AbortSignal): Promise<ImageResponse> {
     const connection = this.#connection;
     const request = preflight(connection, unchecked, signal);
-    const { contentType, body } = connection.body(request);
-    const url = connection.url(request);
+    const body = connection.body(request);
     return connection.egress.unary(
       signal,
       CallSpec.generateImage(request.model),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
-        url,
+        url: connection.url(request),
         method: "POST",
-        headers: { ...connection.headers(), "content-type": contentType },
-        body,
+        headers: { ...connection.headers(), "content-type": body.contentType },
+        body: body.encode(),
       }),
       (resp) => connection.classifyError(resp, request.model),
       (raw) => connection.read(raw, request),

@@ -8,11 +8,16 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   AimdLimiter,
+  anthropic,
   collectStream,
   createProvider,
   createRequest,
+  gemini,
   LlmClientError,
+  type LlmProvider,
+  openai,
   openaiCompatible,
+  ProviderCredential,
   ProviderProfile,
   rateLimitReason,
   ResilientRetry,
@@ -480,5 +485,64 @@ describe("rate limit reason", () => {
     expect(LlmClientError.rateLimited("quota", 3).message).toBe(
       "rate limited (quota, retry after 3s)",
     );
+  });
+});
+
+// spec §2.5, step 13: `provider_options` that cannot be merged into the body are refused pre-flight,
+// before any attempt is admitted, so a limiter that would refuse is never asked. An MCP server in the
+// request changes nothing.
+describe("a provider_options refusal comes before admission", () => {
+  const CLOSED = "http://127.0.0.1:1";
+  const kinds: ReadonlyArray<readonly [string, string, (o: ClientOptions) => LlmProvider]> = [
+    ["openai", "model", (o) => openai("sk-test", { base_url: CLOSED, ...o })],
+    ["anthropic", "model", (o) => anthropic("sk-ant-test", { base_url: CLOSED, ...o })],
+    ["gemini", "contents", (o) => gemini("key", { base_url: CLOSED, ...o })],
+    ["openai_compatible", "model", (o) => openaiCompatible(CLOSED, undefined, o)],
+  ];
+
+  it.each(kinds)("%s", async (kind, field, make) => {
+    let acquired = 0;
+    const refusing: Limiter = {
+      acquire: () => {
+        acquired += 1;
+        return Promise.reject(LlmClientError.rateLimited("limiter"));
+      },
+    };
+    using provider = make({ limiter: refusing });
+    const mcp =
+      kind === "openai_compatible"
+        ? {}
+        : {
+            provider_tools: [
+              {
+                kind: "mcp" as const,
+                servers: [
+                  {
+                    name: "docs",
+                    url: "https://mcp.example.com/mcp",
+                    authorization: ProviderCredential.oauthBearer("mcp-token"),
+                  },
+                ],
+              },
+            ],
+          };
+    for (const extra of [{}, mcp]) {
+      const request = createRequest({
+        model: "m",
+        max_tokens: 16,
+        messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
+        provider_options: { [field]: "taken" },
+        ...extra,
+      });
+      await expect(provider.dispatch(request)).rejects.toMatchObject({ kind: "configuration" });
+      const streamed = async () => {
+        for await (const chunk of await provider.dispatchStream(request)) {
+          return chunk;
+        }
+        return undefined;
+      };
+      await expect(streamed()).rejects.toMatchObject({ kind: "configuration" });
+    }
+    expect(acquired).toBe(0);
   });
 });

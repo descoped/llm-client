@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 )
 
 // Embedder turns texts into vectors, with the provider's credential, limiter, retry policy and observer
@@ -117,16 +116,20 @@ func (e *httpEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*Embedd
 	if err != nil {
 		return nil, err
 	}
-	payload, err := marshalJSONNoEscape(body)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal embeddings request: %v", err))
-	}
-	endpoint, err := e.url(req.Model)
-	if err != nil {
-		return nil, err
-	}
 	return unaryCall(e.egress, ctx, embedCall(req.Model),
+		// Built at each attempt, once admitted (spec §6.2.1).
 		func(reqCtx context.Context) (*http.Request, error) {
+			if err := requireWellFormed(req); err != nil {
+				return nil, err
+			}
+			endpoint, err := e.url(req.Model)
+			if err != nil {
+				return nil, err
+			}
+			payload, err := attemptBody(body, "embeddings request")
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -163,12 +166,10 @@ func checkEmbeddingRequest(kind ProviderKind, req EmbeddingRequest) error {
 	if len(req.Inputs) == 0 {
 		return NewConfigurationError("request.inputs must not be empty")
 	}
-	wellFormed := utf8.ValidString(req.Model)
 	for _, text := range req.Inputs {
 		if text == "" {
 			return NewConfigurationError("request.inputs must not hold an empty text")
 		}
-		wellFormed = wellFormed && utf8.ValidString(text)
 	}
 	if req.Dimensions != nil && *req.Dimensions < 1 {
 		return NewConfigurationError("request.dimensions must be at least 1")
@@ -180,10 +181,6 @@ func checkEmbeddingRequest(kind ProviderKind, req EmbeddingRequest) error {
 		if *req.InputType == "" {
 			return NewConfigurationError("request.input_type must not be empty")
 		}
-		wellFormed = wellFormed && utf8.ValidString(*req.InputType)
-	}
-	if !wellFormed {
-		return NewConfigurationError(errNotWellFormed)
 	}
 	return nil
 }

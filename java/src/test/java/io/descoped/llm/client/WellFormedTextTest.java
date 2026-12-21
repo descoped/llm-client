@@ -1,12 +1,17 @@
 package io.descoped.llm.client;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.limiter.AttemptOutcome;
+import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.streaming.ChunkStream;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -16,7 +21,10 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
@@ -129,6 +137,67 @@ class WellFormedTextTest {
                     LlmProviderError.Configuration.class, errorOf(() -> azure.dispatch(req)));
             assertInstanceOf(LlmProviderError.Configuration.class, errorOf(azure::listModels));
         }
+    }
+
+    /**
+     * spec §6.2.1, step 2: the request is built, its body encoded, once the attempt is admitted,
+     * whichever operation it comes through. A limiter that refuses answers first; one that admits
+     * gets its permit back with the {@code configuration} error, and nothing is sent.
+     */
+    @Test
+    void textThatIsNotWellFormedFailsAfterAdmissionOnEveryOperation() throws Exception {
+        List<Map.Entry<String, Call>> calls =
+                List.of(
+                        Map.entry("dispatch", p -> p.dispatch(request("m", Message.user(LONE)))),
+                        Map.entry(
+                                "embed",
+                                p ->
+                                        p.embedder()
+                                                .orElseThrow()
+                                                .embed(new EmbeddingRequest("m", List.of(LONE)))),
+                        Map.entry(
+                                "generate_image",
+                                p ->
+                                        p.imageGenerator()
+                                                .orElseThrow()
+                                                .generateImage(new ImageRequest("m", LONE))));
+        Limiter refusing =
+                (_, _) -> {
+                    throw new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null)
+                            .toException();
+                };
+        List<AttemptOutcome> released = new CopyOnWriteArrayList<>();
+        Limiter admitting = (_, _) -> released::add;
+        List<String> refused = new ArrayList<>();
+        List<String> admitted = new ArrayList<>();
+        for (var call : calls) {
+            try (LlmProvider provider =
+                    LlmProviders.openaiCompatible(
+                            CLOSED, ClientOptions.builder().limiter(refusing).build())) {
+                refused.add(call.getKey() + ": " + errorOf(() -> call.getValue().call(provider)));
+            }
+            released.clear();
+            try (LlmProvider provider =
+                    LlmProviders.openaiCompatible(
+                            CLOSED, ClientOptions.builder().limiter(admitting).build())) {
+                LlmProviderError error = errorOf(() -> call.getValue().call(provider));
+                assertInstanceOf(LlmProviderError.Configuration.class, error, call.getKey());
+                // The permit comes back with the error, and no response: nothing was sent.
+                assertEquals(1, released.size(), call.getKey());
+                assertEquals(error, released.getFirst().error(), call.getKey());
+                assertNull(released.getFirst().httpStatus(), call.getKey());
+                admitted.add(call.getKey() + ": " + error);
+            }
+        }
+        LlmProviderError limiter = new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null);
+        assertEquals(
+                calls.stream().map(call -> call.getKey() + ": " + limiter).toList(), refused);
+        assertEquals(3, admitted.size());
+    }
+
+    @FunctionalInterface
+    private interface Call {
+        void call(LlmProvider provider) throws Exception;
     }
 
     @Test

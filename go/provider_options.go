@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 )
@@ -63,9 +62,6 @@ func providerOptionParts(options map[string]any, taken []string) ([]formField, e
 func checkedProviderOptions(options map[string]any) (map[string]any, error) {
 	if len(options) == 0 {
 		return nil, nil
-	}
-	if !wellFormedText(reflect.ValueOf(options), map[visit]bool{}) {
-		return nil, NewConfigurationError(errNotWellFormed)
 	}
 	plain, err := asPlainJSON(options)
 	if err != nil {
