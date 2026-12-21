@@ -110,7 +110,7 @@ public record RetryParams(
         double baseMs = backoffBase.toNanos() / 1_000_000.0;
         double ceilingMs = backoffCeiling.toNanos() / 1_000_000.0;
         int exponent = Math.min(Math.max(attempt - 1, 0), 1023);
-        double cap = baseMs == 0.0 ? 0.0 : Math.min(baseMs * Math.pow(2.0, exponent), ceilingMs);
+        double cap = Math.min(baseMs * Math.pow(2.0, exponent), ceilingMs);
         double r = random.getAsDouble();
         if (!(r >= 0.0 && r < 1.0)) {
             r = 0.0;
