@@ -46,13 +46,8 @@ export function resolveModelRoute(
   }
 
   const listingProviders = new Set<string>();
-  const explicitMatches = new Map<string, Set<string>>();
-  const wildcardMatches = new Map<string, Set<string>>();
-  // Surviving profiles are counted by position, not by id: two profiles that share an id
-  // are two competitors (spec §5.1).
-  const explicitProfiles = new Set<number>();
-  const wildcardProfiles = new Set<number>();
-
+  const explicit = new RouteCandidates();
+  const wildcard = new RouteCandidates();
   for (const spec of matchingSpecs) {
     listingProviders.add(spec.provider);
     for (const [index, profile] of profiles.entries()) {
@@ -60,67 +55,64 @@ export function resolveModelRoute(
         continue;
       }
       if (profile.serves.length === 0) {
-        wildcardProfiles.add(index);
-        let models = wildcardMatches.get(profile.id);
-        if (models === undefined) {
-          models = new Set<string>();
-          wildcardMatches.set(profile.id, models);
-        }
-        models.add(spec.id);
+        wildcard.add(index, profile.id, spec.id);
       } else if (profile.serves.includes(spec.id)) {
-        explicitProfiles.add(index);
-        let models = explicitMatches.get(profile.id);
-        if (models === undefined) {
-          models = new Set<string>();
-          explicitMatches.set(profile.id, models);
-        }
-        models.add(spec.id);
+        explicit.add(index, profile.id, spec.id);
       }
     }
   }
 
-  const [winners, competitors] =
-    explicitMatches.size > 0
-      ? [explicitMatches, explicitProfiles.size]
-      : [wildcardMatches, wildcardProfiles.size];
-
-  if (winners.size === 0) {
+  const winners = explicit.models.size > 0 ? explicit : wildcard;
+  if (winners.models.size === 0) {
     throw new ModelRoutingError({
       kind: "no_configured_provider",
       model,
       providers: [...listingProviders].sort(compareCodePoints),
     });
   }
-
-  if (competitors === 1) {
-    const firstEntry = winners.entries().next().value;
-    if (firstEntry === undefined) {
-      throw new ModelRoutingError({
-        kind: "no_configured_provider",
-        model,
-        providers: [...listingProviders].sort(compareCodePoints),
-      });
-    }
-    const [profileId, canonicalModels] = firstEntry;
-    if (canonicalModels.size > 1) {
-      throw new ModelRoutingError({
-        kind: "ambiguous_provider",
-        model,
-        profiles: [profileId],
-      });
-    }
-    const canonicalModel = canonicalModels.values().next().value as string;
-    return {
-      profile_id: profileId,
-      canonical_model: canonicalModel,
-    };
+  if (winners.profiles.size !== 1) {
+    throw new ModelRoutingError({
+      kind: "ambiguous_provider",
+      model,
+      profiles: [...winners.models.keys()].sort(compareCodePoints),
+    });
   }
 
-  throw new ModelRoutingError({
-    kind: "ambiguous_provider",
-    model,
-    profiles: [...winners.keys()].sort(compareCodePoints),
-  });
+  // One profile, so one entry: the map is not empty, as checked above.
+  const [profileId, canonicalModels] = winners.models.entries().next().value!;
+  if (canonicalModels.size > 1) {
+    throw new ModelRoutingError({
+      kind: "ambiguous_provider",
+      model,
+      profiles: [profileId],
+    });
+  }
+  const canonicalModel = canonicalModels.values().next().value as string;
+  return {
+    profile_id: profileId,
+    canonical_model: canonicalModel,
+  };
+}
+
+/** The profiles one kind of route (explicit `serves`, or wildcard) finds, and the models each serves. */
+class RouteCandidates {
+  /**
+   * Surviving profiles are counted by position, not by id: two profiles that share an id
+   * are two competitors (spec §5.1).
+   */
+  readonly profiles = new Set<number>();
+  /** The canonical models each profile id serves. */
+  readonly models = new Map<string, Set<string>>();
+
+  add(index: number, profileId: string, canonicalModel: string): void {
+    this.profiles.add(index);
+    let models = this.models.get(profileId);
+    if (models === undefined) {
+      models = new Set<string>();
+      this.models.set(profileId, models);
+    }
+    models.add(canonicalModel);
+  }
 }
 
 /**

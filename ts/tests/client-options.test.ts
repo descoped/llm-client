@@ -148,7 +148,7 @@ describe("observer on a concrete adapter", () => {
         ProviderProfile.create({ id: "a", kind: "anthropic" }),
         cred,
       );
-      expect(clones.length).toBe(1);
+      expect(clones).toHaveLength(1);
     });
   });
 

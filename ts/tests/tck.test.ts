@@ -2556,6 +2556,40 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     expect(s4.isClosed()).toBe(true);
   });
 
+  it("collectStream surfaces a failed close after a clean stream, and keeps the stream's own error over it", async () => {
+    function closeFails(steps: Array<() => StreamingChunk>): ChunkStream {
+      let idx = 0;
+      return {
+        [Symbol.asyncIterator](): AsyncIterator<StreamingChunk> {
+          return {
+            async next(): Promise<IteratorResult<StreamingChunk>> {
+              if (idx >= steps.length) {
+                return { value: undefined, done: true };
+              }
+              return { value: steps[idx++]!(), done: false };
+            },
+            async return(): Promise<IteratorResult<StreamingChunk>> {
+              throw new Error("close boom");
+            },
+          };
+        },
+      };
+    }
+    const clean = closeFails([
+      () => ({ kind: "text_delta", text: "hi" }),
+      () => ({ kind: "message_delta", finish_reason: { kind: "end_turn" } }),
+    ]);
+    await expect(collectStream(clean)).rejects.toThrow("close boom");
+
+    const failing = closeFails([
+      () => ({ kind: "text_delta", text: "hi" }),
+      () => {
+        throw new Error("stream boom");
+      },
+    ]);
+    await expect(collectStream(failing)).rejects.toThrow("stream boom");
+  });
+
   it("toolResult helpers accept tool_use blocks and toolResultsMessage rejects non-tool_result blocks at runtime", () => {
     const call: Extract<ContentBlock, { kind: "tool_use" }> = {
       kind: "tool_use",
@@ -2848,8 +2882,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     exactLine.fill(0x61, 6, MAX_SSE_LINE_BYTES);
     exactLine.set(encoder.encode("\r\n\r\n"), MAX_SSE_LINE_BYTES);
     const events = parser1.pushBytes(exactLine);
-    expect(events.length).toBe(1);
-    expect(events[0]!.data.length).toBe(MAX_SSE_LINE_BYTES - 6);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.data).toHaveLength(MAX_SSE_LINE_BYTES - 6);
 
     const parser2 = new SseParser();
     const overLine = new Uint8Array(MAX_SSE_LINE_BYTES + 3);

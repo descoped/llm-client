@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "key": "AaKWJjS_5_2nYtjw7Hnk",
+    "rule": "typescript:S4822",
+    "file": "ts/src/egress.ts",
+    "resolution": "falsepositive",
+    "reason": "The try catches only a synchronous throw of a caller's Limiter.acquire (tested: 'a limiter that throws ends the call as internal' in ts/tests/retry-limiter.test.ts); a rejected promise is handled by the second argument of the .then right below it."
+  },
+  {
+    "key": "AaKWJjQv5_2nYtjw7Hmy",
+    "rule": "typescript:S2871",
+    "file": "ts/src/cassette.ts",
+    "resolution": "falsepositive",
+    "reason": "The elements are strings (ProviderCapability, a union of ASCII string literals the rule does not see as strings), and the default sort is code unit order, the order Python's sorted() gives the same cassette field (python/src/descoped_llm_client/cassette.py)."
+  }
+]

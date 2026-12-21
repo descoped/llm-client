@@ -4,6 +4,7 @@ import {
   citedText,
   isPlainObject,
   parseJson,
+  defined,
   type Citation,
   type ContentBlock,
   type FinishReason,
@@ -30,6 +31,33 @@ export function citeLastText(content: ContentBlock[], citation: Citation): void 
   if (block?.kind === "text") {
     content[at] = citedText(block.text, [...(block.citations ?? []), citation]);
   }
+}
+
+/**
+ * A tool call's streamed arguments as its input: a JSON object, `{}` when there are none or they
+ * are JSON `null` (a tool without arguments, spec §4.2).
+ */
+function toolInput(args: string): JsonObject {
+  if (args === "") {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseJson(args);
+  } catch (err) {
+    throw new StreamAggregatorError({
+      kind: "invalid_tool_args",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+  parsed ??= {};
+  if (!isPlainObject(parsed)) {
+    throw new StreamAggregatorError({
+      kind: "invalid_tool_args",
+      detail: `tool input must be a JSON object, got ${typeof parsed}`,
+    });
+  }
+  return parsed as JsonObject;
 }
 
 /** Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2). */
@@ -123,54 +151,13 @@ export class StreamAggregator {
         }
         this.#toolUseBuf.signature = (this.#toolUseBuf.signature ?? "") + chunk.signature;
         break;
-      case "tool_use_stop": {
-        const inFlight = this.#toolUseBuf;
-        if (inFlight === undefined) {
-          throw new StreamAggregatorError({ kind: "unstarted_tool_use_stop" });
-        }
-        this.#toolUseBuf = undefined;
-        let input: JsonObject;
-        if (inFlight.args === "") {
-          input = {};
-        } else {
-          let parsed: unknown;
-          try {
-            parsed = parseJson(inFlight.args);
-          } catch (err) {
-            throw new StreamAggregatorError({
-              kind: "invalid_tool_args",
-              detail: err instanceof Error ? err.message : String(err),
-            });
-          }
-          // A tool without arguments (spec §4.2).
-          parsed ??= {};
-          if (!isPlainObject(parsed)) {
-            throw new StreamAggregatorError({
-              kind: "invalid_tool_args",
-              detail: `tool input must be a JSON object, got ${typeof parsed}`,
-            });
-          }
-          input = parsed as JsonObject;
-        }
-        this.#content.push({
-          kind: "tool_use",
-          id: inFlight.id,
-          name: inFlight.name,
-          input,
-          ...(inFlight.toolset !== undefined ? { toolset: inFlight.toolset } : {}),
-          ...(inFlight.signature !== undefined ? { signature: inFlight.signature } : {}),
-          ...(inFlight.namespace !== undefined ? { namespace: inFlight.namespace } : {}),
-        });
-        this.#sawToolUse = true;
+      case "tool_use_stop":
+        this.#stopToolUse();
         break;
-      }
       case "message_delta":
-        if (chunk.finish_reason !== undefined) {
-          this.#finishReason = chunk.finish_reason;
-        }
-        if (chunk.usage !== undefined) {
-          this.#usage = chunk.usage;
-        }
+        // Each field, when the chunk has it, replaces the one an earlier chunk gave.
+        this.#finishReason = chunk.finish_reason ?? this.#finishReason;
+        this.#usage = chunk.usage ?? this.#usage;
         break;
       case "model_id":
         this.#modelId = chunk.model;
@@ -181,6 +168,25 @@ export class StreamAggregator {
       default:
         assertNever(chunk, "unhandled StreamingChunk");
     }
+  }
+
+  /** Ends the tool use in flight: its streamed arguments are the block's input. */
+  #stopToolUse(): void {
+    const inFlight = this.#toolUseBuf;
+    if (inFlight === undefined) {
+      throw new StreamAggregatorError({ kind: "unstarted_tool_use_stop" });
+    }
+    this.#toolUseBuf = undefined;
+    this.#content.push({
+      kind: "tool_use",
+      id: inFlight.id,
+      name: inFlight.name,
+      input: toolInput(inFlight.args),
+      ...defined("toolset", inFlight.toolset),
+      ...defined("signature", inFlight.signature),
+      ...defined("namespace", inFlight.namespace),
+    });
+    this.#sawToolUse = true;
   }
 
   finalize(): LlmResponse {

@@ -35,11 +35,16 @@ import {
   type LlmRequest,
   type LlmResponse,
   type McpServer,
+  type Message,
   type ModelInfo,
   type ProviderCapability,
   type ProviderTool,
+  type ReasoningEffort,
+  type ResponseFormat,
+  type Role,
   type StreamingChunk,
   type TokenUsage,
+  type ToolChoice,
   parseWireJson,
   type MediaBlock,
   type MediaSource,
@@ -301,69 +306,20 @@ export class GeminiProvider implements LlmProvider {
     const call = CallSpec.listModels();
 
     for (let page = 1; page <= MAX_MODEL_LIST_PAGES; page++) {
-      const cursor = pageToken;
-      const val = await this.#egress.unary(
-        signal,
-        call,
-        // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
-        () => ({
-          url: this.#modelsUrl(cursor),
-          method: "GET",
-          headers: this.#buildAuthHeaders(),
-        }),
-        (resp) => classifyGeminiError(resp, ""),
-        (raw): unknown => {
-          try {
-            return parseWireJson(decodeUtf8Strict(raw));
-          } catch (err) {
-            throw LlmClientError.parse(
-              `invalid Gemini models JSON: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          }
-        },
-        () => undefined,
-      );
-      const root = asRecord(val);
+      const root = await this.#fetchModelsPage(signal, call, pageToken);
       const items = root?.["models"];
       if (!Array.isArray(items)) {
         throw LlmClientError.parse("Gemini models response missing 'models' array");
       }
-
       for (const item of items) {
-        const obj = asRecord(item);
-        if (obj === undefined) {
-          throw LlmClientError.parse("Gemini models entry must be an object");
-        }
-        const rawName = asNonEmptyString(obj["name"]);
-        if (rawName === undefined) {
-          throw LlmClientError.parse("Gemini models entry missing non-empty 'name'");
-        }
-        const id = rawName.startsWith("models/") ? rawName.slice("models/".length) : rawName;
-        if (id.length === 0) {
-          throw LlmClientError.parse("Gemini models entry 'name' resolves to empty id");
-        }
-        const displayName = asNonEmptyString(obj["displayName"]);
-        models.push({
-          id,
-          ...publishedFacts({
-            display_name: displayName,
-            context_window: nonNegIntField(obj, "inputTokenLimit"),
-            max_output: nonNegIntField(obj, "outputTokenLimit"),
-          }),
-        });
+        models.push(parseModelEntry(item));
       }
 
       const nextToken = asNonEmptyString(root?.["nextPageToken"]);
       if (nextToken === undefined) {
         return models;
       }
-      if (!nextToken.isWellFormed()) {
-        throw LlmClientError.parse("Gemini models list nextPageToken is not well-formed Unicode");
-      }
-      if (seenTokens.has(nextToken)) {
-        throw LlmClientError.parse("Gemini models list repeated nextPageToken");
-      }
-      seenTokens.add(nextToken);
+      checkPageToken(nextToken, seenTokens);
       if (page >= MAX_MODEL_LIST_PAGES) {
         throw LlmClientError.parse(
           `Gemini models list exceeded maximum of ${MAX_MODEL_LIST_PAGES} pages`,
@@ -375,6 +331,36 @@ export class GeminiProvider implements LlmProvider {
     throw LlmClientError.parse(
       `Gemini models list exceeded maximum of ${MAX_MODEL_LIST_PAGES} pages`,
     );
+  }
+
+  /** One page of `GET /v1beta/models`, at `pageToken`: the JSON root, `undefined` when it is not an object. */
+  async #fetchModelsPage(
+    signal: AbortSignal | undefined,
+    call: CallSpec,
+    pageToken: string | undefined,
+  ): Promise<Record<string, unknown> | undefined> {
+    const val = await this.#egress.unary(
+      signal,
+      call,
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+      () => ({
+        url: this.#modelsUrl(pageToken),
+        method: "GET",
+        headers: this.#buildAuthHeaders(),
+      }),
+      (resp) => classifyGeminiError(resp, ""),
+      (raw): unknown => {
+        try {
+          return parseWireJson(decodeUtf8Strict(raw));
+        } catch (err) {
+          throw LlmClientError.parse(
+            `invalid Gemini models JSON: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      },
+      () => undefined,
+    );
+    return asRecord(val);
   }
 
   close(): void {
@@ -460,6 +446,42 @@ export class GeminiProvider implements LlmProvider {
   }
 }
 
+/** One entry of the models list, its id without the `models/` prefix (spec §7.1). */
+function parseModelEntry(item: unknown): ModelInfo {
+  const obj = asRecord(item);
+  if (obj === undefined) {
+    throw LlmClientError.parse("Gemini models entry must be an object");
+  }
+  const rawName = asNonEmptyString(obj["name"]);
+  if (rawName === undefined) {
+    throw LlmClientError.parse("Gemini models entry missing non-empty 'name'");
+  }
+  const id = rawName.startsWith("models/") ? rawName.slice("models/".length) : rawName;
+  if (id.length === 0) {
+    throw LlmClientError.parse("Gemini models entry 'name' resolves to empty id");
+  }
+  const displayName = asNonEmptyString(obj["displayName"]);
+  return {
+    id,
+    ...publishedFacts({
+      display_name: displayName,
+      context_window: nonNegIntField(obj, "inputTokenLimit"),
+      max_output: nonNegIntField(obj, "outputTokenLimit"),
+    }),
+  };
+}
+
+/** Refuses a `nextPageToken` that is not well-formed or was seen before, then holds it as seen. */
+function checkPageToken(nextToken: string, seenTokens: Set<string>): void {
+  if (!nextToken.isWellFormed()) {
+    throw LlmClientError.parse("Gemini models list nextPageToken is not well-formed Unicode");
+  }
+  if (seenTokens.has(nextToken)) {
+    throw LlmClientError.parse("Gemini models list repeated nextPageToken");
+  }
+  seenTokens.add(nextToken);
+}
+
 /**
  * A minted id is `gemini:<name>:<uuid>`. The name may itself contain colons and a UUID never does, so the UUID is
  * the text after the last colon.
@@ -504,185 +526,215 @@ function blockMedia(block: MediaBlock): Record<string, unknown> {
 
 function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
   const systemText = extractSingleSystemText(request.messages);
+  const idToName = toolNamesById(request.messages);
 
-  const idToName = new Map<string, string>();
+  const contents: unknown[] = [];
   for (const msg of request.messages) {
+    if (msg.role !== "system") {
+      contents.push({ role: wireRole(msg.role), parts: wireParts(msg.content, idToName) });
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    contents,
+    generationConfig: generationConfig(request),
+  };
+  if (systemText !== undefined) {
+    body["systemInstruction"] = { parts: [{ text: systemText }] };
+  }
+  const tools = wireTools(request);
+  const toolConfig = wireToolConfig(request, tools);
+  if (tools.length > 0) {
+    body["tools"] = tools;
+  }
+  if (Object.keys(toolConfig).length > 0) {
+    body["toolConfig"] = toolConfig;
+  }
+
+  return withOptions(body, request);
+}
+
+/** The name of each tool call by its id, which a `functionResponse` names again. */
+function toolNamesById(messages: readonly Message[]): ReadonlyMap<string, string> {
+  const idToName = new Map<string, string>();
+  for (const msg of messages) {
     for (const block of msg.content) {
       if (block.kind === "tool_use") {
         idToName.set(block.id, block.name);
       }
     }
   }
+  return idToName;
+}
 
-  const contents: unknown[] = [];
-  for (const msg of request.messages) {
-    if (msg.role === "system") {
-      continue;
-    }
-    let role: "user" | "model";
-    switch (msg.role) {
-      case "user":
-        role = "user";
-        break;
-      case "assistant":
-        role = "model";
-        break;
-      default:
-        assertNever(msg.role, "unhandled non-system Role");
-    }
-
-    const parts: unknown[] = [];
-    for (const block of msg.content) {
-      switch (block.kind) {
-        case "text":
-          parts.push({ text: block.text });
-          break;
-        case "image":
-        case "document":
-          parts.push(blockMedia(block));
-          break;
-        case "thinking": {
-          const p: Record<string, unknown> = { thought: true, text: block.text };
-          if (block.signature !== undefined && block.signature.length > 0) {
-            p["thoughtSignature"] = block.signature;
-          }
-          parts.push(p);
-          break;
-        }
-        case "tool_use": {
-          const fc: Record<string, unknown> = {};
-          const realId = outboundCallId(block.id);
-          if (realId !== undefined) {
-            fc["id"] = realId;
-          }
-          fc["name"] = block.name;
-          fc["args"] = block.input;
-          const p: Record<string, unknown> = { functionCall: fc };
-          if (block.signature !== undefined && block.signature.length > 0) {
-            p["thoughtSignature"] = block.signature;
-          }
-          parts.push(p);
-          break;
-        }
-        case "tool_result": {
-          const name = idToName.get(block.tool_use_id);
-          if (name === undefined) {
-            throw LlmClientError.internal(
-              `unknown tool_use_id '${block.tool_use_id}' in tool_result`,
-            );
-          }
-          const fr: Record<string, unknown> = {};
-          const realId = outboundCallId(block.tool_use_id);
-          if (realId !== undefined) {
-            fr["id"] = realId;
-          }
-          fr["name"] = name;
-          fr["response"] = {
-            ...block.data,
-            name,
-            [block.is_error ? "error" : "content"]: block.output,
-          };
-          if (block.media !== undefined && block.media.length > 0) {
-            fr["parts"] = block.media.map(blockMedia);
-          }
-          parts.push({ functionResponse: fr });
-          break;
-        }
-        case "redacted_thinking":
-          break;
-        case "provider_tool":
-          // The metadata of an answer is not a part, and Gemini refuses an MCP call back
-          // (spec §7), so neither is sent.
-          if (
-            block.provider === "gemini" &&
-            isProviderToolPart(block.data) &&
-            !isUntypedToolPart(block.data)
-          ) {
-            parts.push(block.data);
-          }
-          break;
-        default:
-          assertNever(block, "unhandled ContentBlock");
-      }
-    }
-    contents.push({ role, parts });
-  }
-
-  const genCfg: Record<string, unknown> = {
-    maxOutputTokens: request.max_tokens,
-  };
-  if (request.sampling.temperature !== undefined) {
-    genCfg["temperature"] = request.sampling.temperature;
-  }
-  if (request.sampling.top_p !== undefined) {
-    genCfg["topP"] = request.sampling.top_p;
-  }
-  if (request.sampling.top_k !== undefined) {
-    genCfg["topK"] = request.sampling.top_k;
-  }
-  if (request.reasoning !== undefined) {
-    switch (request.reasoning) {
-      case "none":
-        // Refused pre-flight (spec §2.5 step 8): Gemini has no level that turns thinking off.
-        throw LlmClientError.configuration(
-          "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
-        );
-      case "minimal":
-        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "MINIMAL" };
-        break;
-      case "low":
-        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "LOW" };
-        break;
-      case "medium":
-        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "MEDIUM" };
-        break;
-      case "high":
-        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "HIGH" };
-        break;
-      case "xhigh":
-        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "XHIGH" };
-        break;
-      case "max":
-        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "MAX" };
-        break;
-      default:
-        assertNever(request.reasoning, "unhandled ReasoningEffort");
-    }
-  }
-
-  switch (request.response_format.kind) {
-    case "auto":
-      break;
-    case "json_schema":
-      genCfg["responseMimeType"] = "application/json";
-      genCfg["responseJsonSchema"] = request.response_format.schema;
-      break;
+function wireRole(role: Exclude<Role, "system">): "user" | "model" {
+  switch (role) {
+    case "user":
+      return "user";
+    case "assistant":
+      return "model";
     default:
-      assertNever(request.response_format, "unhandled ResponseFormat");
+      return assertNever(role, "unhandled non-system Role");
   }
+}
 
-  const body: Record<string, unknown> = {
-    contents,
-    generationConfig: genCfg,
+/** The parts of one message, in order; a block Gemini does not take back is left out. */
+function wireParts(
+  content: readonly ContentBlock[],
+  idToName: ReadonlyMap<string, string>,
+): unknown[] {
+  const parts: unknown[] = [];
+  for (const block of content) {
+    const part = wirePart(block, idToName);
+    if (part !== undefined) {
+      parts.push(part);
+    }
+  }
+  return parts;
+}
+
+function wirePart(
+  block: ContentBlock,
+  idToName: ReadonlyMap<string, string>,
+): Record<string, unknown> | undefined {
+  switch (block.kind) {
+    case "text":
+      return { text: block.text };
+    case "image":
+    case "document":
+      return blockMedia(block);
+    case "thinking":
+      return { thought: true, text: block.text, ...thoughtSignature(block.signature) };
+    case "tool_use":
+      return { functionCall: wireFunctionCall(block), ...thoughtSignature(block.signature) };
+    case "tool_result":
+      return { functionResponse: wireFunctionResponse(block, idToName) };
+    case "redacted_thinking":
+      return undefined;
+    case "provider_tool":
+      // The metadata of an answer is not a part, and Gemini refuses an MCP call back
+      // (spec §7), so neither is sent.
+      return block.provider === "gemini" &&
+        isProviderToolPart(block.data) &&
+        !isUntypedToolPart(block.data)
+        ? block.data
+        : undefined;
+    default:
+      return assertNever(block, "unhandled ContentBlock");
+  }
+}
+
+/** The `thoughtSignature` of a part, when the block has a non-empty one. */
+function thoughtSignature(signature: string | undefined): { thoughtSignature?: string } {
+  return signature !== undefined && signature.length > 0 ? { thoughtSignature: signature } : {};
+}
+
+/** A call as `functionCall`, with its id unless llm-client minted it. */
+function wireFunctionCall(block: Extract<ContentBlock, { kind: "tool_use" }>): Record<string, unknown> {
+  const realId = outboundCallId(block.id);
+  return {
+    ...(realId !== undefined ? { id: realId } : {}),
+    name: block.name,
+    args: block.input,
   };
-  if (systemText !== undefined) {
-    body["systemInstruction"] = { parts: [{ text: systemText }] };
+}
+
+/** A result as `functionResponse`, named after its call, with its media as parts. */
+function wireFunctionResponse(
+  block: Extract<ContentBlock, { kind: "tool_result" }>,
+  idToName: ReadonlyMap<string, string>,
+): Record<string, unknown> {
+  const name = idToName.get(block.tool_use_id);
+  if (name === undefined) {
+    throw LlmClientError.internal(`unknown tool_use_id '${block.tool_use_id}' in tool_result`);
   }
+  const fr: Record<string, unknown> = {};
+  const realId = outboundCallId(block.tool_use_id);
+  if (realId !== undefined) {
+    fr["id"] = realId;
+  }
+  fr["name"] = name;
+  fr["response"] = {
+    ...block.data,
+    name,
+    [block.is_error ? "error" : "content"]: block.output,
+  };
+  if (block.media !== undefined && block.media.length > 0) {
+    fr["parts"] = block.media.map(blockMedia);
+  }
+  return fr;
+}
+
+/** The `generationConfig`: the token limit, sampling, the thinking level and the response format. */
+function generationConfig(request: LlmRequest): Record<string, unknown> {
+  return {
+    maxOutputTokens: request.max_tokens,
+    ...setOptions({
+      temperature: request.sampling.temperature,
+      topP: request.sampling.top_p,
+      topK: request.sampling.top_k,
+      thinkingConfig: request.reasoning === undefined ? undefined : thinkingConfig(request.reasoning),
+    }),
+    ...responseFormatConfig(request.response_format),
+  };
+}
+
+const THINKING_LEVELS: Readonly<Record<Exclude<ReasoningEffort, "none">, string>> = {
+  minimal: "MINIMAL",
+  low: "LOW",
+  medium: "MEDIUM",
+  high: "HIGH",
+  xhigh: "XHIGH",
+  max: "MAX",
+};
+
+function thinkingConfig(reasoning: ReasoningEffort): Record<string, unknown> {
+  if (reasoning === "none") {
+    // Refused pre-flight (spec §2.5 step 8): Gemini has no level that turns thinking off.
+    throw LlmClientError.configuration(
+      "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
+    );
+  }
+  return { includeThoughts: true, thinkingLevel: THINKING_LEVELS[reasoning] };
+}
+
+function responseFormatConfig(format: ResponseFormat): Record<string, unknown> {
+  switch (format.kind) {
+    case "auto":
+      return {};
+    case "json_schema":
+      return { responseMimeType: "application/json", responseJsonSchema: format.schema };
+    default:
+      return assertNever(format, "unhandled ResponseFormat");
+  }
+}
+
+/** The entries of `tools`: the caller's functions, then the provider tools, then computer use. */
+function wireTools(request: LlmRequest): unknown[] {
+  const providerTools = (request.provider_tools ?? []).map(wireProviderTool);
+  return [
+    ...(request.tools.length > 0
+      ? [
+          {
+            functionDeclarations: request.tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              parametersJsonSchema: t.input_schema,
+            })),
+          },
+        ]
+      : []),
+    ...providerTools,
+    ...(request.computer_use !== undefined
+      ? [{ computerUse: wireComputerUse(request.computer_use) }]
+      : []),
+  ];
+}
+
+/** The `toolConfig`: whether Gemini reports its own tools' calls, and the tool choice. */
+function wireToolConfig(request: LlmRequest, tools: readonly unknown[]): Record<string, unknown> {
   const providerTools = request.provider_tools ?? [];
-  const tools: unknown[] = providerTools.map(wireProviderTool);
   const toolConfig: Record<string, unknown> = {};
-  if (request.tools.length > 0) {
-    tools.unshift({
-      functionDeclarations: request.tools.map((t) => ({
-        name: t.name,
-        description: t.description,
-        parametersJsonSchema: t.input_schema,
-      })),
-    });
-  }
-  if (request.computer_use !== undefined) {
-    tools.push({ computerUse: wireComputerUse(request.computer_use) });
-  }
   if (
     (tools.length > providerTools.length && providerTools.length > 0) ||
     providerTools.some((tool) => tool.kind === "mcp")
@@ -691,35 +743,25 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
     // an MCP server's calls with text alone, without a record of them.
     toolConfig["includeServerSideToolInvocations"] = true;
   }
-  if (tools.length > 0) {
-    body["tools"] = tools;
-  }
   if (request.tool_choice !== undefined) {
-    const tc = request.tool_choice;
-    let cfg: Record<string, unknown>;
-    switch (tc.kind) {
-      case "auto":
-        cfg = { mode: "AUTO" };
-        break;
-      case "none":
-        cfg = { mode: "NONE" };
-        break;
-      case "required":
-        cfg = { mode: "ANY" };
-        break;
-      case "tool":
-        cfg = { mode: "ANY", allowedFunctionNames: [tc.name] };
-        break;
-      default:
-        assertNever(tc, "unhandled ToolChoice");
-    }
-    toolConfig["functionCallingConfig"] = cfg;
+    toolConfig["functionCallingConfig"] = functionCallingConfig(request.tool_choice);
   }
-  if (Object.keys(toolConfig).length > 0) {
-    body["toolConfig"] = toolConfig;
-  }
+  return toolConfig;
+}
 
-  return withOptions(body, request);
+function functionCallingConfig(tc: ToolChoice): Record<string, unknown> {
+  switch (tc.kind) {
+    case "auto":
+      return { mode: "AUTO" };
+    case "none":
+      return { mode: "NONE" };
+    case "required":
+      return { mode: "ANY" };
+    case "tool":
+      return { mode: "ANY", allowedFunctionNames: [tc.name] };
+    default:
+      return assertNever(tc, "unhandled ToolChoice");
+  }
 }
 
 const ENVIRONMENTS: Readonly<Record<ComputerEnvironment, string>> = {
@@ -973,6 +1015,83 @@ function parseGeminiUsage(usageVal: unknown): TokenUsage {
   };
 }
 
+/** The finish reason of a prompt Gemini blocked, from `promptFeedback.blockReason`. */
+function promptBlockReason(root: Record<string, unknown>): FinishReason | undefined {
+  const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
+  return blockReason !== undefined ? mapGeminiFinishReason(blockReason) : undefined;
+}
+
+/** The first candidate of an answer, which is the one llm-client reads. */
+function firstCandidate(root: Record<string, unknown>): Record<string, unknown> | undefined {
+  const candidates = root["candidates"];
+  return Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
+}
+
+/** The parts of a candidate's content that are objects; anything else is skipped. */
+function candidateParts(cand: Record<string, unknown>): Record<string, unknown>[] {
+  const parts = asRecord(cand["content"])?.["parts"];
+  if (!Array.isArray(parts)) {
+    return [];
+  }
+  return parts.flatMap((raw) => {
+    const part = asRecord(raw);
+    return part === undefined ? [] : [part];
+  });
+}
+
+/** A call's id: Gemini's when it gave one, else `gemini:<name>:<uuid>`, minted here. */
+function callId(fc: Record<string, unknown>, name: string): string {
+  return asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
+}
+
+/** A `functionCall` part as a call, whose `args` is an object or absent. */
+function parseFunctionCall(fc: Record<string, unknown>, sig: string | undefined): ContentBlock {
+  const name = asString(fc["name"]) ?? "";
+  const id = callId(fc, name);
+  const rawArgs = fc["args"];
+  let input: JsonObject;
+  if (rawArgs === undefined || rawArgs === null) {
+    input = {};
+  } else if (isPlainObject(rawArgs)) {
+    input = rawArgs as JsonObject;
+  } else {
+    throw LlmClientError.parse("Gemini functionCall.args must be a JSON object");
+  }
+  return {
+    kind: "tool_use",
+    id,
+    name,
+    input,
+    ...(sig !== undefined ? { signature: sig } : {}),
+  };
+}
+
+/**
+ * One part as a content block: a thought, a call, a text (whose place `grounding` keeps) or a
+ * part of Gemini's own tools; `undefined` for an empty thought and any other part.
+ */
+function parsePart(p: Record<string, unknown>, grounding: Grounding): ContentBlock | undefined {
+  const sig = asNonEmptyString(p["thoughtSignature"]);
+  if (p["thought"] === true) {
+    const text = asString(p["text"]) ?? "";
+    if (text.length === 0 && sig === undefined) {
+      return undefined;
+    }
+    return { kind: "thinking", text, ...(sig !== undefined ? { signature: sig } : {}) };
+  }
+  const fc = asRecord(p["functionCall"]);
+  if (fc !== undefined) {
+    return parseFunctionCall(fc, sig);
+  }
+  const text = asNonEmptyString(p["text"]);
+  if (text !== undefined) {
+    grounding.closeText();
+    grounding.addText(text);
+    return { kind: "text", text };
+  }
+  return isProviderToolPart(p) ? providerToolBlock("gemini", p) : undefined;
+}
+
 function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
   const root = asRecord(val);
   if (root === undefined) {
@@ -982,15 +1101,11 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
   const modelId = asNonEmptyString(root["modelVersion"]) ?? fallbackModel;
   const usage = parseGeminiUsage(root["usageMetadata"]);
 
-  const candidates = root["candidates"];
-  const cand = Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
+  const cand = firstCandidate(root);
   if (cand === undefined) {
-    const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
-    const finishReason: FinishReason =
-      blockReason !== undefined ? mapGeminiFinishReason(blockReason) : { kind: "end_turn" };
     return {
       content: [],
-      finish_reason: finishReason,
+      finish_reason: promptBlockReason(root) ?? { kind: "end_turn" },
       usage,
       model_id: modelId,
     };
@@ -998,58 +1113,10 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
 
   const content: ContentBlock[] = [];
   const grounding = new Grounding();
-  let sawToolCall = false;
-
-  const parts = asRecord(cand["content"])?.["parts"];
-  if (Array.isArray(parts)) {
-    for (const rawPart of parts) {
-      const p = asRecord(rawPart);
-      if (p === undefined) {
-        continue;
-      }
-      const sig = asNonEmptyString(p["thoughtSignature"]);
-      if (p["thought"] === true) {
-        const text = asString(p["text"]) ?? "";
-        if (text.length > 0 || sig !== undefined) {
-          content.push({
-            kind: "thinking",
-            text,
-            ...(sig !== undefined ? { signature: sig } : {}),
-          });
-        }
-      } else {
-        const fc = asRecord(p["functionCall"]);
-        if (fc !== undefined) {
-          sawToolCall = true;
-          const name = asString(fc["name"]) ?? "";
-          const id = asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
-          const rawArgs = fc["args"];
-          let input: JsonObject;
-          if (rawArgs === undefined || rawArgs === null) {
-            input = {};
-          } else if (isPlainObject(rawArgs)) {
-            input = rawArgs as JsonObject;
-          } else {
-            throw LlmClientError.parse("Gemini functionCall.args must be a JSON object");
-          }
-          content.push({
-            kind: "tool_use",
-            id,
-            name,
-            input,
-            ...(sig !== undefined ? { signature: sig } : {}),
-          });
-        } else {
-          const text = asNonEmptyString(p["text"]);
-          if (text !== undefined) {
-            grounding.closeText();
-            grounding.addText(text);
-            content.push({ kind: "text", text });
-          } else if (isProviderToolPart(p)) {
-            content.push(providerToolBlock("gemini", p));
-          }
-        }
-      }
+  for (const p of candidateParts(cand)) {
+    const block = parsePart(p, grounding);
+    if (block !== undefined) {
+      content.push(block);
     }
   }
   grounding.add(cand);
@@ -1062,6 +1129,7 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
   }
 
   let finishReason = mapGeminiFinishReason(asString(cand["finishReason"]));
+  const sawToolCall = content.some((block) => block.kind === "tool_use");
   if (sawToolCall && finishReason.kind === "end_turn") {
     finishReason = { kind: "tool_use" };
   }
@@ -1072,6 +1140,23 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
     usage,
     model_id: modelId,
   };
+}
+
+/** The `message_delta` of an event that reports a finish reason or counts; none for any other event. */
+function messageDelta(
+  finishReason: FinishReason | undefined,
+  usage: TokenUsage | undefined,
+): StreamingChunk[] {
+  if (finishReason === undefined && usage === undefined) {
+    return [];
+  }
+  return [
+    {
+      kind: "message_delta",
+      ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
+      ...(usage !== undefined ? { usage } : {}),
+    },
+  ];
 }
 
 class GeminiStreamTranslator {
@@ -1111,89 +1196,89 @@ class GeminiStreamTranslator {
       chunks.push({ kind: "model_id", model: mv });
     }
 
-    let finishReason: FinishReason | undefined;
-    const candidates = root["candidates"];
-    const cand = Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
-    if (cand !== undefined) {
-      const parts = asRecord(cand["content"])?.["parts"];
-      if (Array.isArray(parts)) {
-        for (const rawPart of parts) {
-          const p = asRecord(rawPart);
-          if (p === undefined) {
-            continue;
-          }
-          const sig = asNonEmptyString(p["thoughtSignature"]);
-          if (p["thought"] === true) {
-            const text = asNonEmptyString(p["text"]);
-            if (text !== undefined) {
-              this.#grounding.closeText();
-              chunks.push({ kind: "thinking_delta", text });
-            }
-            if (sig !== undefined) {
-              this.#grounding.closeText();
-              chunks.push({ kind: "thinking_signature", signature: sig });
-            }
-          } else {
-            const fc = asRecord(p["functionCall"]);
-            if (fc !== undefined) {
-              const name = asString(fc["name"]) ?? "";
-              const id = asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
-              const rawArgs = fc["args"];
-              const argsStr =
-                rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
-              this.#grounding.closeText();
-              chunks.push({ kind: "tool_use_start", id, name });
-              chunks.push({ kind: "tool_use_delta", partial_args: argsStr });
-              if (sig !== undefined) {
-                chunks.push({ kind: "tool_use_signature", signature: sig });
-              }
-              chunks.push({ kind: "tool_use_stop" });
-            } else {
-              const text = asNonEmptyString(p["text"]);
-              if (text !== undefined) {
-                this.#grounding.addText(text);
-                chunks.push({ kind: "text_delta", text });
-              } else if (isProviderToolPart(p)) {
-                this.#grounding.closeText();
-                chunks.push(providerToolBlock("gemini", p));
-              }
-            }
-          }
-        }
-      }
-      this.#grounding.add(cand);
-      const fr = asString(cand["finishReason"]);
-      if (fr !== undefined) {
-        for (const found of this.#grounding.citations()) {
-          chunks.push({ kind: "citation", citation: found });
-        }
-        const metadata = this.#grounding.takeMetadata();
-        if (metadata !== undefined) {
-          chunks.push(providerToolBlock("gemini", metadata));
-        }
-        finishReason = mapGeminiFinishReason(fr);
-      }
-    } else {
-      const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
-      if (blockReason !== undefined) {
-        finishReason = mapGeminiFinishReason(blockReason);
-      }
-    }
+    const cand = firstCandidate(root);
+    const finishReason =
+      cand !== undefined ? this.#candidate(cand, chunks) : promptBlockReason(root);
 
     const usage =
       root["usageMetadata"] !== undefined && root["usageMetadata"] !== null
         ? parseGeminiUsage(root["usageMetadata"])
         : undefined;
 
-    if (finishReason !== undefined || usage !== undefined) {
-      chunks.push({
-        kind: "message_delta",
-        ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
-        ...(usage !== undefined ? { usage } : {}),
-      });
-    }
-
+    chunks.push(...messageDelta(finishReason, usage));
     return chunks;
+  }
+
+  /**
+   * The parts of a candidate, then its sources; when it has a finish reason, the citations and the
+   * metadata held so far come before it, and it is returned.
+   */
+  #candidate(cand: Record<string, unknown>, chunks: StreamingChunk[]): FinishReason | undefined {
+    for (const p of candidateParts(cand)) {
+      this.#part(p, chunks);
+    }
+    this.#grounding.add(cand);
+    const fr = asString(cand["finishReason"]);
+    if (fr === undefined) {
+      return undefined;
+    }
+    for (const found of this.#grounding.citations()) {
+      chunks.push({ kind: "citation", citation: found });
+    }
+    const metadata = this.#grounding.takeMetadata();
+    if (metadata !== undefined) {
+      chunks.push(providerToolBlock("gemini", metadata));
+    }
+    return mapGeminiFinishReason(fr);
+  }
+
+  /** One part as chunks: a thought, a whole call, a text fragment or a part of Gemini's own tools. */
+  #part(p: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const sig = asNonEmptyString(p["thoughtSignature"]);
+    if (p["thought"] === true) {
+      this.#thought(asNonEmptyString(p["text"]), sig, chunks);
+      return;
+    }
+    const fc = asRecord(p["functionCall"]);
+    if (fc !== undefined) {
+      this.#functionCall(fc, sig, chunks);
+      return;
+    }
+    const text = asNonEmptyString(p["text"]);
+    if (text !== undefined) {
+      this.#grounding.addText(text);
+      chunks.push({ kind: "text_delta", text });
+    } else if (isProviderToolPart(p)) {
+      this.#grounding.closeText();
+      chunks.push(providerToolBlock("gemini", p));
+    }
+  }
+
+  /** A thought part: its text and its signature, each when present. */
+  #thought(text: string | undefined, sig: string | undefined, chunks: StreamingChunk[]): void {
+    if (text !== undefined) {
+      this.#grounding.closeText();
+      chunks.push({ kind: "thinking_delta", text });
+    }
+    if (sig !== undefined) {
+      this.#grounding.closeText();
+      chunks.push({ kind: "thinking_signature", signature: sig });
+    }
+  }
+
+  /** A `functionCall` part, which Gemini sends whole: start, all its arguments, signature, stop. */
+  #functionCall(fc: Record<string, unknown>, sig: string | undefined, chunks: StreamingChunk[]): void {
+    const name = asString(fc["name"]) ?? "";
+    const id = callId(fc, name);
+    const rawArgs = fc["args"];
+    const argsStr = rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
+    this.#grounding.closeText();
+    chunks.push(
+      { kind: "tool_use_start", id, name },
+      { kind: "tool_use_delta", partial_args: argsStr },
+      ...(sig !== undefined ? [{ kind: "tool_use_signature", signature: sig } as const] : []),
+      { kind: "tool_use_stop" },
+    );
   }
 }
 

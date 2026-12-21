@@ -23,6 +23,7 @@ import {
   type ModelInfo,
   parseLlmResponse,
   parseProviderCapability,
+  defined,
   type ProviderCapability,
   type ProviderTool,
   type ResponseFormat,
@@ -65,7 +66,12 @@ export function jcsCanonicalize(value: JsonValue): string {
   }
   // Plain object: sort keys by UTF-16 code unit order (native JS `<` / `>` comparison).
   const entries = Object.entries(value).filter(([, v]) => v !== undefined);
-  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  entries.sort(([a], [b]) => {
+    if (a === b) {
+      return 0;
+    }
+    return a < b ? -1 : 1;
+  });
   const parts: string[] = [];
   for (const [k, v] of entries) {
     parts.push(`${JSON.stringify(k)}:${jcsCanonicalize(v)}`);
@@ -86,15 +92,15 @@ function serializeMediaSource(source: MediaSource): JsonObject {
 
 function serializeCitation(citation: Citation): JsonObject {
   return {
-    ...(citation.url !== undefined ? { url: citation.url } : {}),
-    ...(citation.file_id !== undefined ? { file_id: citation.file_id } : {}),
-    ...(citation.container_id !== undefined ? { container_id: citation.container_id } : {}),
-    ...(citation.title !== undefined ? { title: citation.title } : {}),
-    ...(citation.cited_text !== undefined ? { cited_text: citation.cited_text } : {}),
-    ...(citation.page !== undefined ? { page: citation.page } : {}),
-    ...(citation.start !== undefined ? { start: citation.start } : {}),
-    ...(citation.end !== undefined ? { end: citation.end } : {}),
-    ...(citation.encrypted !== undefined ? { encrypted: citation.encrypted } : {}),
+    ...defined("url", citation.url),
+    ...defined("file_id", citation.file_id),
+    ...defined("container_id", citation.container_id),
+    ...defined("title", citation.title),
+    ...defined("cited_text", citation.cited_text),
+    ...defined("page", citation.page),
+    ...defined("start", citation.start),
+    ...defined("end", citation.end),
+    ...defined("encrypted", citation.encrypted),
   };
 }
 
@@ -114,7 +120,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
       return {
         kind: "document",
         source: serializeMediaSource(block.source),
-        ...(block.filename !== undefined ? { filename: block.filename } : {}),
+        ...defined("filename", block.filename),
       };
     case "tool_use":
       return {
@@ -122,9 +128,9 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         id: block.id,
         name: block.name,
         input: block.input,
-        ...(block.toolset !== undefined ? { toolset: block.toolset } : {}),
-        ...(block.signature !== undefined ? { signature: block.signature } : {}),
-        ...(block.namespace !== undefined ? { namespace: block.namespace } : {}),
+        ...defined("toolset", block.toolset),
+        ...defined("signature", block.signature),
+        ...defined("namespace", block.namespace),
       };
     case "tool_result":
       return {
@@ -135,14 +141,14 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         ...(block.media !== undefined && block.media.length > 0
           ? { media: block.media.map(serializeContentBlock) }
           : {}),
-        ...(block.data !== undefined ? { data: block.data } : {}),
+        ...defined("data", block.data),
       };
     case "thinking":
       return {
         kind: "thinking",
         text: block.text,
-        ...(block.signature !== undefined ? { signature: block.signature } : {}),
-        ...(block.encrypted !== undefined ? { encrypted: block.encrypted } : {}),
+        ...defined("signature", block.signature),
+        ...defined("encrypted", block.encrypted),
       };
     case "redacted_thinking":
       return { kind: "redacted_thinking", data: block.data };
@@ -167,16 +173,13 @@ function serializeProviderTool(tool: ProviderTool): JsonObject {
     case "web_fetch":
       return serializeWebTool(tool);
     case "code_execution":
-      return {
-        kind: tool.kind,
-        ...(tool.container !== undefined ? { container: tool.container } : {}),
-      };
+      return { kind: tool.kind, ...defined("container", tool.container) };
     case "file_search":
       return {
         kind: tool.kind,
         stores: tool.stores,
-        ...(tool.max_results !== undefined ? { max_results: tool.max_results } : {}),
-        ...(tool.filter !== undefined ? { filter: tool.filter } : {}),
+        ...defined("max_results", tool.max_results),
+        ...defined("filter", tool.filter),
       };
     case "mcp":
       // An `authorization` is a secret and never part of the JSON form (spec §1.6, §2.4).
@@ -185,8 +188,8 @@ function serializeProviderTool(tool: ProviderTool): JsonObject {
         servers: tool.servers.map((server) => ({
           name: server.name,
           url: server.url,
-          ...(server.allowed_tools !== undefined ? { allowed_tools: server.allowed_tools } : {}),
-          ...(server.defer_loading !== undefined ? { defer_loading: server.defer_loading } : {}),
+          ...defined("allowed_tools", server.allowed_tools),
+          ...defined("defer_loading", server.defer_loading),
         })),
       };
     case "tool_search":
@@ -201,9 +204,9 @@ function serializeWebTool(
 ): JsonObject {
   const common = {
     kind: tool.kind,
-    ...(tool.max_uses !== undefined ? { max_uses: tool.max_uses } : {}),
-    ...(tool.allowed_domains !== undefined ? { allowed_domains: tool.allowed_domains } : {}),
-    ...(tool.blocked_domains !== undefined ? { blocked_domains: tool.blocked_domains } : {}),
+    ...defined("max_uses", tool.max_uses),
+    ...defined("allowed_domains", tool.allowed_domains),
+    ...defined("blocked_domains", tool.blocked_domains),
   };
   switch (tool.kind) {
     case "web_search": {
@@ -213,22 +216,17 @@ function serializeWebTool(
         ...(place !== undefined
           ? {
               user_location: {
-                ...(place.city !== undefined ? { city: place.city } : {}),
-                ...(place.region !== undefined ? { region: place.region } : {}),
-                ...(place.country !== undefined ? { country: place.country } : {}),
-                ...(place.timezone !== undefined ? { timezone: place.timezone } : {}),
+                ...defined("city", place.city),
+                ...defined("region", place.region),
+                ...defined("country", place.country),
+                ...defined("timezone", place.timezone),
               },
             }
           : {}),
       };
     }
     case "web_fetch":
-      return {
-        ...common,
-        ...(tool.max_content_tokens !== undefined
-          ? { max_content_tokens: tool.max_content_tokens }
-          : {}),
-      };
+      return { ...common, ...defined("max_content_tokens", tool.max_content_tokens) };
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
@@ -260,9 +258,9 @@ function serializeResponseFormat(rf: ResponseFormat): JsonObject {
 
 function serializeSampling(sampling: Sampling): JsonObject {
   return {
-    ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
-    ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
-    ...(sampling.top_k !== undefined ? { top_k: sampling.top_k } : {}),
+    ...defined("temperature", sampling.temperature),
+    ...defined("top_p", sampling.top_p),
+    ...defined("top_k", sampling.top_k),
   };
 }
 
