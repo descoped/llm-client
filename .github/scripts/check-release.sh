@@ -90,13 +90,15 @@ pom="$(pom_version java/pom.xml)"
   fail "java/pom.xml is at '$pom', expected $version or $version-SNAPSHOT"
 
 # The OpenTelemetry packages carry the version like the clients. otel/java/pom.xml is not released by release:prepare,
-# so it carries the release version itself, as the Cargo.toml does. The Go module has its version only in its tag.
+# so it carries the release version itself, as the Cargo.toml does. The Go module is versioned by its tag.
 check otel/rust/Cargo.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' otel/rust/Cargo.toml | head -n 1)"
 check otel/rust/Cargo.lock "$(locked otel/rust/Cargo.lock descoped-llm-client-otel)"
 check otel/ts/package.json "$(json otel/ts/package.json .version)"
 check otel/python/pyproject.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' otel/python/pyproject.toml | head -n 1)"
 check otel/python/uv.lock "$(locked otel/python/uv.lock descoped-llm-client-otel)"
 check otel/java/pom.xml "$(pom_version otel/java/pom.xml)"
+# The Go module has no manifest version, but it reports one as its instrumentation scope.
+check otel/go/observer.go "$(sed -n 's/^\tVersion = "\([^"]*\)"/\1/p' otel/go/observer.go)"
 
 # The lowest client each OpenTelemetry package accepts, as the registries read it.
 floor() {

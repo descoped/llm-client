@@ -100,15 +100,16 @@ publishing.
   entry says what changed in words: no bare section numbers of the spec, which a reader of the notes cannot follow.
 - Every package on `main` carries `<version>`, also those the release does not publish: `rust/Cargo.toml` and
   `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`, and in `otel/`: `rust/Cargo.toml`
-  and `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`, and `java/pom.xml`. Update
-  them in one PR with `CHANGELOG.md` before tagging, so the published artifacts match the exact files committed on
-  `v<version>`. (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`; for a minor or major version,
-  move it from the next patch SNAPSHOT that the last release left to `<version>-SNAPSHOT` in this PR. `release:prepare`
-  releases `java/` only, so `otel/java/pom.xml` carries `<version>` itself, as a `Cargo.toml` does.) For a minor or
-  major version the same PR also moves the Rust OpenTelemetry package's requirement on the client to `<version>`: Cargo
-  reads a `0.x` requirement as that minor version only, and checks it against the client beside it. The other four
-  OpenTelemetry packages keep their lowest client (`client_floor` in `check-release.sh`). The same PR moves the install
-  lines of the published packages to the new version (the table in `README.md`, `java/README.md`, `go/README.md`).
+  and `rust/Cargo.lock`, `ts/package.json` and the `VERSION` in `ts/src/observer.ts`, `python/pyproject.toml` and
+  `python/uv.lock`, `java/pom.xml`, and the `Version` in `go/observer.go`. Update them in one PR with `CHANGELOG.md`
+  before tagging, so the published artifacts match the exact files committed on `v<version>`. (`java/pom.xml` stays at
+  `<version>-SNAPSHOT` until `release:prepare`; for a minor or major version, move it from the next patch SNAPSHOT that
+  the last release left to `<version>-SNAPSHOT` in this PR. `release:prepare` releases `java/` only, so
+  `otel/java/pom.xml` carries `<version>` itself, as a `Cargo.toml` does.) For a minor or major version the same PR also
+  moves the Rust OpenTelemetry package's requirement on the client to `<version>`: Cargo reads a `0.x` requirement as
+  that minor version only, and checks it against the client beside it. The other four OpenTelemetry packages keep their
+  lowest client (`client_floor` in `check-release.sh`). The same PR moves the install lines of the published packages to
+  the new version (the table in `README.md`, `java/README.md`, `go/README.md`).
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
