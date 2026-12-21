@@ -39,12 +39,18 @@ from descoped_llm_client import (
     CapabilityUnsupportedErrorDetail,
     Chat,
     ChatCapability,
+    ChoiceAnswer,
+    ChoiceOption,
+    ChoiceQuestion,
     ChunkStream,
     ClientOptions,
     CodeExecution,
     CoercionError,
     ContentBlock,
     ContextExceededErrorDetail,
+    DecisionCapabilities,
+    DecisionRequest,
+    DecisionResponse,
     DialectViolationError,
     DocumentBlock,
     EmbeddingRequest,
@@ -61,6 +67,7 @@ from descoped_llm_client import (
     GcpAdcCredential,
     ImageBlock,
     ImageRequest,
+    JsonState,
     Limiter,
     LlmCassette,
     LlmObserver,
@@ -89,6 +96,7 @@ from descoped_llm_client import (
     ProviderProfileParams,
     ProviderTool,
     ProviderToolBlock,
+    QuestionType,
     RateLimitedErrorDetail,
     RateLimitReason,
     RateLimitRetry,
@@ -96,6 +104,7 @@ from descoped_llm_client import (
     ReasoningField,
     RecordingProvider,
     RedactedThinkingBlock,
+    RefusedAnswer,
     ReplayProvider,
     ResilientRetry,
     ResponseFormat,
@@ -120,6 +129,8 @@ from descoped_llm_client import (
     SafetyCategorySafety,
     SafetyCategorySensitivePii,
     Sampling,
+    ScoreAnswer,
+    ScoreQuestion,
     SpeechAudioChunk,
     SpeechChunk,
     SpeechEndChunk,
@@ -132,6 +143,7 @@ from descoped_llm_client import (
     StreamingChunk,
     TextBlock,
     TextDeltaChunk,
+    TextState,
     ThinkingBlock,
     TokenUsage,
     ToolChoice,
@@ -152,10 +164,13 @@ from descoped_llm_client import (
     UrlSource,
     WebFetch,
     WebSearch,
+    YesNoAnswer,
+    YesNoQuestion,
     anthropic,
     azure_openai,
     body_delay_hint,
     capture_safe_headers,
+    check_decision_request,
     coerce_via_tool_use,
     collect_stream,
     content_block_from_dict,
@@ -170,6 +185,7 @@ from descoped_llm_client import (
     openai,
     openai_compatible,
     openrouter,
+    parse_decision,
     parse_delay_hint,
     rate_limit_reason,
     reconcile_catalog,
@@ -179,6 +195,7 @@ from descoped_llm_client import (
     response_format_from_dict,
     safety_category_to_dict,
     streaming_chunk_from_dict,
+    system_one,
     tool_choice_from_dict,
     validate_dialect,
 )
@@ -906,6 +923,58 @@ def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[st
             failed.append(cid)
 
 
+def _run_decision_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    """``decisions.json`` (spec §7.6, §8.1): the rules of a decision request and the reading of an
+    answer."""
+    doc = _load_json(root / "tck" / "vectors" / "decisions.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        try:
+            _run_decision_case(case)
+        except (AssertionError, LlmProviderError) as exc:
+            print(f"FAIL {cid}: {exc!r}", file=sys.stderr)
+            failed.append(cid)
+        else:
+            passed.append(cid)
+
+
+def _run_decision_case(case: dict[str, Any]) -> None:
+    request = DecisionRequest.from_dict(case["request"])
+    exp = case["expected"]
+    result: DecisionResponse | None = None
+    try:
+        match case["operation"]:
+            case "check_decision_request":
+                caps = case["capabilities"]
+                check_decision_request(
+                    request,
+                    DecisionCapabilities(
+                        question_types=frozenset(QuestionType(t) for t in caps["question_types"]),
+                        yes_no_definitions=caps["yes_no_definitions"],
+                        state_json=caps["state_json"],
+                        refusal=caps["refusal"],
+                    ),
+                )
+            case "parse_decision":
+                body = (
+                    case["body_text"].encode()
+                    if "body_text" in case
+                    else json.dumps(case["body_json"]).encode()
+                )
+                result = parse_decision(ProviderKind(case["provider_kind"]), request, body)
+            case other:
+                raise AssertionError(f"unknown operation {other!r}")
+    except LlmProviderError as err:
+        assert not exp["ok"], f"expected ok, got {err!r}"
+        _verify_expected_error(err, exp["error"])
+        return
+    assert exp["ok"], f"expected {exp['error']}, got ok"
+    if "response" in exp:
+        assert result is not None
+        got = result.to_dict()
+        assert got == exp["response"], f"response\ngot: {got}\nexp: {exp['response']}"
+
+
 def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
     doc = _load_json(root / "tck" / "vectors" / "request-decoding.json")
     for case in doc["cases"]:
@@ -922,6 +991,8 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
                     ImageRequest.from_dict(case["request"])
                 case "speech_request":
                     SpeechRequest.from_dict(case["request"])
+                case "decision_request":
+                    DecisionRequest.from_dict(case["request"])
                 case other:
                     raise AssertionError(f"{cid}: unknown type {other!r}")
             decoded = True
@@ -969,6 +1040,9 @@ async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
             continue
         if op == "embedder":
             assert (replayer.embedder() is None) == step["expected_absent"], f"step {i}: {step}"
+            continue
+        if op == "decider":
+            assert (replayer.decider() is None) == step["expected_absent"], f"step {i}: {step}"
             continue
         cancel = CancellationToken()
         if step.get("cancelled"):
@@ -1283,6 +1357,16 @@ def _speech_chunks_wire(chunks: list[SpeechChunk]) -> list[dict[str, Any]]:
     return out
 
 
+def _answer_projection(answer: Any) -> dict[str, Any]:
+    """The JSON form of the answer of a call that is no chat, as the scenario states it."""
+    if isinstance(answer, DecisionResponse):
+        return answer.to_dict()
+    got = _without_none(dataclasses.asdict(answer))
+    if getattr(answer, "upstream_route", None) is not None:
+        got["upstream_route"] = answer.upstream_route.to_dict()
+    return got
+
+
 def _is_subset(expected: Any, actual: Any) -> bool:
     if isinstance(expected, dict) and isinstance(actual, dict):
         return all(k in actual and _is_subset(v, actual[k]) for k, v in expected.items())
@@ -1472,6 +1556,7 @@ async def _execute_wire_scenario(
     transcriber = provider.transcriber()
     generator = provider.image_generator()
     speaker = provider.speech_generator()
+    decider = provider.decider()
     if close_after_ms == 0:
         await provider.aclose()
     elif close_after_ms is not None:
@@ -1612,6 +1697,7 @@ async def _execute_wire_scenario(
         ),
         "generate_image": ("image_response", generator, generator and generator.generate_image),
         "generate_speech": ("speech_response", speaker, speaker and speaker.generate_speech),
+        "decide": ("decision_response", decider, decider and decider.decide),
     }
     if mode in media_calls:
         field_name, given, invoke = media_calls[mode]
@@ -1635,9 +1721,7 @@ async def _execute_wire_scenario(
 
         if exp["outcome"] == "ok":
             assert answer_err is None, f"expected ok, got error: {answer_err!r}"
-            got_answer = _without_none(dataclasses.asdict(answer))
-            if getattr(answer, "upstream_route", None) is not None:
-                got_answer["upstream_route"] = answer.upstream_route.to_dict()
+            got_answer = _answer_projection(answer)
             want = exp[field_name]
             assert got_answer == want, f"{field_name}\ngot: {got_answer}\nexp: {want}"
         elif exp["outcome"] == "error":
@@ -1651,6 +1735,11 @@ async def _execute_wire_scenario(
         verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
         verify = verify_resp.json()
         assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
+        return
+
+    if exp["outcome"] == "absent":
+        assert provider.chat() is None, f"{mode}: the provider gives out a chat"
+        await provider.aclose()
         return
 
     mcp_close_timers: list[asyncio.TimerHandle] = []
@@ -1774,6 +1863,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_safe_header_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
         _run_request_decoding_vectors(root, passed, failed)
+        _run_decision_vectors(root, passed, failed)
         await _run_cassette_replay_vectors(root, passed, failed)
         _run_response_helper_vectors(root, passed, failed)
         _run_message_helper_vectors(root, passed, failed)
@@ -1867,10 +1957,43 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | ProviderKind.GEMINI
                 | ProviderKind.ANTHROPIC
                 | ProviderKind.OPENROUTER
+                | ProviderKind.SYSTEM_ONE
             ):
                 pass
             case _:
                 assert_never(k)
+
+    for t in QuestionType:
+        match t:
+            case QuestionType.YES_NO | QuestionType.CHOICE | QuestionType.SCORE:
+                pass
+            case _:
+                assert_never(t)
+
+    for q in (
+        YesNoQuestion(id="a", instructions="x"),
+        ChoiceQuestion(id="b", instructions="x", options=(ChoiceOption("p"), ChoiceOption("q"))),
+        ScoreQuestion(id="c", instructions="x", levels=("low", "high")),
+    ):
+        match q:
+            case YesNoQuestion() | ChoiceQuestion() | ScoreQuestion():
+                pass
+            case _:
+                assert_never(q)
+
+    for state in (TextState("x"), JsonState({})):
+        match state:
+            case TextState() | JsonState():
+                pass
+            case _:
+                assert_never(state)
+
+    for a in (YesNoAnswer("a"), ChoiceAnswer("b"), ScoreAnswer("c"), RefusedAnswer("d")):
+        match a:
+            case YesNoAnswer() | ChoiceAnswer() | ScoreAnswer() | RefusedAnswer():
+                pass
+            case _:
+                assert_never(a)
 
     for p in UpstreamTimeoutPhase:
         match p:
@@ -2610,7 +2733,7 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
 async def test_direct_vendor_factories_validate_fail_closed_and_wipe_on_aclose() -> None:
     assert MAX_MODEL_LIST_PAGES == 20
 
-    # All 7 direct factories construct valid providers and wipe owned secrets on aclose().
+    # Every direct factory constructs a valid provider and wipes its owned secret on aclose().
     cases = [
         (openai("sk-openai-ok"), ProviderKind.OPENAI, ProviderAuthMode.API_KEY),
         (gemini("gem-ok"), ProviderKind.GEMINI, ProviderAuthMode.API_KEY),
@@ -2641,6 +2764,12 @@ async def test_direct_vendor_factories_validate_fail_closed_and_wipe_on_aclose()
             ProviderKind.OPENAI_COMPATIBLE,
             ProviderAuthMode.API_KEY,
         ),
+        (system_one("ts-ok"), ProviderKind.SYSTEM_ONE, ProviderAuthMode.API_KEY),
+        (
+            system_one(base_url="http://127.0.0.1:11434"),
+            ProviderKind.SYSTEM_ONE,
+            ProviderAuthMode.UNSPECIFIED,
+        ),
     ]
     for provider, expected_kind, expected_auth in cases:
         async with provider:
@@ -2669,6 +2798,10 @@ async def test_direct_vendor_factories_validate_fail_closed_and_wipe_on_aclose()
         lambda: azure_openai(
             "http://example.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-key"
         ),
+        lambda: system_one(),
+        lambda: system_one(base_url="https://decisions.example.com"),
+        lambda: system_one("ts-key", base_url="http://decisions.example.com"),
+        lambda: system_one("ts-key-\n-crlf"),
     ]
     for bad_fn in bad_calls:
         with pytest.raises(LlmProviderError) as err_info:

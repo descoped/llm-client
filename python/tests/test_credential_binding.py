@@ -21,7 +21,13 @@ def _profile(kind: ProviderKind, base_url: str | None = None) -> ProviderProfile
 
 @pytest.mark.parametrize(
     "kind",
-    [ProviderKind.OPENAI, ProviderKind.GEMINI, ProviderKind.ANTHROPIC, ProviderKind.OPENROUTER],
+    [
+        ProviderKind.OPENAI,
+        ProviderKind.GEMINI,
+        ProviderKind.ANTHROPIC,
+        ProviderKind.OPENROUTER,
+        ProviderKind.SYSTEM_ONE,
+    ],
 )
 def test_hosted_kind_without_credential_is_refused(kind: ProviderKind) -> None:
     profile = _profile(kind)
@@ -40,6 +46,13 @@ def test_remote_openai_compatible_without_credential_is_refused() -> None:
 
 async def test_loopback_openai_compatible_without_credential_builds() -> None:
     profile = _profile(ProviderKind.OPENAI_COMPATIBLE, "http://127.0.0.1:11434")
+    assert profile.allows_authless
+    async with create_provider(profile):
+        pass
+
+
+async def test_loopback_system_one_without_credential_builds() -> None:
+    profile = _profile(ProviderKind.SYSTEM_ONE, "http://[::1]:8080")
     assert profile.allows_authless
     async with create_provider(profile):
         pass

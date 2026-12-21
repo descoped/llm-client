@@ -351,6 +351,7 @@ class AimdCore:
                         | Operation.GENERATE_IMAGE
                         | Operation.GENERATE_SPEECH
                         | Operation.GENERATE_SPEECH_STREAM
+                        | Operation.DECIDE
                     ):
                         return (info.provider, info.model)
                     case Operation.LIST_MODELS:

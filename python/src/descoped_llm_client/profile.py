@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, TypeVar
+from typing import Any, TypeVar, assert_never
 from urllib.parse import SplitResult, urlsplit
 
 from descoped_llm_client.error import ProfileError
@@ -19,6 +19,12 @@ WHITE_SPACE = frozenset(
     "\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 )
 _WHITE_SPACE_CHARS = "".join(sorted(WHITE_SPACE))
+
+
+def _is_blank(text: str) -> bool:
+    """Empty or whitespace-only, whitespace being the Unicode White_Space property (spec §2.5)."""
+    return all(ch in WHITE_SPACE for ch in text)
+
 
 _IDENT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", re.ASCII)
 _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
@@ -135,7 +141,8 @@ class ProviderProfile:
     reasoning_field: ReasoningField | None = None
     """The assistant message field in which the server takes its reasoning text back."""
     allows_authless: bool = field(init=False)
-    """Whether a provider may be built without a credential: loopback `openai_compatible` only."""
+    """Whether a provider may be built without a credential: a loopback `system_one`, or a loopback
+    `openai_compatible` that is not Azure."""
 
     def __post_init__(self) -> None:
         # Every construction path (create, from_dict, the constructor, dataclasses.replace)
@@ -162,13 +169,25 @@ class ProviderProfile:
             raise ProfileError.missing_base_url(self.id)
 
         object.__setattr__(self, "serves", tuple(dict.fromkeys(self.serves)))
-        object.__setattr__(
-            self,
-            "allows_authless",
-            self.kind is ProviderKind.OPENAI_COMPATIBLE
-            and is_loopback
-            and self.api_version is None,
-        )
+        object.__setattr__(self, "allows_authless", self._allows_authless(is_loopback))
+
+    def _allows_authless(self, is_loopback: bool) -> bool:
+        """A local server often runs without a key (spec §2.2)."""
+        kind = self.kind
+        match kind:
+            case ProviderKind.OPENAI_COMPATIBLE:
+                return is_loopback and self.api_version is None
+            case ProviderKind.SYSTEM_ONE:
+                return is_loopback
+            case (
+                ProviderKind.OPENAI
+                | ProviderKind.GEMINI
+                | ProviderKind.ANTHROPIC
+                | ProviderKind.OPENROUTER
+            ):
+                return False
+            case _:
+                assert_never(kind)
 
     def _check_azure_fields(self) -> None:
         """Azure's api_version and deployment come together, non-blank, and without

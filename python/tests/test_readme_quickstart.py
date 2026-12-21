@@ -13,6 +13,12 @@ from descoped_llm_client import (
     ApiKeyCredential,
     Chat,
     ChatCapability,
+    ChoiceAnswer,
+    ChoiceOption,
+    ChoiceProbability,
+    ChoiceQuestion,
+    DecisionRequest,
+    DecisionResponse,
     FinishReasonEndTurn,
     FinishReasonToolUse,
     LlmCassette,
@@ -27,21 +33,27 @@ from descoped_llm_client import (
     RecordingProvider,
     ReplayProvider,
     ResponseFormatJsonSchema,
+    ScoreAnswer,
+    ScoreQuestion,
     StreamingChunk,
     TextBlock,
     TextDeltaChunk,
+    TextState,
     ThinkingBlock,
     TokenUsage,
     ToolChoiceAuto,
     ToolDefinition,
     ToolResultBlock,
     ToolUseBlock,
+    YesNoAnswer,
+    YesNoQuestion,
     collect_stream,
     create_provider,
     openai,
     openai_compatible,
     refuse_ambiguous_routes,
     resolve_model_route,
+    system_one,
 )
 
 
@@ -108,6 +120,26 @@ class _QuickstartHandler(http.server.BaseHTTPRequestHandler):
                         }
                     ],
                     "usage": {"input_tokens": 5, "output_tokens": 4},
+                }
+            )
+            return
+        if self.path == "/v1/systemone":
+            self._send_json(
+                {
+                    "model": payload["model"],
+                    "answers": {
+                        "topic": {
+                            "type": "choice",
+                            "choice": "delivery",
+                            "probabilities": {"delivery": 0.875, "billing": 0.125},
+                        },
+                        "refund": {"type": "noul", "noul": 0.75},
+                        "urgency": {
+                            "type": "score",
+                            "score": 1.5,
+                            "probabilities": {"0": 0.125, "1": 0.25, "2": 0.625},
+                        },
+                    },
                 }
             )
             return
@@ -363,6 +395,40 @@ async def multi_provider_routing_example() -> tuple[str, str]:
     return route.profile_id, route.canonical_model
 
 
+# --- README Snippet 5: Decisions ---
+
+
+async def decide_example(base_url: str) -> DecisionResponse:
+    # Keyless on a loopback server; system_one("<key>") asks TypeSafe's hosted API.
+    async with system_one(base_url=base_url) as provider:
+        decider = provider.decider()
+        if decider is None:
+            raise RuntimeError("the provider has no decider")
+        response = await decider.decide(
+            DecisionRequest(
+                model="laya",
+                state=TextState("A customer writes: my parcel never arrived."),
+                questions=[
+                    ChoiceQuestion(
+                        id="topic",
+                        instructions="What is the message about?",
+                        options=[ChoiceOption("delivery"), ChoiceOption("billing")],
+                    ),
+                    YesNoQuestion(id="refund", instructions="Does the customer ask for a refund?"),
+                    ScoreQuestion(
+                        id="urgency",
+                        instructions="How urgent is the message?",
+                        levels=["low", "medium", "high"],
+                    ),
+                ],
+            )
+        )
+    refund = response.answer("refund")
+    if isinstance(refund, YesNoAnswer):
+        print(refund.probability)  # the provider's probability of yes, from 0 to 1
+    return response
+
+
 # --- Pytest entrypoints executing every README snippet ---
 
 
@@ -464,6 +530,23 @@ async def test_readme_multi_provider_routing() -> None:
     assert canonical_model == "claude-sonnet-4-6"
 
 
+async def test_readme_decide() -> None:
+    with _quickstart_server() as base_url:
+        response = await decide_example(base_url)
+    assert response.answers == (
+        ChoiceAnswer(
+            "topic",
+            choice="delivery",
+            probabilities=(
+                ChoiceProbability("delivery", 0.875),
+                ChoiceProbability("billing", 0.125),
+            ),
+        ),
+        YesNoAnswer("refund", probability=0.75),
+        ScoreAnswer("urgency", score=1.5, probabilities=(0.125, 0.25, 0.625)),
+    )
+
+
 def test_readme_snippets_match_verbatim() -> None:
     readme = (pathlib.Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     for fn in (
@@ -471,6 +554,7 @@ def test_readme_snippets_match_verbatim() -> None:
         multi_turn_tool_replay,
         cassette_roundtrip,
         multi_provider_routing_example,
+        decide_example,
     ):
         source = inspect.getsource(fn).strip()
         assert source in readme, f"README.md drifted from {fn.__name__}"
