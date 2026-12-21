@@ -175,6 +175,17 @@ describe("limiter containment", () => {
     expect(attempts).toHaveLength(0);
   });
 
+  it("a refusal thrown synchronously ends the call as that refusal, as a rejected one does", async () => {
+    const refusing = {
+      acquire: () => {
+        throw LlmClientError.rateLimited("limiter", 2);
+      },
+    } as unknown as Limiter;
+    const { error, attempts } = await dispatchObserved({ limiter: refusing });
+    expect(error).toEqual({ kind: "rate_limited", reason: "limiter", retry_after_seconds: 2 });
+    expect(attempts).toHaveLength(0);
+  });
+
   it.each([
     ["throws", () => {
       throw new Error("limiter throws");

@@ -155,9 +155,7 @@ export class StreamAggregator {
         this.#stopToolUse();
         break;
       case "message_delta":
-        // Each field, when the chunk has it, replaces the one an earlier chunk gave.
-        this.#finishReason = chunk.finish_reason ?? this.#finishReason;
-        this.#usage = chunk.usage ?? this.#usage;
+        this.#messageDelta(chunk);
         break;
       case "model_id":
         this.#modelId = chunk.model;
@@ -167,6 +165,16 @@ export class StreamAggregator {
         break;
       default:
         assertNever(chunk, "unhandled StreamingChunk");
+    }
+  }
+
+  /** A `message_delta`: each field it has replaces the one an earlier chunk gave. */
+  #messageDelta(chunk: Extract<StreamingChunk, { kind: "message_delta" }>): void {
+    if (chunk.finish_reason !== undefined) {
+      this.#finishReason = chunk.finish_reason;
+    }
+    if (chunk.usage !== undefined) {
+      this.#usage = chunk.usage;
     }
   }
 

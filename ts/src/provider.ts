@@ -177,6 +177,17 @@ function validateLimiter(value: unknown): Limiter | undefined {
   return l as Limiter;
 }
 
+/** Every adapter reads the override as a `Set`; anything else, `null` included, is refused. */
+function validateCapabilitiesOverride(value: unknown): ReadonlySet<ProviderCapability> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!(value instanceof Set)) {
+    throw LlmClientError.configuration("ClientOptions.capabilitiesOverride must be a Set");
+  }
+  return value as ReadonlySet<ProviderCapability>;
+}
+
 export function resolveClientOptions(options: ClientOptions = {}): ResolvedClientOptions {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw LlmClientError.configuration("ClientOptions must be a plain object");
@@ -209,7 +220,7 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
     ),
     retryPolicy: validateRetryPolicy(options.retryPolicy),
     limiter: validateLimiter(options.limiter),
-    capabilitiesOverride: options.capabilitiesOverride,
+    capabilitiesOverride: validateCapabilitiesOverride(options.capabilitiesOverride),
     openrouterReferer: validatePrintableAsciiHeader(
       options.openrouterReferer,
       "openrouterReferer",
@@ -949,7 +960,7 @@ function aggregatorStep<T>(step: () => T): T {
   }
 }
 
-/** Closes an iterator that has a `return()`, before its end. */
+/** Closes an iterator through its `return()`, when it has one; also after a clean end. */
 async function closeIterator(iterator: AsyncIterator<StreamingChunk>): Promise<void> {
   if (typeof iterator.return === "function") {
     await iterator.return();

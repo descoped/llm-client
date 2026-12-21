@@ -3,6 +3,7 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
+import { compareCodePoints, compareCodeUnits } from "./routing.js";
 import type {
   ChunkStream,
   Embedder,
@@ -66,12 +67,7 @@ export function jcsCanonicalize(value: JsonValue): string {
   }
   // Plain object: sort keys by UTF-16 code unit order (native JS `<` / `>` comparison).
   const entries = Object.entries(value).filter(([, v]) => v !== undefined);
-  entries.sort(([a], [b]) => {
-    if (a === b) {
-      return 0;
-    }
-    return a < b ? -1 : 1;
-  });
+  entries.sort(([a], [b]) => compareCodeUnits(a, b));
   const parts: string[] = [];
   for (const [k, v] of entries) {
     parts.push(`${JSON.stringify(k)}:${jcsCanonicalize(v)}`);
@@ -393,7 +389,7 @@ export class RecordingProvider implements LlmProvider {
   toCassette(scenario: string): LlmCassette {
     return {
       scenario,
-      capabilities: [...this.#inner.capabilities()].sort(),
+      capabilities: [...this.#inner.capabilities()].sort(compareCodePoints),
       entries: this.#entries.map((e) => ({
         request_digest: e.request_digest,
         response: structuredClone(e.response),

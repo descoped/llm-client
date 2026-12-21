@@ -20,6 +20,14 @@ export function compareCodePoints(a: string, b: string): number {
   }
 }
 
+/** Orders strings by UTF-16 code unit, as RFC 8785 (JCS) sorts object keys (spec §6.4). */
+export function compareCodeUnits(a: string, b: string): number {
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
+}
+
 export interface ResolvedModelRoute {
   readonly profile_id: string;
   readonly canonical_model: string;

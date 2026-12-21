@@ -467,7 +467,7 @@ describe("ts/README.md quickstart snippets", () => {
           {
             compilerOptions: {
               target: "ES2024",
-              lib: ["ES2024"],
+              lib: ["ES2024", "ES2025.Promise"],
               module: "NodeNext",
               moduleResolution: "NodeNext",
               strict: true,

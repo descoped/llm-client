@@ -23,6 +23,7 @@ import {
 import type { ProviderKind, ProviderProfile } from "./profile.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
 import type { RetryContext } from "./retry.js";
+import { compareCodeUnits } from "./routing.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
 import { requireSourceTextAccess, type StreamingChunk, type TokenUsage } from "./types.js";
 
@@ -257,12 +258,7 @@ export function captureSafeHeaders(
       entries.push([lower, isAsciiHeaderValue(value) ? value : "<non-ascii>"]);
     }
   }
-  entries.sort(([a], [b]) => {
-    if (a === b) {
-      return 0;
-    }
-    return a < b ? -1 : 1;
-  });
+  entries.sort(([a], [b]) => compareCodeUnits(a, b));
   for (const [k, v] of entries) {
     safe[k] = v;
   }
@@ -944,15 +940,9 @@ function acquirePermit(
         Math.min(remaining, MAX_TIMER_MS),
       );
     }
-    let pending: Promise<unknown>;
-    try {
-      pending = Promise.resolve(limiter.acquire(info, controller.signal));
-    } catch {
-      giveUp(LlmClientError.internal("limiter acquire threw"));
-      return;
-    }
-    pending.then(
-      (permit) => {
+    // A synchronous throw is a rejection too, so both reach the caller alike (spec §6.2.5).
+    Promise.try(() => limiter.acquire(info, controller.signal)).then(
+      (permit: unknown) => {
         if (!isPermit(permit)) {
           if (finish()) {
             reject(LlmClientError.internal("limiter acquire returned no permit"));

@@ -401,8 +401,8 @@ export class ProviderProfile {
       });
     }
 
-    const rawApiVersion = params.api_version ?? undefined;
-    const rawDeployment = params.deployment ?? undefined;
+    const apiVersion = params.api_version ?? undefined;
+    const deployment = params.deployment ?? undefined;
     const reasoningField = params.reasoning_field ?? undefined;
 
     if (reasoningField !== undefined && !isReasoningField(reasoningField)) {
@@ -413,15 +413,12 @@ export class ProviderProfile {
     }
 
     checkCompatibleOnlyFields(params.kind, [
-      ["api_version", rawApiVersion],
-      ["deployment", rawDeployment],
+      ["api_version", apiVersion],
+      ["deployment", deployment],
       ["reasoning_field", reasoningField],
     ]);
 
-    validateAzureFields(rawApiVersion, rawDeployment, reasoningField);
-    // Both set or both left out, as validated.
-    const apiVersion = rawApiVersion;
-    const deployment = rawDeployment;
+    validateAzureFields(apiVersion, deployment, reasoningField);
 
     let baseUrl: string | undefined;
     let isLoopback = false;
