@@ -1,19 +1,5 @@
 [
   {
-    "key": "AaKWJf41gDY9FuzkUzUm",
-    "rule": "go:S1940",
-    "file": "go/live_smoke_test.go",
-    "resolution": "falsepositive",
-    "reason": "Not an inversion of <=: smokeCosine is NaN for a zero vector, and !(near > far) fails on NaN where near <= far would let it pass."
-  },
-  {
-    "key": "AaKWJf41gDY9FuzkUzUp",
-    "rule": "go:S1940",
-    "file": "go/live_smoke_test.go",
-    "resolution": "falsepositive",
-    "reason": "Not an inversion of <=: smokeCosine is NaN for a zero vector, and !(near > far) fails on NaN where near <= far would let it pass."
-  },
-  {
     "key": "AaKWJf5wgDY9FuzkUzVe",
     "rule": "go:S8242",
     "file": "go/observer.go",

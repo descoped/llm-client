@@ -1594,8 +1594,8 @@ func (r *wireScenarioRun) checkAfterCall() error {
 
 // checkWireCallOutcome checks a call against expected.outcome: ok runs checkResponse on what the call
 // gave, error compares the call's error with expected.error. unexpectedOK describes the result of a call
-// that succeeded where an error was expected.
-func checkWireCallOutcome(outcome string, callErr error, exp map[string]any, unexpectedOK string, checkResponse func() error) error {
+// that succeeded where an error was expected; it runs only then.
+func checkWireCallOutcome(outcome string, callErr error, exp map[string]any, unexpectedOK func() string, checkResponse func() error) error {
 	switch outcome {
 	case "ok":
 		if callErr != nil {
@@ -1604,7 +1604,7 @@ func checkWireCallOutcome(outcome string, callErr error, exp map[string]any, une
 		return checkResponse()
 	case "error":
 		if callErr == nil {
-			return fmt.Errorf("expected error, got %s", unexpectedOK)
+			return fmt.Errorf("expected error, got %s", unexpectedOK())
 		}
 		expErr, _ := jsonMap(exp, "error")
 		return verifyExpectedProviderError(callErr, expErr)
@@ -1614,7 +1614,7 @@ func checkWireCallOutcome(outcome string, callErr error, exp map[string]any, une
 
 // checkOutcome checks the outcome of a call whose stream the scenario may abandon: abandoned exactly when
 // the outcome says so, else ok or error as checkWireCallOutcome checks them.
-func (r *wireScenarioRun) checkOutcome(abandoned bool, callErr error, unexpectedOK string, checkResponse func() error) error {
+func (r *wireScenarioRun) checkOutcome(abandoned bool, callErr error, unexpectedOK func() string, checkResponse func() error) error {
 	if abandoned != (r.outcome == "abandoned") {
 		return fmt.Errorf("expected outcome %q, abandoned: %v", r.outcome, abandoned)
 	}
@@ -1640,7 +1640,7 @@ func runWireOptionalOperation[Req any](ctx context.Context, r *wireScenarioRun, 
 		return err
 	}
 	resp, callErr := call(ctx, req)
-	err = checkWireCallOutcome(r.outcome, callErr, r.exp, fmt.Sprintf("%+v", resp), func() error {
+	err = checkWireCallOutcome(r.outcome, callErr, r.exp, func() string { return fmt.Sprintf("%+v", resp) }, func() error {
 		if err := sameJSON(resp, r.exp[responseKey]); err != nil {
 			return fmt.Errorf("%s: %w", strings.ReplaceAll(responseKey, "_", " "), err)
 		}
@@ -1670,7 +1670,7 @@ func (r *wireScenarioRun) generateSpeechStream(ctx context.Context, speaker Spee
 	if err := sameJSON(joinAdjacentSpeechAudio(received), want); err != nil {
 		return fmt.Errorf("speech chunks: %w", err)
 	}
-	err = r.checkOutcome(abandoned, streamErr, "a stream that ended well", func() error { return nil })
+	err = r.checkOutcome(abandoned, streamErr, func() string { return "a stream that ended well" }, func() error { return nil })
 	if err != nil {
 		return err
 	}
@@ -1723,7 +1723,7 @@ func joinAdjacentSpeechAudio(received []SpeechChunk) []SpeechChunk {
 // checks after the call.
 func (r *wireScenarioRun) listModels(ctx context.Context, provider LlmProvider) error {
 	models, listErr := provider.ListModels(ctx)
-	err := checkWireCallOutcome(r.outcome, listErr, r.exp, fmt.Sprintf("ok model list: %+v", models),
+	err := checkWireCallOutcome(r.outcome, listErr, r.exp, func() string { return fmt.Sprintf("ok model list: %+v", models) },
 		func() error { return sameWireModels(models, r.exp) })
 	if err != nil {
 		return err
@@ -1831,7 +1831,7 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider LlmProvider, mo
 	if err := sameWireChunks(result.received, r.exp); err != nil {
 		return err
 	}
-	err = r.checkOutcome(result.abandoned, result.err, fmt.Sprintf("ok response: %+v", result.resp),
+	err = r.checkOutcome(result.abandoned, result.err, func() string { return fmt.Sprintf("ok response: %+v", result.resp) },
 		func() error { return sameWireResponse(result.resp, r.exp) })
 	if err != nil {
 		return err

@@ -1220,7 +1220,6 @@ func spawnStream[C any](
 	kind chunkKind[C],
 ) *chunkReader[C] {
 	p := &streamProducer[C]{
-		ctx:          ctx,
 		resp:         head.resp,
 		cancelReq:    head.cancelReq,
 		permit:       head.permit,
@@ -1242,7 +1241,7 @@ func spawnStream[C any](
 
 	go func() {
 		defer close(producerDone)
-		p.run(initialChunks)
+		p.run(ctx, initialChunks)
 	}()
 
 	return newChunkReader(ctx, p.outCh, closeFn, kind)
@@ -1251,7 +1250,6 @@ func spawnStream[C any](
 // streamProducer is the goroutine of one response stream: it reads the body, decodes it into chunks and
 // hands them to the consumer over outCh, and releases the stream's permit once.
 type streamProducer[C any] struct {
-	ctx          context.Context
 	resp         *http.Response
 	cancelReq    context.CancelFunc
 	permit       *permitGuard
@@ -1266,7 +1264,7 @@ type streamProducer[C any] struct {
 
 // run hands over the initial chunks, then reads the body until the stream ends, fails, is cancelled or
 // is closed.
-func (p *streamProducer[C]) run(initialChunks []C) {
+func (p *streamProducer[C]) run(ctx context.Context, initialChunks []C) {
 	defer func() {
 		p.cancelReq()
 		_ = p.resp.Body.Close()
@@ -1276,14 +1274,14 @@ func (p *streamProducer[C]) run(initialChunks []C) {
 	// cancelled, before the consumer can see the end of the stream.
 	defer p.permit.releaseCancelled()
 
-	if !p.sendAll(initialChunks, nil) {
+	if !p.sendAll(ctx, initialChunks, nil) {
 		return
 	}
 
 	rawCh := make(chan rawReadResult, 1)
 	readerDone := make(chan struct{})
 	stopReader := make(chan struct{})
-	go p.readRaw(rawCh, readerDone, stopReader)
+	go p.readRaw(ctx, rawCh, readerDone, stopReader)
 
 	defer func() {
 		close(stopReader)
@@ -1296,7 +1294,7 @@ func (p *streamProducer[C]) run(initialChunks []C) {
 	defer idleTimer.Stop()
 
 	for {
-		if !p.awaitNext(rawCh, idleTimer) {
+		if !p.awaitNext(ctx, rawCh, idleTimer) {
 			return
 		}
 	}
@@ -1304,7 +1302,7 @@ func (p *streamProducer[C]) run(initialChunks []C) {
 
 // readRaw reads the body in its own goroutine and passes each read on, until a read fails or ends, or
 // the producer, the consumer or the caller stops it.
-func (p *streamProducer[C]) readRaw(rawCh chan<- rawReadResult, readerDone chan<- struct{}, stopReader <-chan struct{}) {
+func (p *streamProducer[C]) readRaw(ctx context.Context, rawCh chan<- rawReadResult, readerDone chan<- struct{}, stopReader <-chan struct{}) {
 	defer close(readerDone)
 	for {
 		buf := make([]byte, 8192)
@@ -1319,7 +1317,7 @@ func (p *streamProducer[C]) readRaw(rawCh chan<- rawReadResult, readerDone chan<
 			return
 		case <-p.consumerDone:
 			return
-		case <-p.ctx.Done():
+		case <-ctx.Done():
 			return
 		}
 		if err != nil {
@@ -1331,8 +1329,8 @@ func (p *streamProducer[C]) readRaw(rawCh chan<- rawReadResult, readerDone chan<
 // awaitNext waits for what comes first, with a biased check for the caller's cancellation and the
 // consumer's close: the next read, the end of stream_idle, a cancellation or a close. It returns false
 // once the stream ended.
-func (p *streamProducer[C]) awaitNext(rawCh <-chan rawReadResult, idleTimer *time.Timer) bool {
-	if p.ctx.Err() != nil {
+func (p *streamProducer[C]) awaitNext(ctx context.Context, rawCh <-chan rawReadResult, idleTimer *time.Timer) bool {
+	if ctx.Err() != nil {
 		p.deliverCancelled()
 		return false
 	}
@@ -1343,23 +1341,23 @@ func (p *streamProducer[C]) awaitNext(rawCh <-chan rawReadResult, idleTimer *tim
 	}
 
 	select {
-	case <-p.ctx.Done():
+	case <-ctx.Done():
 		p.deliverCancelled()
 		return false
 	case <-p.consumerDone:
 		return false
 	case <-idleTimer.C:
-		p.expireIdle()
+		p.expireIdle(ctx)
 		return false
 	case res := <-rawCh:
-		return p.handleRead(res, idleTimer)
+		return p.handleRead(ctx, res, idleTimer)
 	}
 }
 
 // expireIdle ends a stream whose wire was silent for stream_idle with upstream_timeout, unless the
 // caller cancelled it meanwhile.
-func (p *streamProducer[C]) expireIdle() {
-	if p.ctx.Err() != nil {
+func (p *streamProducer[C]) expireIdle(ctx context.Context) {
+	if ctx.Err() != nil {
 		p.deliverCancelled()
 		return
 	}
@@ -1370,13 +1368,14 @@ func (p *streamProducer[C]) expireIdle() {
 
 // handleRead hands over the chunks a read's bytes complete and restarts the idle timer, then ends the
 // stream when the read ended the body. It returns false once the stream ended.
-func (p *streamProducer[C]) handleRead(res rawReadResult, idleTimer *time.Timer) bool {
-	if p.ctx.Err() != nil {
+func (p *streamProducer[C]) handleRead(ctx context.Context, res rawReadResult, idleTimer *time.Timer) bool {
+	if ctx.Err() != nil {
 		p.deliverCancelled()
 		return false
 	}
 	if len(res.data) > 0 {
-		if !p.sendAll(p.decoder.push(res.data)) {
+		chunks, err := p.decoder.push(res.data)
+		if !p.sendAll(ctx, chunks, err) {
 			return false
 		}
 		// Reset the raw-byte idle timer on any bytes read (including : keepalive comments), after
@@ -1392,20 +1391,20 @@ func (p *streamProducer[C]) handleRead(res rawReadResult, idleTimer *time.Timer)
 	if res.err == nil {
 		return true
 	}
-	p.endRead(res.err)
+	p.endRead(ctx, res.err)
 	return false
 }
 
 // endRead ends the stream at the read error that ended the body: at EOF the decoder's last chunks and
 // a release with the stream's usage, else upstream_timeout or http, unless the caller cancelled it.
-func (p *streamProducer[C]) endRead(readErr error) {
+func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	if errors.Is(readErr, io.EOF) {
-		if p.sendAll(p.decoder.finish()) {
+		if chunks, err := p.decoder.finish(); p.sendAll(ctx, chunks, err) {
 			p.permit.release(nil, nil, p.usage)
 		}
 		return
 	}
-	if p.ctx.Err() != nil {
+	if ctx.Err() != nil {
 		p.deliverCancelled()
 		return
 	}
@@ -1421,14 +1420,14 @@ func (p *streamProducer[C]) endRead(readErr error) {
 
 // sendItem hands one item to the consumer; false once the stream ended (the consumer closed it, or the
 // caller cancelled it, when the consumer is handed the cancellation).
-func (p *streamProducer[C]) sendItem(item chunkItem[C]) bool {
+func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) bool {
 	// Biased check for consumer close or caller cancellation.
 	select {
 	case <-p.consumerDone:
 		return false
 	default:
 	}
-	if item.err == nil && p.ctx.Err() != nil {
+	if item.err == nil && ctx.Err() != nil {
 		p.deliverCancelled()
 		return false
 	}
@@ -1440,7 +1439,7 @@ func (p *streamProducer[C]) sendItem(item chunkItem[C]) bool {
 	select {
 	case <-p.consumerDone:
 		return false
-	case <-p.ctx.Done():
+	case <-ctx.Done():
 		p.deliverLast(streamCancellationItem(item))
 		return false
 	case p.outCh <- item:
@@ -1459,20 +1458,20 @@ func streamCancellationItem[C any](item chunkItem[C]) chunkItem[C] {
 
 // fail releases the permit with the stream's error, then delivers the error, so a consumer that sees
 // the error also sees the permit released.
-func (p *streamProducer[C]) fail(err error) {
+func (p *streamProducer[C]) fail(ctx context.Context, err error) {
 	p.permit.release(asProviderError(err), nil, nil)
-	_ = p.sendItem(chunkItem[C]{err: err})
+	_ = p.sendItem(ctx, chunkItem[C]{err: err})
 }
 
 // sendAll hands chunks over in order, then fails with err when there is one; false once the stream ended.
-func (p *streamProducer[C]) sendAll(chunks []C, err error) bool {
+func (p *streamProducer[C]) sendAll(ctx context.Context, chunks []C, err error) bool {
 	for _, chunk := range chunks {
-		if !p.sendItem(chunkItem[C]{chunk: chunk}) {
+		if !p.sendItem(ctx, chunkItem[C]{chunk: chunk}) {
 			return false
 		}
 	}
 	if err != nil {
-		p.fail(err)
+		p.fail(ctx, err)
 		return false
 	}
 	return true

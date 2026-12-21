@@ -1741,7 +1741,7 @@ func (r smokeEdgeRun) embeddings(t *testing.T, ctx context.Context) {
 	}
 	near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
 	far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
-	if !(near > far) {
+	if math.IsNaN(near) || math.IsNaN(far) || near <= far {
 		t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", r.targetName, near, far)
 	}
 	if resp.Usage == nil || resp.Usage.InputTokens == 0 {
@@ -2211,7 +2211,7 @@ func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded LlmProvide
 		}
 		near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
 		far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
-		if !(near > far) {
+		if math.IsNaN(near) || math.IsNaN(far) || near <= far {
 			t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", targetName, near, far)
 		}
 		logSmokeOK(t, targetName, model, "embeddings")
