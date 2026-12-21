@@ -48,7 +48,8 @@ jobs:
           path: .
 
       # The TypeScript analysis resolves types through the packages' dependencies (@types/node among them) and through
-      # the client's declarations, which the OpenTelemetry package links to. The installs run no install scripts.
+      # the client's declarations in ts/dist, which the OpenTelemetry package links to and the coverage job built. This
+      # job runs no third-party code: the installs run no install scripts, and nothing is built here.
       - if: inputs.language == 'typescript'
         name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
@@ -70,7 +71,6 @@ jobs:
         run: |
           set -euo pipefail
           pnpm --dir ts install --frozen-lockfile --ignore-scripts
-          pnpm --dir ts run build
           pnpm --dir otel/ts install --frozen-lockfile --ignore-scripts
 
       # The Java analysis resolves the JDK's own types from the JDK the code is compiled with, not from the scanner's
@@ -99,8 +99,10 @@ jobs:
           set -euo pipefail
           pr=""
           if [ "$BRANCH" != "$DEFAULT_BRANCH" ]; then
-            pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,baseRefName \
-                   --jq '.[0] | select(.) | "\(.number) \(.baseRefName)"')
+            # Only a pull request from this repository: a fork's branch may carry the same name.
+            pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
+                   --json number,baseRefName,isCrossRepository \
+                   --jq 'map(select(.isCrossRepository == false)) | .[0] | select(.) | "\(.number) \(.baseRefName)"')
           fi
           if [ -n "$pr" ]; then
             read -r number base <<< "$pr"

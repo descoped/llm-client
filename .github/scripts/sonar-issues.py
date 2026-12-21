@@ -45,6 +45,9 @@ SEVERITY_RANK = {"BLOCKER": 0, "CRITICAL": 1, "MAJOR": 2, "MINOR": 3, "INFO": 4}
 HTTP_UNAUTHORIZED = 401
 HTTP_FORBIDDEN = 403
 
+# Plain http only to a stand-in on this machine; anything else is https.
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
 TRIAGE_FIELDS = {"key", "rule", "file", "resolution", "reason"}
 RESOLUTIONS = {"accept": "accepted", "falsepositive": "false positive"}
 
@@ -59,6 +62,26 @@ class TriageFileError(Exception):
     pass
 
 
+class RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """Fails a 3xx instead of following it, so the token in the header never reaches another URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"redirect to {newurl} refused", headers, fp)
+
+
+OPENER = urllib.request.build_opener(RefuseRedirect)
+
+
+def host_refusal(host: str) -> str | None:
+    """Why the host is refused, or None: https anywhere, http only on the loopback interface."""
+    parts = urllib.parse.urlsplit(host)
+    if parts.scheme == "https" and parts.hostname:
+        return None
+    if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
+        return None
+    return f"SONAR_HOST_URL must be an https URL, or http on 127.0.0.1, ::1 or localhost: {host}"
+
+
 def call(method: str, path: str, params: dict[str, str]) -> dict:
     """Sends one request; parameters go in the query of a GET and in the form body of a POST."""
     query = urllib.parse.urlencode(params)
@@ -68,13 +91,13 @@ def call(method: str, path: str, params: dict[str, str]) -> dict:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with OPENER.open(request, timeout=60) as response:
             text = response.read()
             return json.loads(text) if text.strip() else {}
     except urllib.error.HTTPError as error:
         try:
             detail = "; ".join(e.get("msg", "") for e in json.load(error)["errors"])
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             detail = error.reason
         raise SonarError(f"{method} {path}: HTTP {error.code}: {detail}", error.code) from None
     except urllib.error.URLError as error:
@@ -130,11 +153,21 @@ def issues(scope: dict[str, str]) -> tuple[list[dict], int]:
         page += 1
 
 
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object's fields, refusing one that is given twice (json.load would keep the last silently)."""
+    fields: dict[str, object] = {}
+    for name, value in pairs:
+        if name in fields:
+            raise ValueError(f"the field {name!r} is given twice in one object")
+        fields[name] = value
+    return fields
+
+
 def load_triage(path: str) -> list[dict[str, str]]:
     """Reads a triage file, refusing anything but the entries the module's docstring describes."""
     try:
         with open(path, encoding="utf-8") as file:
-            entries = json.load(file)
+            entries = json.load(file, object_pairs_hook=unique_fields)
     except (OSError, ValueError) as error:
         raise TriageFileError(f"{path}: {error}") from None
     if not isinstance(entries, list):
@@ -146,9 +179,12 @@ def load_triage(path: str) -> list[dict[str, str]]:
             raise TriageFileError(f"{where}: expected exactly the fields {', '.join(sorted(TRIAGE_FIELDS))}")
         if not all(isinstance(value, str) and value.strip() for value in entry.values()):
             raise TriageFileError(f"{where}: every field is a non-empty string")
+        padded = sorted(name for name, value in entry.items() if value != value.strip())
+        if padded:
+            raise TriageFileError(f"{where}: leading or trailing whitespace in {', '.join(padded)}")
         if entry["resolution"] not in RESOLUTIONS:
             raise TriageFileError(f"{where}: resolution is one of {', '.join(sorted(RESOLUTIONS))}")
-        if "\n" in entry["reason"]:
+        if len(entry["reason"].splitlines()) != 1:
             raise TriageFileError(f"{where}: the reason is one line")
         if entry["key"] in seen:
             raise TriageFileError(f"{where}: issue {entry['key']} is listed twice")
@@ -197,7 +233,11 @@ def triage(entries: list[dict[str, str]], scope: dict[str, str], prefix: str) ->
         try:
             post("api/issues/add_comment", {"issue": entry["key"], "text": entry["reason"]})
         except SonarError as error:
-            errors.append(f"Issue {entry['key']} is marked, but its reason was not added: {explain(error, 'Browse')}")
+            errors.append(
+                f"Issue {entry['key']} is marked {RESOLUTIONS[entry['resolution']]}, but its reason was not added "
+                f"({explain(error, 'Browse')}). A later run will not add it, as the issue is no longer open: add it "
+                f"by hand to issue {entry['key']} in SonarCloud: {entry['reason']}"
+            )
             if error.status in (HTTP_UNAUTHORIZED, HTTP_FORBIDDEN):
                 break
     return marked, not_open, errors
@@ -295,8 +335,9 @@ def fail(message: str) -> int:
 
 def main() -> int:
     args = arguments()
-    if urllib.parse.urlsplit(HOST).scheme not in ("https", "http"):
-        return fail(f"SONAR_HOST_URL is not an http(s) URL: {HOST}")
+    refusal = host_refusal(HOST)
+    if refusal:
+        return fail(refusal)
     if not os.environ.get("SONAR_TOKEN"):
         return fail("SONAR_TOKEN is empty: the SonarCloud token is not available to this run.")
     try:

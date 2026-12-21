@@ -121,9 +121,12 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage-typescript
+          # The client's build too: the scan job resolves the OpenTelemetry package's types through it, and builds
+          # nothing itself.
           path: |
             ts/coverage/lcov.info
             otel/ts/coverage/lcov.info
+            ts/dist
           if-no-files-found: error
           retention-days: 1
 
