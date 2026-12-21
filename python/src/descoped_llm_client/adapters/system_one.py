@@ -296,8 +296,10 @@ def _wire_type(question: Question) -> str:
             assert_never(question)
 
 
-# A JSON string, read to its closing quote, or one bracket of an object or an array.
-_STRUCTURE = re.compile(rb'"[^"\\]*(?:\\[\s\S][^"\\]*)*"|[\[{\]}]')
+# A JSON string, read to its closing quote or, when it has none, to the end of the text, or one
+# bracket of an object or an array. The closing quote is optional so that a match never fails and
+# is tried again further on: the scan stays linear in the size of the body.
+_STRUCTURE = re.compile(rb'"[^"\\]*(?:\\[\s\S][^"\\]*)*"?|[\[{\]}]')
 
 
 def _nested_deeper_than(raw: bytes, max_depth: int) -> bool:

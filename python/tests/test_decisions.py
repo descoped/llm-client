@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 
 import pytest
 
@@ -223,6 +224,18 @@ def test_a_body_nested_more_than_64_levels_is_refused_before_it_is_parsed() -> N
             parse_decision(ProviderKind.SYSTEM_ONE, request, body)
         assert err.value.kind == "parse"
         assert "nested more than 64 levels deep" in str(err.value)
+
+
+def test_a_string_never_closed_is_scanned_in_linear_time() -> None:
+    # Each quote after the first is escaped, so the string never closes. A scan that retried at
+    # every quote would read the rest of the body each time: minutes for this body.
+    request = _request(YesNoQuestion(id="a", instructions="x"))
+    body = b'{"answers":"' + b'\\"' * (2 * 1024 * 1024)
+    started = time.monotonic()
+    with pytest.raises(LlmProviderError) as err:
+        parse_decision(ProviderKind.SYSTEM_ONE, request, body)
+    assert err.value.kind == "parse"
+    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize("value", [True, "0.5", 1.5, -0.1])
