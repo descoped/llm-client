@@ -924,6 +924,15 @@ func checkMedia(kind ProviderKind, authMode ProviderAuthMode, role Role, block C
 	return nil
 }
 
+// checkImageType refuses the media type of an image's data that is not an image type (spec §2.5, step 9): the rule
+// every image keeps, in a chat, an image request and the state of a decision.
+func checkImageType(mediaType string) error {
+	if !imageMediaType.MatchString(mediaType) {
+		return NewConfigurationError("an image must have an image media type, such as image/png")
+	}
+	return nil
+}
+
 // checkMediaImage refuses an image outside a user message, of a media type that is not an image,
 // or by URL through Agent Platform (spec §2.5, step 9).
 func checkMediaImage(authMode ProviderAuthMode, role Role, image ImageBlock) error {
@@ -932,9 +941,7 @@ func checkMediaImage(authMode ProviderAuthMode, role Role, image ImageBlock) err
 	}
 	switch s := image.Source.(type) {
 	case Base64Source:
-		if !imageMediaType.MatchString(s.MediaType) {
-			return NewConfigurationError("an image must have an image media type, such as image/png")
-		}
+		return checkImageType(s.MediaType)
 	case URLSource:
 		if authMode == AuthModeGCPADC {
 			return NewConfigurationError("Agent Platform needs the media type of an image by URL; send the image as base64 data")
@@ -1140,7 +1147,15 @@ func refuseNonValueBlock(block ContentBlock) error {
 }
 
 func checkMediaValue(block ContentBlock) error {
-	if source, isMedia := mediaSourceOf(block); isMedia && (source == nil || isPointerVariant(source)) {
+	if source, isMedia := mediaSourceOf(block); isMedia {
+		return checkSourceValue(source)
+	}
+	return nil
+}
+
+// checkSourceValue fails closed on a media source that is nil or a pointer.
+func checkSourceValue(source MediaSource) error {
+	if source == nil || isPointerVariant(source) {
 		return NewConfigurationError("an image or document source must be a MediaSource value, not nil or a pointer")
 	}
 	return nil
