@@ -2,18 +2,21 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
     images, is_openai_context_overflow, is_openai_quota_code, media_url, non_empty,
-    parse_openai_error, parse_openai_models_list, put, tool_result_output, transcription,
-    url_citation, wire_location,
+    openai_decisions, parse_openai_error, parse_openai_models_list, put, tool_result_output,
+    transcription, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
+use crate::decision::{
+    DecisionCapabilities, DecisionRequest, DecisionResponse, check_decision_request,
+};
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
 };
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    Chat, ChunkStream, ClientOptions, Embedder, ImageGenerator, OPENAI_COMPUTER_CALL, Provider,
-    Transcriber, preflight_check, toolsets_by_id,
+    Chat, ChunkStream, ClientOptions, Decider, Embedder, ImageGenerator, OPENAI_COMPUTER_CALL,
+    Provider, Transcriber, preflight_check, toolsets_by_id,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
@@ -124,6 +127,11 @@ impl Connection {
         format!("{base}/v1/images/{operation}")
     }
 
+    fn decisions_url(&self) -> String {
+        let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
+        format!("{base}/v1/decisions")
+    }
+
     fn models_url(&self) -> String {
         let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
         format!("{base}/v1/models")
@@ -179,6 +187,10 @@ impl Provider for OpenAiResponsesProvider {
     }
 
     fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
+        Some(self.connection.clone())
+    }
+
+    fn decider(&self) -> Option<Arc<dyn Decider>> {
         Some(self.connection.clone())
     }
 
@@ -374,6 +386,41 @@ impl Embedder for Connection {
                 },
                 |raw_body| embeddings::parse_openai(raw_body, &request, false),
                 |response| response.usage.map(Into::into),
+            )
+            .await
+    }
+}
+
+/// OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI).
+#[async_trait::async_trait]
+impl Decider for Connection {
+    fn capabilities(&self) -> DecisionCapabilities {
+        openai_decisions::capabilities()
+    }
+
+    async fn decide(
+        &self,
+        request: DecisionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<DecisionResponse, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        check_decision_request(&request, &Decider::capabilities(self))?;
+        openai_decisions::check_state(&request)?;
+        let body = openai_decisions::request_body(&request)?;
+        let url = self.decisions_url();
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::decide(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| {
+                    openai_decisions::over_context(resp, &request.model)
+                        .unwrap_or_else(|| classify_openai_error(resp, &request.model))
+                },
+                |raw| openai_decisions::parse_answer(&request, raw),
+                |response| response.usage.as_ref().map(Into::into),
             )
             .await
     }

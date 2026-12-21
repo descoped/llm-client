@@ -520,13 +520,13 @@ pub fn parse_decision(
         ProviderKind::Openrouter => {
             crate::adapters::openai_chat::parse_decision_answer(request, body)
         }
-        ProviderKind::Openai
-        | ProviderKind::OpenaiCompatible
-        | ProviderKind::Gemini
-        | ProviderKind::Anthropic => Err(LlmProviderError::configuration(format!(
-            "a {} provider has no decider",
-            kind.catalog_provider()
-        ))),
+        ProviderKind::Openai => crate::adapters::openai_decisions::parse_answer(request, body),
+        ProviderKind::OpenaiCompatible | ProviderKind::Gemini | ProviderKind::Anthropic => {
+            Err(LlmProviderError::configuration(format!(
+                "a {} provider has no decider",
+                kind.catalog_provider()
+            )))
+        }
     }
 }
 
@@ -630,13 +630,10 @@ mod tests {
         for kind in ProviderKind::ALL {
             let result = parse_decision(kind, &request, b"{}");
             match kind {
-                ProviderKind::SystemOne | ProviderKind::Openrouter => {
+                ProviderKind::SystemOne | ProviderKind::Openrouter | ProviderKind::Openai => {
                     assert!(matches!(result, Err(LlmProviderError::Parse { .. })));
                 }
-                ProviderKind::Openai
-                | ProviderKind::OpenaiCompatible
-                | ProviderKind::Gemini
-                | ProviderKind::Anthropic => {
+                ProviderKind::OpenaiCompatible | ProviderKind::Gemini | ProviderKind::Anthropic => {
                     assert!(matches!(
                         result,
                         Err(LlmProviderError::Configuration { .. })
