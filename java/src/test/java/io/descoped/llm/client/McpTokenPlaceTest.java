@@ -27,23 +27,19 @@ class McpTokenPlaceTest {
     @Test
     void theTokenGoesOnlyWhereTheServerTakesIt() throws Exception {
         String lookalike = "<redacted:oauth_bearer:0>";
-        McpServer server =
-                new McpServer(
-                        "docs",
-                        "https://mcp.example.com/mcp",
-                        ProviderCredential.oauthBearer("mcp-secret"),
-                        null,
-                        null);
-        LlmRequest request =
-                LlmRequest.builder("m", List.of(Message.user(lookalike)), 16)
-                        .providerTools(List.of(new ProviderTool.Mcp(List.of(server))))
-                        .build();
-        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        try (ProviderCredential token = ProviderCredential.oauthBearer("mcp-secret");
+                ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
                 Provider provider =
                         LlmProviders.anthropic(
                                 "sk-ant-test",
                                 "http://127.0.0.1:" + socket.getLocalPort(),
                                 null)) {
+            McpServer server =
+                    new McpServer("docs", "https://mcp.example.com/mcp", token, null, null);
+            LlmRequest request =
+                    LlmRequest.builder("m", List.of(Message.user(lookalike)), 16)
+                            .providerTools(List.of(new ProviderTool.Mcp(List.of(server))))
+                            .build();
             CompletableFuture<String> body = CompletableFuture.supplyAsync(() -> answer(socket));
             assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request));
             String sent = body.get();

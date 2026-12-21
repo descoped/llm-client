@@ -1240,55 +1240,61 @@ final class TckConformanceTest {
             String id = c.getString("id").orElseThrow();
             List<ProviderCredential> mcpCredentials = new ArrayList<>();
             List<Thread> mcpClosers = new ArrayList<>();
-            LlmRequest req =
-                    withMcpAuthorization(
-                            LlmRequest.fromJson(c.get("request")),
-                            c.getObject("mcp_authorization").orElse(null),
-                            mcpCredentials,
-                            mcpClosers);
-            String canon = JcsCanonicalizer.canonicalize(req.toJson());
-            String sha = JcsCanonicalizer.requestDigest(req);
-            boolean ok =
-                    canon.equals(c.getString("expected_canonical_json").orElseThrow())
-                            && sha.equals(c.getString("expected_sha256_hex").orElseThrow());
-            // An MCP server's token is never in the JSON form, so neither in the digest, and
-            // formatting the request shows it redacted (spec §1.6).
-            var mustNotContain = c.getArray("must_not_contain");
-            if (mustNotContain.isPresent()) {
-                String shown = req.toString();
-                Map<String, String> forms = new LinkedHashMap<>();
-                forms.put("JSON", JsonCodec.stringify(req.toJson()));
-                forms.put("canonical JSON", canon);
-                forms.put("toString", shown);
-                // A failure names the form and the secret's place in must_not_contain, never its
-                // text.
-                List<JsonValue> secrets = mustNotContain.get().elements();
-                for (int i = 0; i < secrets.size(); i++) {
-                    String secret = secrets.get(i).asString().orElseThrow();
-                    for (var form : forms.entrySet()) {
-                        if (form.getValue().contains(secret)) {
-                            System.err.println(
-                                    "FAIL "
-                                            + id
-                                            + ": the "
-                                            + form.getKey()
-                                            + " form holds must_not_contain["
-                                            + i
-                                            + "]");
-                            ok = false;
+            String canon;
+            String sha;
+            boolean ok;
+            try {
+                LlmRequest req =
+                        withMcpAuthorization(
+                                LlmRequest.fromJson(c.get("request")),
+                                c.getObject("mcp_authorization").orElse(null),
+                                mcpCredentials,
+                                mcpClosers);
+                canon = JcsCanonicalizer.canonicalize(req.toJson());
+                sha = JcsCanonicalizer.requestDigest(req);
+                ok =
+                        canon.equals(c.getString("expected_canonical_json").orElseThrow())
+                                && sha.equals(c.getString("expected_sha256_hex").orElseThrow());
+                // An MCP server's token is never in the JSON form, so neither in the digest, and
+                // formatting the request shows it redacted (spec §1.6).
+                var mustNotContain = c.getArray("must_not_contain");
+                if (mustNotContain.isPresent()) {
+                    String shown = req.toString();
+                    Map<String, String> forms = new LinkedHashMap<>();
+                    forms.put("JSON", JsonCodec.stringify(req.toJson()));
+                    forms.put("canonical JSON", canon);
+                    forms.put("toString", shown);
+                    // A failure names the form and the secret's place in must_not_contain, never its
+                    // text.
+                    List<JsonValue> secrets = mustNotContain.get().elements();
+                    for (int i = 0; i < secrets.size(); i++) {
+                        String secret = secrets.get(i).asString().orElseThrow();
+                        for (var form : forms.entrySet()) {
+                            if (form.getValue().contains(secret)) {
+                                System.err.println(
+                                        "FAIL "
+                                                + id
+                                                + ": the "
+                                                + form.getKey()
+                                                + " form holds must_not_contain["
+                                                + i
+                                                + "]");
+                                ok = false;
+                            }
                         }
                     }
+                    if (!shown.contains("<redacted:oauth_bearer>")) {
+                        System.err.println(
+                                "FAIL "
+                                        + id
+                                        + ": toString shows no <redacted:oauth_bearer>");
+                        ok = false;
+                    }
                 }
-                if (!shown.contains("<redacted:oauth_bearer>")) {
-                    System.err.println(
-                            "FAIL "
-                                    + id
-                                    + ": toString shows no <redacted:oauth_bearer>");
-                    ok = false;
-                }
+            } finally {
+                mcpClosers.forEach(Thread::interrupt);
+                mcpCredentials.forEach(ProviderCredential::close);
             }
-            mcpClosers.forEach(Thread::interrupt);
-            mcpCredentials.forEach(ProviderCredential::close);
             if (!ok) {
                 System.err.println(
                         "FAIL "
