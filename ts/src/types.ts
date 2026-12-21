@@ -536,6 +536,7 @@ function blockContainerId(block: ContentBlock): string | undefined {
     case "gemini":
     case "openrouter":
     case "openai_compatible":
+    case "system_one":
       return undefined;
     default:
       return assertNever(block.provider, "unhandled ProviderKind");
@@ -765,7 +766,7 @@ export function defined<K extends string, V>(key: K, value: V | undefined): { re
   return (value === undefined ? {} : { [key]: value }) as { readonly [P in K]?: V };
 }
 
-function assertObject(value: unknown, label: string): Record<string, unknown> {
+export function assertObject(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainObject(value)) {
     throw LlmClientError.configuration(`${label} must be a JSON object`);
   }
@@ -784,7 +785,7 @@ export function rejectUnknownKeys(
   }
 }
 
-function requireString(obj: Record<string, unknown>, field: string, label: string): string {
+export function requireString(obj: Record<string, unknown>, field: string, label: string): string {
   const v = obj[field];
   if (typeof v !== "string") {
     throw LlmClientError.configuration(`${label}.${field} must be a string`);
@@ -792,7 +793,7 @@ function requireString(obj: Record<string, unknown>, field: string, label: strin
   return v;
 }
 
-function optionalString(
+export function optionalString(
   obj: Record<string, unknown>,
   field: string,
   label: string,
@@ -912,7 +913,7 @@ export function readProviderOptions(obj: object, label: string): JsonObject | un
 }
 
 /** The field for an object literal; empty options count as none. */
-function providerOptions(obj: object, label: string): { provider_options?: JsonObject } {
+export function providerOptions(obj: object, label: string): { provider_options?: JsonObject } {
   const options = readProviderOptions(obj, label);
   return options !== undefined && Object.keys(options).length > 0
     ? { provider_options: options }

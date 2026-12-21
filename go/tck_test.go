@@ -939,6 +939,8 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 			req = new(ImageRequest)
 		case requestType == "speech_request":
 			req = new(SpeechRequest)
+		case requestType == "decision_request":
+			req = new(DecisionRequest)
 		default:
 			t.Fatalf("%s: unknown type %q", id, requestType)
 		}
@@ -956,6 +958,75 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 
 // runCassetteReplayVectors runs the cassette replay cases (spec §6.4): the cassette is loaded through
 // its strict JSON form, then each step runs against a ReplayProvider.
+// runDecisionVectors runs decisions.json (spec §7.6, §8.1): the rules of a decision request and the reading of
+// an answer.
+func runDecisionVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "decisions.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		recordTCKCase(t, id, runDecisionCase(c), passed, failed)
+	}
+}
+
+func runDecisionCase(c map[string]any) error {
+	var req DecisionRequest
+	if err := decodeTCKValue(c["request"], &req); err != nil {
+		return fmt.Errorf("parse request: %w", err)
+	}
+	exp, _ := jsonMap(c, "expected")
+	wantOK, _ := jsonBool(exp, "ok")
+	expErr, _ := jsonMap(exp, "error")
+	operation, _ := jsonString(c, "operation")
+	switch operation {
+	case "check_decision_request":
+		var capabilities DecisionCapabilities
+		if err := decodeTCKValue(c["capabilities"], &capabilities); err != nil {
+			return fmt.Errorf("parse capabilities: %w", err)
+		}
+		err := CheckDecisionRequest(req, capabilities)
+		if wantOK {
+			return err
+		}
+		if err == nil {
+			return errors.New("accepted, expected a refusal")
+		}
+		return verifyExpectedProviderError(err, expErr)
+	case "parse_decision":
+		kind, _ := jsonString(c, "provider_kind")
+		body := []byte(fmt.Sprint(c["body_text"]))
+		if _, isText := c["body_text"]; !isText {
+			encoded, err := marshalJSONNoEscape(c["body_json"])
+			if err != nil {
+				return err
+			}
+			body = encoded
+		}
+		resp, err := ParseDecision(ProviderKind(kind), req, body)
+		if !wantOK {
+			if err == nil {
+				return fmt.Errorf("read %+v, expected a refusal", resp)
+			}
+			return verifyExpectedProviderError(err, expErr)
+		}
+		if err != nil {
+			return err
+		}
+		return sameJSON(resp, exp["response"])
+	}
+	return fmt.Errorf("unknown operation %q", operation)
+}
+
+// decodeTCKValue decodes a value of a vector into out, as its JSON form.
+func decodeTCKValue(value any, out any) error {
+	encoded, err := marshalJSONNoEscape(value)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(encoded, out)
+}
+
 func runCassetteReplayVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "cassette-digest.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -1010,6 +1081,12 @@ func runCassetteReplayStep(replayer *ReplayProvider, step map[string]any) error 
 		var provider Provider = replayer
 		if _, has := provider.Embedder(); has == step["expected_absent"].(bool) {
 			return fmt.Errorf("embedder there: %v, expected %v", has, step)
+		}
+		return nil
+	case "decider":
+		var provider Provider = replayer
+		if _, has := provider.Decider(); has == step["expected_absent"].(bool) {
+			return fmt.Errorf("decider there: %v, expected %v", has, step)
 		}
 		return nil
 	}
@@ -1420,6 +1497,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	transcriber, hasTranscriber := provider.Transcriber()
 	generator, hasGenerator := provider.ImageGenerator()
 	speaker, hasSpeaker := provider.SpeechGenerator()
+	decider, hasDecider := provider.Decider()
 	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
 	if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
 		afterTCKMillis(closeAfterMs, func() { _ = provider.(interface{ Close() error }).Close() })
@@ -1447,6 +1525,9 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	case "generate_speech":
 		return runWireOptionalOperation(ctx, run, "speech generator", hasSpeaker, "speech_response",
 			func(ctx context.Context, req SpeechRequest) (any, error) { return speaker.GenerateSpeech(ctx, req) })
+	case "decide":
+		return runWireOptionalOperation(ctx, run, "decider", hasDecider, "decision_response",
+			func(ctx context.Context, req DecisionRequest) (any, error) { return decider.Decide(ctx, req) })
 	case "list_models":
 		return run.listModels(ctx, provider)
 	}
@@ -1822,8 +1903,11 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode 
 	defer stopMCPTimers()
 
 	chat, ok := provider.Chat()
+	if ok == (r.outcome == "absent") {
+		return fmt.Errorf("chat there: %v, expected outcome %q", ok, r.outcome)
+	}
 	if !ok {
-		return fmt.Errorf("%s has no chat", provider.Name())
+		return nil
 	}
 	result := wireLlmCallResult{received: []StreamingChunk{}}
 	switch mode {
@@ -2122,6 +2206,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
 	runRequestDecodingVectors(t, root, &passed, &failed)
+	runDecisionVectors(t, root, &passed, &failed)
 	runCassetteReplayVectors(t, root, &passed, &failed)
 	runResponseHelperVectors(t, root, &passed, &failed)
 	runMessageHelperVectors(t, root, &passed, &failed)
@@ -2267,7 +2352,9 @@ func requireCanaryHandlesVariants[T any](t *testing.T, name string, values []T, 
 
 func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	requireCanaryHandles(t, "ProviderKind", AllProviderKinds(),
-		ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter)
+		ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter,
+		ProviderKindSystemOne)
+	requireCanaryHandles(t, "QuestionType", AllQuestionTypes(), QuestionTypeYesNo, QuestionTypeChoice, QuestionTypeScore)
 	requireCanaryHandles(t, "UpstreamTimeoutPhase", AllUpstreamTimeoutPhases(),
 		TimeoutPhaseRequestDeadline, TimeoutPhaseAwaitingResponse, TimeoutPhaseStreamIdle)
 	requireCanaryHandles(t, "ProviderAuthMode", AllProviderAuthModes(),
@@ -2399,10 +2486,23 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		SpeechAudioChunk{}, SpeechEndChunk{})
 
 	operations := []Operation{OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed,
-		OperationTranscribe, OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream}
+		OperationTranscribe, OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream, OperationDecide}
 	requireCanaryHandles(t, "Operation", operations,
 		OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed, OperationTranscribe,
-		OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream)
+		OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream, OperationDecide)
+
+	requireCanaryHandlesVariants[DecisionState](t, "DecisionState",
+		[]DecisionState{TextState{Text: "x"}, JSONState{Value: map[string]any{}}}, TextState{}, JSONState{})
+	requireCanaryHandlesVariants[Question](t, "Question",
+		[]Question{
+			YesNoQuestion{ID: "a", Instructions: "x"},
+			ChoiceQuestion{ID: "b", Instructions: "x", Options: []ChoiceOption{{Name: "p"}, {Name: "q"}}},
+			ScoreQuestion{ID: "c", Instructions: "x", Levels: []string{"low", "high"}},
+		},
+		YesNoQuestion{}, ChoiceQuestion{}, ScoreQuestion{})
+	requireCanaryHandlesVariants[Answer](t, "Answer",
+		[]Answer{YesNoAnswer{ID: "a"}, ChoiceAnswer{ID: "b"}, ScoreAnswer{ID: "c"}, RefusedAnswer{ID: "d"}},
+		YesNoAnswer{}, ChoiceAnswer{}, ScoreAnswer{}, RefusedAnswer{})
 }
 
 func TestReviewRegressionsFailClosed(t *testing.T) {

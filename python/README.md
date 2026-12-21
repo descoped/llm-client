@@ -11,12 +11,13 @@ Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as th
 - **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`** — Google Gemini Developer API (paginated `GET /v1beta/models`) and Vertex AI (`gemini_vertex(project, location, access_token)` takes a bearer token you obtain yourself; `list_models()` is refused for Vertex with `configuration`)
 - **`anthropic(...)` / `ProviderKind.ANTHROPIC`** — Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or `OauthBearerCredential`, paginated `GET /v1/models`)
 - **`openrouter(...)` / `ProviderKind.OPENROUTER`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, live `GET /models`)
+- **`system_one(...)` / `ProviderKind.SYSTEM_ONE`** — TypeSafe's System One decision protocol (`POST /v1/systemone`, live `GET /v1/models`) at `https://api.typesafe.ai`, or a server that speaks it (`base_url`; keyless on loopback only). It answers typed questions with probabilities through `decider()` and has no chat
 
 > **Note (`openai_compatible`):** Pass the server origin/prefix as `base_url` (for example `http://127.0.0.1:11434` or `https://gateway.example.com`). The adapter automatically appends `/v1/chat/completions`, so do not include `/v1/chat/completions` in `base_url`.
 
 ## Providers and call interfaces
 
-A provider is the connection to one provider instance: its profile, its credential and the HTTP client. Each kind of call goes through a call interface it gives out: `provider.chat()` (a `Chat`, with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`), `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()`, each `None` when the provider does not offer that kind of call. Every adapter gives out a chat; `list_models()` is on the provider itself.
+A provider is the connection to one provider instance: its profile, its credential and the HTTP client. Each kind of call goes through a call interface it gives out: `provider.chat()` (a `Chat`, with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`), `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` (a `Decider`, with `capabilities()` and `decide`), each `None` when the provider does not offer that kind of call. Every adapter but `system_one` gives out a chat, and only `system_one` gives out a decider; `list_models()` is on the provider itself.
 
 ## Credentials and cleanup
 
@@ -32,7 +33,7 @@ pip install descoped-llm-client
 
 ## Quickstart
 
-The four main snippets below (quickstart, multi-turn tool replay, cassettes, multi-provider routing) are checked verbatim against `tests/test_readme_quickstart.py`, which type-checks (`ty`), lints (`ruff`) and runs them. The remaining fragments (local loopback, timeouts) are illustrative.
+The main snippets below (quickstart, multi-turn tool replay, cassettes, multi-provider routing, decisions) are checked verbatim against `tests/test_readme_quickstart.py`, which type-checks (`ty`), lints (`ruff`) and runs them. The remaining fragments (local loopback, timeouts) are illustrative.
 
 ### Direct factory, unary `response.text`, `collect_stream`, structured `parse_json()`, and `list_models()`
 
@@ -320,6 +321,55 @@ async def multi_provider_routing_example() -> tuple[str, str]:
 ```
 
 To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
+### Decisions (`system_one`)
+
+A decider asks every question of a `DecisionRequest` about one state (`TextState`, or `JsonState` for a JSON object or array) in one call: `YesNoQuestion` (with `true_means` / `false_means` where the line is fine), `ChoiceQuestion` (its `options` in the order given) and `ScoreQuestion` (`levels`, lowest first). The request is checked before any network call (`check_decision_request`), and each answer is a `YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer` or `RefusedAnswer` holding exactly what the provider sent; `vendor` keeps the fields it sent that no field names. A cassette does not record decisions.
+
+```python
+from descoped_llm_client import (
+    ChoiceOption,
+    ChoiceQuestion,
+    DecisionRequest,
+    DecisionResponse,
+    ScoreQuestion,
+    TextState,
+    YesNoAnswer,
+    YesNoQuestion,
+    system_one,
+)
+
+
+async def decide_example(base_url: str) -> DecisionResponse:
+    # Keyless on a loopback server; system_one("<key>") asks TypeSafe's hosted API.
+    async with system_one(base_url=base_url) as provider:
+        decider = provider.decider()
+        if decider is None:
+            raise RuntimeError("the provider has no decider")
+        response = await decider.decide(
+            DecisionRequest(
+                model="laya",
+                state=TextState("A customer writes: my parcel never arrived."),
+                questions=[
+                    ChoiceQuestion(
+                        id="topic",
+                        instructions="What is the message about?",
+                        options=[ChoiceOption("delivery"), ChoiceOption("billing")],
+                    ),
+                    YesNoQuestion(id="refund", instructions="Does the customer ask for a refund?"),
+                    ScoreQuestion(
+                        id="urgency",
+                        instructions="How urgent is the message?",
+                        levels=["low", "medium", "high"],
+                    ),
+                ],
+            )
+        )
+    refund = response.answer("refund")
+    if isinstance(refund, YesNoAnswer):
+        print(refund.probability)  # the provider's probability of yes, from 0 to 1
+    return response
+```
 
 ### Timeouts and structured concurrency (`asyncio.timeout` & `CancellationToken`)
 

@@ -156,6 +156,7 @@ class OpenTelemetryObserver:
                 | Operation.GENERATE_IMAGE
                 | Operation.GENERATE_SPEECH
                 | Operation.GENERATE_SPEECH_STREAM
+                | Operation.DECIDE
             ):
                 self._measure(event, attributes)
             case Operation.EMBED:
@@ -257,6 +258,8 @@ def _operation_name(operation: Operation, kind: ProviderKind) -> str:
             return "generate_content" if kind is ProviderKind.GEMINI else "image_generation"
         case Operation.GENERATE_SPEECH | Operation.GENERATE_SPEECH_STREAM:
             return "generate_content" if kind is ProviderKind.GEMINI else "speech_generation"
+        case Operation.DECIDE:
+            return "decision"
         case Operation.LIST_MODELS:
             return "list_models"
         case _ as unreachable:
@@ -275,5 +278,7 @@ def _provider_name(profile: str, kind: ProviderKind) -> str:
             return "anthropic"
         case ProviderKind.OPENROUTER:
             return "openrouter"
+        case ProviderKind.SYSTEM_ONE:
+            return "system_one"
         case _ as unreachable:
             assert_never(unreachable)

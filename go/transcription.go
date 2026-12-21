@@ -212,7 +212,7 @@ func transcriptionFieldsOf(kind ProviderKind) (transcriptionFields, error) {
 		return transcriptionFields{url: true, vocabulary: true, prompt: true, speakers: true}, nil
 	case ProviderKindGemini:
 		return transcriptionFields{url: true, manyLanguages: true, vocabulary: true, speakers: true}, nil
-	case ProviderKindAnthropic:
+	case ProviderKindAnthropic, ProviderKindSystemOne:
 	}
 	return transcriptionFields{}, NewConfigurationError("this provider has no speech to text")
 }

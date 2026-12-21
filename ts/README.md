@@ -2,13 +2,14 @@
 
 Direct, zero-framework TypeScript LLM client library for Node.js (`>= 24.0.0`) with **zero runtime dependencies**.
 
-Implements the `spec/v0.1.md` contract across five wire adapters:
+Implements the `spec/v0.1.md` contract across six wire adapters:
 
 - `openai` — OpenAI Responses API (`/v1/responses`, `/v1/models`)
 - `openai_compatible` — OpenAI Chat Completions (generic/loopback uses `/v1/chat/completions` and `/v1/models`; Azure profiles with `deployment` + `api_version` use `/openai/deployments/{deployment}/chat/completions?api-version={api_version}` and `/openai/models?api-version={api_version}`)
 - `openrouter` — OpenRouter Chat Completions (`https://openrouter.ai/api/v1/chat/completions`, `/models`)
 - `gemini` — Google Gemini Developer API (`/v1beta/models`) & Vertex AI (`gcp_adc`)
 - `anthropic` — Anthropic Messages API (`/v1/messages`, `/v1/models`, API key and OAuth Bearer)
+- `system_one` — TypeSafe's System One decision protocol (`/v1/systemone`, `/v1/models`), as TypeSafe and local decision servers speak it: decisions, no chat
 
 ## Install
 
@@ -18,7 +19,7 @@ pnpm add @descoped/llm-client
 
 ## Quickstart (Unary)
 
-Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) validate credentials and profiles eagerly and return a `Provider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`. A provider makes no call of its own apart from `listModels()`: each kind of call goes through an interface it gives out, `chat` for conversations (`dispatch`, `dispatchStream`), and `embedder`, `transcriber`, `imageGenerator` and `speechGenerator` where the provider has them. A property left out means the provider does not offer that kind of call; every adapter has a `chat`. A key you pass as a JavaScript `string` is your copy, and the library cannot wipe it. The `using` declarations below need TypeScript 5.2+ and a runtime with `Symbol.dispose` (Node 24 has it); call `close()` yourself otherwise.
+Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`, `systemOne`) validate credentials and profiles eagerly and return a `Provider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`. A provider makes no call of its own apart from `listModels()`: each kind of call goes through an interface it gives out, `chat` for conversations (`dispatch`, `dispatchStream`), and `embedder`, `transcriber`, `imageGenerator`, `speechGenerator` and `decider` where the provider has them. A property left out means the provider does not offer that kind of call; every adapter but `system_one` has a `chat`, and only `system_one` has a `decider`. A key you pass as a JavaScript `string` is your copy, and the library cannot wipe it. The `using` declarations below need TypeScript 5.2+ and a runtime with `Symbol.dispose` (Node 24 has it); call `close()` yourself otherwise.
 
 ```ts
 import {
@@ -193,6 +194,55 @@ const parsed = responseParseJson(response);
 console.log(parsed);
 ```
 
+## Decisions
+
+A `system_one` provider's `decider` answers typed questions about one state, a text or a JSON object or array, in one call, with the probabilities the model gives: `yes_no` (the probability of yes, with optional `true_means` and `false_means`), `choice` (2 to 255 options, in order) and `score` (2 to 10 levels, lowest first). `systemOne(apiKey)` calls TypeSafe at `https://api.typesafe.ai`; with a `base_url` it calls any server that speaks the protocol, and on a loopback address it needs no key. A request that breaks a rule is refused with `configuration` before any call.
+
+```ts
+import { decisionAnswer, systemOne } from "@descoped/llm-client";
+
+// Ollama on this machine, serving a decision model.
+using provider = systemOne(undefined, { base_url: "http://localhost:11434" });
+const decider = provider.decider;
+if (decider === undefined) {
+  throw new Error("the provider has no decider");
+}
+
+const response = await decider.decide({
+  model: "hf.co/ggml-org/Laya-GGUF:latest",
+  state: {
+    kind: "text",
+    text: "A customer writes: my parcel never arrived and I want my money back.",
+  },
+  questions: [
+    { kind: "yes_no", id: "refund", instructions: "Does the customer ask for a refund?" },
+    {
+      kind: "choice",
+      id: "topic",
+      instructions: "What is the message about?",
+      options: [
+        { name: "delivery", description: "Shipping and delivery" },
+        { name: "billing" },
+        { name: "other" },
+      ],
+    },
+    {
+      kind: "score",
+      id: "urgency",
+      instructions: "How urgent is the message?",
+      levels: ["low", "medium", "high"],
+    },
+  ],
+});
+
+const topic = decisionAnswer(response, "topic");
+if (topic?.kind === "choice") {
+  console.log(topic.choice, topic.probabilities);
+}
+```
+
+Answers come back one per question, in the order asked, each as the provider sent it: `probability`, `choice`, `score`, `probabilities` and `confidence` are absent when the provider sent none, a declined question is `{ kind: "refused" }`, and fields llm-client has no name for are under `vendor`. An answer that leaves out a question, answers one not asked, or has probabilities that do not add up to 1 fails as `parse`. A cassette does not record decisions, and a `ReplayProvider` has no `decider`.
+
 ## Retries and Limits
 
 Every `dispatch`, `dispatchStream` and `listModels` page runs through one attempt loop with two replaceable parts in `ClientOptions`:
@@ -215,7 +265,7 @@ A caller's own policy implements `decide(context)` (synchronous, returning `{ ki
 
 ## Observing Calls
 
-Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A throw or a rejected promise inside a callback is swallowed and never changes the call.
+Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `onCallEnd` fires once per call: `dispatch`, `dispatchStream`, `listModels`, and the calls of the other interfaces a provider gives out, `decide` among them (outcome, attempts, time to first output chunk, error kind). A throw or a rejected promise inside a callback is swallowed and never changes the call.
 
 ## Cassette Recording & Deterministic Replay
 

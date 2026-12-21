@@ -13,7 +13,9 @@ export type ProviderKind =
   | "openai_compatible"
   | "gemini"
   | "anthropic"
-  | "openrouter";
+  | "openrouter"
+  /** TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6): decisions and no chat. */
+  | "system_one";
 
 export const ALL_PROVIDER_KINDS: readonly ProviderKind[] = [
   "openai",
@@ -21,6 +23,7 @@ export const ALL_PROVIDER_KINDS: readonly ProviderKind[] = [
   "gemini",
   "anthropic",
   "openrouter",
+  "system_one",
 ] as const;
 
 const PROVIDER_KIND_SET: ReadonlySet<string> = new Set(ALL_PROVIDER_KINDS);
@@ -40,6 +43,8 @@ export function catalogProviderForKind(kind: ProviderKind): string {
       return "anthropic";
     case "openrouter":
       return "openrouter";
+    case "system_one":
+      return "system_one";
     default:
       return assertNever(kind, "unhandled ProviderKind");
   }
@@ -289,6 +294,27 @@ function rejectUnknownFields(fields: object): void {
   }
 }
 
+/** A local server often runs without a key (spec §2.2). */
+function allowsAuthlessOn(
+  kind: ProviderKind,
+  isLoopback: boolean,
+  apiVersion: string | undefined,
+): boolean {
+  switch (kind) {
+    case "openai_compatible":
+      return isLoopback && apiVersion === undefined;
+    case "system_one":
+      return isLoopback;
+    case "openai":
+    case "gemini":
+    case "anthropic":
+    case "openrouter":
+      return false;
+    default:
+      return assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
 /** Refuses a field that only `openai_compatible` honours, set on another kind (spec §2.3). */
 function checkCompatibleOnlyFields(
   kind: ProviderKind,
@@ -355,7 +381,10 @@ export class ProviderProfile {
   readonly serves: readonly string[];
   readonly defaultModel: string | undefined;
   readonly defaultReasoning: ReasoningEffort | undefined;
-  /** Whether a provider may be built without a credential: loopback `openai_compatible` only. */
+  /**
+   * Whether a provider may be built without a credential (spec §2.2): a loopback `system_one`, or a loopback
+   * `openai_compatible` without the Azure fields.
+   */
   readonly allowsAuthless: boolean;
 
   private constructor(fields: {
@@ -433,8 +462,7 @@ export class ProviderProfile {
       });
     }
 
-    const allowsAuthless =
-      params.kind === "openai_compatible" && isLoopback && apiVersion === undefined;
+    const allowsAuthless = allowsAuthlessOn(params.kind, isLoopback, apiVersion);
 
     // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
     const serves =

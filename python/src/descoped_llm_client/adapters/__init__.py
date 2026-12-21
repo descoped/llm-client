@@ -18,7 +18,14 @@ from descoped_llm_client.adapters.openai_responses import (
     OPENAI_DEFAULT_BASE_URL,
     OpenAiResponsesProvider,
 )
+from descoped_llm_client.adapters.system_one import (
+    SYSTEM_ONE_DEFAULT_BASE_URL,
+    SystemOneProvider,
+    parse_answer,
+)
 from descoped_llm_client.credential import ProviderCredential
+from descoped_llm_client.decision import DecisionRequest, DecisionResponse
+from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.observed import ObservedProvider
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import ClientOptions, Provider
@@ -61,6 +68,29 @@ def _build_provider(
             return GeminiProvider(profile=profile, credential=credential, options=options)
         case ProviderKind.ANTHROPIC:
             return AnthropicProvider(profile=profile, credential=credential, options=options)
+        case ProviderKind.SYSTEM_ONE:
+            return SystemOneProvider(profile=profile, credential=credential, options=options)
+        case _:
+            assert_never(kind)
+
+
+def parse_decision(kind: ProviderKind, request: DecisionRequest, body: bytes) -> DecisionResponse:
+    """The answer a provider of ``kind`` reads for ``request`` from the body of a ``2xx`` answer
+    (`spec/v0.1.md` §7.6). A body that breaks the rules is `parse`; a kind without a decider is
+    `configuration`."""
+    match kind:
+        case ProviderKind.SYSTEM_ONE:
+            return parse_answer(request, body)
+        case (
+            ProviderKind.OPENAI
+            | ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.GEMINI
+            | ProviderKind.ANTHROPIC
+            | ProviderKind.OPENROUTER
+        ):
+            raise LlmProviderError.configuration(
+                f"a {kind.catalog_provider()} provider has no decider"
+            )
         case _:
             assert_never(kind)
 
@@ -72,9 +102,12 @@ __all__ = [
     "GEMINI_DEFAULT_BASE_URL",
     "OPENAI_DEFAULT_BASE_URL",
     "OPENROUTER_DEFAULT_BASE_URL",
+    "SYSTEM_ONE_DEFAULT_BASE_URL",
     "AnthropicProvider",
     "GeminiProvider",
     "OpenAiChatProvider",
     "OpenAiResponsesProvider",
+    "SystemOneProvider",
     "create_provider",
+    "parse_decision",
 ]

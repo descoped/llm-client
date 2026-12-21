@@ -1,13 +1,15 @@
 import { ProviderCredential } from "../credential.js";
+import type { DecisionRequest, DecisionResponse } from "../decision.js";
 import { LlmClientError, ProfileValidationError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { ProviderProfile, type ProviderProfileParams } from "../profile.js";
+import { ProviderProfile, type ProviderKind, type ProviderProfileParams } from "../profile.js";
 import { observed } from "../observer.js";
 import { type ClientOptions, type Provider, resolveClientOptions } from "../provider.js";
 import { AnthropicProvider } from "./anthropic.js";
 import { GeminiProvider } from "./gemini.js";
 import { OpenAiChatProvider } from "./openai_chat.js";
 import { OpenAiResponsesProvider } from "./openai_responses.js";
+import { parseSystemOneAnswer, SystemOneProvider } from "./system_one.js";
 
 export {
   ANTHROPIC_DEFAULT_BASE_URL,
@@ -18,6 +20,7 @@ export {
 export { GEMINI_DEFAULT_BASE_URL, GeminiProvider } from "./gemini.js";
 export { OPENROUTER_DEFAULT_BASE_URL, OpenAiChatProvider } from "./openai_chat.js";
 export { OPENAI_DEFAULT_BASE_URL, OpenAiResponsesProvider } from "./openai_responses.js";
+export { SYSTEM_ONE_DEFAULT_BASE_URL, SystemOneProvider } from "./system_one.js";
 
 export type DirectFactoryOptions = ClientOptions & { readonly base_url?: string };
 
@@ -53,6 +56,31 @@ function buildProvider(
       return new GeminiProvider(profile, credential, options);
     case "anthropic":
       return new AnthropicProvider(profile, credential, options);
+    case "system_one":
+      return new SystemOneProvider(profile, credential, options);
+    default:
+      return assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/**
+ * The answer a provider of `kind` reads for `request` from the body of a `2xx` answer (`spec/v0.1.md` §7.6). A body
+ * that breaks the rules is `parse`; a kind without a decider is `configuration`. Pure: it makes no call.
+ */
+export function parseDecision(
+  kind: ProviderKind,
+  request: DecisionRequest,
+  body: Uint8Array,
+): DecisionResponse {
+  switch (kind) {
+    case "system_one":
+      return parseSystemOneAnswer(request, body);
+    case "openai":
+    case "openai_compatible":
+    case "gemini":
+    case "anthropic":
+    case "openrouter":
+      throw LlmClientError.configuration(`a ${kind} provider has no decider`);
     default:
       return assertNever(kind, "unhandled ProviderKind");
   }
@@ -214,6 +242,30 @@ export function azureOpenai(
   const cred = ProviderCredential.apiKey(apiKey);
   try {
     return createProvider(profile, cred, options);
+  } finally {
+    cred.close();
+  }
+}
+
+/**
+ * Direct factory for TypeSafe's System One decisions (`spec/v0.1.md` §7.6) at `https://api.typesafe.ai`, or a
+ * server that speaks its protocol at `options.base_url`, such as a local one. Without an `apiKey` the `base_url`
+ * must be an exact loopback address. The provider gives out a `decider` and no `chat`; an `oauth_bearer` token
+ * goes through `createProvider`.
+ */
+export function systemOne(apiKey?: string, options?: DirectFactoryOptions): Provider {
+  const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
+  const profile = createProfileOrConfigError({
+    id: "system-one",
+    kind: "system_one",
+    ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
+  });
+  if (apiKey === undefined) {
+    return createProvider(profile, null, clientOptions);
+  }
+  const cred = ProviderCredential.apiKey(apiKey);
+  try {
+    return createProvider(profile, cred, clientOptions);
   } finally {
     cred.close();
   }

@@ -24,6 +24,7 @@ class Operation(StrEnum):
     GENERATE_IMAGE = "generate_image"
     GENERATE_SPEECH = "generate_speech"
     GENERATE_SPEECH_STREAM = "generate_speech_stream"
+    DECIDE = "decide"
 
 
 class RetrySource(StrEnum):

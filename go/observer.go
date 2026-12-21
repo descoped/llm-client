@@ -36,6 +36,8 @@ const (
 	OperationGenerateSpeech Operation = "generate_speech"
 	// OperationGenerateSpeechStream is SpeechGenerator.GenerateSpeechStream.
 	OperationGenerateSpeechStream Operation = "generate_speech_stream"
+	// OperationDecide is Decider.Decide.
+	OperationDecide Operation = "decide"
 )
 
 // RetryWait is the wait the retry policy decided on after an attempt (spec §6.2).
@@ -87,9 +89,9 @@ type CallEndEvent struct {
 	Attempts int `json:"attempts"`
 	// TTFTMs is streaming only: start of the call to the first output chunk.
 	TTFTMs *uint64 `json:"ttft_ms,omitempty"`
-	// Usage is the usage of the response the call produced; for embed, its input tokens. Present only when
-	// Outcome is ok, never for list_models, nor for another call that is no chat when its provider reports no
-	// tokens.
+	// Usage is the usage of the response the call produced; for embed, its input tokens; for decide, its counts,
+	// one it does not report as 0. Present only when Outcome is ok, never for list_models, nor for another call
+	// that is no chat when its provider reports no tokens.
 	Usage *TokenUsage `json:"usage,omitempty"`
 	// AudioSeconds is transcribe only: the length of the recording, nil when the provider does not report it.
 	AudioSeconds *float64             `json:"audio_seconds,omitempty"`
@@ -425,6 +427,33 @@ func (g *observedSpeechGenerator) GenerateSpeechStream(ctx context.Context, req 
 	}
 	stream.r.observe(call)
 	return stream, nil
+}
+
+func (p *observedProvider) Decider() (Decider, bool) {
+	inner, ok := p.inner.Decider()
+	if !ok {
+		return nil, false
+	}
+	return &observedDecider{inner: inner, provider: p}, true
+}
+
+// observedDecider reports the calls of inner with the ids of its provider.
+type observedDecider struct {
+	inner    Decider
+	provider *observedProvider
+}
+
+func (d *observedDecider) Capabilities() DecisionCapabilities { return d.inner.Capabilities() }
+
+func (d *observedDecider) Decide(ctx context.Context, req DecisionRequest) (*DecisionResponse, error) {
+	ctx, call := d.provider.begin(ctx, OperationDecide, req.Model)
+	resp, err := d.inner.Decide(ctx, req)
+	if err != nil {
+		call.finishResult(err, nil)
+		return nil, err
+	}
+	call.finishResult(nil, decideCallUsage(resp))
+	return resp, nil
 }
 
 func (p *observedProvider) ImageGenerator() (ImageGenerator, bool) {

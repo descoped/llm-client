@@ -112,6 +112,8 @@ def _missing_fields(kind: ProviderKind) -> tuple[str, ...]:
             return ("size", "quality", "count", "seed")
         case ProviderKind.ANTHROPIC:
             raise LlmProviderError.configuration("anthropic makes no images")
+        case ProviderKind.SYSTEM_ONE:
+            raise LlmProviderError.configuration("system_one makes no images")
         case _:
             assert_never(kind)
 

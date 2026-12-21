@@ -304,7 +304,7 @@ func checkImageFields(kind ProviderKind, req ImageRequest) error {
 			return NewConfigurationError("gemini makes no webp")
 		}
 		return nil
-	case ProviderKindAnthropic:
+	case ProviderKindAnthropic, ProviderKindSystemOne:
 	}
 	return NewConfigurationError("this provider makes no images")
 }

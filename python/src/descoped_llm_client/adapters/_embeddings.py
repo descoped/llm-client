@@ -112,7 +112,12 @@ def _has_input_type(kind: ProviderKind) -> bool:
     match kind:
         case ProviderKind.OPENROUTER | ProviderKind.GEMINI:
             return True
-        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.ANTHROPIC:
+        case (
+            ProviderKind.OPENAI
+            | ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.ANTHROPIC
+            | ProviderKind.SYSTEM_ONE
+        ):
             return False
         case _:
             assert_never(kind)

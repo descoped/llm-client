@@ -18,6 +18,8 @@ class ProviderKind(StrEnum):
     GEMINI = "gemini"
     ANTHROPIC = "anthropic"
     OPENROUTER = "openrouter"
+    #: TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6): decisions and no chat.
+    SYSTEM_ONE = "system_one"
 
     def catalog_provider(self) -> str:
         match self:
@@ -29,6 +31,8 @@ class ProviderKind(StrEnum):
                 return "anthropic"
             case ProviderKind.OPENROUTER:
                 return "openrouter"
+            case ProviderKind.SYSTEM_ONE:
+                return "system_one"
             case _:
                 assert_never(self)
 
@@ -110,16 +114,29 @@ def _finite_json_int(token: str) -> int:
     return int(token)
 
 
-def _loads_strict_json(raw: str | bytes) -> Any:
-    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity`` and numbers that overflow a double.
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object whose keys are each given once."""
+    found: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError(f"the key {key!r} is given twice")
+        found[key] = value
+    return found
 
-    The stdlib accepts those tokens and turns ``1e400`` into ``inf``; here they raise ValueError.
+
+def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
+    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity`` and numbers that overflow a double, and
+    with ``unique_keys`` an object anywhere that holds a key twice.
+
+    The stdlib accepts those tokens, turns ``1e400`` into ``inf`` and keeps the last of a repeated
+    key; here they raise ValueError.
     """
     return json.loads(
         raw,
         parse_constant=_reject_non_finite_json_constant,
         parse_float=_finite_json_float,
         parse_int=_finite_json_int,
+        object_pairs_hook=_unique_keys if unique_keys else None,
     )
 
 
@@ -1959,7 +1976,12 @@ def _block_container_id(block: ContentBlock) -> str | None:
             found = container.get("id") if isinstance(container, dict) else None
         case ProviderKind.OPENAI:
             found = block.data.get("container_id")
-        case ProviderKind.GEMINI | ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+        case (
+            ProviderKind.GEMINI
+            | ProviderKind.OPENROUTER
+            | ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.SYSTEM_ONE
+        ):
             return None
         case _:
             assert_never(block.provider)
