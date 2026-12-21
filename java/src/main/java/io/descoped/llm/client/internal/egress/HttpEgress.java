@@ -33,7 +33,6 @@ import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -594,7 +593,8 @@ public final class HttpEgress implements AutoCloseable {
         long ms;
         try {
             ms = hint.toMillis();
-        } catch (ArithmeticException overflow) {
+        } catch (ArithmeticException _) {
+            // Longer than Long.MAX_VALUE milliseconds.
             ms = Long.MAX_VALUE;
         }
         return Math.ceilDiv(ms, 1000L);
@@ -694,26 +694,7 @@ public final class HttpEgress implements AutoCloseable {
                         failure = new Failure(ex.error(), null, null, null, inFlight.elapsed());
                     }
                     permit.release(failure.error(), failure.retryAfter(), null);
-                    RetryDecision decision = decide(call, attempt, failure);
-                    switch (decision) {
-                        case null -> throw invalidDecision(inFlight, failure);
-                        case RetryDecision.Stop _ -> {
-                            inFlight.report(
-                                    failure.status(), failure.headers(), failure.duration(), null);
-                            throw failure.error().toException();
-                        }
-                        case RetryDecision.Retry(var delay, var source) -> {
-                            if (delay == null || source == null || !isWholeMillis(delay)) {
-                                throw invalidDecision(inFlight, failure);
-                            }
-                            inFlight.report(
-                                    failure.status(),
-                                    failure.headers(),
-                                    failure.duration(),
-                                    new RetryWait(delay.toMillis(), source));
-                            waitRetry(cancel, bounds, delay);
-                        }
-                    }
+                    retryOrStop(decide(call, attempt, failure), inFlight, failure, cancel, bounds);
                 } finally {
                     inFlight.reportUnreported();
                 }
@@ -721,6 +702,38 @@ public final class HttpEgress implements AutoCloseable {
                 if (!handedOff) {
                     permit.releaseCancelled();
                 }
+            }
+        }
+    }
+
+    /**
+     * Acts on the retry policy's decision about a failed attempt ({@code spec/v0.1.md} §6.2.1, step
+     * 5): {@code stop} ends the call with the attempt's error; {@code retry} reports the wait on
+     * the attempt and sleeps it, and the next attempt follows; anything else ends the call as
+     * {@code internal} (§6.2.2).
+     */
+    private void retryOrStop(
+            @Nullable RetryDecision decision,
+            InFlightAttempt inFlight,
+            Failure failure,
+            CancellationToken cancel,
+            Bounds bounds) {
+        switch (decision) {
+            case null -> throw invalidDecision(inFlight, failure);
+            case RetryDecision.Stop _ -> {
+                inFlight.report(failure.status(), failure.headers(), failure.duration(), null);
+                throw failure.error().toException();
+            }
+            case RetryDecision.Retry(var delay, var source) -> {
+                if (delay == null || source == null || !isWholeMillis(delay)) {
+                    throw invalidDecision(inFlight, failure);
+                }
+                inFlight.report(
+                        failure.status(),
+                        failure.headers(),
+                        failure.duration(),
+                        new RetryWait(delay.toMillis(), source));
+                waitRetry(cancel, bounds, delay);
             }
         }
     }
@@ -893,7 +906,7 @@ public final class HttpEgress implements AutoCloseable {
                                         // The admission ended first.
                                     }
                                 });
-        try (CancellationToken.Registration _ = cancel.onCancel(bounded::cancel)) {
+        try (var _ = cancel.onCancel(bounded::cancel)) {
             return acquire(limiter, info, bounded);
         } catch (LlmProviderException ex) {
             if (ex.error() instanceof LlmProviderError.Cancelled
@@ -1052,21 +1065,9 @@ public final class HttpEgress implements AutoCloseable {
                     }
                 });
 
-        Runnable abortFuture =
-                () -> {
-                    aborted.set(true);
-                    future.cancel(true);
-                    if (future.isDone()
-                            && !future.isCancelled()
-                            && !future.isCompletedExceptionally()) {
-                        HttpResponse<RawByteStream> completed = future.join();
-                        if (completed != null) {
-                            completed.body().cancel();
-                        }
-                    }
-                };
+        Runnable abortFuture = () -> abort(future, aborted);
 
-        try (CancellationToken.Registration _ = cancel.onCancel(abortFuture)) {
+        try (var _ = cancel.onCancel(abortFuture)) {
             cancel.throwIfCancelled();
             HttpResponse<RawByteStream> resp = future.get(stepTimeoutNanos, TimeUnit.NANOSECONDS);
             if (cancel.isCancelled()) {
@@ -1093,23 +1094,47 @@ public final class HttpEgress implements AutoCloseable {
             throw new LlmProviderError.Cancelled().toException();
         } catch (ExecutionException ex) {
             abortFuture.run();
-            if (cancel.isCancelled()) {
-                throw new LlmProviderError.Cancelled().toException();
-            }
             Throwable cause = ex.getCause() == null ? ex : ex.getCause();
-            if (cause instanceof HttpConnectTimeoutException
-                    || cause instanceof HttpTimeoutException) {
-                throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
-            }
-            String detail =
-                    cause.getMessage() == null
-                            ? cause.getClass().getSimpleName()
-                            : cause.getMessage();
-            throw new LlmProviderError.Http(detail).toException();
+            throw ioError(cause, cancel, timeoutPhase).toException();
         } catch (RuntimeException | Error ex) {
             abortFuture.run();
             throw ex;
         }
+    }
+
+    /**
+     * Aborts a request in flight: cancels it, and, when its response head has arrived already,
+     * the body behind it.
+     */
+    private static void abort(
+            CompletableFuture<HttpResponse<RawByteStream>> future, AtomicBoolean aborted) {
+        aborted.set(true);
+        future.cancel(true);
+        if (future.isDone() && !future.isCancelled() && !future.isCompletedExceptionally()) {
+            HttpResponse<RawByteStream> completed = future.join();
+            if (completed != null) {
+                completed.body().cancel();
+            }
+        }
+    }
+
+    /**
+     * The error a request or a body read that failed with {@code failure} ends the call with:
+     * {@code cancelled} when the call was cancelled, {@code upstream_timeout} for a timeout of the
+     * HTTP client, else {@code http}.
+     */
+    private static LlmProviderError ioError(
+            Throwable failure, CancellationToken cancel, UpstreamTimeoutPhase timeoutPhase) {
+        if (cancel.isCancelled()) {
+            return new LlmProviderError.Cancelled();
+        }
+        if (failure instanceof HttpTimeoutException) {
+            return new LlmProviderError.UpstreamTimeout(timeoutPhase);
+        }
+        return new LlmProviderError.Http(
+                failure.getMessage() == null
+                        ? failure.getClass().getSimpleName()
+                        : failure.getMessage());
     }
 
     /**
@@ -1139,12 +1164,8 @@ public final class HttpEgress implements AutoCloseable {
                     if (idle != null) {
                         deadlineNanos = System.nanoTime() + idle.toNanos();
                     }
-                    int remaining = maxBytes - out.size();
-                    if (remaining <= 0) {
-                        return out.toByteArray();
-                    }
-                    int take = Math.min(bytes.length, remaining);
-                    out.write(bytes, 0, take);
+                    // Below maxBytes until now: the loop returns once the body reaches it.
+                    out.write(bytes, 0, Math.min(bytes.length, maxBytes - out.size()));
                     if (out.size() >= maxBytes) {
                         return out.toByteArray();
                     }
@@ -1153,17 +1174,7 @@ public final class HttpEgress implements AutoCloseable {
                     return out.toByteArray();
                 }
                 case RawItem.Cancelled _ -> throw new LlmProviderError.Cancelled().toException();
-                case RawItem.Error(var t) -> {
-                    if (cancel.isCancelled()) {
-                        throw new LlmProviderError.Cancelled().toException();
-                    }
-                    if (t instanceof HttpTimeoutException) {
-                        throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
-                    }
-                    String detail =
-                            t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-                    throw new LlmProviderError.Http(detail).toException();
-                }
+                case RawItem.Error(var t) -> throw ioError(t, cancel, timeoutPhase).toException();
             }
         }
     }
@@ -1193,7 +1204,9 @@ public final class HttpEgress implements AutoCloseable {
         private volatile Flow.Subscription subscription;
 
         /** Creates an empty raw byte stream. */
-        public RawByteStream() {}
+        public RawByteStream() {
+            // Starts with no subscription and an empty queue; onSubscribe gets the subscription.
+        }
 
         static HttpResponse.BodyHandler<RawByteStream> bodyHandler() {
             return _ -> new RawByteSubscriber(new RawByteStream());
@@ -1258,7 +1271,7 @@ public final class HttpEgress implements AutoCloseable {
 
         RawItem poll(long timeoutNanos, CancellationToken cancel) {
             cancel.throwIfCancelled();
-            try (CancellationToken.Registration _ = cancel.onCancel(this::cancel)) {
+            try (var _ = cancel.onCancel(this::cancel)) {
                 cancel.throwIfCancelled();
                 RawItem item = queue.poll(timeoutNanos, TimeUnit.NANOSECONDS);
                 if (cancel.isCancelled()) {
@@ -1364,36 +1377,27 @@ public final class HttpEgress implements AutoCloseable {
                 if (item == null) {
                     throw fail(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.STREAM_IDLE));
                 }
-                switch (item) {
-                    case RawItem.Data(var bytes) -> decode(out -> decoder.push(bytes, out));
-                    case RawItem.Eof _ -> {
-                        decode(decoder::finish);
-                        if (failure == null) {
-                            finished = true;
-                            permit.release(null, null, decoder.usage());
-                        }
-                    }
-                    case RawItem.Cancelled _ -> {
-                        close();
-                        throw new LlmProviderError.Cancelled().toException();
-                    }
-                    case RawItem.Error(var t) -> {
-                        if (cancel.isCancelled()) {
-                            close();
-                            throw new LlmProviderError.Cancelled().toException();
-                        }
-                        if (t instanceof HttpTimeoutException) {
-                            throw fail(
-                                    new LlmProviderError.UpstreamTimeout(
-                                            UpstreamTimeoutPhase.STREAM_IDLE));
-                        }
-                        String detail =
-                                t.getMessage() == null
-                                        ? t.getClass().getSimpleName()
-                                        : t.getMessage();
-                        throw fail(new LlmProviderError.Http(detail));
+                read(item);
+            }
+        }
+
+        /** Reads one item of the raw body: bytes to decode, its end, or how it failed. */
+        private void read(RawItem item) {
+            switch (item) {
+                case RawItem.Data(var bytes) -> decode(out -> decoder.push(bytes, out));
+                case RawItem.Eof _ -> {
+                    decode(decoder::finish);
+                    if (failure == null) {
+                        finished = true;
+                        permit.release(null, null, decoder.usage());
                     }
                 }
+                case RawItem.Cancelled _ -> {
+                    close();
+                    throw new LlmProviderError.Cancelled().toException();
+                }
+                case RawItem.Error(var t) ->
+                        throw fail(ioError(t, cancel, UpstreamTimeoutPhase.STREAM_IDLE));
             }
         }
 

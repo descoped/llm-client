@@ -22,6 +22,9 @@ import org.jspecify.annotations.Nullable;
 
 /** The request bodies and the answers of the image generators ({@code spec/v0.1.md} §7.4). */
 final class Images {
+    /** Gemini's field for the media type of an image, sent and received. */
+    private static final String MIME_TYPE = "mimeType";
+
     private Images() {}
 
     /** The fields of OpenAI's dialect, in the order a form has them. */
@@ -152,7 +155,7 @@ final class Images {
                                         .put(
                                                 "inlineData",
                                                 JsonValue.objectBuilder()
-                                                        .put("mimeType", mediaType)
+                                                        .put(MIME_TYPE, mediaType)
                                                         .put("data", data)
                                                         .build())
                                         .build();
@@ -180,7 +183,7 @@ final class Images {
             String type = "IMAGE_" + upper(request.outputFormat().wireValue());
             config.put(
                     "responseFormat",
-                    JsonValue.objectBuilder().put("image", object("mimeType", type)).build());
+                    JsonValue.objectBuilder().put("image", object(MIME_TYPE, type)).build());
         }
         JsonValue content =
                 JsonValue.objectBuilder()
@@ -280,7 +283,7 @@ final class Images {
                                 file ->
                                         image(
                                                 file.getString("data"),
-                                                AdapterSupport.nonEmpty(file, "mimeType")
+                                                AdapterSupport.nonEmpty(file, MIME_TYPE)
                                                         .orElse(null)))
                         .toList();
         return response(

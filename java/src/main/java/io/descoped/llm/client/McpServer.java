@@ -35,8 +35,11 @@ public record McpServer(
         @Nullable List<String> allowedTools,
         @Nullable Boolean deferLoading) {
 
+    private static final String ALLOWED_TOOLS = "allowed_tools";
+    private static final String DEFER_LOADING = "defer_loading";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("name", "url", "allowed_tools", "defer_loading");
+            Set.of("name", "url", ALLOWED_TOOLS, DEFER_LOADING);
 
     static {
         McpTokens.install(McpServer::token);
@@ -100,10 +103,10 @@ public record McpServer(
         JsonValue.JsonObject.Builder b =
                 JsonValue.objectBuilder().put("name", name).put("url", url);
         if (allowedTools != null) {
-            b.put("allowed_tools", JsonValue.fromJava(allowedTools));
+            b.put(ALLOWED_TOOLS, JsonValue.fromJava(allowedTools));
         }
         if (deferLoading != null) {
-            b.put("defer_loading", deferLoading);
+            b.put(DEFER_LOADING, deferLoading);
         }
         return b.build();
     }
@@ -121,8 +124,8 @@ public record McpServer(
                 fields.string("name"),
                 fields.string("url"),
                 null,
-                fields.optionalStrings("allowed_tools"),
-                fields.optionalBoolean("defer_loading"));
+                fields.optionalStrings(ALLOWED_TOOLS),
+                fields.optionalBoolean(DEFER_LOADING));
     }
 
     @Override

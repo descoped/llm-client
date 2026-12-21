@@ -55,7 +55,7 @@ public sealed interface FinishReason
             case Filtered(var reason) ->
                     JsonValue.objectBuilder()
                             .put("kind", "filtered")
-                            .put("reason", reason.toJson())
+                            .put(Filtered.REASON, reason.toJson())
                             .build();
         };
     }
@@ -103,8 +103,8 @@ public sealed interface FinishReason
                 yield PAUSED;
             }
             case "filtered" -> {
-                rejectUnknown(obj, Set.of("kind", "reason"));
-                JsonValue r = obj.get("reason");
+                rejectUnknown(obj, Set.of("kind", Filtered.REASON));
+                JsonValue r = obj.get(Filtered.REASON);
                 if (r == null || r.isNull()) {
                     throw new LlmProviderError.Configuration("FinishReason.filtered missing 'reason'")
                             .toException();
@@ -149,9 +149,11 @@ public sealed interface FinishReason
      * @param reason safety category
      */
     record Filtered(SafetyCategory reason) implements FinishReason {
+        private static final String REASON = "reason";
+
         /** Compact constructor checking non-null reason. */
         public Filtered {
-            Objects.requireNonNull(reason, "reason");
+            Objects.requireNonNull(reason, REASON);
         }
     }
 }

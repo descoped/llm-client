@@ -192,15 +192,19 @@ final class Embeddings {
             ordered[place] = readVector(entry.get(vectorKey));
             position++;
         }
-        Integer asked = request.dimensions();
-        int length = asked == null ? ordered[0].length : asked;
-        if (length == 0 || Arrays.stream(ordered).anyMatch(vector -> vector.length != length)) {
+        requireOneLength(ordered, request.dimensions());
+        return List.of(ordered);
+    }
+
+    /** Every vector has the length asked for, or, with none asked, the same length as the first. */
+    private static void requireOneLength(float[][] vectors, @Nullable Integer asked) {
+        int length = asked == null ? vectors[0].length : asked;
+        if (length == 0 || Arrays.stream(vectors).anyMatch(vector -> vector.length != length)) {
             throw malformed(
                     asked == null
                             ? "the vectors are empty or of unequal length"
                             : "a vector does not have the " + asked + " dimensions asked for");
         }
-        return List.of(ordered);
     }
 
     /** The entry's index, or -1 when it is none. */

@@ -170,7 +170,8 @@ final class GeminiGrounding {
                             .newDecoder()
                             .decode(ByteBuffer.wrap(bytes, from, to - from))
                             .toString());
-        } catch (CharacterCodingException cut) {
+        } catch (CharacterCodingException _) {
+            // The range cuts a character in two.
             return Optional.empty();
         }
     }
