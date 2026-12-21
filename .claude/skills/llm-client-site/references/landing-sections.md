@@ -33,7 +33,7 @@ without its place in the code or a run.
   vendor and the response comes back up (one still frame under reduced motion). The words on it are the docs'
   words.
 
-## 3 The same library in five languages (row-wide; a small table beside the text)
+## 3 The same library in six languages (row-wide; a small table beside the text)
 
 - **Question**: Does it fit my stack, and is it the same everywhere?
 - **About**: Rust (2024), TypeScript (Node 24 and later, no runtime dependency), Python (3.11 and later, `httpx`
@@ -90,7 +90,7 @@ without its place in the code or a run.
   replay is deterministic and refuses a request it has no answer for.
 - **Code**: cassette files and vectors.
 
-## 10 One specification and one test suite for five implementations (row-halves, then a figure)
+## 10 One specification and one test suite for every language (row-halves, then a figure)
 
 - **Question**: Why should I trust that they behave the same?
 - **About**: the order a change takes (spec, shared tests, Rust, then the other four); Layer 1 vectors, Layer 2 wire

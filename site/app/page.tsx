@@ -54,7 +54,7 @@ const figureOf: Record<string, () => React.ReactElement> = {
   'How a call travels from your code to the vendor': () => <TopologyFigure />,
   'Streaming ends in the same response as a plain call': () => <StreamingFigure />,
   'Watch every attempt with one hook': () => <ObserverFigure />,
-  'One specification and one test suite for five implementations': () => <ParityFigure />,
+  'One specification and one test suite for every language': () => <ParityFigure />,
 }
 
 /** Sections shown side by side in one row, half and half: the first names the second; none */

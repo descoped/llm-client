@@ -43,7 +43,7 @@ const landing = defineCollection({
     'Retries, timeouts and cancellation',
     'Watch every attempt with one hook',
     'Test your code without a network',
-    'One specification and one test suite for five implementations',
+    'One specification and one test suite for every language',
     'What llm-client leaves out on purpose',
     'Written for developers and AI assistants',
     'Add it to your project',

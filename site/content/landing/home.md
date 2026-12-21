@@ -6,9 +6,9 @@ description: >-
 eyebrow: "A direct LLM client for Rust, TypeScript, Python, Java, Kotlin and Go"
 headline: "One call to every model vendor, the same in six languages"
 subline: >-
-  llm-client turns validated parameters and credentials into the vendor's own wire request, and returns a typed
-  response or a stream of typed chunks. Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible endpoint, with
-  no framework in between.
+  Give llm-client a request and a key. It sends the request in the vendor's own format and gives you back a typed
+  answer, whole or as a stream. It works with Anthropic, OpenAI, Gemini, OpenRouter and any server that speaks the
+  OpenAI API, with no framework in between.
 primary-label: "Get started"
 primary-href: "/docs/guide/getting-started/"
 secondary-label: "See how it works"
@@ -17,19 +17,16 @@ secondary-href: "/docs/how-it-works/"
 
 ## One call that works with every vendor
 
-Build one `LlmRequest` and call `dispatch` for a single response, or `dispatch_stream` for typed chunks. Every
-[provider kind](/docs/glossary/#provider-kind) speaks its vendor's own HTTP wire format through one shared interface.
+Build an `LlmRequest` and call `dispatch` for the whole answer, or `dispatch_stream` to read it as it arrives. The
+same request works with every vendor, and the library writes it in that vendor's own format.
 
-- **Five native wire dialects**\
-  `openai` speaks Responses, `anthropic` speaks Messages, `gemini` speaks the Gemini API and Vertex AI, `openrouter`
-  speaks OpenRouter Chat Completions, and `openai_compatible` reaches Azure OpenAI deployments and local loopback
-  servers
-- **One credential per platform**\
-  Pass one key or token for a provider, choose `model` and `max_tokens` per request, and route every model that
-  platform serves without repeating credentials
-- **Seven direct factories**\
-  Start with `openai`, `anthropic`, `gemini`, `gemini_vertex`, `openrouter`, `openai_compatible`, or `azure_openai`,
-  or construct from a secret-free [profile](/docs/glossary/#profile) with `create_provider`
+- **The major vendors and your own servers**\
+  OpenAI, Anthropic, Gemini on Google AI Studio and Vertex AI, OpenRouter, Azure OpenAI, and servers on your own
+  machine such as Ollama, LM Studio and llama.cpp
+- **One key per platform**\
+  Give the key once when you create the provider, then choose the model and the token limit on each request
+- **Vendor fields when you need them**\
+  `provider_options` passes a field the shared request does not have, and refuses one that clashes with it
 
 [Read providers and endpoints](/docs/guide/providers/)
 
@@ -55,20 +52,18 @@ async fn ask() -> Result<(), Box<dyn std::error::Error>> {
 
 ## How a call travels from your code to the vendor
 
-Every call passes through four layers inside `llm-client`. The provider validates the request and holds an isolated
-copy of the credential. The adapter builds the vendor's payload, egress sends it over HTTP under timeouts and a retry
-policy, and the answer returns as one typed `LlmResponse`.
+The provider checks your request first and keeps its own copy of the key. The library then writes the request for
+the vendor, sends it with timeouts and retries, and turns the answer into one typed response.
 
-Two optional wrappers sit at the edge. Cassettes record and replay unary calls offline, and an
-[observer](/docs/glossary/#observer) receives attempt and call events without touching the payload.
+At the edge you can add cassettes, which record calls and play them back without a network, and an
+[observer](/docs/glossary/#observer), which hears about every attempt without seeing the prompt or the answer.
 
 [Read how it works](/docs/how-it-works/)
 
 ## The same library in six languages
 
-Five independent implementations serve six languages (Kotlin uses the Java 25 artifact directly with optional JSpecify
-nullability annotations and exhaustive `when` over sealed interfaces). Each builds independently with minimal or zero
-runtime dependencies and passes the same shared conformance suite.
+llm-client is written natively in Rust, TypeScript, Python, Java and Go, and Kotlin uses the Java library as it is.
+Each one follows its own language's habits, keeps its dependencies few, and passes the same shared test suite.
 
 [See every name across all six languages](/docs/guide/names/)
 
@@ -82,13 +77,13 @@ runtime dependencies and passes the same shared conformance suite.
 
 ## What comes back is typed
 
-`LlmResponse` returns ordered content blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`, `provider_tool`), a closed
-[finish reason](/docs/glossary/#finish-reason), and token usage. On OpenAI dialects, `output_tokens` already includes
-reasoning tokens and is never added twice.
+An `LlmResponse` holds the text, the model's reasoning, its tool calls, the
+[reason it stopped](/docs/glossary/#finish-reason) and the tokens it used. Tokens are counted by each vendor's own
+rules, so reasoning is never counted twice.
 
-Opaque vendor [reasoning signatures](/docs/glossary/#reasoning-signature), encrypted blocks, and redacted thinking stay
-verbatim. Calling `to_assistant_message()` replays the whole turn unchanged, `Message.tool_results()` sends tool
-outputs back, and `parse_json()` parses structured JSON strictly without stripping code fences.
+Vendor data that has to go back unchanged, such as [reasoning signatures](/docs/glossary/#reasoning-signature), is
+kept exactly as it came. `to_assistant_message()` puts the whole turn back into the conversation,
+`Message.tool_results()` answers the tool calls, and `parse_json()` reads a structured answer strictly.
 
 [Read responses and projections](/docs/guide/responses/)
 
@@ -128,12 +123,12 @@ replay blocks: 2
 
 ## Streaming ends in the same response as a plain call
 
-`dispatch_stream` yields fifteen closed chunk kinds parsed through a bounded server-sent-events parser with a 32 MiB line
-limit. One normative [aggregator](/docs/glossary/#aggregator) folds those chunks into the exact `LlmResponse` that
-`dispatch` returns, including finish reason normalization and truncated tool-call handling.
+`dispatch_stream` gives you typed pieces of the answer as they arrive. When the stream ends, the
+[aggregator](/docs/glossary/#aggregator) folds the pieces into exactly the response `dispatch` would have returned,
+down to the reason it stopped.
 
-`collect_stream` pushes each chunk into the aggregator before invoking your callback and always closes the stream when
-done or when your callback fails.
+`collect_stream` does the folding for you and calls your function with each piece. It always closes the stream, also
+when your function fails.
 
 [Read streaming](/docs/guide/streaming/)
 
@@ -159,78 +154,67 @@ Hello end_turn
 
 ## Checked before anything is sent
 
-`llm-client` runs [preflight](/docs/glossary/#preflight) checks and isolates credentials before opening a socket, so
-configuration mistakes fail immediately with a typed error.
+Mistakes in a request are caught on your machine before any connection opens, and come back as a typed error. These
+[preflight](/docs/glossary/#preflight) checks mean a bad call costs nothing.
 
 ### Parameters and capabilities
 
-Unknown configuration keys, empty or duplicate tool names, `max_tokens` below the provider minimum (16 on OpenAI
-Responses, 1 elsewhere), `top_k` on the OpenAI family, and invalid JSON Schema dialects are refused locally. Requests
-needing tool use, structured outputs, or streaming fail with `capability_unsupported` when the provider does not
-advertise them.
+Unknown settings, missing or repeated tool names and a token limit below the vendor's minimum are refused. A request
+for something the provider does not offer, such as tools or structured output, fails with `capability_unsupported`.
 
 [Read requests and preflight](/docs/guide/requests/)
 
 ### Credentials and secrets
 
-Secrets never appear in logs, errors, formatted strings, or JSON. Every credential redacts to `<redacted:kind>`, and
-incompatible auth kinds fail closed as `configuration`. Malformed keys (newlines, control characters, non-ASCII bytes,
-or leading/trailing spaces) are rejected upfront before they can reach an HTTP stack. Each provider owns its own copy of
-the secret bytes, wipes them on close or drop, and refuses subsequent calls.
+Keys never show up in logs, errors or printed values, which show `<redacted:kind>` instead. A malformed key is
+refused before it reaches HTTP. Each provider keeps its own copy of the key and wipes it when it is closed.
 
 [Read secrets handling](/docs/guide/secrets/)
 
 ### Endpoints and routes
 
-Plain `http://` URLs are refused everywhere except exact loopback addresses, and URLs with userinfo, queries, or
-fragments are rejected. Azure fields on non-compatible providers fail closed. Model routing refuses ambiguous matches
-with `ambiguous_provider` instead of picking a hidden winner.
+Plain `http://` is allowed only to your own machine, and an address with a user name, a query or a fragment is
+refused. When more than one provider could serve a model, the call fails with `ambiguous_provider` and picks none.
 
 [Read models and routing](/docs/guide/models-and-routing/)
 
 ## Retries, timeouts and cancellation
 
-Production HTTP [egress](/docs/glossary/#egress) rules are built into every adapter so callers do not reimplement them
-per vendor.
+Timeouts, retries and cancellation work the same way for every vendor, so you do not write them yourself.
 
-### Four bounded timeouts
+### A timeout for every wait
 
-Every call runs under configurable positive timeouts: `30 s` to connect, `600 s` unary deadline, `600 s` awaiting
-stream headers, and `600 s` raw-byte stream idle (reset by SSE keep-alive comments). Redirects are never followed, so
-credentials never leave their origin. Unary responses cap at 32 MiB and error bodies truncate at 1 MiB.
+Connecting, waiting for an answer and waiting between parts of a stream each have their own limit, and you can change
+each one. Redirects are never followed, so a key never leaves the address you gave it.
 
 [Read retries and timeouts](/docs/guide/retries-and-timeouts/)
 
 ### Retries follow a policy you choose
 
-By default only a `429` rate limit is retried, up to 6 times. Each wait is the vendor's delay hint, or a
-jittered backoff from `0.5 s` to `8 s`. When the vendor asks for more than `60 s`, the call returns at once and tells
-you how long to wait.
+By default only a `429` rate limit is retried. The library waits as long as the vendor asks, or a short pause that
+grows each time. If the vendor asks for more than a minute, the call returns and tells you how long to wait.
 
-Opting in to `ResilientRetry` also retries `5xx`, overload and transport errors, only before the vendor answers
-`2xx`. Such a request may already have run at the vendor and been billed, so it is a choice you make. An optional [limiter](/docs/guide/limiters/) admits each attempt,
-and the shipped one holds back while a vendor is busy.
+`ResilientRetry` also retries server errors and dropped connections. Such a call may already have run at the vendor
+and been billed, so you choose it yourself. A [limiter](/docs/guide/limiters/) can hold calls back while a vendor is
+busy.
 
 [Read retry policies](/docs/guide/retries-and-timeouts/#retry-policies)
 
 ### One cancellation error
 
-Every language accepts its native cancellation primitive: `CancellationToken` in Rust, Python, and Java, `AbortSignal`
-in TypeScript, and `context.Context` in Go. Cancellation interrupts retry sleeps and active streams, wins ties against
-transport errors, and surfaces as `cancelled`.
+Cancel with your language's own tool: `CancellationToken` in Rust, Python and Java, `AbortSignal` in TypeScript and
+`context.Context` in Go. It stops a wait or a stream at once, and the call always ends as `cancelled`.
 
 [Read cancellation](/docs/guide/cancellation/)
 
 ## Watch every attempt with one hook
 
-Attach one optional `observer` in `ClientOptions` when building a provider. `on_attempt_end` fires after each HTTP
-attempt with the status, duration, [safe headers](/docs/glossary/#safe-header) from an explicit allowlist, and the
-retry delay when the attempt is retried. `on_call_end` fires once per call with the outcome (`ok`, `error`, or `abandoned`), attempt count,
-duration, time to first output chunk, and error kind.
+Give a provider an `observer` and it hears about every HTTP attempt and every finished call: the status, the time
+taken, the retries, the tokens used and the kind of error. It never sees the prompt, the answer, the address or the
+key.
 
-Events hold numbers and short names only: no bodies, URLs, credentials, or model output. An observer that throws or
-panics is swallowed so it never alters a call. There is no built-in logging or global hook; callers wire metrics,
-traces, and logs on top.
+An observer that fails cannot break a call. The library logs nothing of its own, so the events go where you send them,
+into your logs, metrics or traces.
 
 [Read observer](/docs/guide/observer/)
 
@@ -271,12 +255,12 @@ call ok attempts: 2
 
 ## Test your code without a network
 
-Wrap any provider in `RecordingProvider` to capture successful unary exchanges into an `LlmCassette`, then replay them
-offline with `ReplayProvider`. Every entry is keyed by the SHA-256 hash of the RFC 8785 canonical JSON request, so a
-[cassette](/docs/glossary/#cassette) recorded in one language replays in all six.
+Wrap a provider in `RecordingProvider` to save its answers in a [cassette](/docs/glossary/#cassette), then play them
+back with `ReplayProvider` without a network. Answers are matched to the request that asked for them, so a cassette
+recorded in one language plays back in all six.
 
-Replay serves matching digests in FIFO order and fails closed with `internal` on a miss. Cassettes cover unary calls
-only; `ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` and `list_models` with `configuration`.
+A request the cassette does not hold fails at once and never reaches a vendor. Cassettes hold whole answers, not
+streams.
 
 [Read cassettes](/docs/guide/cassettes/)
 
@@ -312,64 +296,61 @@ asyncio.run(main())
 equal: True 'Hi from local!'
 ```
 
-## One specification and one test suite for five implementations
+## One specification and one test suite for every language
 
-Every change in behaviour follows one order: the normative specification in `spec/v0.1.md`, the shared
-[TCK](/docs/glossary/#tck) vectors and wire scenarios, the Rust reference implementation, then TypeScript, Python,
-Java, and Go.
+Every change in behaviour starts in the specification, gets its shared test cases, and is then built in Rust and the
+other languages. That is why a call behaves the same whichever language you use.
 
-Layer 1 checks pure rules (profiles, redaction, routing, schema dialect, SSE, aggregation, retries, safe headers,
-digests). Layer 2 runs each language's real HTTP and SSE stack against a shared loopback server. The
-[parity](/docs/glossary/#parity) gate requires every language to pass every case in `tck/manifest.json`. Hosted vendor
-wire shapes are proven by these shared scenarios; live vendor smoke tests are opt-in with caller credentials.
+The shared test suite, the [TCK](/docs/glossary/#tck), checks the rules on their own and runs each language's real
+HTTP code against a shared test server. A language is done only when it passes every case. Live tests against the
+vendors run with your own keys, and only when you ask for them.
 
 [Read conformance suite](/docs/developer/tck/)
 
 ## What llm-client leaves out on purpose
 
-`llm-client` owns one boundary: validated parameters and credentials in, the vendor's wire request out, a typed
-response or chunk stream back. Everything outside that boundary belongs to your application.
+llm-client sends your request to a vendor and brings back the answer. Everything around that belongs to your
+application.
 [Read design principles](/docs/design/)
 
 ### No framework layer
 
-There are no chains, prompt templates, memory stores, or retrieval pipelines. Application control flow
-stays plain code in your own language without inheriting a framework lifecycle.
+There are no chains, prompt templates, memory stores or retrieval pipelines. Your program stays plain code in your
+own language.
 
 ### No configuration loader or proxy
 
-Core packages never read YAML, TOML, `.env`, or environment files and never embed an HTTP gateway or proxy server.
-Your application loads configuration and secrets with its own tools and passes plain typed values in.
+The library never reads YAML, TOML or `.env` files and runs no proxy server. You load settings and keys your own way
+and pass them in.
 
 ### No tool runner or hidden state
 
-There is no automatic tool executor, hidden retry of non-`429` failures, automatic schema coercion, or bundled model
-catalog. Your code runs tools, decides fallback policy, and supplies the catalog it trusts.
+The library runs no tools for you, retries nothing you did not choose and ships no list of models. Your code runs the
+tools, decides what happens when a call fails, and keeps the list of models it trusts.
 
 ## Written for developers and AI assistants
 
-Every documentation page carries a one-sentence description indexed in [`/llms.txt`](/llms.txt), stable GitHub
-heading anchors, complete closed vocabularies, and examples run against the repository's own toolchains. Concept pages
-stay language-neutral and link to one authoritative name table plus dedicated guides for all six languages.
+Every page starts with one sentence that says what it covers, and [`/llms.txt`](/llms.txt) collects them for AI
+assistants. A topic is explained once, and each language has its own page with examples that were run.
 
 [Browse the documentation](/docs/)
 
 | Resource | What it gives a reader |
 |---|---|
-| [`/llms.txt`](/llms.txt) | Machine-readable index of every page and its one-sentence description |
-| [Concept guides](/docs/guide/providers/) | One page per topic with closed tables, diagrams, and a runnable example |
-| [Names table](/docs/guide/names/) | Every type, factory, method, option, and error mapped across six languages |
-| [Language pages](/docs/guide/rust/) | Native idioms and compiled examples for Rust, TypeScript, Python, Java, Kotlin, and Go |
-| [Glossary](/docs/glossary/) | Every library term defined once at a stable heading anchor |
-| [Specification guide](/docs/developer/specification/) | Map of `spec/v0.1.md` and every JSON Schema in `spec/schemas/` |
+| [`/llms.txt`](/llms.txt) | Every page and what it covers, in one file |
+| [Topic guides](/docs/guide/providers/) | One page per topic, with a diagram where it helps and an example that runs |
+| [Names table](/docs/guide/names/) | Every name in the library, in all six languages |
+| [Language pages](/docs/guide/rust/) | How to use it in Rust, TypeScript, Python, Java, Kotlin and Go |
+| [Glossary](/docs/glossary/) | Every word of the library, explained once |
+| [Specification guide](/docs/developer/specification/) | A map of the specification and its JSON Schemas |
 
 ## Add it to your project
 
 `llm-client` is published on [crates.io](https://crates.io/crates/descoped-llm-client),
 [npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
 [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (Java 25+ and Kotlin on JVM 25+), and
-the Go module proxy ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go)). Development Java `-SNAPSHOT`
-builds are also published to `https://maven.descoped.io/`.
+the Go module proxy ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go)). Development builds of the
+Java library are at `https://maven.descoped.io/`.
 
 Read [Getting started](/docs/guide/getting-started/), jump to your language
 ([Rust](/docs/guide/rust/), [TypeScript](/docs/guide/typescript/), [Python](/docs/guide/python/),

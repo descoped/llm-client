@@ -323,7 +323,7 @@ export function ObserverFigure(): React.ReactElement {
 }
 
 /**
- * S10: One specification and one test suite for five implementations.
+ * S10: One specification and one test suite for every language.
  * Mirrors docs/images/repository.svg with a 4-stop CSS highlight sweep.
  */
 export function ParityFigure(): React.ReactElement {
@@ -336,11 +336,11 @@ export function ParityFigure(): React.ReactElement {
   ]
   return (
     <svg className="fig fig-parity" viewBox="0 0 680 304" role="img" aria-labelledby="fig-par-title fig-par-desc">
-      <title id="fig-par-title">One specification and one test suite for five implementations</title>
+      <title id="fig-par-title">One specification and one test suite for every language</title>
       <desc id="fig-par-desc">
         One specification feeds one shared conformance test suite containing vectors, wire scenarios on a loopback
-        server, and a parity gate. Five independent implementations in Rust, TypeScript, Python, Java and Go each pass
-        every case in the manifest.
+        server, and a parity gate. The implementations in Rust, TypeScript, Python, Java and Go each pass every case in
+        the manifest.
       </desc>
       <rect className="fig-card" x={12} y={102} width={144} height={96} rx={8} />
       <rect className="fig-bar-on s0" x={12} y={102} width={144} height={96} rx={8} />

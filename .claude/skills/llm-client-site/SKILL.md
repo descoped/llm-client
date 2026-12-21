@@ -63,14 +63,14 @@ the code backs it and its row kind are in `references/landing-sections.md`.
 
 1. One call that works with every vendor
 2. How a call travels from your code to the vendor
-3. The same library in five languages
+3. The same library in six languages
 4. What comes back is typed
 5. Streaming ends in the same response as a plain call
 6. Checked before anything is sent
 7. Retries, timeouts and cancellation
 8. Watch every attempt with one hook
 9. Test your code without a network
-10. One specification and one test suite for five implementations
+10. One specification and one test suite for every language
 11. What llm-client leaves out on purpose
 12. Written for developers and AI assistants
 13. Add it to your project
