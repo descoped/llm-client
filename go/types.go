@@ -1870,7 +1870,7 @@ func (r LlmResponse) ContainerID() *string {
 			key = "id"
 		case ProviderKindOpenAI:
 			named, key = tool.Data, "container_id"
-		case ProviderKindGemini, ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+		case ProviderKindGemini, ProviderKindOpenRouter, ProviderKindOpenAICompatible, ProviderKindSystemOne:
 		}
 		if id, ok := jsonString(named, key); ok {
 			return &id

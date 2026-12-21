@@ -173,7 +173,7 @@ func (o *Observer) OnCallEnd(ctx context.Context, event llmclient.CallEndEvent) 
 		o.measure(ctx, event, attributes)
 	case llmclient.OperationEmbed:
 		o.measureEmbeddings(ctx, event, attributes)
-	case llmclient.OperationListModels:
+	case llmclient.OperationListModels, llmclient.OperationDecide:
 	}
 }
 
@@ -316,6 +316,8 @@ func operationName(operation llmclient.Operation, kind llmclient.ProviderKind) s
 		return "speech_generation"
 	case llmclient.OperationListModels:
 		return "list_models"
+	case llmclient.OperationDecide:
+		return "decide"
 	}
 	return string(operation)
 }
@@ -338,6 +340,8 @@ func providerName(profile string, kind llmclient.ProviderKind) string {
 		return "anthropic"
 	case llmclient.ProviderKindOpenRouter:
 		return "openrouter"
+	case llmclient.ProviderKindSystemOne:
+		return "system_one"
 	}
 	return string(kind)
 }

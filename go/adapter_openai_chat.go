@@ -500,6 +500,9 @@ func (p *OpenAIChatProvider) ImageGenerator() (ImageGenerator, bool) {
 	}, true
 }
 
+// Decider reports none: only system_one has decisions (spec §7.6).
+func (p *OpenAIChatProvider) Decider() (Decider, bool) { return nil, false }
+
 func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 	var preferences any
 	if p.dialect == chatDialectOpenRouter {

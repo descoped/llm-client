@@ -322,3 +322,35 @@ func TestWithoutAnSDKTheCallIsUntouched(t *testing.T) {
 		t.Fatalf("got %q", text)
 	}
 }
+
+// A decide call has a span of its own name and the attempt measurements; its call end has none of the inference
+// metrics, which otel/README.md lists for other operations.
+func TestDecideHasASpanAndNoInferenceMetrics(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	meters := &recordingProvider{log: []measurement{}}
+	observer, err := llmclientotel.NewObserver(llmclientotel.Options{
+		TracerProvider: sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)),
+		MeterProvider:  meters,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := 200
+	observer.OnAttemptEnd(t.Context(), llmclient.AttemptEndEvent{CallID: 1, Operation: llmclient.OperationDecide,
+		Provider: "system-one", ProviderKind: llmclient.ProviderKindSystemOne, Model: "laya", Attempt: 1,
+		HTTPStatus: &status, DurationMs: 40, SafeHeaders: map[string]string{}})
+	observer.OnCallEnd(t.Context(), llmclient.CallEndEvent{CallID: 1, Operation: llmclient.OperationDecide,
+		Provider: "system-one", ProviderKind: llmclient.ProviderKindSystemOne, Model: "laya",
+		Outcome: llmclient.CallOutcomeOK, DurationMs: 50, Attempts: 1,
+		Usage: &llmclient.TokenUsage{InputTokens: 120, OutputTokens: 3}})
+	spans := exportedSpans(exporter)
+	if len(spans) != 1 || spans[0].Name != "decide laya" ||
+		spans[0].Attributes["gen_ai.operation.name"] != "decide" ||
+		spans[0].Attributes["gen_ai.provider.name"] != "system_one" ||
+		spans[0].Attributes["gen_ai.usage.input_tokens"] != float64(120) {
+		t.Fatalf("spans: %v", spans)
+	}
+	if len(meters.log) != 1 || meters.log[0].Name != "io.descoped.llm_client.attempt.duration" {
+		t.Fatalf("measurements: %v", meters.log)
+	}
+}
