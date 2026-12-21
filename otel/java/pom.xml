@@ -4,7 +4,9 @@
 
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client-otel</artifactId>
-    <version>0.1.2-SNAPSHOT</version>
+    <!-- The release version, as in otel/rust/Cargo.toml: release:prepare releases java/ only, so this file carries the
+         version a tag releases (.github/scripts/check-release.sh). -->
+    <version>0.1.1</version>
 
     <name>Descoped LLM Client OpenTelemetry</name>
     <description>OpenTelemetry traces and metrics for io.descoped.llm:llm-client.</description>
@@ -22,6 +24,16 @@
         </license>
     </licenses>
 
+    <developers>
+        <developer>
+            <name>Ove Ranheim</name>
+            <email>ove.ranheim@gmail.com</email>
+            <url>https://www.linkedin.com/in/overanheim/</url>
+            <organization>Descoped</organization>
+            <organizationUrl>https://descoped.io</organizationUrl>
+        </developer>
+    </developers>
+
     <scm>
         <connection>scm:git:git://github.com/descoped/llm-client.git</connection>
         <developerConnection>scm:git:git@github.com:descoped/llm-client.git</developerConnection>
@@ -33,8 +45,10 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <maven.compiler.release>25</maven.compiler.release>
-        <!-- build.sh replaces it with the version in java/pom.xml, so the tests run against the code beside this. -->
-        <llm-client.version>0.1.2-SNAPSHOT</llm-client.version>
+        <!-- The lowest llm-client this package works with: the first whose attempt event names its provider. The
+             published POM carries it. build.sh replaces it with the version in java/pom.xml, so the tests run against
+             the code beside this, and the release builds against the client of the same tag. -->
+        <llm-client.version>0.2.0</llm-client.version>
         <opentelemetry.version>1.69.1</opentelemetry.version>
         <jspecify.version>1.0.1</jspecify.version>
         <junit.version>6.1.3</junit.version>
@@ -112,6 +126,100 @@
     </build>
 
     <profiles>
+        <!-- Releases to Maven Central only, as in java/pom.xml: the enforcer stops a SNAPSHOT at validate, then
+             central-publishing-maven-plugin builds this package's own bundle
+             (target/central-publishing/central-bundle.zip). The Release workflow (.github/workflows/release.yml)
+             builds it with skipUpload, checks it (.github/scripts/check-central-bundle.sh) and uploads that very file
+             with the Portal's publisher API. The steps: RELEASING.md. -->
+        <profile>
+            <id>central</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-enforcer-plugin</artifactId>
+                        <version>3.7.0</version>
+                        <executions>
+                            <execution>
+                                <id>only-releases-to-central</id>
+                                <goals>
+                                    <goal>enforce</goal>
+                                </goals>
+                                <configuration>
+                                    <rules>
+                                        <requireReleaseVersion>
+                                            <message>Only releases go to Maven Central.</message>
+                                        </requireReleaseVersion>
+                                        <requireReleaseDeps>
+                                            <message>A release has no SNAPSHOT dependency.</message>
+                                        </requireReleaseDeps>
+                                    </rules>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>3.4.0</version>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>attach-javadocs</id>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <!-- MD5 and SHA-1 only, the checksums Central requires: the default (all) adds SHA-256
+                                 and SHA-512, two more files per artifact on the namespace's monthly file count. -->
+                            <checksums>required</checksums>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- Central requires a signature on every file; the Release workflow signs as for java/pom.xml. -->
+        <profile>
+            <id>sign</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.8</version>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
         <!-- Test coverage for SonarCloud (.github/workflows/sonar.yml): `build.sh -Pcoverage test` runs this package's
              tests with the JaCoCo agent and writes target/site/jacoco/jacoco.xml, and copies the libraries the analysis
              resolves types from to target/dependency. -->
