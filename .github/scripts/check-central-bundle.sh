@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
-# Checks the bundle that a release uploads to Maven Central, before it is uploaded (.github/workflows/release.yml, and
-# RELEASING.md). The bundle must hold io.descoped.llm:llm-client at the version and nothing else: jar, POM, sources and
-# Javadoc, each with its MD5 and SHA-1 and, when the bundle is signed, its signature (12 files unsigned, 16 files
-# signed). Every file is counted against Central's monthly budget of the Descoped namespace, and a version on Central
-# can never be removed, so an extra file stops the release here.
+# Checks a bundle that a release uploads to Maven Central, before it is uploaded (.github/workflows/release.yml, and
+# RELEASING.md). Each artifact the release publishes has a bundle of its own, io.descoped.llm:llm-client from java/ and
+# io.descoped.llm:llm-client-otel from otel/java/, and the bundle must hold that artifact at the version and nothing
+# else: jar, POM, sources and Javadoc, each with its MD5 and SHA-1 and, when the bundle is signed, its signature (12
+# files unsigned, 16 files signed). Every file is counted against Central's monthly budget of the Descoped namespace,
+# and a version on Central can never be removed, so an extra file stops the release here.
 #
-#   .github/scripts/check-central-bundle.sh java/target/central-publishing/central-bundle.zip 0.1.0 [signed]
+#   .github/scripts/check-central-bundle.sh java/target/central-publishing/central-bundle.zip llm-client 0.1.0 [signed]
+#   .github/scripts/check-central-bundle.sh otel/java/target/central-publishing/central-bundle.zip llm-client-otel 0.1.0
 #
 # With `signed`, as the release workflow calls it, a bundle without signatures is refused too.
 set -euo pipefail
 
 bundle="$1"
-version="$2"
-required="${3:-}"
+artifact="$2"
+version="$3"
+required="${4:-}"
 
-artifact="llm-client"
+case "$artifact" in
+  llm-client | llm-client-otel) ;;
+  *) echo "::error::'$artifact' is not an artifact of this repository (llm-client, llm-client-otel)"; exit 1 ;;
+esac
 prefix="io/descoped/llm/$artifact/$version"
 
 listing="$(unzip -Z1 "$bundle" | command grep -v '/$' | sort)"

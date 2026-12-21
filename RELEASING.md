@@ -17,41 +17,78 @@ never go to `maven.descoped.io`. The `snapshot` job names the target on its comm
 this repository: CI assumes the role from the organization secret `CODEARTIFACT_SNAPSHOTS_ROLE_ARN`, looks up the
 endpoint at runtime, and masks both account and endpoint in the log.
 
-All five packages share one version and one release tag `v<version>` (for example `v0.1.1`), but a release publishes
-only the packages it changes. A package nothing changed in skips that version on its registry: there is nothing new to
-install, and Maven Central counts every file against a monthly budget. Every package still carries the version on the
-tag, so the five versions never drift apart. The version's `CHANGELOG.md` section names the packages the release
-publishes, on a line of its own under the heading:
+The ten packages, the five clients and the five OpenTelemetry packages in `otel/`, share one version and one release
+tag `v<version>` (for example `v0.1.1`), but a release publishes only the packages it changes. A package nothing changed
+in skips that version on its registry: there is nothing new to install, and Maven Central counts every file against a
+monthly budget. Every package still carries the version on the tag, so the ten versions never drift apart. The
+version's `CHANGELOG.md` section names the packages the release publishes, on a line of its own under the heading:
 
 ```markdown
 ## 0.1.1 - 2026-12-20
 
-Published: Go
+Published: Go, Go OpenTelemetry
 ```
 
-The names are `Rust`, `TypeScript`, `Python`, `Java` and `Go`, separated by commas. `.github/scripts/check-release.sh`
-(`just release-check <version>`) checks that line and every package's version. Each publish workflow runs it on the tag
-before it builds anything, and refuses a package the line does not name. This holds for tags from `v0.1.1` on: the tag
-`v0.1.0` predates the script, so its publish workflows cannot be run again.
+The names are `Rust`, `TypeScript`, `Python`, `Java` and `Go` for the clients, and the language followed by
+`OpenTelemetry` for the package in `otel/`: `Rust OpenTelemetry`, `TypeScript OpenTelemetry`, `Python OpenTelemetry`,
+`Java OpenTelemetry` and `Go OpenTelemetry`. They are separated by commas. `.github/scripts/check-release.sh`
+(`just release-check <version>`) checks that line, every package's version, and that every OpenTelemetry package
+requires the same lowest client (the script's `client_floor`, never above the version released). Each publish workflow
+runs it on the tag before it builds anything, and refuses a package the line does not name. This holds for tags from
+`v0.1.1` on: the tag `v0.1.0` predates the script, so its publish workflows cannot be run again.
 
-1. **Maven Central** (`io.descoped.llm:llm-client`), when the release publishes Java: the `Release` workflow
-   (`.github/workflows/release.yml`, step `central`) builds `java/` on Temurin JDK 25, signs jar, POM, sources, and
-   Javadoc with the release signing subkey, verifies the exact 16-file bundle and a signature against
-   `keys.openpgp.org`, uploads it via the Portal publisher API (`publishingType=AUTOMATIC`), and waits for validation.
+1. **Maven Central** (`io.descoped.llm:llm-client` for Java, `io.descoped.llm:llm-client-otel` for Java
+   OpenTelemetry), when the release publishes either: the `Release` workflow (`.github/workflows/release.yml`, step
+   `central`) builds each on Temurin JDK 25 into a bundle of its own, signs jar, POM, sources, and Javadoc with the
+   release signing subkey, verifies each exact 16-file bundle and a signature against `keys.openpgp.org`, uploads each
+   via the Portal publisher API (`publishingType=AUTOMATIC`), and waits for validation.
 2. **GitHub Release** (`v<version>`), for every release: a second run of `release.yml` (`step=github-release`)
    publishes the GitHub release using the `## <version>` section of `CHANGELOG.md` as its notes. When the release
-   publishes Java, it waits until the POM is live on `repo1.maven.org`.
-3. **The four other languages**, each from the same tag `v<version>`, when the release publishes it:
+   publishes a Java artifact, it waits until its POM is live on `repo1.maven.org`.
+3. **The other packages**, each from the same tag `v<version>`, when the release publishes it:
    - **Rust** (`descoped-llm-client` on crates.io): `.github/workflows/publish-rust.yml` (environment `crates-io`)
    - **TypeScript** (`@descoped/llm-client` on npm): `.github/workflows/publish-ts.yml` (environment `npm`)
    - **Python** (`descoped-llm-client` on PyPI): `.github/workflows/publish-python.yml` (environment `pypi`)
    - **Go** (`github.com/descoped/llm-client/go` via tag `go/v<version>`): `.github/workflows/publish-go.yml`
      (environment `go`)
+   - **Rust OpenTelemetry** (`descoped-llm-client-otel` on crates.io): `.github/workflows/publish-otel-rust.yml`
+     (environment `crates-io`)
+   - **TypeScript OpenTelemetry** (`@descoped/llm-client-otel` on npm): `.github/workflows/publish-otel-ts.yml`
+     (environment `npm`)
+   - **Python OpenTelemetry** (`descoped-llm-client-otel` on PyPI): `.github/workflows/publish-otel-python.yml`
+     (environment `pypi`)
+   - **Go OpenTelemetry** (`github.com/descoped/llm-client/otel/go` via tag `otel/go/v<version>`):
+     `.github/workflows/publish-otel-go.yml` (environment `go`)
 
-The OpenTelemetry packages in `otel/` have no publish workflow yet, so no release publishes them. Before its first
-release a package needs one, a place in `check-release.sh`, its project on the registry, and a lower bound on the client
-that names the first version with `provider` on the attempt event (in Go also the first with the context in the
-observer).
+Each OpenTelemetry package requires the client from the first version whose attempt event names its provider (in Go
+also the first whose observer gets the caller's context), not the version it is released with: in `otel/rust/Cargo.toml`
+the version beside the path, in `otel/ts/package.json` the peer dependency, in `otel/python/pyproject.toml` the
+dependency, in `otel/java/pom.xml` the property `llm-client.version`, and in `otel/go/go.mod` the `require` (its
+`replace` builds against the client beside it, and a module that depends on it ignores the `replace`). Each is built
+and tested against the client in this repository. The Rust and Go packages are verified against the client on its
+registry, so a release that publishes the Rust or Go client publishes it before the OpenTelemetry package.
+
+### First release of a new package
+
+crates.io and npm bind a trusted publisher only to a package that exists, and PyPI binds one to a new project through
+a pending publisher. So, once per new package, before its first release:
+
+- **crates.io:** after the release's `publish-otel-rust.yml` dry run passes, publish the first version by hand from a
+  checkout of the tag, with a crates.io token of the owner's own (`cargo publish --locked` in the package's folder).
+  Then, in the crate's settings on crates.io, add the trusted publisher: repository `descoped/llm-client`, the
+  package's workflow (for example `publish-otel-rust.yml`), environment `crates-io`. Revoke the token.
+- **npm:** download the tarball the release's run packed (`gh run download <run-id> -n npm-tarball`; its `publish`
+  job fails while no trusted publisher exists) and publish it by hand with the owner's npm login (`npm publish <tgz>
+  --access public`). Then, in the package's settings on npmjs.com, add the trusted publisher: repository
+  `descoped/llm-client`, the package's workflow (for example `publish-otel-ts.yml`), environment `npm`.
+- **PyPI:** before the release, add a pending publisher on pypi.org (Your account, Publishing): the project name (for
+  example `descoped-llm-client-otel`), owner `descoped`, repository `llm-client`, the package's workflow (for example
+  `publish-otel-python.yml`), environment `pypi`. The workflow's first upload creates the project.
+- **Maven Central** and **Go** need nothing: the namespace `io.descoped` is verified, and a Go module is published by
+  its tag.
+
+No publish workflow reads a registry token: after the first version, every release publishes through trusted
+publishing.
 
 ## Before a release
 
@@ -62,26 +99,34 @@ observer).
   and key fixes), with its `Published:` line. This section becomes the GitHub release notes, so an
   entry says what changed in words: no bare section numbers of the spec, which a reader of the notes cannot follow.
 - Every package on `main` carries `<version>`, also those the release does not publish: `rust/Cargo.toml` and
-  `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`. Update them in one PR with
-  `CHANGELOG.md` before tagging, so the published artifacts match the exact files committed on `v<version>`.
-  (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`; for a minor or major version, move it from the
-  next patch SNAPSHOT that the last release left to `<version>-SNAPSHOT` in this PR.) The same PR moves the install
+  `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`, and in `otel/`: `rust/Cargo.toml`
+  and `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`, and `java/pom.xml`. Update
+  them in one PR with `CHANGELOG.md` before tagging, so the published artifacts match the exact files committed on
+  `v<version>`. (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`; for a minor or major version,
+  move it from the next patch SNAPSHOT that the last release left to `<version>-SNAPSHOT` in this PR. `release:prepare`
+  releases `java/` only, so `otel/java/pom.xml` carries `<version>` itself, as a `Cargo.toml` does.) For a minor or
+  major version the same PR also moves the Rust OpenTelemetry package's requirement on the client to `<version>`: Cargo
+  reads a `0.x` requirement as that minor version only, and checks it against the client beside it. The other four
+  OpenTelemetry packages keep their lowest client (`client_floor` in `check-release.sh`). The same PR moves the install
   lines of the published packages to the new version (the table in `README.md`, `java/README.md`, `go/README.md`).
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
     whose public key with subkey and verified user ID is on `keys.openpgp.org`), `CENTRAL_TOKEN_USER`,
     `CENTRAL_TOKEN_PASSWORD` for `release.yml`.
-- `publish-rust.yml`, `publish-ts.yml` and `publish-python.yml` read no registry token: they publish through OIDC
-  trusted publishing for crates.io (environment `crates-io`), npm (environment `npm`, with `--provenance --access
-  public`) and PyPI (environment `pypi`).
+- `publish-rust.yml`, `publish-ts.yml`, `publish-python.yml` and their OpenTelemetry counterparts read no registry
+  token: they publish through OIDC trusted publishing for crates.io (environment `crates-io`), npm (environment `npm`,
+  with `--provenance --access public`) and PyPI (environment `pypi`). A package's first version needs the steps in
+  [First release of a new package](#first-release-of-a-new-package).
 - GitHub environments `maven-central`, `crates-io`, `npm`, `pypi`, and `go` exist with deployment branch policies
   restricted to `main` and `v*` tags.
-- When the release publishes Java, the Central Portal's Usage Center has room this month: one release of
-  `io.descoped.llm:llm-client` costs **1 release and 16 files** (jar, POM, sources, Javadoc, each with `.md5`, `.sha1`,
-  and `.asc`).
+- When the release publishes a Java artifact, the Central Portal's Usage Center has room this month. Each artifact is
+  a deployment of its own and costs **1 release and 16 files** (jar, POM, sources, Javadoc, each with `.md5`, `.sha1`,
+  and `.asc`): Java or Java OpenTelemetry alone costs 1 release and 16 files, both cost **2 releases and 32 files**.
 - Dry-run the workflows of the packages the release publishes on `main` before cutting the tag (none uploads,
-  publishes, or pushes a tag; the release check only warns there):
+  publishes, or pushes a tag; the release check only warns there). The OpenTelemetry workflows' dry run checks what it
+  can before the client is on its registry: the Rust one builds against the client beside it when crates.io has no
+  client it accepts, and the Go one only warns when the proxy does not serve the client yet.
 
 ```sh
 gh workflow run release.yml --ref main -f version=0.1.0 -f dry_run=true
@@ -89,6 +134,10 @@ gh workflow run publish-rust.yml --ref main -f version=0.1.0 -f dry_run=true
 gh workflow run publish-ts.yml --ref main -f version=0.1.0 -f dry_run=true
 gh workflow run publish-python.yml --ref main -f version=0.1.0 -f dry_run=true
 gh workflow run publish-go.yml --ref main -f version=0.1.0 -f dry_run=true
+gh workflow run publish-otel-rust.yml --ref main -f version=0.1.0 -f dry_run=true
+gh workflow run publish-otel-ts.yml --ref main -f version=0.1.0 -f dry_run=true
+gh workflow run publish-otel-python.yml --ref main -f version=0.1.0 -f dry_run=true
+gh workflow run publish-otel-go.yml --ref main -f version=0.1.0 -f dry_run=true
 ```
 
 ## The steps
@@ -110,7 +159,7 @@ java -version 2>&1 | head -1
 ./java/mvnw -B -f java/pom.xml release:clean
 ```
 
-Every release runs this step, also one that does not publish Java: it makes the tag. Run `just release-check
+Every release runs this step, also one that publishes no Java artifact: it makes the tag. Run `just release-check
 "${version:?}"` first; it must print the packages the release publishes.
 
 `release:prepare` tests `java/`, sets `java/pom.xml` to `$version`, commits with `[maven-release-plugin] [skip ci]`,
@@ -119,10 +168,10 @@ needs an owner bypass). Because the commits
 carry `[skip ci]` and `ci.yml` has no tag trigger, this starts no CI run. `release:clean` removes `release.properties`
 and `pom.xml.releaseBackup`.
 
-### 2. Maven Central (Java)
+### 2. Maven Central (Java and Java OpenTelemetry)
 
-Only when the release publishes Java; otherwise go to step 3. Run for a release that does not publish Java,
-`release.yml` stops before it builds anything.
+Only when the release publishes Java or Java OpenTelemetry; otherwise go to step 3. Run for a release that publishes
+neither, `release.yml` stops before it builds anything.
 
 ```sh
 gh workflow run release.yml --ref main -f version="${version:?}"
@@ -130,37 +179,48 @@ gh run watch
 ```
 
 `release.yml` checks out `v$version`, verifies it is in `main`'s history and has a `## $version` section in
-`CHANGELOG.md`, builds `java/` on Temurin JDK 25 with `-P central,sign -DskipTests -DskipUpload=true`, verifies the
-16-file bundle with `.github/scripts/check-central-bundle.sh` and `gpg --verify` against `keys.openpgp.org`, uploads
-that exact zip via the Central Portal publisher API (`publishingType=AUTOMATIC`), and waits for validation. The Portal
-then publishes automatically in 10 to 60 minutes. A version already on `repo1.maven.org` is skipped.
+`CHANGELOG.md`, and takes the Java artifacts its `Published:` line names. On Temurin JDK 25 it builds `java/` with
+`-P central,sign -DskipTests -DskipUpload=true` for `llm-client`, and for `llm-client-otel` installs that client in the
+runner's local repository and builds `otel/java/` the same way against it, with `-Dllm-client.version=$version` (the
+published POM keeps the lowest client the package requires). It verifies each 16-file bundle with
+`.github/scripts/check-central-bundle.sh` and `gpg --verify` against `keys.openpgp.org`, uploads each exact zip via the
+Central Portal publisher API (`publishingType=AUTOMATIC`) as a deployment of its own, and waits for validation. The
+Portal then publishes automatically in 10 to 60 minutes. An artifact already on `repo1.maven.org` at the version is
+skipped, so a rerun uploads only what is missing.
 
 ### 3. GitHub Release
 
-When the release publishes Java, once `repo1.maven.org` serves the published POM (otherwise right after step 1, without
-the `curl`):
+When the release publishes a Java artifact, once `repo1.maven.org` serves its published POM (otherwise right after
+step 1, without the `curl`):
 
 ```sh
 curl -sfI "https://repo1.maven.org/maven2/io/descoped/llm/llm-client/${version:?}/llm-client-${version:?}.pom"
+curl -sfI "https://repo1.maven.org/maven2/io/descoped/llm/llm-client-otel/${version:?}/llm-client-otel-${version:?}.pom"
 gh workflow run release.yml --ref main -f version="${version:?}" -f step=github-release
 gh run watch
 ```
 
-When the release publishes Java, this checks `repo1.maven.org` immediately (failing fast if not synced yet). It creates
-or updates the GitHub release `v$version` with the `## $version` section of `CHANGELOG.md` as its notes.
+When the release publishes a Java artifact, this checks `repo1.maven.org` for each immediately (failing fast if not
+synced yet). It creates or updates the GitHub release `v$version` with the `## $version` section of `CHANGELOG.md` as
+its notes.
 
-### 4. Publish Rust, TypeScript, Python, and Go
+### 4. Publish Rust, TypeScript, Python, and Go, and their OpenTelemetry packages
 
-Run the workflows of the packages the release publishes, in any order. Each workflow checks out `refs/tags/v$version`,
-verifies it is in `main`'s history, refuses a package the release does not publish, confirms its package manifest
-already declares `$version` (Rust, TypeScript, and Python fail closed if the tag's manifest does not match), verifies
-the built artifact, and publishes:
+Run the workflows of the packages the release publishes, the clients first: the Rust and Go OpenTelemetry packages stop
+until their registry serves the client they require. Each workflow checks out `refs/tags/v$version`, verifies it is in
+`main`'s history, refuses a package the release does not publish, confirms its package manifest already declares
+`$version` (Rust, TypeScript, and Python fail closed if the tag's manifest does not match), verifies the built
+artifact, and publishes:
 
 ```sh
 gh workflow run publish-rust.yml --ref main -f version="${version:?}"
 gh workflow run publish-ts.yml --ref main -f version="${version:?}"
 gh workflow run publish-python.yml --ref main -f version="${version:?}"
 gh workflow run publish-go.yml --ref main -f version="${version:?}"
+gh workflow run publish-otel-rust.yml --ref main -f version="${version:?}"
+gh workflow run publish-otel-ts.yml --ref main -f version="${version:?}"
+gh workflow run publish-otel-python.yml --ref main -f version="${version:?}"
+gh workflow run publish-otel-go.yml --ref main -f version="${version:?}"
 ```
 
 - **Rust (`publish-rust.yml`):** skips if `descoped-llm-client` `$version` is already on crates.io; packages and builds
@@ -175,6 +235,12 @@ gh workflow run publish-go.yml --ref main -f version="${version:?}"
   publishing, with PEP 740 attestations.
 - **Go (`publish-go.yml`):** verifies `go/go.mod` module path, `gofmt`, `go vet`, and `go build`, creates and pushes
   annotated tag `go/v$version` on the commit of `v$version`, and warms `https://proxy.golang.org`.
+- **The OpenTelemetry packages** (`publish-otel-rust.yml`, `publish-otel-ts.yml`, `publish-otel-python.yml`,
+  `publish-otel-go.yml`) do the same for the package in `otel/`, with three differences. The Rust one first resolves
+  the client its crate requires on crates.io and stops if it is not there; the crate is packaged against it. The
+  Python one installs and imports the wheel beside the client built from the same tag. The Go one verifies the module
+  in a job without the `go` environment, stops if `proxy.golang.org` does not serve the client version `otel/go/go.mod`
+  requires, then tags `otel/go/v$version` in a job of its own.
 
 ### 5. Publish the next Java SNAPSHOT
 
@@ -197,4 +263,9 @@ gh workflow run ci.yml --ref main
   on `repo1.maven.org`, `step=central` skips uploading automatically.
 - **GitHub release fails:** fix and rerun `step=github-release`; it updates an existing release idempotently.
 - **Rust, npm, PyPI, or Go publish fails partway:** fix and rerun; each workflow skips versions/files already published
-  (and `publish-go.yml` verifies an existing `go/v$version` tag matches the target commit).
+  (and `publish-go.yml` and `publish-otel-go.yml` verify an existing `go/v$version` or `otel/go/v$version` tag matches
+  the target commit).
+- **An OpenTelemetry package stops because its client is not on the registry:** publish the client first
+  (`publish-rust.yml`, `publish-go.yml`), then rerun.
+- **The first publish of a new package fails with a trusted-publishing error:** the package has no trusted publisher
+  yet; see [First release of a new package](#first-release-of-a-new-package).

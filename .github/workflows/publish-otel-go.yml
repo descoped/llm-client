@@ -1,0 +1,187 @@
+name: Publish the Go OpenTelemetry package
+
+# Publishes the Go module github.com/descoped/llm-client/otel/go at <version> by creating and pushing tag
+# otel/go/v<version> on the commit of tag v<version>, then requesting it from proxy.golang.org (see RELEASING.md),
+# after publish-go.yml when the release publishes the Go client too:
+#
+#   gh workflow run publish-otel-go.yml -f version=0.1.0
+#
+# The module requires the client at the lowest version it works with, and its `replace` builds it against the client
+# beside it; a module that depends on this one ignores that `replace` and gets the client from the proxy. So a release
+# stops before tagging until the proxy serves the client version the module requires.
+#
+# The `verify` job checks the module path, formatting, vet and build without the go environment or write access. The
+# `tag` job pushes the tag and runs no Go build.
+#
+# dry_run runs `verify` only, from main, and pushes no tag.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version, for example 0.1.0 (tags otel/go/v0.1.0 on v0.1.0)
+        required: true
+      dry_run:
+        description: Verify the Go module from main only; push no tag
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-otel-go
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the module
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      module: ${{ steps.module.outputs.path }}
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Check the version and the branch
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be like 0.1.0, was '$VERSION'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.dry_run && github.sha || format('refs/tags/v{0}', inputs.version) }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The commit to tag
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: The tag is on main
+        if: ${{ !inputs.dry_run }}
+        run: |
+          if ! git merge-base --is-ancestor "refs/tags/v$VERSION" refs/remotes/origin/main; then
+            echo "::error::the tag v$VERSION is not in main's history: only what is on main is released"
+            exit 1
+          fi
+
+      # A release publishes only the packages its CHANGELOG.md section names, and every package must carry the version
+      # (RELEASING.md): a release that does not publish Go OpenTelemetry stops here. A dry run only warns.
+      - name: The release publishes Go OpenTelemetry
+        run: |
+          .github/scripts/check-release.sh "$VERSION" "Go OpenTelemetry" || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: otel/go/go.mod
+          cache-dependency-path: otel/go/go.sum
+
+      - name: Verify Go module path, formatting, vet, and build
+        id: module
+        run: |
+          module_path=$(awk '/^module / { print $2; exit }' otel/go/go.mod)
+          major="${VERSION%%.*}"
+          expected_path="github.com/descoped/llm-client/otel/go"
+          if [ "$major" -ge 2 ]; then
+            expected_path="$expected_path/v$major"
+          fi
+          if [ "$module_path" != "$expected_path" ]; then
+            echo "::error::otel/go/go.mod declares '$module_path', expected '$expected_path' for version $VERSION"
+            exit 1
+          fi
+          echo "path=$module_path" >> "$GITHUB_OUTPUT"
+          test -f otel/go/LICENSE || { echo "::error::otel/go/LICENSE is missing"; exit 1; }
+          unformatted=$(gofmt -l otel/go)
+          [ -z "$unformatted" ] || { echo "::error::gofmt would change: $unformatted"; exit 1; }
+          go -C otel/go vet ./...
+          go -C otel/go build ./...
+
+      # The client version go.mod requires, as a module that depends on this one resolves it.
+      - name: The client the module requires is on proxy.golang.org
+        working-directory: ${{ runner.temp }}
+        run: |
+          client=$(go -C "$GITHUB_WORKSPACE/otel/go" list -m -f '{{.Path}}@{{.Version}}' github.com/descoped/llm-client/go)
+          if GOPROXY=https://proxy.golang.org go list -m "$client"; then
+            echo "$client is on proxy.golang.org"
+          elif [ "$DRY_RUN" = true ]; then
+            echo "::warning::$client is not on proxy.golang.org yet: a release stops here until publish-go.yml has tagged it"
+          else
+            echo "::error::$client is not on proxy.golang.org: publish the Go client first (publish-go.yml)"
+            exit 1
+          fi
+
+      - name: Remote tag status
+        if: inputs.dry_run
+        env:
+          MODULE_PATH: ${{ steps.module.outputs.path }}
+        run: |
+          target="$(git rev-parse HEAD)"
+          existing="$(git ls-remote --tags origin "refs/tags/otel/go/v$VERSION")"
+          if [ -n "$existing" ]; then
+            echo "::warning::tag otel/go/v$VERSION already exists on origin"
+          else
+            echo "Would tag otel/go/v$VERSION at $target and warm proxy.golang.org for $MODULE_PATH@v$VERSION"
+          fi
+
+  tag:
+    name: Go module
+    needs: verify
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: go
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TARGET: ${{ needs.verify.outputs.sha }}
+      MODULE_PATH: ${{ needs.verify.outputs.module }}
+    steps:
+      # The commit `verify` checked, from the tag v<version>.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Tag otel/go/v${{ inputs.version }}
+        run: |
+          existing="$(git ls-remote --tags origin "refs/tags/otel/go/v$VERSION^{}" "refs/tags/otel/go/v$VERSION" | tail -n 1 | awk '{print $1}')"
+          if [ -n "$existing" ]; then
+            if [ "$existing" = "$TARGET" ]; then
+              echo "Tag otel/go/v$VERSION already points to $TARGET"
+            else
+              echo "::error::tag otel/go/v$VERSION already exists at $existing (expected $TARGET)"
+              exit 1
+            fi
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "otel/go/v$VERSION" -m "Go module $MODULE_PATH v$VERSION" "$TARGET"
+            git push origin "refs/tags/otel/go/v$VERSION"
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: otel/go/go.mod
+          cache: false
+
+      - name: Warm the Go module proxy
+        working-directory: ${{ runner.temp }}
+        run: |
+          for _ in 1 2 3 4 5; do
+            if GOPROXY=https://proxy.golang.org go list -m "$MODULE_PATH@v$VERSION"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::proxy.golang.org did not resolve $MODULE_PATH@v$VERSION after 5 attempts"
+          exit 1

@@ -1,0 +1,185 @@
+name: Publish the Rust OpenTelemetry package
+
+# Publishes descoped-llm-client-otel <version> to crates.io from tag v<version>, started on the owner's word from main
+# only (see RELEASING.md), after publish-rust.yml when the release publishes the Rust client too:
+#
+#   gh workflow run publish-otel-rust.yml -f version=0.1.0
+#
+# Authentication: crates-io-auth-action obtains a short-lived OIDC token via crates.io trusted publishing for this
+# repository, workflow, and the crates-io environment. crates.io binds a trusted publisher only to a crate that exists,
+# so the first version is published by hand (RELEASING.md, "First release of a new package").
+#
+# The `verify` job packages and builds the crate without the crates-io environment or id-token, so no dependency code
+# runs where a publish token can be minted or is held. The crate is packaged against the client it requires from
+# crates.io, so a release stops here until that client is published. The `publish` job checks out the same commit and
+# runs `cargo publish --no-verify`, which compiles nothing.
+#
+# dry_run runs `verify` only, from main. When the client the crate requires is not on crates.io yet, it builds the
+# crate against the client beside it instead of packaging it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version, for example 0.1.0 (the tag is v0.1.0)
+        required: true
+      dry_run:
+        description: Package and run cargo publish --dry-run from main only; publish nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-otel-rust
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the crate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      published: ${{ steps.published.outputs.yes }}
+      sha: ${{ steps.commit.outputs.sha }}
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    defaults:
+      run:
+        working-directory: otel/rust
+    steps:
+      - name: Check the version and the branch
+        working-directory: .
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be like 0.1.0, was '$VERSION'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
+            exit 1
+          fi
+
+      - name: Is it on crates.io already
+        id: published
+        working-directory: .
+        run: |
+          if [ "$DRY_RUN" != true ] && curl --silent --fail \
+              -A "descoped-llm-client-release (https://github.com/descoped/llm-client)" \
+              --output /dev/null "https://crates.io/api/v1/crates/descoped-llm-client-otel/$VERSION"; then
+            echo "descoped-llm-client-otel $VERSION is on crates.io already: nothing to publish"
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: steps.published.outputs.yes != 'true'
+        with:
+          ref: ${{ inputs.dry_run && github.sha || format('refs/tags/v{0}', inputs.version) }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The commit to publish
+        id: commit
+        if: steps.published.outputs.yes != 'true'
+        working-directory: .
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: The tag is on main
+        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        working-directory: .
+        run: |
+          if ! git merge-base --is-ancestor "refs/tags/v$VERSION" refs/remotes/origin/main; then
+            echo "::error::the tag v$VERSION is not in main's history: only what is on main is released"
+            exit 1
+          fi
+
+      # A release publishes only the packages its CHANGELOG.md section names, and every package must carry the version
+      # (RELEASING.md): a release that does not publish Rust OpenTelemetry stops here. A dry run only warns.
+      - name: The release publishes Rust OpenTelemetry
+        if: steps.published.outputs.yes != 'true'
+        working-directory: .
+        run: |
+          .github/scripts/check-release.sh "$VERSION" "Rust OpenTelemetry" || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
+
+      - name: The crate's version
+        if: steps.published.outputs.yes != 'true'
+        run: |
+          rustc --version
+          manifest_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$manifest_version" != "$VERSION" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::otel/rust/Cargo.toml is at $manifest_version; stamping $VERSION for dry run only"
+              sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" Cargo.toml
+              cargo metadata --format-version 1 > /dev/null
+              echo "DIRTY=true" >> "$GITHUB_ENV"
+            else
+              echo "::error::otel/rust/Cargo.toml version is '$manifest_version', expected '$VERSION' on tag v$VERSION"
+              exit 1
+            fi
+          fi
+
+      # The published crate depends on the client from crates.io. A throwaway crate with the same requirement resolves
+      # it there, so a release whose client is not published yet stops before anything is packaged.
+      - name: The client the crate requires is on crates.io
+        id: client
+        if: steps.published.outputs.yes != 'true'
+        run: |
+          requirement=$(cargo metadata --no-deps --format-version 1 | jq -r '
+            .packages[] | select(.name == "descoped-llm-client-otel")
+            | .dependencies[] | select(.name == "descoped-llm-client" and .kind == null) | .req')
+          probe="$RUNNER_TEMP/probe"
+          cargo new --lib --vcs none --quiet "$probe"
+          printf 'descoped-llm-client = "%s"\n' "$requirement" >> "$probe/Cargo.toml"
+          if (cd "$probe" && cargo generate-lockfile --quiet); then
+            echo "descoped-llm-client $requirement is on crates.io"
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          elif [ "$DRY_RUN" = true ]; then
+            echo "::warning::descoped-llm-client $requirement is not on crates.io yet: building against the client beside the crate instead of packaging it"
+          else
+            echo "::error::descoped-llm-client $requirement is not on crates.io: publish the Rust client first (publish-rust.yml)"
+            exit 1
+          fi
+
+      - name: Package the crate
+        if: steps.published.outputs.yes != 'true' && steps.client.outputs.yes == 'true'
+        run: |
+          cargo package --list ${DIRTY:+--allow-dirty}
+          cargo package --locked ${DIRTY:+--allow-dirty}
+          cargo publish --dry-run --locked ${DIRTY:+--allow-dirty}
+
+      - name: Build the crate against the client beside it (dry run)
+        if: steps.published.outputs.yes != 'true' && steps.client.outputs.yes != 'true'
+        run: |
+          cargo package --list ${DIRTY:+--allow-dirty}
+          cargo build --locked
+
+  publish:
+    name: crates.io
+    needs: verify
+    if: ${{ !inputs.dry_run && needs.verify.outputs.published != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write  # crates.io trusted publishing
+    defaults:
+      run:
+        working-directory: otel/rust
+    steps:
+      # The commit `verify` packaged and built from the tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      # Short-lived OIDC token via crates.io trusted publishing.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+        id: auth
+
+      # --no-verify: `verify` built this commit; here no build script or proc-macro runs while a token exists.
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked --no-verify

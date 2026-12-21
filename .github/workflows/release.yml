@@ -1,25 +1,29 @@
 name: Release
 
-# Releases io.descoped.llm:llm-client <version> from tag v<version> (created by release:prepare; see RELEASING.md),
-# started on the owner's word, from main only, in two runs so no runner waits while Central publishes (10 to 60 minutes):
+# Releases io.descoped.llm:llm-client and io.descoped.llm:llm-client-otel <version> from tag v<version> (created by
+# release:prepare; see RELEASING.md), started on the owner's word, from main only, in two runs so no runner waits while
+# Central publishes (10 to 60 minutes):
 #
 #   gh workflow run release.yml -f version=0.1.0                          # 1. Maven Central
 #   gh workflow run release.yml -f version=0.1.0 -f step=github-release   # 2. once it is on Maven Central
 #
-# 1. Maven Central: checks the version's CHANGELOG section on the tag, builds java/ on Temurin JDK 25, signs every
-#    artifact with the release signing subkey (organization secrets GPG_SIGNING_KEY and GPG_PASSPHRASE), checks the
-#    bundle (.github/scripts/check-central-bundle.sh: 1 module, 16 signed files, no <distributionManagement>) and a
-#    signature against the owner's public key on keys.openpgp.org, then uploads that exact bundle via the Portal
-#    publisher API (CENTRAL_TOKEN_USER, CENTRAL_TOKEN_PASSWORD) and waits until the Portal has validated it; the Portal
-#    then publishes it automatically (publishingType=AUTOMATIC). A version already on Central is skipped. No tests run
-#    here: release:prepare ran them. Only a tag in main's history is released.
-# 2. GitHub release: when the release publishes Java, only once the version is on repo1.maven.org (fails immediately if
-#    not; rerun later); creates or updates the GitHub release v<version> with the version's CHANGELOG.md section as its
-#    notes. A release publishes only the packages its CHANGELOG.md section names on its 'Published:' line
-#    (.github/scripts/check-release.sh); step central refuses a release that does not publish Java.
+# 1. Maven Central: checks the version's CHANGELOG section on the tag, and takes the artifacts its 'Published:' line
+#    names: llm-client for Java, llm-client-otel for Java OpenTelemetry (.github/scripts/check-release.sh); a release
+#    that publishes neither stops there. Each artifact has a bundle of its own: java/ builds llm-client, and otel/java/
+#    builds llm-client-otel against the client of the same tag. On Temurin JDK 25 it signs every artifact with the
+#    release signing subkey (organization secrets GPG_SIGNING_KEY and GPG_PASSPHRASE), checks each bundle
+#    (.github/scripts/check-central-bundle.sh: 1 module, 16 signed files, no <distributionManagement>) and a signature
+#    against the owner's public key on keys.openpgp.org, then uploads those exact bundles via the Portal publisher API
+#    (CENTRAL_TOKEN_USER, CENTRAL_TOKEN_PASSWORD) and waits until the Portal has validated each; the Portal then
+#    publishes them automatically (publishingType=AUTOMATIC). An artifact already on Central at the version is skipped,
+#    so a rerun uploads only what is missing. No tests run here: CI and release:prepare ran them. Only a tag in main's
+#    history is released.
+# 2. GitHub release: when the release publishes Java or Java OpenTelemetry, only once each is on repo1.maven.org (fails
+#    immediately if not; rerun later); creates or updates the GitHub release v<version> with the version's CHANGELOG.md
+#    section as its notes.
 #
-# dry_run builds, signs and verifies the Central bundle from main at the given version without uploading or publishing:
-# it never receives the Central Portal token.
+# dry_run builds, signs and verifies both bundles from main at the given version without uploading or publishing: it
+# never receives the Central Portal token.
 on:
   workflow_dispatch:
     inputs:
@@ -32,7 +36,7 @@ on:
         options: [central, github-release]
         default: central
       dry_run:
-        description: Build, sign and check the Central bundle from main only; upload and publish nothing
+        description: Build, sign and check the Central bundles from main only; upload and publish nothing
         type: boolean
         default: false
 
@@ -49,8 +53,8 @@ jobs:
     if: inputs.step == 'central'
     runs-on: ubuntu-latest
     environment: maven-central
-    # Build, bundle verification, upload, and Portal validation (the poll waits at most 30 minutes).
-    timeout-minutes: 60
+    # Builds, bundle verification, uploads, and Portal validation (each poll waits at most 30 minutes).
+    timeout-minutes: 90
     env:
       VERSION: ${{ inputs.version }}
       DRY_RUN: ${{ inputs.dry_run }}
@@ -66,17 +70,7 @@ jobs:
             exit 1
           fi
 
-      - name: Is it on Maven Central already
-        id: published
-        run: |
-          pom="https://repo1.maven.org/maven2/io/descoped/llm/llm-client/$VERSION/llm-client-$VERSION.pom"
-          if [ "$DRY_RUN" != true ] && curl --silent --fail --head --output /dev/null "$pom"; then
-            echo "$VERSION is on Maven Central already: nothing to upload"
-            echo "yes=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        if: steps.published.outputs.yes != 'true'
         with:
           ref: ${{ inputs.dry_run && github.sha || format('refs/tags/v{0}', inputs.version) }}
           # Full history so we can verify the tag is an ancestor of origin/main.
@@ -86,7 +80,7 @@ jobs:
       # Only what is on main is released: the tag's commit must be in main's history, so an unmerged tag stops here
       # before anything is signed.
       - name: The tag is on main
-        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        if: ${{ !inputs.dry_run }}
         run: |
           if ! git merge-base --is-ancestor "refs/tags/v$VERSION" refs/remotes/origin/main; then
             echo "::error::the tag v$VERSION is not in main's history: only what is on main is released"
@@ -94,15 +88,44 @@ jobs:
           fi
 
       # Before anything is signed or uploaded: every package carries the version, and the version's CHANGELOG.md section
-      # (the GitHub release's notes) names Java among the packages it publishes (RELEASING.md). A release that does not
-      # publish Java stops here, so it spends nothing of Central's monthly file budget. A dry run on main only warns.
-      - name: The release publishes Java
-        if: steps.published.outputs.yes != 'true'
+      # (the GitHub release's notes) names the packages it publishes (RELEASING.md). Only the Java artifacts it names
+      # and Central does not have yet are built, so a release that publishes neither spends nothing of Central's monthly
+      # file budget. A dry run on main only warns, and builds both.
+      - name: The Java artifacts the release publishes
+        id: artifacts
         run: |
-          .github/scripts/check-release.sh "$VERSION" Java || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
+          if published="$(.github/scripts/check-release.sh "$VERSION")"; then
+            if ! grep -qxF -e Java -e "Java OpenTelemetry" <<< "$published"; then
+              neither="$VERSION publishes neither Java nor Java OpenTelemetry (Published: $(paste -sd, <<< "$published"))"
+              if [ "$DRY_RUN" != true ]; then
+                echo "::error::$neither: nothing to do"
+                exit 1
+              fi
+              echo "::warning::$neither: a real release stops here"
+            fi
+          elif [ "$DRY_RUN" = true ]; then
+            echo "::warning::a real release stops here"
+          else
+            exit 1
+          fi
+          artifacts=""
+          for package in "Java:llm-client" "Java OpenTelemetry:llm-client-otel"; do
+            name="${package%%:*}" artifact="${package#*:}"
+            if [ "$DRY_RUN" != true ]; then
+              grep -qxF "$name" <<< "$published" || continue
+              pom="https://repo1.maven.org/maven2/io/descoped/llm/$artifact/$VERSION/$artifact-$VERSION.pom"
+              if curl --silent --fail --head --output /dev/null "$pom"; then
+                echo "$artifact $VERSION is on Maven Central already: nothing to upload"
+                continue
+              fi
+            fi
+            artifacts="${artifacts:+$artifacts }$artifact"
+          done
+          echo "Bundles to build: ${artifacts:-none}"
+          echo "list=$artifacts" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
-        if: steps.published.outputs.yes != 'true'
+        if: steps.artifacts.outputs.list != ''
         with:
           java-version: '25'
           distribution: temurin
@@ -110,7 +133,7 @@ jobs:
 
       # Build-Jdk-Spec records only the major version; the run summary records the exact JDK for reproducible rebuilds.
       - name: The JDK
-        if: steps.published.outputs.yes != 'true'
+        if: steps.artifacts.outputs.list != ''
         run: |
           {
             echo '```'
@@ -120,16 +143,20 @@ jobs:
 
       - name: Set release version (dry run)
         if: inputs.dry_run
-        working-directory: java
-        run: ./mvnw --batch-mode --no-transfer-progress versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+        run: |
+          ./java/mvnw --batch-mode --no-transfer-progress -f java/pom.xml versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+          ./java/mvnw --batch-mode --no-transfer-progress -f otel/java/pom.xml versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
 
-      # The tag was built and tested by release:prepare. The signing key exists only in this step under RUNNER_TEMP and
-      # is removed on exit. The bundle is built once without uploading (-DskipUpload=true), verified against the exact
-      # 16-file manifest, and signature-checked against the owner's public key on keys.openpgp.org. The next step
-      # uploads that exact file, so Maven never sees the Portal token.
-      - name: Sign and check the bundle
-        if: steps.published.outputs.yes != 'true'
+      # The tag was built and tested by CI and release:prepare. The signing key exists only in this step under
+      # RUNNER_TEMP and is removed on exit. Each bundle is built once without uploading (-DskipUpload=true), verified
+      # against the exact 16-file manifest, and signature-checked against the owner's public key on keys.openpgp.org.
+      # The next step uploads those exact files, so Maven never sees the Portal token. llm-client-otel is built against
+      # the client of the same tag, installed in the runner's local repository; its POM keeps the lowest client it
+      # requires.
+      - name: Sign and check the bundles
+        if: steps.artifacts.outputs.list != ''
         env:
+          ARTIFACTS: ${{ steps.artifacts.outputs.list }}
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
@@ -138,27 +165,44 @@ jobs:
           mkdir -m 700 "$GNUPGHOME"
           printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import
           unset GPG_SIGNING_KEY
-          (cd java && ./mvnw --batch-mode --no-transfer-progress -P central,sign -DskipTests -DskipUpload=true deploy)
-          bundle=java/target/central-publishing/central-bundle.zip
-          .github/scripts/check-central-bundle.sh "$bundle" "$VERSION" signed
-          # Verify a signature against the owner's public key on keys.openpgp.org in a separate keyring.
-          (
-            export GNUPGHOME="$RUNNER_TEMP/verify"
-            mkdir -m 700 "$GNUPGHOME"
-            curl --silent --fail https://keys.openpgp.org/vks/v1/by-fingerprint/91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4 \
-              | gpg --batch --import
-            unzip -q "$bundle" -d "$RUNNER_TEMP/bundle"
-            jar="$RUNNER_TEMP/bundle/io/descoped/llm/llm-client/$VERSION/llm-client-$VERSION.jar"
-            gpg --batch --verify "$jar.asc" "$jar"
-          )
-          cp "$bundle" "$RUNNER_TEMP/central-bundle.zip"
+          mvn=(./java/mvnw --batch-mode --no-transfer-progress)
+          mkdir -p "$RUNNER_TEMP/bundles"
+          for artifact in $ARTIFACTS; do
+            case "$artifact" in
+              llm-client)
+                dir=java
+                "${mvn[@]}" -f java/pom.xml -P central,sign -DskipTests -DskipUpload=true deploy
+                ;;
+              llm-client-otel)
+                dir=otel/java
+                "${mvn[@]}" -f java/pom.xml -DskipTests install
+                "${mvn[@]}" -f otel/java/pom.xml -P central,sign -DskipTests -DskipUpload=true \
+                  -Dllm-client.version="$VERSION" deploy
+                ;;
+            esac
+            bundle="$dir/target/central-publishing/central-bundle.zip"
+            .github/scripts/check-central-bundle.sh "$bundle" "$artifact" "$VERSION" signed
+            # Verify a signature against the owner's public key on keys.openpgp.org in a separate keyring.
+            (
+              export GNUPGHOME="$RUNNER_TEMP/verify"
+              rm -rf "$GNUPGHOME" "$RUNNER_TEMP/bundle"
+              mkdir -m 700 "$GNUPGHOME"
+              curl --silent --fail https://keys.openpgp.org/vks/v1/by-fingerprint/91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4 \
+                | gpg --batch --import
+              unzip -q "$bundle" -d "$RUNNER_TEMP/bundle"
+              jar="$RUNNER_TEMP/bundle/io/descoped/llm/$artifact/$VERSION/$artifact-$VERSION.jar"
+              gpg --batch --verify "$jar.asc" "$jar"
+            )
+            cp "$bundle" "$RUNNER_TEMP/bundles/$artifact.zip"
+          done
 
-      # Uploads the verified bundle via the Portal publisher API (publishingType=AUTOMATIC). Waits until validated so a
-      # rejected bundle fails the run, without waiting the 10 to 60 minutes Central takes to publish. Never runs on a
-      # dry run.
+      # Uploads each verified bundle via the Portal publisher API (publishingType=AUTOMATIC), one deployment per
+      # artifact. Waits until each is validated so a rejected bundle fails the run, without waiting the 10 to 60 minutes
+      # Central takes to publish. Never runs on a dry run.
       - name: Upload to Maven Central
-        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        if: steps.artifacts.outputs.list != '' && !inputs.dry_run
         env:
+          ARTIFACTS: ${{ steps.artifacts.outputs.list }}
           CENTRAL_TOKEN_USER: ${{ secrets.CENTRAL_TOKEN_USER }}
           CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
         run: |
@@ -169,35 +213,43 @@ jobs:
           ( umask 077; printf 'Authorization: Bearer %s\n' "$bearer" > "$headers" )
           unset CENTRAL_TOKEN_USER CENTRAL_TOKEN_PASSWORD bearer
           api=https://central.sonatype.com/api/v1/publisher
-          # Never retried: a second upload counts against the monthly file budget.
-          if ! id="$(curl --silent --show-error --fail-with-body --header @"$headers" \
-              --form "bundle=@$RUNNER_TEMP/central-bundle.zip;type=application/octet-stream" \
-              "$api/upload?publishingType=AUTOMATIC&name=llm-client-$VERSION")"; then
-            echo "::error::The upload failed: $id"
-            exit 1
-          fi
-          [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::The Portal answered the upload with no deployment id: $id"; exit 1; }
-          echo "Deployment $id"
-          for _ in $(seq 1 180); do
-            if ! status="$(curl --silent --show-error --fail-with-body --retry 3 --retry-all-errors --request POST \
-                --header @"$headers" "$api/status?id=$id")"; then
-              echo "::error::The status of deployment $id could not be read ($status): inspect it in the Central Portal"
-              exit 1
+          # Uploads the bundle of artifact $1 and waits until the Portal has validated it.
+          upload() {
+            local artifact="$1" id status state
+            # Never retried: a second upload counts against the monthly file budget.
+            if ! id="$(curl --silent --show-error --fail-with-body --header @"$headers" \
+                --form "bundle=@$RUNNER_TEMP/bundles/$artifact.zip;type=application/octet-stream" \
+                "$api/upload?publishingType=AUTOMATIC&name=$artifact-$VERSION")"; then
+              echo "::error::The upload of $artifact failed: $id"
+              return 1
             fi
-            state="$(jq -r .deploymentState <<< "$status")"
-            case "$state" in
-              PUBLISHING|PUBLISHED) echo "Validated: $state; Central publishes it automatically"; exit 0 ;;
-              FAILED) echo "::error::The Portal refused deployment $id"; jq .errors <<< "$status"; exit 1 ;;
-              PENDING|VALIDATING|VALIDATED) sleep 10 ;;
-              *) echo "::error::The Portal gave deployment $id the state '$state'"; exit 1 ;;
-            esac
+            [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::The Portal answered the upload of $artifact with no deployment id: $id"; return 1; }
+            echo "Deployment $id ($artifact)"
+            for _ in $(seq 1 180); do
+              if ! status="$(curl --silent --show-error --fail-with-body --retry 3 --retry-all-errors --request POST \
+                  --header @"$headers" "$api/status?id=$id")"; then
+                echo "::error::The status of deployment $id could not be read ($status): inspect it in the Central Portal"
+                return 1
+              fi
+              state="$(jq -r .deploymentState <<< "$status")"
+              case "$state" in
+                PUBLISHING|PUBLISHED) echo "Validated: $state; Central publishes $artifact automatically"; return 0 ;;
+                FAILED) echo "::error::The Portal refused deployment $id ($artifact)"; jq .errors <<< "$status"; return 1 ;;
+                PENDING|VALIDATING|VALIDATED) sleep 10 ;;
+                *) echo "::error::The Portal gave deployment $id the state '$state'"; return 1 ;;
+              esac
+            done
+            echo "::error::Deployment $id ($artifact) was not validated in 30 minutes: inspect it in the Central Portal"
+            return 1
+          }
+          for artifact in $ARTIFACTS; do
+            upload "$artifact"
           done
-          echo "::error::Deployment $id was not validated in 30 minutes: inspect it in the Central Portal"
-          exit 1
 
-  # Step github-release: checked first so nothing runs while a release that publishes Java is not yet on Maven Central.
+  # Step github-release: checked first so nothing runs while a Java artifact the release publishes is not yet on Maven
+  # Central.
   on-central:
-    name: The release, and Java on Maven Central
+    name: The release, and its Java artifacts on Maven Central
     if: inputs.step == 'github-release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -225,19 +277,26 @@ jobs:
           ref: refs/tags/v${{ inputs.version }}
           persist-credentials: false
 
-      # A release that does not publish Java has nothing to wait for: its packages are published in any order.
-      - name: Is Java on repo1.maven.org, when the release publishes it
+      # A release that publishes neither Java artifact has nothing to wait for: its packages are published in any order.
+      - name: Are the Java artifacts on repo1.maven.org, when the release publishes them
         run: |
           published="$(.github/scripts/check-release.sh "$VERSION")"
-          if ! grep -qx Java <<< "$published"; then
-            echo "$VERSION does not publish Java (Published: $(paste -sd' ' <<< "$published"))"
-            exit 0
-          fi
-          pom="https://repo1.maven.org/maven2/io/descoped/llm/llm-client/$VERSION/llm-client-$VERSION.pom"
-          if ! curl --silent --fail --head --output /dev/null "$pom"; then
-            echo "::error::$VERSION is not on repo1.maven.org yet: Central publishes in 10 to 60 minutes after step central, and sync to repo1 takes a few minutes more. Rerun later or inspect the deployment in the Central Portal"
-            exit 1
-          fi
+          missing=false
+          for package in "Java:llm-client" "Java OpenTelemetry:llm-client-otel"; do
+            name="${package%%:*}" artifact="${package#*:}"
+            if ! grep -qxF "$name" <<< "$published"; then
+              echo "$VERSION does not publish $name"
+              continue
+            fi
+            pom="https://repo1.maven.org/maven2/io/descoped/llm/$artifact/$VERSION/$artifact-$VERSION.pom"
+            if curl --silent --fail --head --output /dev/null "$pom"; then
+              echo "$artifact $VERSION is on repo1.maven.org"
+            else
+              echo "::error::$artifact $VERSION is not on repo1.maven.org yet: Central publishes in 10 to 60 minutes after step central, and sync to repo1 takes a few minutes more. Rerun later or inspect the deployment in the Central Portal"
+              missing=true
+            fi
+          done
+          [ "$missing" = false ]
 
   github-release:
     name: GitHub release
