@@ -94,7 +94,7 @@ final class ReadmeQuickstartTest {
      */
     @SuppressWarnings("unused")
     static void readmeSection8DecisionsCompileCheck() {
-        try (Provider provider = LlmProviders.systemOne((String) null, "http://127.0.0.1:11434", null)) {
+        try (Provider provider = LlmProviders.systemOne("http://127.0.0.1:11434", null)) {
             DecisionRequest request =
                     new DecisionRequest(
                             "laya",

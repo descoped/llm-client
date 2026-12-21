@@ -323,7 +323,7 @@ A `system_one` provider speaks TypeSafe's System One decision protocol and gives
 import io.descoped.llm.client.*;
 import java.util.List;
 
-try (Provider provider = LlmProviders.systemOne((String) null, "http://127.0.0.1:11434", null)) {
+try (Provider provider = LlmProviders.systemOne("http://127.0.0.1:11434", null)) {
     DecisionRequest request =
             new DecisionRequest(
                     "laya",

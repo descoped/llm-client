@@ -191,8 +191,7 @@ class OpenTelemetryObserverTest {
             ClientOptions options =
                     ClientOptions.builder().observer(new OpenTelemetryObserver(sdk)).build();
             try (Provider provider =
-                    LlmProviders.systemOne(
-                            (String) null, "http://127.0.0.1:" + server.getLocalPort(), options)) {
+                    LlmProviders.systemOne("http://127.0.0.1:" + server.getLocalPort(), options)) {
                 DecisionRequest request =
                         new DecisionRequest(
                                 "laya",

@@ -143,10 +143,7 @@ class DecisionTest {
 
     @Test
     void theFactoryGivesADeciderAndNothingElse() {
-        assertInstanceOf(
-                LlmProviderError.Configuration.class,
-                refusal(() -> LlmProviders.systemOne((String) null, null, null).close()));
-        try (Provider local = LlmProviders.systemOne((String) null, "http://127.0.0.1:11434", null)) {
+        try (Provider local = LlmProviders.systemOne("http://127.0.0.1:11434", null)) {
             assertEquals(ProviderKind.SYSTEM_ONE, local.kind());
             assertEquals(ProviderAuthMode.UNSPECIFIED, local.authMode());
             assertTrue(local.decider().isPresent());
@@ -168,6 +165,20 @@ class DecisionTest {
     }
 
     @Test
+    void aKeylessProviderNeedsALoopbackAddress() {
+        for (String url :
+                List.of(
+                        "https://api.typesafe.ai",
+                        "https://decisions.example.com",
+                        "http://decisions.example.com")) {
+            assertInstanceOf(
+                    LlmProviderError.Configuration.class,
+                    refusal(() -> LlmProviders.systemOne(url, null).close()),
+                    url);
+        }
+    }
+
+    @Test
     void aBearerTokenIsTakenAndGcpAdcIsRefused() {
         ProviderProfile profile =
                 ProviderProfile.of(ProviderProfileParams.builder("s1", ProviderKind.SYSTEM_ONE).build());
@@ -186,7 +197,7 @@ class DecisionTest {
     @Test
     void aClosedProviderEndsItsDecider() {
         Decider decider;
-        try (Provider provider = LlmProviders.systemOne((String) null, "http://127.0.0.1:9", null)) {
+        try (Provider provider = LlmProviders.systemOne("http://127.0.0.1:9", null)) {
             decider = provider.decider().orElseThrow();
         }
         assertInstanceOf(
@@ -196,7 +207,7 @@ class DecisionTest {
 
     @Test
     void aRecordingProviderPassesTheDeciderThrough() {
-        try (Provider provider = LlmProviders.systemOne((String) null, "http://127.0.0.1:9", null);
+        try (Provider provider = LlmProviders.systemOne("http://127.0.0.1:9", null);
                 RecordingProvider recording = new RecordingProvider(provider)) {
             assertSame(provider.decider().orElseThrow(), recording.decider().orElseThrow());
             assertTrue(recording.chat().isEmpty());
@@ -291,8 +302,7 @@ class DecisionTest {
             DecisionResponse response = null;
             LlmProviderError error = null;
             try (Provider provider =
-                    LlmProviders.systemOne(
-                            (String) null, "http://127.0.0.1:" + server.getLocalPort(), options)) {
+                    LlmProviders.systemOne("http://127.0.0.1:" + server.getLocalPort(), options)) {
                 response = provider.decider().orElseThrow().decide(request);
             } catch (LlmProviderException ex) {
                 error = ex.error();

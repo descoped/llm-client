@@ -702,10 +702,25 @@ public final class LlmProviders {
     }
 
     /**
+     * Direct factory for a keyless System One server, such as a local decision server ({@code
+     * spec/v0.1.md} §7.6). Without a key the base URL must be an exact loopback address; any other
+     * fails closed with {@link LlmProviderError.Configuration}.
+     *
+     * @param baseUrl server base URL without {@code /v1}, an exact loopback address
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete System One provider
+     */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    public static Provider systemOne(String baseUrl, @Nullable ClientOptions options) {
+        Objects.requireNonNull(baseUrl, "baseUrl");
+        return create(systemOneProfile(baseUrl), null, options);
+    }
+
+    /**
      * Direct factory for a System One server: TypeSafe's without a base URL, or one that speaks
      * its protocol, such as a local decision server ({@code spec/v0.1.md} §7.6). Without an API
-     * key the base URL must be an exact loopback address; pass {@code (String) null} for a keyless
-     * local server. An OAuth bearer token goes through {@link #create}, as for the other kinds that
+     * key the base URL must be an exact loopback address; {@link #systemOne(String, ClientOptions)}
+     * builds a keyless one. An OAuth bearer token goes through {@link #create}, as for the other kinds that
      * take one.
      *
      * @param apiKey optional API key (null allowed only for loopback endpoints)
