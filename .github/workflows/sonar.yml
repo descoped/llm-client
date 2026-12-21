@@ -2,8 +2,8 @@ name: SonarCloud
 
 # On demand only, never on a push or a pull request: `gh workflow run sonar.yml --ref <branch>`. Each language is its
 # own SonarCloud project, descoped_llm-client_<language>, set up in .sonar/<language>.properties. Each language has two
-# jobs: its coverage job runs the tests of the library and its OpenTelemetry package with coverage, at the version
-# ci.yml holds as the floor, and its scan job (sonar-scan.yml) waits for that one alone, sends the analysis to the
+# jobs: its coverage job runs the tests of the library and its OpenTelemetry package with coverage, on the newest
+# version ci.yml runs, and its scan job (sonar-scan.yml) waits for that one alone, sends the analysis to the
 # language's project, marks the issues .sonar/<language>-triage.json lists, and writes the issues still open to the
 # run's summary. The five languages run side by side; none waits for another, and the tests never see the token. A run
 # on main is the baseline. A run on another branch with an open pull request is analysed as that pull request, which
@@ -98,7 +98,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
-          node-version: "24"
+          # The newest Node ci.yml runs.
+          node-version: "26"
           cache: pnpm
           cache-dependency-path: |
             ts/pnpm-lock.yaml
@@ -144,12 +145,13 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          python-version: "3.11"
+          # The newest Python ci.yml runs.
+          python-version: "3.15"
           enable-cache: true
           cache-dependency-glob: |
             python/uv.lock
             otel/python/uv.lock
-          cache-suffix: sonar-3.11
+          cache-suffix: sonar-3.15
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
@@ -183,11 +185,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup JDK 25
+      # The newest JDK ci.yml runs; both POMs still compile for release 25.
+      - name: Setup JDK 27
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: "27"
           cache: maven
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
@@ -230,7 +233,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: go/go.mod
+          # The newest Go ci.yml runs; go.mod still names 1.26.
+          go-version: stable
           cache-dependency-path: |
             go/go.mod
             otel/go/go.sum

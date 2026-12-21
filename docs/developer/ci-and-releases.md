@@ -82,7 +82,7 @@ JDK 25 as `sonar.java.jdkHome`, the TypeScript analysis reads the two packages' 
 reads the `go` directive of each `go.mod`.
 
 Every language has two jobs, and the five languages run side by side. Its coverage job runs the tests of the library
-and its OpenTelemetry package with coverage, at the floor version `ci.yml` uses: `cargo llvm-cov` for Rust (and
+and its OpenTelemetry package with coverage, on the newest version `ci.yml` runs: `cargo llvm-cov` for Rust (and
 `tck/server`), vitest's v8 coverage for TypeScript, `pytest-cov` for Python, JaCoCo through the Maven profile `coverage`
 for Java, and `go test -coverprofile` for Go. The Rust job also writes clippy's JSON report for each crate, with the
 crate's pinned toolchain, since the analysis imports clippy's findings rather than running it. Its scan job
