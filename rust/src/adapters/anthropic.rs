@@ -17,6 +17,7 @@ use crate::types::{
     Citation, ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmRequest,
     LlmResponse, Mcp, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    ToolDefinition,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -537,6 +538,19 @@ fn is_toolset(name: &str) -> bool {
     matches!(name, "computer" | "browser")
 }
 
+/// The Anthropic wire form of one user tool.
+fn wire_tool(t: &ToolDefinition) -> Value {
+    let mut wire = Map::new();
+    wire.insert("name".into(), json!(t.name));
+    wire.insert("description".into(), json!(t.description));
+    wire.insert("input_schema".into(), t.input_schema.clone());
+    put(&mut wire, "strict", t.strict.as_ref());
+    if t.defer_loading == Some(true) {
+        wire.insert("defer_loading".into(), json!(true));
+    }
+    Value::Object(wire)
+}
+
 fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderError> {
     let kind = match computer_use.environment {
         ComputerEnvironment::Browser => "browser_toolset_20260801",
@@ -688,23 +702,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         || !request.provider_tools.is_empty()
         || request.computer_use.is_some()
     {
-        let mut tools: Vec<Value> = request
-            .tools
-            .iter()
-            .map(|t| {
-                let mut wire = Map::new();
-                wire.insert("name".into(), json!(t.name));
-                wire.insert("description".into(), json!(t.description));
-                wire.insert("input_schema".into(), t.input_schema.clone());
-                put(&mut wire, "strict", t.strict.as_ref());
-                put(
-                    &mut wire,
-                    "defer_loading",
-                    t.defer_loading.filter(|d| *d).as_ref(),
-                );
-                Value::Object(wire)
-            })
-            .collect();
+        let mut tools: Vec<Value> = request.tools.iter().map(wire_tool).collect();
         for tool in &request.provider_tools {
             tools.extend(provider_tool(tool, &mut body)?);
         }
