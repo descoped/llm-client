@@ -251,7 +251,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
                     TRANSCRIBE,
                     GENERATE_IMAGE,
                     GENERATE_SPEECH,
-                    GENERATE_SPEECH_STREAM ->
+                    GENERATE_SPEECH_STREAM,
+                    DECIDE ->
                     measure(event, attributes);
             case EMBED -> measureEmbeddings(event, attributes);
             case LIST_MODELS -> {
@@ -370,6 +371,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
             case TRANSCRIBE -> generating(kind, "transcription");
             case GENERATE_IMAGE -> generating(kind, "image_generation");
             case GENERATE_SPEECH, GENERATE_SPEECH_STREAM -> generating(kind, "speech_generation");
+            case DECIDE -> "decision";
             case LIST_MODELS -> "list_models";
         };
     }
@@ -387,6 +389,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
             case GEMINI -> profile.equals("gemini-vertex") ? "gcp.vertex_ai" : "gcp.gemini";
             case ANTHROPIC -> "anthropic";
             case OPENROUTER -> "openrouter";
+            case SYSTEM_ONE -> "system_one";
         };
     }
 

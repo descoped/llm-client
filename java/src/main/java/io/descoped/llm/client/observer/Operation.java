@@ -17,7 +17,9 @@ public enum Operation {
     /** {@code generate_speech}. */
     GENERATE_SPEECH("generate_speech"),
     /** {@code generate_speech_stream}. */
-    GENERATE_SPEECH_STREAM("generate_speech_stream");
+    GENERATE_SPEECH_STREAM("generate_speech_stream"),
+    /** {@code decide}. */
+    DECIDE("decide");
 
     private final String wireValue;
 

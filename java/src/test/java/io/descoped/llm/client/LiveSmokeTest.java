@@ -249,7 +249,7 @@ final class LiveSmokeTest {
             case ANTHROPIC -> Optional.of(ANTHROPIC_EDGES);
             case OPENAI -> Optional.of(OPENAI_EDGES);
             case GEMINI -> Optional.of(GEMINI_EDGES);
-            case OPENAI_COMPATIBLE, OPENROUTER -> Optional.empty();
+            case OPENAI_COMPATIBLE, OPENROUTER, SYSTEM_ONE -> Optional.empty();
         };
     }
 

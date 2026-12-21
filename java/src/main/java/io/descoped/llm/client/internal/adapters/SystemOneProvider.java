@@ -1,0 +1,606 @@
+package io.descoped.llm.client.internal.adapters;
+
+import io.descoped.llm.client.Answer;
+import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.ChoiceOption;
+import io.descoped.llm.client.ChoiceProbability;
+import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.Decider;
+import io.descoped.llm.client.DecisionCapabilities;
+import io.descoped.llm.client.DecisionRequest;
+import io.descoped.llm.client.DecisionResponse;
+import io.descoped.llm.client.DecisionState;
+import io.descoped.llm.client.DecisionUsage;
+import io.descoped.llm.client.Decisions;
+import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.Provider;
+import io.descoped.llm.client.ProviderAuthMode;
+import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.Question;
+import io.descoped.llm.client.QuestionType;
+import io.descoped.llm.client.TokenUsage;
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.internal.json.JacksonBridge;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.IntStream;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * TypeSafe's System One decision protocol ({@code spec/v0.1.md} §7.6), as TypeSafe, the hosts that
+ * serve its protocol and local decision servers speak it: {@code POST {base}/v1/systemone} for
+ * decisions and {@code GET {base}/v1/models} for the model list. A {@code system_one} provider
+ * gives out a {@link Decider} and no other call interface.
+ */
+public final class SystemOneProvider implements Provider {
+    /** TypeSafe's base URL, used when the profile has none. */
+    public static final String SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
+
+    /** How far the probabilities of one answer may add up away from 1. */
+    private static final double SUM_TOLERANCE = 1e-6;
+
+    /**
+     * The phrases of an error that says the state does not fit the model: TypeSafe's code,
+     * llama.cpp's {@code 500} and Ollama's {@code 400}. Matched on the lowercased text of the error.
+     */
+    private static final List<String> CONTEXT_EXCEEDED_PHRASES =
+            List.of(
+                    "max_tokens_exceeded",
+                    "is too large to process",
+                    "the prompt is longer than the context length");
+
+    /** Every question type, definitions, JSON state and refusals: the wire has a form for each. */
+    private static final DecisionCapabilities CAPABILITIES =
+            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, true);
+
+    private final ProviderProfile profile;
+    private final ProviderAuthMode authMode;
+    private final AdapterSupport.AuthHeaderApplier authApplier;
+    private final HttpEgress egress;
+    private final ProviderLifecycle lifecycle;
+    private final Decider decider = new SystemOneDecider();
+
+    /**
+     * Constructs a System One adapter.
+     *
+     * @param profile validated {@code system_one} profile
+     * @param authMode projected auth mode
+     * @param authApplier scoped auth header applier ({@link AdapterSupport.AuthHeaderApplier#NONE}
+     *     on a keyless loopback profile)
+     * @param options client options
+     */
+    public SystemOneProvider(
+            ProviderProfile profile,
+            ProviderAuthMode authMode,
+            AdapterSupport.AuthHeaderApplier authApplier,
+            ClientOptions options) {
+        this.profile = Objects.requireNonNull(profile, "profile");
+        if (profile.kind() != ProviderKind.SYSTEM_ONE) {
+            throw new LlmProviderError.Configuration(
+                            "SystemOneProvider requires ProviderKind.SYSTEM_ONE")
+                    .toException();
+        }
+        this.authMode = Objects.requireNonNull(authMode, "authMode");
+        this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
+        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.lifecycle = new ProviderLifecycle(egress, authApplier);
+    }
+
+    @Override
+    public String name() {
+        return profile.id();
+    }
+
+    @Override
+    public ProviderKind kind() {
+        return ProviderKind.SYSTEM_ONE;
+    }
+
+    @Override
+    public ProviderAuthMode authMode() {
+        return authMode;
+    }
+
+    @Override
+    public Optional<Decider> decider() {
+        return Optional.of(decider);
+    }
+
+    @Override
+    public List<ModelInfo> listModels(CancellationToken cancel) {
+        lifecycle.enter(cancel);
+        return egress.unary(
+                cancel,
+                HttpEgress.CallSpec.listModels(),
+                // Built at each attempt, once it is admitted (spec §6.2.1).
+                () -> {
+                    HttpRequest.Builder builder = HttpEgress.newRequestBuilder(uri("/v1/models")).GET();
+                    authApplier.apply(builder);
+                    return builder.build();
+                },
+                resp -> classifyError(resp, ""),
+                SystemOneProvider::parseModels,
+                _ -> null);
+    }
+
+    @Override
+    public void close() {
+        lifecycle.close();
+    }
+
+    private URI uri(String path) {
+        return URI.create(profile.baseUrl().orElse(SYSTEM_ONE_DEFAULT_BASE_URL) + path);
+    }
+
+    /** The decider this provider gives out; closing the provider ends it. */
+    private final class SystemOneDecider implements Decider {
+        @Override
+        public DecisionCapabilities capabilities() {
+            return CAPABILITIES;
+        }
+
+        @Override
+        public DecisionResponse decide(DecisionRequest request, CancellationToken cancel) {
+            Objects.requireNonNull(request, "request");
+            lifecycle.enter(cancel);
+            Decisions.checkRequest(request, CAPABILITIES);
+            byte[] body = AdapterSupport.jsonBody(requestBody(request));
+            String model = request.model();
+            return egress.unary(
+                    cancel,
+                    HttpEgress.CallSpec.decide(model),
+                    // Built at each attempt, once it is admitted (spec §6.2.1).
+                    () -> {
+                        HttpRequest.Builder builder =
+                                HttpEgress.newRequestBuilder(uri("/v1/systemone"))
+                                        .header("content-type", "application/json")
+                                        .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+                        authApplier.apply(builder);
+                        return builder.build();
+                    },
+                    resp -> classifyError(resp, model),
+                    raw -> parseAnswer(request, raw),
+                    SystemOneProvider::callUsage);
+        }
+    }
+
+    /**
+     * The tokens of a call as a limiter and an observer get them ({@code spec/v0.1.md} §6.5).
+     *
+     * @param response the answer
+     * @return its usage, or {@code null} when the provider reports none
+     */
+    public static @Nullable TokenUsage callUsage(DecisionResponse response) {
+        DecisionUsage usage = response.usage();
+        return usage == null ? null : usage.toTokenUsage();
+    }
+
+    /**
+     * The body of {@code POST /v1/systemone}. The members of {@code questions} and of a choice's
+     * {@code criteria} keep the order given, and any that {@code provider_options} adds come after
+     * them: the servers read them in the order written.
+     */
+    private static JsonValue.JsonObject requestBody(DecisionRequest request) {
+        JsonValue.JsonObject.Builder questions = JsonValue.objectBuilder();
+        for (Question question : request.questions()) {
+            questions.put(question.id(), wireQuestion(question));
+        }
+        JsonValue state =
+                switch (request.state()) {
+                    case DecisionState.Text(var text) -> JsonValue.of(text);
+                    case DecisionState.Json(var value) -> value;
+                };
+        JsonValue.JsonObject body =
+                JsonValue.objectBuilder()
+                        .put("model", request.model())
+                        .put("state", state)
+                        .put("questions", questions.build())
+                        .build();
+        return ProviderOptions.addTo(body, request.providerOptions());
+    }
+
+    private static JsonValue.JsonObject wireQuestion(Question question) {
+        JsonValue.JsonObject.Builder wire = JsonValue.objectBuilder();
+        switch (question) {
+            case Question.YesNo(_, var instructions, var trueMeans, var falseMeans) -> {
+                wire.put("type", "noul").put("instructions", instructions);
+                if (trueMeans != null || falseMeans != null) {
+                    JsonValue.JsonObject.Builder criteria = JsonValue.objectBuilder();
+                    if (trueMeans != null) {
+                        criteria.put("true", trueMeans);
+                    }
+                    if (falseMeans != null) {
+                        criteria.put("false", falseMeans);
+                    }
+                    wire.put("criteria", criteria.build());
+                }
+            }
+            case Question.Choice(_, var instructions, var options) -> {
+                JsonValue.JsonObject.Builder criteria = JsonValue.objectBuilder();
+                for (ChoiceOption option : options) {
+                    criteria.put(option.name(), option.description());
+                }
+                wire.put("type", "choice")
+                        .put("instructions", instructions)
+                        .put("criteria", criteria.build());
+            }
+            case Question.Score(_, var instructions, var levels) ->
+                    wire.put("type", "score")
+                            .put("instructions", instructions)
+                            .put(
+                                    "criteria",
+                                    JsonValue.array(
+                                            levels.stream()
+                                                    .map(level -> (JsonValue) JsonValue.of(level))
+                                                    .toList()));
+        }
+        return wire.build();
+    }
+
+    /**
+     * The answer to {@code request} in the body of a {@code 2xx} answer ({@code spec/v0.1.md}
+     * §7.6, "Reading the answer"): {@link Decisions#parse} for {@link ProviderKind#SYSTEM_ONE}.
+     *
+     * @param request the request the body answers
+     * @param raw the body
+     * @return the answers, one per question in the order asked
+     */
+    public static DecisionResponse parseAnswer(DecisionRequest request, byte[] raw) {
+        JsonValue parsed;
+        try {
+            parsed = JacksonBridge.parseUniqueKeys(raw);
+        } catch (IllegalArgumentException ex) {
+            throw malformed("invalid decision JSON: " + ex.getMessage());
+        }
+        if (!(parsed instanceof JsonValue.JsonObject object)) {
+            throw malformed("the decision answer is not a JSON object");
+        }
+        if (object.getBoolean("truncated").orElse(false)) {
+            throw new LlmProviderError.ContextExceeded(request.model(), null, null).toException();
+        }
+        Map<String, JsonValue> body = new LinkedHashMap<>(object.fields());
+        String model =
+                body.remove("model") instanceof JsonValue.JsonString(var name) && !name.isEmpty()
+                        ? name
+                        : null;
+        DecisionUsage usage =
+                body.remove("usage") instanceof JsonValue.JsonObject counts
+                        ? decisionUsage(counts)
+                        : null;
+        if (!(body.remove("answers") instanceof JsonValue.JsonObject answers)) {
+            throw malformed("the decision answer has no object of answers");
+        }
+        for (String id : answers.fields().keySet()) {
+            if (request.questions().stream().noneMatch(q -> q.id().equals(id))) {
+                throw malformed(
+                        "an answer for " + AdapterSupport.jsonInString(JsonValue.of(id))
+                                + ", which was not asked");
+            }
+        }
+        List<Answer> read = new ArrayList<>(request.questions().size());
+        for (Question question : request.questions()) {
+            String quoted = AdapterSupport.jsonInString(JsonValue.of(question.id()));
+            JsonValue answer = answers.get(question.id());
+            if (answer == null) {
+                throw malformed("no answer to " + quoted);
+            }
+            if (!(answer instanceof JsonValue.JsonObject fields)) {
+                throw malformed("the answer to " + quoted + " is not an object");
+            }
+            read.add(readAnswer(question, new LinkedHashMap<>(fields.fields()), quoted));
+        }
+        return new DecisionResponse(model, read, usage, new JsonValue.JsonObject(body));
+    }
+
+    private static @Nullable DecisionUsage decisionUsage(JsonValue.JsonObject usage) {
+        Optional<Long> input = AdapterSupport.tokenCount(usage, "input_tokens");
+        if (input.isEmpty()) {
+            return null;
+        }
+        Long cached =
+                usage.getObject("input_tokens_details")
+                        .flatMap(details -> AdapterSupport.tokenCount(details, "cached_tokens"))
+                        .orElse(null);
+        return new DecisionUsage(
+                input.get(), AdapterSupport.tokenCount(usage, "output_tokens").orElse(null), cached);
+    }
+
+    /** One answer, of the question's type or a refusal. */
+    private static Answer readAnswer(
+            Question question, Map<String, JsonValue> answer, String quoted) {
+        String id = question.id();
+        String wireType =
+                switch (question) {
+                    case Question.YesNo _ -> "noul";
+                    case Question.Choice _ -> "choice";
+                    case Question.Score _ -> "score";
+                };
+        Function<String, LlmProviderException> wrong =
+                detail -> malformed("the answer to " + quoted + ": " + detail);
+        JsonValue type = answer.remove("type");
+        String typeName = type == null ? null : type.asString().orElse(null);
+        if ("refusal".equals(typeName)) {
+            return new Answer.Refused(id, new JsonValue.JsonObject(answer));
+        }
+        if (!wireType.equals(typeName)) {
+            throw wrong.apply(
+                    "its type is "
+                            + (type == null ? "absent" : JsonCodec.stringify(type))
+                            + ", not "
+                            + wireType
+                            + " or refusal");
+        }
+        Double confidence = probabilityField(answer, "confidence", wrong);
+        return switch (question) {
+            case Question.YesNo _ ->
+                    new Answer.YesNo(
+                            id,
+                            probabilityField(answer, "noul", wrong),
+                            confidence,
+                            new JsonValue.JsonObject(answer));
+            case Question.Choice(_, _, var options) -> {
+                List<String> names = options.stream().map(ChoiceOption::name).toList();
+                String choice =
+                        take(answer, "choice")
+                                .map(
+                                        v ->
+                                                v.asString()
+                                                        .filter(names::contains)
+                                                        .orElseThrow(
+                                                                () ->
+                                                                        wrong.apply(
+                                                                                "choice is not the name of an option")))
+                                .orElse(null);
+                List<ChoiceProbability> probabilities =
+                        take(answer, "probabilities")
+                                .map(v -> keyed(v, names, wrong))
+                                .map(
+                                        read ->
+                                                IntStream.range(0, names.size())
+                                                        .mapToObj(
+                                                                i ->
+                                                                        new ChoiceProbability(
+                                                                                names.get(i),
+                                                                                read.get(i)))
+                                                        .toList())
+                                .orElse(null);
+                yield new Answer.Choice(
+                        id, choice, probabilities, confidence, new JsonValue.JsonObject(answer));
+            }
+            case Question.Score(_, _, var levels) -> {
+                // The levels again by index: the caller has them.
+                answer.remove("legend");
+                int top = levels.size() - 1;
+                Double score =
+                        take(answer, "score")
+                                .map(
+                                        v ->
+                                                v.asNumber()
+                                                        .map(JsonValue.JsonNumber::doubleValue)
+                                                        .filter(n -> n >= 0.0 && n <= top)
+                                                        .orElseThrow(
+                                                                () ->
+                                                                        wrong.apply(
+                                                                                "score is not a number from 0 to "
+                                                                                        + top)))
+                                .orElse(null);
+                List<String> indexes =
+                        IntStream.range(0, levels.size()).mapToObj(Integer::toString).toList();
+                List<Double> probabilities =
+                        take(answer, "probabilities").map(v -> keyed(v, indexes, wrong)).orElse(null);
+                yield new Answer.Score(
+                        id, score, probabilities, confidence, new JsonValue.JsonObject(answer));
+            }
+        };
+    }
+
+    /** A probability or a confidence of an answer: absent, or a number from 0 to 1. */
+    private static @Nullable Double probabilityField(
+            Map<String, JsonValue> answer, String name, Function<String, LlmProviderException> wrong) {
+        return take(answer, name)
+                .map(
+                        v ->
+                                probability(v)
+                                        .orElseThrow(
+                                                () -> wrong.apply(name + " is not a number from 0 to 1")))
+                .orElse(null);
+    }
+
+    /** A field of an answer; one whose value is null is absent. */
+    private static Optional<JsonValue> take(Map<String, JsonValue> answer, String name) {
+        return Optional.ofNullable(answer.remove(name)).filter(v -> !v.isNull());
+    }
+
+    /** The probabilities of an object whose keys are exactly {@code keys}, in their order, adding up to 1. */
+    private static List<Double> keyed(
+            JsonValue value, List<String> keys, Function<String, LlmProviderException> wrong) {
+        if (!(value instanceof JsonValue.JsonObject object)) {
+            throw wrong.apply("probabilities is not an object");
+        }
+        if (object.fields().size() != keys.size()) {
+            throw wrong.apply("probabilities does not have one entry per option or level");
+        }
+        List<Double> read = new ArrayList<>(keys.size());
+        double sum = 0.0;
+        for (String key : keys) {
+            String quoted = AdapterSupport.jsonInString(JsonValue.of(key));
+            JsonValue p = object.get(key);
+            if (p == null) {
+                throw wrong.apply("probabilities has no entry for " + quoted);
+            }
+            double probability =
+                    probability(p)
+                            .orElseThrow(
+                                    () ->
+                                            wrong.apply(
+                                                    "the probability of "
+                                                            + quoted
+                                                            + " is not a number from 0 to 1"));
+            read.add(probability);
+            sum += probability;
+        }
+        if (Math.abs(sum - 1.0) > SUM_TOLERANCE) {
+            throw wrong.apply("the probabilities add up to " + sum + ", not 1");
+        }
+        return List.copyOf(read);
+    }
+
+    private static Optional<Double> probability(JsonValue value) {
+        return value.asNumber()
+                .map(JsonValue.JsonNumber::doubleValue)
+                .filter(p -> p >= 0.0 && p <= 1.0);
+    }
+
+    /** {@code GET /v1/models} in TypeSafe's shape: {@code models[].name}. */
+    private static List<ModelInfo> parseModels(byte[] raw) {
+        JsonValue.JsonArray models =
+                AdapterSupport.parseJson(raw, "models list")
+                        .asObject()
+                        .flatMap(body -> body.getArray("models"))
+                        .orElseThrow(
+                                () -> malformed("models list response missing 'models' array"));
+        List<ModelInfo> out = new ArrayList<>(models.size());
+        for (JsonValue entry : models.elements()) {
+            String name =
+                    entry.asObject()
+                            .flatMap(model -> model.getString("name"))
+                            .filter(n -> !n.isEmpty())
+                            .orElseThrow(
+                                    () -> malformed("models list entry missing non-empty 'name'"));
+            out.add(new ModelInfo(name));
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * A non-{@code 2xx} answer ({@code spec/v0.1.md} §7.6, "Errors"), keyed on the protocol and
+     * never on a model name.
+     */
+    private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+        String text = errorText(resp.body());
+        if (resp.status() != 429 && resp.status() >= 400) {
+            String lower = text.toLowerCase(Locale.ROOT);
+            if (CONTEXT_EXCEEDED_PHRASES.stream().anyMatch(lower::contains)) {
+                return new LlmProviderError.ContextExceeded(model, null, null);
+            }
+        }
+        return HttpEgress.classifyGenericStatus(resp, text);
+    }
+
+    /**
+     * The text of an error body, read from the shapes the servers of the protocol send; the first
+     * shape the body has gives it.
+     *
+     * @param body the error body
+     * @return its text
+     */
+    static String errorText(byte[] body) {
+        String raw = new String(body, StandardCharsets.UTF_8);
+        JsonValue.JsonObject fields;
+        try {
+            if (!(JsonCodec.parse(body) instanceof JsonValue.JsonObject object)) {
+                return raw;
+            }
+            fields = object;
+        } catch (IllegalArgumentException _) {
+            return raw;
+        }
+        JsonValue detail = fields.get("detail");
+        JsonValue error = fields.get("error");
+        if (detail instanceof JsonValue.JsonString(var text)) {
+            return text;
+        }
+        if (detail instanceof JsonValue.JsonArray entries) {
+            Optional<String> text = validationText(entries);
+            if (text.isPresent()) {
+                return text.get();
+            }
+        }
+        if (detail instanceof JsonValue.JsonObject object) {
+            return codedMessage(object).orElseGet(() -> AdapterSupport.jsonInString(object));
+        }
+        if (error instanceof JsonValue.JsonObject object) {
+            Optional<String> text = codedMessage(object);
+            if (text.isPresent()) {
+                return text.get();
+            }
+        }
+        Optional<String> text = codedMessage(fields);
+        if (text.isPresent()) {
+            return text.get();
+        }
+        if (error instanceof JsonValue.JsonString(var plain)) {
+            return plain;
+        }
+        return raw;
+    }
+
+    /** FastAPI's validation entries: each {@code msg}, after its {@code loc} joined with {@code .} and {@code : }. */
+    private static Optional<String> validationText(JsonValue.JsonArray entries) {
+        List<String> texts = new ArrayList<>();
+        for (JsonValue entry : entries.elements()) {
+            if (!(entry instanceof JsonValue.JsonObject object)
+                    || !(object.get("msg") instanceof JsonValue.JsonString(var message))) {
+                continue;
+            }
+            Optional<String> location =
+                    object.getArray("loc").filter(loc -> !loc.isEmpty()).flatMap(SystemOneProvider::joined);
+            texts.add(location.map(at -> at + ": " + message).orElse(message));
+        }
+        return texts.isEmpty() ? Optional.empty() : Optional.of(String.join("; ", texts));
+    }
+
+    /** The parts of a {@code loc} joined with {@code .}, when each is a string or an integer. */
+    private static Optional<String> joined(JsonValue.JsonArray location) {
+        List<String> parts = new ArrayList<>(location.size());
+        for (JsonValue part : location.elements()) {
+            switch (part) {
+                case JsonValue.JsonString(var text) -> parts.add(text);
+                case JsonValue.JsonNumber number when number.isIntegral() ->
+                        parts.add(number.decimalString());
+                case JsonValue.JsonNumber _,
+                        JsonValue.JsonNull _,
+                        JsonValue.JsonBool _,
+                        JsonValue.JsonArray _,
+                        JsonValue.JsonObject _ -> {
+                    return Optional.empty();
+                }
+            }
+        }
+        return Optional.of(String.join(".", parts));
+    }
+
+    /**
+     * An object's {@code message} string, after its {@code code}, or else its {@code type}, and
+     * {@code : } when that is a non-empty string.
+     */
+    private static Optional<String> codedMessage(JsonValue.JsonObject object) {
+        return object.getString("message")
+                .map(
+                        message ->
+                                object.getString("code")
+                                        .filter(s -> !s.isEmpty())
+                                        .or(() -> object.getString("type").filter(s -> !s.isEmpty()))
+                                        .map(prefix -> prefix + ": " + message)
+                                        .orElse(message));
+    }
+
+    private static LlmProviderException malformed(String detail) {
+        return new LlmProviderError.Parse(detail).toException();
+    }
+}

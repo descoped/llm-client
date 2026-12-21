@@ -3,6 +3,10 @@ package io.descoped.llm.client.internal.observer;
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Chat;
 import io.descoped.llm.client.ChatCapability;
+import io.descoped.llm.client.Decider;
+import io.descoped.llm.client.DecisionCapabilities;
+import io.descoped.llm.client.DecisionRequest;
+import io.descoped.llm.client.DecisionResponse;
 import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
@@ -27,6 +31,7 @@ import io.descoped.llm.client.internal.adapters.HttpEmbedder;
 import io.descoped.llm.client.internal.adapters.HttpImageGenerator;
 import io.descoped.llm.client.internal.adapters.HttpSpeechGenerator;
 import io.descoped.llm.client.internal.adapters.HttpTranscriber;
+import io.descoped.llm.client.internal.adapters.SystemOneProvider;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -39,8 +44,8 @@ import java.util.function.Supplier;
 
 /**
  * Decorates a provider built with {@code ClientOptions.observer} so that every call, those of
- * its chat, embedder, transcriber, image generator and speech generator included, reports to the
- * observer ({@code spec/v0.1.md} §6.5). Everything else delegates. A provider built without an observer is
+ * its chat, embedder, transcriber, image generator, speech generator and decider included,
+ * reports to the observer ({@code spec/v0.1.md} §6.5). Everything else delegates. A provider built without an observer is
  * never wrapped.
  */
 public final class ObservedProvider implements Provider {
@@ -198,6 +203,33 @@ public final class ObservedProvider implements Provider {
         ImageResponse response = run(call, () -> generator.generateImage(request, cancel));
         call.endOk(HttpImageGenerator.callUsage(response));
         return response;
+    }
+
+    @Override
+    public Optional<Decider> decider() {
+        return inner.decider().map(ObservedDecider::new);
+    }
+
+    /** Reports each call of the inner decider. */
+    private final class ObservedDecider implements Decider {
+        private final Decider decider;
+
+        ObservedDecider(Decider decider) {
+            this.decider = decider;
+        }
+
+        @Override
+        public DecisionCapabilities capabilities() {
+            return decider.capabilities();
+        }
+
+        @Override
+        public DecisionResponse decide(DecisionRequest request, CancellationToken cancel) {
+            CallObservation call = begin(Operation.DECIDE, request.model());
+            DecisionResponse response = run(call, () -> decider.decide(request, cancel));
+            call.endOk(SystemOneProvider.callUsage(response));
+            return response;
+        }
     }
 
     @Override

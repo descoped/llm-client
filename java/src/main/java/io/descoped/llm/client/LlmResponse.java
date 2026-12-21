@@ -127,7 +127,7 @@ public record LlmResponse(
         return switch (provider) {
             case ANTHROPIC -> data.getObject("container").flatMap(c -> c.getString("id"));
             case OPENAI -> data.getString("container_id");
-            case GEMINI, OPENROUTER, OPENAI_COMPATIBLE -> Optional.empty();
+            case GEMINI, OPENROUTER, OPENAI_COMPATIBLE, SYSTEM_ONE -> Optional.empty();
         };
     }
 

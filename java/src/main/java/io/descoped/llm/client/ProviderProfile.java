@@ -100,10 +100,13 @@ public final class ProviderProfile {
             throw new ProfileError.MissingBaseUrl(params.id()).toException();
         }
 
+        // A local server often runs without a key (spec §2.2).
         boolean allowsAuthless =
-                params.kind() == ProviderKind.OPENAI_COMPATIBLE
-                        && loopback
-                        && params.apiVersion() == null;
+                switch (params.kind()) {
+                    case OPENAI_COMPATIBLE -> loopback && params.apiVersion() == null;
+                    case SYSTEM_ONE -> loopback;
+                    case OPENAI, GEMINI, ANTHROPIC, OPENROUTER -> false;
+                };
         return new ProviderProfile(params, normalizedBaseUrl, allowsAuthless);
     }
 

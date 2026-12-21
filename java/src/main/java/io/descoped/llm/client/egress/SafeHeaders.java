@@ -46,6 +46,7 @@ public final class SafeHeaders {
                 || lowerName.equals("request-id")
                 || lowerName.equals("anthropic-request-id")
                 || lowerName.equals("x-request-id")
+                || lowerName.equals("x-typesafe-request-id")
                 || lowerName.startsWith("x-ratelimit")
                 || lowerName.startsWith("anthropic-ratelimit");
     }

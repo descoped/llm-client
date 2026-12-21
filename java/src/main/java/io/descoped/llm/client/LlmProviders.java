@@ -8,6 +8,7 @@ import io.descoped.llm.client.internal.adapters.AnthropicProvider;
 import io.descoped.llm.client.internal.adapters.GeminiProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiChatProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiResponsesProvider;
+import io.descoped.llm.client.internal.adapters.SystemOneProvider;
 import io.descoped.llm.client.internal.observer.ObservedProvider;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
@@ -25,7 +26,8 @@ import org.jspecify.annotations.Nullable;
  * the credential's {@link SecretStorage} backend so the caller may safely close its
  * {@link ProviderCredential} immediately after construction; calling {@link Provider#close()}
  * wipes the provider-owned secret memory. A chat call goes through the provider's {@link
- * Provider#chat()} ({@code spec/v0.1.md} §2.5).
+ * Provider#chat()}, and a decision through the {@link Provider#decider()} of a {@code system_one}
+ * provider ({@code spec/v0.1.md} §2.5).
  */
 public final class LlmProviders {
     private static final String CREDENTIAL_CLOSED = "credential has been closed";
@@ -40,7 +42,7 @@ public final class LlmProviders {
      *
      * @param profile validated provider profile
      * @param credential optional credential (null allowed only for authless loopback
-     *     {@code openai_compatible})
+     *     {@code openai_compatible} and {@code system_one})
      * @return concrete provider adapter
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
@@ -54,7 +56,7 @@ public final class LlmProviders {
      *
      * @param profile validated provider profile
      * @param credential optional credential (null allowed only for authless loopback
-     *     {@code openai_compatible})
+     *     {@code openai_compatible} and {@code system_one})
      * @param options client options
      * @return concrete provider adapter
      * @throws io.descoped.llm.client.error.LlmProviderException with
@@ -79,6 +81,7 @@ public final class LlmProviders {
                     case OPENROUTER -> createOpenRouter(profile, credential, opts);
                     case GEMINI -> createGemini(profile, credential, opts);
                     case ANTHROPIC -> createAnthropic(profile, credential, opts);
+                    case SYSTEM_ONE -> createSystemOne(profile, credential, opts);
                 };
         return opts.observer() == null
                 ? provider
@@ -675,6 +678,86 @@ public final class LlmProviders {
         }
     }
 
+    /**
+     * Direct factory for TypeSafe's System One decisions at {@code https://api.typesafe.ai} using
+     * default options ({@code spec/v0.1.md} §7.6). The provider gives out a {@link Decider} and no
+     * chat.
+     *
+     * @param apiKey TypeSafe API key
+     * @return concrete System One provider owning its own secret copy
+     */
+    public static Provider systemOne(String apiKey) {
+        return systemOne(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for TypeSafe's System One decisions from a char array using default options.
+     * The supplied {@code apiKey} array is wiped in-place before returning, including on error.
+     *
+     * @param apiKey TypeSafe API key characters (wiped in-place)
+     * @return concrete System One provider owning its own secret copy
+     */
+    public static Provider systemOne(char[] apiKey) {
+        return systemOne(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for a System One server: TypeSafe's without a base URL, or one that speaks
+     * its protocol, such as a local decision server ({@code spec/v0.1.md} §7.6). Without an API
+     * key the base URL must be an exact loopback address; pass {@code (String) null} for a keyless
+     * local server. An OAuth bearer token goes through {@link #create}, as for the other kinds that
+     * take one.
+     *
+     * @param apiKey optional API key (null allowed only for loopback endpoints)
+     * @param baseUrl optional base URL override (null uses TypeSafe's)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete System One provider
+     */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    public static Provider systemOne(
+            @Nullable String apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
+        ProviderProfile profile = systemOneProfile(baseUrl);
+        if (apiKey == null) {
+            return create(profile, null, options);
+        }
+        try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for a System One server from an optional char-array API key. When non-null,
+     * {@code apiKey} is wiped in-place before returning, including on error.
+     *
+     * @param apiKey optional API key characters (wiped in-place if non-null; null allowed only for
+     *     loopback endpoints)
+     * @param baseUrl optional base URL override (null uses TypeSafe's)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete System One provider
+     */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    public static Provider systemOne(
+            char @Nullable [] apiKey, @Nullable String baseUrl, @Nullable ClientOptions options) {
+        try {
+            ProviderProfile profile = systemOneProfile(baseUrl);
+            if (apiKey == null) {
+                return create(profile, null, options);
+            }
+            try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(apiKey);
+        }
+    }
+
+    private static ProviderProfile systemOneProfile(@Nullable String baseUrl) {
+        return buildDirectProfile(
+                ProviderProfileParams.builder("system-one", ProviderKind.SYSTEM_ONE)
+                        .baseUrl(baseUrl)
+                        .build());
+    }
+
     private static ProviderProfile buildDirectProfile(ProviderProfileParams params) {
         try {
             return ProviderProfile.of(params);
@@ -872,6 +955,37 @@ public final class LlmProviders {
                                             + "'")
                             .toException();
         };
+    }
+
+    private static Provider createSystemOne(
+            ProviderProfile profile, @Nullable ProviderCredential credential, ClientOptions opts) {
+        if (credential == null) {
+            if (!profile.allowsAuthless()) {
+                throw new LlmProviderError.Configuration(
+                                "system_one requires an api_key or oauth_bearer credential unless its base_url is a loopback address")
+                        .toException();
+            }
+            return new SystemOneProvider(
+                    profile, ProviderAuthMode.UNSPECIFIED, AdapterSupport.AuthHeaderApplier.NONE, opts);
+        }
+        AdapterSupport.AuthHeaderApplier applier =
+                switch (credential) {
+                    case ProviderCredential.ApiKey apiKey ->
+                            OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
+                    case ProviderCredential.OauthBearer oauth ->
+                            OwnedSecretHeaderApplier.bearer(copyOwnedSecret(oauth));
+                    case ProviderCredential.GcpAdc adc ->
+                            throw new LlmProviderError.Configuration(
+                                            "system_one requires an api_key or oauth_bearer credential, got "
+                                                    + adc.authMode().wireValue())
+                                    .toException();
+                };
+        try {
+            return new SystemOneProvider(profile, credential.authMode(), applier, opts);
+        } catch (RuntimeException ex) {
+            applier.close();
+            throw ex;
+        }
     }
 
     private static SecretBox copyOwnedSecret(ProviderCredential credential) {

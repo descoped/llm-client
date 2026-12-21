@@ -315,6 +315,35 @@ try (provider) {
 
 To keep the catalog in step with a platform, compare the output of `listModels()` with it: `ModelRouter.reconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
 
+### 8. Decisions (`Decider`)
+
+A `system_one` provider speaks TypeSafe's System One decision protocol and gives out a `Decider` and no chat. `decide` asks typed questions about one state in one call, yes/no, choice and score, and returns one `Answer` per question in the order asked, with the probabilities, pick, score and confidence the provider sent, or `Answer.Refused`. A request that breaks a rule fails with `configuration` before any network call (`Decisions.checkRequest`); an answer that leaves out a question or whose probabilities do not add up to 1 fails with `parse`. `LlmProviders.systemOne(apiKey)` targets TypeSafe; a local server that speaks the protocol runs without a key on a loopback address.
+
+```java
+import io.descoped.llm.client.*;
+import java.util.List;
+
+try (Provider provider = LlmProviders.systemOne((String) null, "http://127.0.0.1:11434", null)) {
+    DecisionRequest request =
+            new DecisionRequest(
+                    "laya",
+                    DecisionState.text("My parcel never arrived and I want my money back."),
+                    List.of(
+                            Question.yesNo("refund", "Does the customer ask for a refund?"),
+                            Question.choice("topic", "What is it about?", "delivery", "billing", "other"),
+                            Question.score("urgency", "How urgent is it?", "low", "medium", "high")));
+    DecisionResponse response = provider.decider().orElseThrow().decide(request);
+    for (Answer answer : response.answers()) {
+        switch (answer) {
+            case Answer.YesNo yes -> System.out.println("refund: " + yes.probability());
+            case Answer.Choice choice -> System.out.println("topic: " + choice.choice());
+            case Answer.Score score -> System.out.println("urgency: " + score.score());
+            case Answer.Refused refused -> System.out.println(refused.id() + ": refused");
+        }
+    }
+}
+```
+
 ## Kotlin Compatibility
 
 The Java artifact works directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with `jvmToolchain(25)` or `-jvm-target 25`) with no wrapper library or extra runtime dependency:

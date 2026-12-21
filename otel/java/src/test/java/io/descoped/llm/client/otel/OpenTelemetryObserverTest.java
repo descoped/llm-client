@@ -6,10 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.DecisionRequest;
+import io.descoped.llm.client.DecisionState;
 import io.descoped.llm.client.Provider;
 import io.descoped.llm.client.LlmProviders;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.Message;
+import io.descoped.llm.client.Question;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -159,6 +162,61 @@ class OpenTelemetryObserverTest {
                             .getPoints()) {
                 assertEquals(60.0, point.getBoundaries().getLast());
             }
+        }
+    }
+
+    @Test
+    void aDecisionIsAnInferenceOnASystemOneProvider() throws Exception {
+        InMemorySpanExporter exporter = InMemorySpanExporter.create();
+        InMemoryMetricReader reader = InMemoryMetricReader.create();
+        String body =
+                "{\"model\":\"laya\",\"answers\":{\"refund\":{\"type\":\"noul\",\"noul\":0.875}},"
+                        + "\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}";
+        String decided =
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: "
+                        + body.length()
+                        + "\r\nconnection: close\r\n\r\n"
+                        + body;
+        try (OpenTelemetrySdk sdk =
+                        OpenTelemetrySdk.builder()
+                                .setTracerProvider(
+                                        SdkTracerProvider.builder()
+                                                .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                                                .build())
+                                .setMeterProvider(
+                                        SdkMeterProvider.builder().registerMetricReader(reader).build())
+                                .build();
+                ServerSocket server = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Void> served = CompletableFuture.runAsync(() -> answer(server, decided));
+            ClientOptions options =
+                    ClientOptions.builder().observer(new OpenTelemetryObserver(sdk)).build();
+            try (Provider provider =
+                    LlmProviders.systemOne(
+                            (String) null, "http://127.0.0.1:" + server.getLocalPort(), options)) {
+                DecisionRequest request =
+                        new DecisionRequest(
+                                "laya",
+                                DecisionState.text("a secret state"),
+                                List.of(Question.yesNo("refund", "Refund?")));
+                provider.decider().orElseThrow().decide(request);
+                served.get(10, TimeUnit.SECONDS);
+            }
+
+            SpanData call = exporter.getFinishedSpanItems().getFirst();
+            assertEquals("decision laya", call.getName());
+            assertEquals(
+                    "decision",
+                    call.getAttributes().get(AttributeKey.stringKey("gen_ai.operation.name")));
+            assertEquals(
+                    "system_one",
+                    call.getAttributes().get(AttributeKey.stringKey("gen_ai.provider.name")));
+            assertEquals(12L, call.getAttributes().get(AttributeKey.longKey("gen_ai.usage.input_tokens")));
+            assertFalse(call.toString().contains("secret"));
+            Map<String, MetricData> metrics =
+                    reader.collectAllMetrics().stream()
+                            .collect(Collectors.toMap(MetricData::getName, Function.identity()));
+            assertTrue(metrics.containsKey("gen_ai.client.inference.duration"));
+            assertTrue(metrics.containsKey("gen_ai.client.inference.usage.input_tokens"));
         }
     }
 

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -22,6 +23,13 @@ import tools.jackson.databind.node.ObjectNode;
 public final class JacksonBridge {
     private static final JsonMapper MAPPER =
             JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+
+    /** As {@link #MAPPER}, refusing an object that holds a key twice, at any depth. */
+    private static final JsonMapper UNIQUE_KEYS_MAPPER =
+            JsonMapper.builder()
+                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                    .build();
 
     private JacksonBridge() {}
 
@@ -54,6 +62,27 @@ public final class JacksonBridge {
     public static JsonValue parse(byte[] bytes) {
         try {
             JsonNode node = MAPPER.readTree(bytes);
+            if (node == null || node.isMissingNode()) {
+                throw new IllegalArgumentException("Empty JSON input");
+            }
+            return fromNode(node);
+        } catch (JacksonException ex) {
+            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * Parses UTF-8 JSON bytes into a {@link JsonValue}, refusing an object anywhere in them that
+     * holds a key twice: an answer read with the first or the last of two values could be read
+     * wrong.
+     *
+     * @param bytes JSON UTF-8 bytes
+     * @return parsed value
+     * @throws IllegalArgumentException on malformed JSON or a key given twice
+     */
+    public static JsonValue parseUniqueKeys(byte[] bytes) {
+        try {
+            JsonNode node = UNIQUE_KEYS_MAPPER.readTree(bytes);
             if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }
