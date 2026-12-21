@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, TypeVar
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from descoped_llm_client.error import ProfileError
 from descoped_llm_client.types import ProviderKind, ReasoningEffort, ReasoningField
@@ -74,9 +74,23 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     if parsed.query or parsed.fragment:
         raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
 
-    # The authority (netloc, as written) must be what httpx connects to (spec §2.3): ASCII only,
-    # since an IDNA mapping would turn it into another host, and no `\\` or `%`, which other URL
-    # parsers read as a path delimiter or decode into the host.
+    _check_authority(parsed)
+
+    loopback = _is_loopback_authority(parsed.netloc)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http"):
+        raise ProfileError.invalid_base_url(f"unsupported scheme '{parsed.scheme}'")
+    if scheme == "http" and not loopback:
+        raise ProfileError.insecure_base_url(raw)
+
+    normalized = raw.rstrip("/")
+    return normalized, loopback
+
+
+def _check_authority(parsed: SplitResult) -> None:
+    """The authority (netloc, as written) must be what httpx connects to (spec §2.3): ASCII only,
+    since an IDNA mapping would turn it into another host, and no `\\` or `%`, which other URL
+    parsers read as a path delimiter or decode into the host."""
     if not parsed.netloc.isascii():
         raise ProfileError.invalid_base_url(
             "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)"
@@ -85,19 +99,6 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
         raise ProfileError.invalid_base_url("base_url authority must not contain '\\' or '%'")
     if not parsed.hostname:
         raise ProfileError.invalid_base_url("base_url must have a host")
-
-    loopback = _is_loopback_authority(parsed.netloc)
-    scheme = parsed.scheme.lower()
-    if scheme == "https":
-        pass
-    elif scheme == "http":
-        if not loopback:
-            raise ProfileError.insecure_base_url(raw)
-    else:
-        raise ProfileError.invalid_base_url(f"unsupported scheme '{parsed.scheme}'")
-
-    normalized = raw.rstrip("/")
-    return normalized, loopback
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +152,27 @@ class ProviderProfile:
             if self.reasoning_field is not None:
                 raise ProfileError.field_not_honoured("reasoning_field", self.kind)
 
+        self._check_azure_fields()
+
+        is_loopback = False
+        if self.base_url is not None:
+            base_url, is_loopback = validate_and_normalize_base_url(self.base_url)
+            object.__setattr__(self, "base_url", base_url)
+        elif self.kind is ProviderKind.OPENAI_COMPATIBLE:
+            raise ProfileError.missing_base_url(self.id)
+
+        object.__setattr__(self, "serves", tuple(dict.fromkeys(self.serves)))
+        object.__setattr__(
+            self,
+            "allows_authless",
+            self.kind is ProviderKind.OPENAI_COMPATIBLE
+            and is_loopback
+            and self.api_version is None,
+        )
+
+    def _check_azure_fields(self) -> None:
+        """Azure's api_version and deployment come together, non-blank, and without
+        reasoning_field."""
         if self.api_version is not None and self.deployment is not None:
             # Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5),
             # not str.strip's set.
@@ -170,22 +192,6 @@ class ProviderProfile:
             raise ProfileError.invalid_azure_config(
                 "api_version and deployment must both be set or both omitted"
             )
-
-        is_loopback = False
-        if self.base_url is not None:
-            base_url, is_loopback = validate_and_normalize_base_url(self.base_url)
-            object.__setattr__(self, "base_url", base_url)
-        elif self.kind is ProviderKind.OPENAI_COMPATIBLE:
-            raise ProfileError.missing_base_url(self.id)
-
-        object.__setattr__(self, "serves", tuple(dict.fromkeys(self.serves)))
-        object.__setattr__(
-            self,
-            "allows_authless",
-            self.kind is ProviderKind.OPENAI_COMPATIBLE
-            and is_loopback
-            and self.api_version is None,
-        )
 
     @property
     def is_azure(self) -> bool:
@@ -232,18 +238,7 @@ class ProviderProfile:
         reasoning_field = _opt_enum(value, "reasoning_field", ReasoningField)
         default_model = _opt_str(value, "default_model")
 
-        raw_serves = value.get("serves")
-        if raw_serves is None:
-            serves: tuple[str, ...] = ()
-        elif isinstance(raw_serves, Sequence) and not isinstance(raw_serves, (str, bytes)):
-            items: list[str] = []
-            for item in raw_serves:
-                if not isinstance(item, str):
-                    raise ProfileError.invalid_id("serves entries must be strings")
-                items.append(item)
-            serves = tuple(items)
-        else:
-            raise ProfileError.invalid_id("serves must be an array of strings")
+        serves = _serves(value)
 
         default_reasoning = _opt_enum(value, "default_reasoning", ReasoningEffort)
 
@@ -284,6 +279,21 @@ def _opt_str(data: Mapping[str, Any], key: str) -> str | None:
     if not isinstance(val, str):
         raise ProfileError.invalid_id(f"field '{key}' must be a string")
     return val
+
+
+def _serves(data: Mapping[str, Any]) -> tuple[str, ...]:
+    """The ``serves`` field: absent, or an array of strings."""
+    raw_serves = data.get("serves")
+    if raw_serves is None:
+        return ()
+    if not isinstance(raw_serves, Sequence) or isinstance(raw_serves, (str, bytes)):
+        raise ProfileError.invalid_id("serves must be an array of strings")
+    items: list[str] = []
+    for item in raw_serves:
+        if not isinstance(item, str):
+            raise ProfileError.invalid_id("serves entries must be strings")
+        items.append(item)
+    return tuple(items)
 
 
 def _opt_enum(data: Mapping[str, Any], key: str, enum: type[_E]) -> _E | None:

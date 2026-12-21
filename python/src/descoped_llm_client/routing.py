@@ -45,9 +45,12 @@ def resolve_model_route(
 
     for spec in matching_specs:
         listing_providers.add(spec.provider)
-        for index, profile in enumerate(profiles):
-            if profile.kind.catalog_provider() != spec.provider:
-                continue
+        of_provider = (
+            (index, profile)
+            for index, profile in enumerate(profiles)
+            if profile.kind.catalog_provider() == spec.provider
+        )
+        for index, profile in of_provider:
             if not profile.serves:
                 wildcard_profiles.add(index)
                 wildcard_matches.setdefault(profile.id, set()).add(spec.id)
@@ -63,14 +66,14 @@ def resolve_model_route(
     if not winners:
         raise ModelRouteError.no_configured_provider(model, tuple(sorted(listing_providers)))
 
-    if competitors == 1:
-        profile_id, canonical_models = next(iter(winners.items()))
-        if len(canonical_models) > 1:
-            raise ModelRouteError.ambiguous_provider(model, (profile_id,))
-        canonical_model = next(iter(canonical_models))
-        return ResolvedModelRoute(profile_id=profile_id, canonical_model=canonical_model)
+    if competitors != 1:
+        raise ModelRouteError.ambiguous_provider(model, tuple(sorted(winners.keys())))
 
-    raise ModelRouteError.ambiguous_provider(model, tuple(sorted(winners.keys())))
+    profile_id, canonical_models = next(iter(winners.items()))
+    if len(canonical_models) > 1:
+        raise ModelRouteError.ambiguous_provider(model, (profile_id,))
+    canonical_model = next(iter(canonical_models))
+    return ResolvedModelRoute(profile_id=profile_id, canonical_model=canonical_model)
 
 
 def refuse_ambiguous_routes(
