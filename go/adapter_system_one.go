@@ -368,13 +368,15 @@ type orderedObject struct {
 
 func (o orderedObject) MarshalJSON() ([]byte, error) {
 	keys := make([]string, 0, len(o.members))
+	first := make(map[string]struct{}, len(o.first))
 	for _, key := range o.first {
+		first[key] = struct{}{}
 		if _, ok := o.members[key]; ok {
 			keys = append(keys, key)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(o.members)) {
-		if !slices.Contains(o.first, key) {
+		if _, ok := first[key]; !ok {
 			keys = append(keys, key)
 		}
 	}
