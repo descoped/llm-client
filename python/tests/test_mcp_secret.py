@@ -16,18 +16,27 @@ from contextlib import asynccontextmanager
 import pytest
 
 from descoped_llm_client import (
-    LlmProvider,
+    Chat,
     LlmProviderError,
     LlmRequest,
     Mcp,
     McpServer,
     Message,
     OauthBearerCredential,
+    Provider,
     anthropic,
     gemini,
     openai,
     request_digest,
 )
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
+
 
 # The type of the conftest fixture of that name.
 FrameLocalsHolding = Callable[[BaseException, str, str], list[tuple[str, str]]]
@@ -97,7 +106,7 @@ async def _counting_server() -> AsyncGenerator[tuple[str, list[int]]]:
         await server.wait_closed()
 
 
-_FACTORIES: list[Callable[[str], LlmProvider]] = [
+_FACTORIES: list[Callable[[str], Provider]] = [
     lambda base_url: anthropic("sk-ant-mcp-test", base_url=base_url),
     lambda base_url: openai("sk-mcp-test", base_url=base_url),
     lambda base_url: gemini("gemini-mcp-test", base_url=base_url),
@@ -107,14 +116,18 @@ _FACTORIES: list[Callable[[str], LlmProvider]] = [
 @pytest.mark.parametrize("make", _FACTORIES)
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_a_closed_authorization_is_refused_before_any_call(
-    make: Callable[[str], LlmProvider], streaming: bool
+    make: Callable[[str], Provider], streaming: bool
 ) -> None:
     credential = OauthBearerCredential(TOKEN)
     request = _request(credential)
     credential.close()
     async with _counting_server() as (base_url, connections):
         async with make(base_url) as provider:
-            call = provider.dispatch_stream(request) if streaming else provider.dispatch(request)
+            call = (
+                _chat(provider).dispatch_stream(request)
+                if streaming
+                else _chat(provider).dispatch(request)
+            )
             with pytest.raises(LlmProviderError) as exc:
                 await call
         assert exc.value.kind == "configuration"
@@ -168,7 +181,7 @@ async def _bad_request(_n: int) -> tuple[int, dict[str, str]]:
 @pytest.mark.parametrize("make", _FACTORIES, ids=["anthropic", "openai", "gemini"])
 @pytest.mark.parametrize("streaming", [False, True], ids=["unary", "stream"])
 async def test_no_frame_on_an_error_holds_the_token(
-    make: Callable[[str], LlmProvider],
+    make: Callable[[str], Provider],
     streaming: bool,
     frame_locals_holding: FrameLocalsHolding,
 ) -> None:
@@ -177,7 +190,11 @@ async def test_no_frame_on_an_error_holds_the_token(
         make(base_url) as provider,
     ):
         request = _request(OauthBearerCredential(TOKEN))
-        call = provider.dispatch_stream(request) if streaming else provider.dispatch(request)
+        call = (
+            _chat(provider).dispatch_stream(request)
+            if streaming
+            else _chat(provider).dispatch(request)
+        )
         with pytest.raises(LlmProviderError) as exc:
             await call
     assert exc.value.kind == "status"
@@ -190,7 +207,7 @@ async def test_no_frame_on_an_error_holds_the_token(
 @pytest.mark.parametrize("make", _FACTORIES, ids=["anthropic", "openai", "gemini"])
 @pytest.mark.parametrize("streaming", [False, True], ids=["unary", "stream"])
 async def test_an_authorization_closed_after_pre_flight_fails_as_configuration(
-    make: Callable[[str], LlmProvider], streaming: bool
+    make: Callable[[str], Provider], streaming: bool
 ) -> None:
     """The provider reads the token when it writes the request (spec section 2.4): closed between
     a first attempt and its retry, the retry is not sent and the call ends as configuration."""
@@ -205,7 +222,11 @@ async def test_an_authorization_closed_after_pre_flight_fails_as_configuration(
         make(base_url) as provider,
     ):
         request = _request(credential)
-        call = provider.dispatch_stream(request) if streaming else provider.dispatch(request)
+        call = (
+            _chat(provider).dispatch_stream(request)
+            if streaming
+            else _chat(provider).dispatch(request)
+        )
         with pytest.raises(LlmProviderError) as exc:
             await call
     assert exc.value.kind == "configuration"

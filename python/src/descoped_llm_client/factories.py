@@ -4,7 +4,7 @@ from descoped_llm_client.adapters import create_provider
 from descoped_llm_client.credential import ApiKeyCredential, GcpAdcCredential
 from descoped_llm_client.error import LlmProviderError, ProfileError
 from descoped_llm_client.profile import ProviderProfile, ProviderProfileParams
-from descoped_llm_client.provider import ClientOptions, LlmProvider
+from descoped_llm_client.provider import ClientOptions, Provider
 from descoped_llm_client.types import ProviderKind
 
 
@@ -20,7 +20,7 @@ def openai(
     *,
     base_url: str | None = None,
     options: ClientOptions | None = None,
-) -> LlmProvider:
+) -> Provider:
     """Direct factory for OpenAI (Responses API)."""
     profile = _build_profile(
         ProviderProfileParams(
@@ -41,7 +41,7 @@ def gemini(
     *,
     base_url: str | None = None,
     options: ClientOptions | None = None,
-) -> LlmProvider:
+) -> Provider:
     """Direct factory for Google Gemini (Developer API)."""
     profile = _build_profile(
         ProviderProfileParams(
@@ -64,7 +64,7 @@ def gemini_vertex(
     *,
     base_url: str | None = None,
     options: ClientOptions | None = None,
-) -> LlmProvider:
+) -> Provider:
     """Direct factory for Google Gemini on Vertex AI (requires non-empty access_token)."""
     if not isinstance(access_token, str) or not access_token.strip():
         raise LlmProviderError.configuration("gemini_vertex requires a non-empty access_token")
@@ -87,7 +87,7 @@ def anthropic(
     *,
     base_url: str | None = None,
     options: ClientOptions | None = None,
-) -> LlmProvider:
+) -> Provider:
     """Direct factory for Anthropic (Messages API)."""
     profile = _build_profile(
         ProviderProfileParams(
@@ -108,7 +108,7 @@ def openrouter(
     *,
     base_url: str | None = None,
     options: ClientOptions | None = None,
-) -> LlmProvider:
+) -> Provider:
     """Direct factory for OpenRouter (Chat Completions dialect)."""
     profile = _build_profile(
         ProviderProfileParams(
@@ -129,7 +129,7 @@ def openai_compatible(
     *,
     api_key: str | None = None,
     options: ClientOptions | None = None,
-) -> LlmProvider:
+) -> Provider:
     """Direct factory for OpenAI-compatible endpoints (keyless allowed on loopback only)."""
     profile = _build_profile(
         ProviderProfileParams(
@@ -154,7 +154,7 @@ def azure_openai(
     api_key: str,
     *,
     options: ClientOptions | None = None,
-) -> LlmProvider:
+) -> Provider:
     """Direct factory for Azure OpenAI (Chat Completions + /openai/models)."""
     profile = _build_profile(
         ProviderProfileParams(

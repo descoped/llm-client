@@ -18,6 +18,7 @@ from descoped_llm_client import (
     LlmProviderError,
     LlmRequest,
     Message,
+    Provider,
     Sampling,
     TextBlock,
     ToolResultBlock,
@@ -29,6 +30,13 @@ from descoped_llm_client import (
     openrouter,
     preflight_check,
 )
+
+
+def _preflight(provider: Provider, request: LlmRequest) -> None:
+    """The pre-flight of a unary request to the provider's chat."""
+    chat = provider.chat()
+    assert chat is not None
+    preflight_check(chat, provider.kind(), provider.auth_mode(), request, False)
 
 
 @pytest.mark.parametrize(
@@ -48,7 +56,7 @@ def test_non_finite_sampling_is_refused_as_configuration(sampling: Sampling, mak
     provider = make()
     request = LlmRequest(model="m", messages=[Message.user("hi")], max_tokens=16, sampling=sampling)
     with pytest.raises(LlmProviderError) as exc:
-        preflight_check(provider, request, False)
+        _preflight(provider, request)
     assert exc.value.kind == "configuration"
 
 
@@ -60,7 +68,7 @@ def test_finite_sampling_passes() -> None:
         max_tokens=16,
         sampling=Sampling(temperature=0.7, top_p=1.0),
     )
-    preflight_check(provider, request, False)
+    _preflight(provider, request)
 
 
 def test_text_in_the_media_of_a_tool_result_is_refused() -> None:
@@ -68,7 +76,7 @@ def test_text_in_the_media_of_a_tool_result_is_refused() -> None:
     result = ToolResultBlock(tool_use_id="c1", output="ok", is_error=False, media=media)
     request = LlmRequest(model="m", messages=[Message.tool_results([result])], max_tokens=16)
     with pytest.raises(LlmProviderError) as exc:
-        preflight_check(anthropic("sk-ant-preflight-test"), request, False)
+        _preflight(anthropic("sk-ant-preflight-test"), request)
     assert exc.value.kind == "configuration"
 
 

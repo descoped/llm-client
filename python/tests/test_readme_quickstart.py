@@ -11,15 +11,16 @@ from typing import Any
 
 from descoped_llm_client import (
     ApiKeyCredential,
+    Chat,
+    ChatCapability,
     FinishReasonEndTurn,
     FinishReasonToolUse,
     LlmCassette,
-    LlmProvider,
     LlmRequest,
     LlmResponse,
     Message,
     ModelSpec,
-    ProviderCapability,
+    Provider,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -42,6 +43,13 @@ from descoped_llm_client import (
     refuse_ambiguous_routes,
     resolve_model_route,
 )
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
 
 
 class _QuickstartHandler(http.server.BaseHTTPRequestHandler):
@@ -168,8 +176,12 @@ async def quickstart_unary_stream_and_json(
     )
 
     async with openai(api_key, base_url=base_url) as provider:
+        chat = provider.chat()
+        if chat is None:
+            raise RuntimeError("the provider has no chat")
+
         # Unary completion
-        response = await provider.dispatch(request)
+        response = await chat.dispatch(request)
 
         # Streaming with collect_stream
         deltas: list[str] = []
@@ -178,7 +190,7 @@ async def quickstart_unary_stream_and_json(
             if isinstance(chunk, TextDeltaChunk):
                 deltas.append(chunk.text)
 
-        stream = await provider.dispatch_stream(request)
+        stream = await chat.dispatch_stream(request)
         streamed = await collect_stream(stream, on_chunk)
 
         # Structured JSON output
@@ -199,7 +211,7 @@ async def quickstart_unary_stream_and_json(
                 },
             ),
         )
-        json_response = await provider.dispatch(json_request)
+        json_response = await chat.dispatch(json_request)
         data: dict[str, Any] = json_response.parse_json()
 
         # Live model listing
@@ -210,7 +222,7 @@ async def quickstart_unary_stream_and_json(
 # --- README Snippet 2: Multi-turn tool replay ---
 
 
-async def multi_turn_tool_replay(provider: LlmProvider) -> LlmResponse:
+async def multi_turn_tool_replay(chat: Chat) -> LlmResponse:
     weather_tool = ToolDefinition(
         name="get_weather",
         description="Look up the current weather for a city.",
@@ -223,7 +235,7 @@ async def multi_turn_tool_replay(provider: LlmProvider) -> LlmResponse:
     )
 
     messages: list[Message] = [Message.user("What is the weather in Oslo?")]
-    turn_1 = await provider.dispatch(
+    turn_1 = await chat.dispatch(
         LlmRequest(
             model="claude-sonnet-4-6",
             messages=messages,
@@ -255,7 +267,7 @@ async def multi_turn_tool_replay(provider: LlmProvider) -> LlmResponse:
             )
         )
 
-    return await provider.dispatch(
+    return await chat.dispatch(
         LlmRequest(
             model="claude-sonnet-4-6",
             messages=messages,
@@ -268,16 +280,19 @@ async def multi_turn_tool_replay(provider: LlmProvider) -> LlmResponse:
 # --- README Snippet 3: Cassette recording & deterministic replay ---
 
 
-async def cassette_roundtrip(provider: LlmProvider, request: LlmRequest) -> LlmResponse:
+async def cassette_roundtrip(provider: Provider, request: LlmRequest) -> LlmResponse:
     recorder = RecordingProvider(provider)
     async with recorder:
-        live_response = await recorder.dispatch(request)
+        chat = recorder.chat()
+        if chat is None:
+            raise RuntimeError("the provider has no chat")
+        live_response = await chat.dispatch(request)
     cassette = recorder.into_cassette("quickstart-demo")
 
     # Serialize to JSON-safe dict and replay deterministically offline
     reloaded = LlmCassette.from_dict(cassette.to_dict())
     async with ReplayProvider.from_cassette(ProviderKind.OPENAI, reloaded) as replayer:
-        replay_response = await replayer.dispatch(request)
+        replay_response = await replayer.chat().dispatch(request)
     assert replay_response == live_response
     return replay_response
 
@@ -288,10 +303,9 @@ async def cassette_roundtrip(provider: LlmProvider, request: LlmRequest) -> LlmR
 async def multi_provider_routing_example() -> tuple[str, str]:
     caps = frozenset(
         {
-            ProviderCapability.BASIC_COMPLETION,
-            ProviderCapability.STREAMING,
-            ProviderCapability.TOOL_USE,
-            ProviderCapability.STRUCTURED_OUTPUTS,
+            ChatCapability.STREAMING,
+            ChatCapability.TOOL_USE,
+            ChatCapability.STRUCTURED_OUTPUTS,
         }
     )
     catalog = [
@@ -363,7 +377,7 @@ async def test_readme_quickstart_unary_stream_json_and_local() -> None:
         assert model_ids == ["gpt-6-luna"]
 
         async with openai_compatible(base_url) as local:
-            resp = await local.dispatch(
+            resp = await _chat(local).dispatch(
                 LlmRequest(
                     model="local-model",
                     messages=[Message.user("Hi")],
@@ -421,14 +435,14 @@ async def test_readme_multi_turn_tool_replay() -> None:
 
     cassette = LlmCassette(
         scenario="readme-tool-replay",
-        capabilities=frozenset({ProviderCapability.BASIC_COMPLETION, ProviderCapability.TOOL_USE}),
+        capabilities=frozenset({ChatCapability.TOOL_USE}),
         entries=(
             CassetteEntry(request_digest=request_digest(req_1), response=resp_1),
             CassetteEntry(request_digest=request_digest(req_2), response=resp_2),
         ),
     )
     async with ReplayProvider.from_cassette(ProviderKind.ANTHROPIC, cassette) as replayer:
-        final = await multi_turn_tool_replay(replayer)
+        final = await multi_turn_tool_replay(replayer.chat())
     assert final.text == "It is 2C in Oslo."
 
 

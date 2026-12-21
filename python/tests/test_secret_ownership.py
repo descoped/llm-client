@@ -18,6 +18,7 @@ from descoped_llm_client import (
     Base64Source,
     CancellationToken,
     CancelledErrorDetail,
+    Chat,
     ChunkStream,
     ClientOptions,
     ConfigurationErrorDetail,
@@ -25,13 +26,13 @@ from descoped_llm_client import (
     GcpAdcCredential,
     GeminiProvider,
     ImageRequest,
-    LlmProvider,
     LlmProviderError,
     LlmRequest,
     Message,
     OauthBearerCredential,
     OpenAiChatProvider,
     OpenAiResponsesProvider,
+    Provider,
     ProviderCredential,
     ProviderKind,
     ProviderProfile,
@@ -45,6 +46,14 @@ from descoped_llm_client import (
     create_provider,
 )
 from descoped_llm_client.credential import _clone_credential
+
+
+def _chat(provider: Provider) -> Chat:
+    """The provider's chat, which every adapter gives out."""
+    chat = provider.chat()
+    assert chat is not None
+    return chat
+
 
 _SECRET_MARKER = "sk-secret-ownership-sentinel-9f8e7d6c"
 
@@ -312,7 +321,7 @@ def _secret_buf_len(cred: ProviderCredential) -> int:
     return 0 if cred._access_token_buf is None else len(cred._access_token_buf)
 
 
-def _provider_owned_cred(provider: LlmProvider) -> ProviderCredential | None:
+def _provider_owned_cred(provider: Provider) -> ProviderCredential | None:
     if isinstance(
         provider,
         (OpenAiResponsesProvider, OpenAiChatProvider, GeminiProvider, AnthropicProvider),
@@ -644,7 +653,7 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
 
             # 1. Unary dispatch succeeds despite caller's credential being closed.
             req = _sample_request()
-            resp = await provider.dispatch(req)
+            resp = await _chat(provider).dispatch(req)
             assert resp.content == (TextBlock(text=expected_text),)
             last = state.last()
             if expected_header is not None:
@@ -657,7 +666,7 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
 
             # 2. Streaming dispatch_stream succeeds despite caller's credential being closed.
             agg = StreamAggregator()
-            stream = await provider.dispatch_stream(req)
+            stream = await _chat(provider).dispatch_stream(req)
             assert isinstance(stream, ChunkStream)
             async with stream:
                 async for chunk in stream:
@@ -701,13 +710,13 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
         # Subsequent dispatch, dispatch_stream, and list_models all fail closed with configuration.
         request = _sample_request()
         with pytest.raises(LlmProviderError) as exc_unary:
-            await provider.dispatch(request)
+            await _chat(provider).dispatch(request)
         assert isinstance(exc_unary.value.detail, ConfigurationErrorDetail)
         assert "closed" in exc_unary.value.detail.message
         _assert_no_secret_leak(exc_unary.value, _SECRET_MARKER)
 
         with pytest.raises(LlmProviderError) as exc_stream:
-            await provider.dispatch_stream(request)
+            await _chat(provider).dispatch_stream(request)
         assert isinstance(exc_stream.value.detail, ConfigurationErrorDetail)
         assert "closed" in exc_stream.value.detail.message
         _assert_no_secret_leak(exc_stream.value, _SECRET_MARKER)
@@ -722,11 +731,11 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
         cancelled = CancellationToken()
         cancelled.cancel()
         with pytest.raises(LlmProviderError) as exc_c1:
-            await provider.dispatch(request, cancel=cancelled)
+            await _chat(provider).dispatch(request, cancel=cancelled)
         assert isinstance(exc_c1.value.detail, CancelledErrorDetail)
 
         with pytest.raises(LlmProviderError) as exc_c2:
-            await provider.dispatch_stream(request, cancel=cancelled)
+            await _chat(provider).dispatch_stream(request, cancel=cancelled)
         assert isinstance(exc_c2.value.detail, CancelledErrorDetail)
 
         with pytest.raises(LlmProviderError) as exc_c3:
@@ -799,7 +808,7 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
             assert transcriber is not None
             generator = recorder.image_generator()
             assert generator is not None
-            resp = await recorder.dispatch(_sample_request())
+            resp = await _chat(recorder).dispatch(_sample_request())
             assert resp.content == (TextBlock(text="ok-resp"),)
             cassette = recorder.into_cassette("secret-ownership")
             assert len(cassette.entries) == 1
@@ -814,8 +823,8 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
 
         count_before = state.count()
         for call in (
-            recorder.dispatch(_sample_request()),
-            recorder.dispatch_stream(_sample_request()),
+            _chat(recorder).dispatch(_sample_request()),
+            _chat(recorder).dispatch_stream(_sample_request()),
             recorder.list_models(),
             embedder.embed(EmbeddingRequest("m", ["hi"])),
             transcriber.transcribe(
@@ -845,7 +854,7 @@ async def test_replay_provider_aclose_fails_closed_and_cancel_wins() -> None:
         inner = create_provider(profile, caller_cred, ClientOptions())
         caller_cred.close()
         async with RecordingProvider(inner) as recorder:
-            await recorder.dispatch(_sample_request())
+            await _chat(recorder).dispatch(_sample_request())
             cassette = recorder.into_cassette("replay-closed")
 
     replay = ReplayProvider.from_cassette(ProviderKind.OPENAI, cassette)
@@ -854,8 +863,8 @@ async def test_replay_provider_aclose_fails_closed_and_cancel_wins() -> None:
     await replay.aclose()
 
     for call in (
-        replay.dispatch(_sample_request()),
-        replay.dispatch_stream(_sample_request()),
+        _chat(replay).dispatch(_sample_request()),
+        _chat(replay).dispatch_stream(_sample_request()),
         replay.list_models(),
     ):
         with pytest.raises(LlmProviderError) as exc_info:
@@ -867,8 +876,8 @@ async def test_replay_provider_aclose_fails_closed_and_cancel_wins() -> None:
     token = CancellationToken()
     token.cancel()
     for call in (
-        replay.dispatch(_sample_request(), cancel=token),
-        replay.dispatch_stream(_sample_request(), cancel=token),
+        _chat(replay).dispatch(_sample_request(), cancel=token),
+        _chat(replay).dispatch_stream(_sample_request(), cancel=token),
         replay.list_models(cancel=token),
     ):
         with pytest.raises(LlmProviderError) as exc_info:

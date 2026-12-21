@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, assert_never
 
+from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     TextBlocks,
@@ -65,18 +66,18 @@ from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     OPENAI_COMPUTER_CALL,
     CancellationToken,
+    Chat,
     ClientOptions,
     Embedder,
     ImageGenerator,
-    LlmProvider,
+    Provider,
     Transcriber,
-    coerce_request,
-    preflight_check,
     toolsets_by_id,
 )
 from descoped_llm_client.schema import is_strict_conformant
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
+    ChatCapability,
     Citation,
     CitationChunk,
     CodeExecution,
@@ -100,7 +101,6 @@ from descoped_llm_client.types import (
     ModelIdChunk,
     ModelInfo,
     ProviderAuthMode,
-    ProviderCapability,
     ProviderKind,
     ProviderTool,
     ProviderToolBlock,
@@ -138,25 +138,24 @@ from descoped_llm_client.types import (
 
 OPENAI_DEFAULT_BASE_URL: str = "https://api.openai.com"
 
-_DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
+_DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
     {
-        ProviderCapability.BASIC_COMPLETION,
-        ProviderCapability.STREAMING,
-        ProviderCapability.TOOL_USE,
-        ProviderCapability.STRUCTURED_OUTPUTS,
-        ProviderCapability.MULTI_TURN_REASONING,
-        ProviderCapability.PROMPT_CACHING,
-        ProviderCapability.WEB_SEARCH,
-        ProviderCapability.CODE_EXECUTION,
-        ProviderCapability.MCP,
-        ProviderCapability.TOOL_SEARCH,
-        ProviderCapability.COMPUTER_USE,
-        ProviderCapability.FILE_SEARCH,
+        ChatCapability.STREAMING,
+        ChatCapability.TOOL_USE,
+        ChatCapability.STRUCTURED_OUTPUTS,
+        ChatCapability.MULTI_TURN_REASONING,
+        ChatCapability.PROMPT_CACHING,
+        ChatCapability.WEB_SEARCH,
+        ChatCapability.CODE_EXECUTION,
+        ChatCapability.MCP,
+        ChatCapability.TOOL_SEARCH,
+        ChatCapability.COMPUTER_USE,
+        ChatCapability.FILE_SEARCH,
     }
 )
 
 
-class OpenAiResponsesProvider(LlmProvider):
+class OpenAiResponsesProvider(Provider):
     """OpenAI Responses API (/v1/responses) adapter."""
 
     def __init__(
@@ -185,11 +184,6 @@ class OpenAiResponsesProvider(LlmProvider):
         opts = options if options is not None else ClientOptions()
         self._profile = profile
         self._auth_mode = self._credential.auth_mode()
-        self._capabilities = (
-            opts.capabilities_override
-            if opts.capabilities_override is not None
-            else _DEFAULT_CAPABILITIES
-        )
         try:
             self._egress = HttpEgress(opts, profile)
         except BaseException:
@@ -197,6 +191,21 @@ class OpenAiResponsesProvider(LlmProvider):
             self._credential.close()
             raise
         self._closed: bool = False
+        self._chat = HttpChat(
+            ChatConnection(
+                kind=ProviderKind.OPENAI,
+                auth_mode=self._auth_mode,
+                capabilities=(
+                    opts.chat_capabilities_override
+                    if opts.chat_capabilities_override is not None
+                    else _DEFAULT_CAPABILITIES
+                ),
+                min_output_tokens=16,
+                is_closed=lambda: self._closed,
+                send=self._send,
+                open_stream=self._open_stream,
+            )
+        )
 
     def _endpoint_url(self) -> str:
         base = self._profile.base_url or OPENAI_DEFAULT_BASE_URL
@@ -225,8 +234,8 @@ class OpenAiResponsesProvider(LlmProvider):
     def auth_mode(self) -> ProviderAuthMode:
         return self._auth_mode
 
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return self._capabilities
+    def chat(self) -> Chat:
+        return self._chat
 
     def embedder(self) -> Embedder:
         return HttpEmbedder(
@@ -288,20 +297,7 @@ class OpenAiResponsesProvider(LlmProvider):
             )
         )
 
-    def min_output_tokens(self) -> int:
-        return 16
-
-    async def dispatch(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> LlmResponse:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, False, cancel)
+    async def _send(self, req: LlmRequest, cancel: CancellationToken | None) -> LlmResponse:
         body = _build_responses_body(req, stream=False)
 
         model = req.model
@@ -330,17 +326,7 @@ class OpenAiResponsesProvider(LlmProvider):
             lambda response: response.usage,
         )
 
-    async def dispatch_stream(
-        self,
-        request: LlmRequest | Mapping[str, Any],
-        cancel: CancellationToken | None = None,
-    ) -> ChunkStream:
-        if cancel is not None and cancel.is_cancelled:
-            raise LlmProviderError.cancelled()
-        if self._closed:
-            raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-        req = coerce_request(request)
-        preflight_check(self, req, True, cancel)
+    async def _open_stream(self, req: LlmRequest, cancel: CancellationToken | None) -> ChunkStream:
         body = _build_responses_body(req, stream=True)
 
         head = await self._egress.stream(
@@ -405,7 +391,7 @@ def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:
             ]
         case WebFetch():
             # Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
-            raise LlmProviderError.capability_unsupported(ProviderCapability.WEB_FETCH)
+            raise LlmProviderError.capability_unsupported(ChatCapability.WEB_FETCH)
         case CodeExecution(container=container):
             return [
                 {
