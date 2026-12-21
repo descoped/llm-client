@@ -500,8 +500,87 @@ func (p *OpenAIChatProvider) ImageGenerator() (ImageGenerator, bool) {
 	}, true
 }
 
-// Decider reports none: only system_one has decisions (spec §7.6).
-func (p *OpenAIChatProvider) Decider() (Decider, bool) { return nil, false }
+// Decider returns OpenRouter's decision route (spec §7.6, OpenRouter); Chat Completions has none.
+func (p *OpenAIChatProvider) Decider() (Decider, bool) {
+	switch p.dialect {
+	case chatDialectOpenRouter:
+		return openRouterDecider{p}, true
+	case chatDialectGenericCompat, chatDialectAzure:
+	}
+	return nil, false
+}
+
+// openRouterDecider is what an openrouter provider's Decider gives out: OpenRouter's decision route, which
+// speaks the System One protocol, through the provider's connection.
+type openRouterDecider struct{ p *OpenAIChatProvider }
+
+// Capabilities is System One's: every question type, with definitions, JSON states and refusals.
+func (openRouterDecider) Capabilities() DecisionCapabilities { return systemOneCapabilities() }
+
+func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*DecisionResponse, error) {
+	p := d.p
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := CheckDecisionRequest(req, d.Capabilities()); err != nil {
+		return nil, err
+	}
+	body, err := systemOneBody(req, p.egress.Options().OpenRouterProviderPreferences)
+	if err != nil {
+		return nil, err
+	}
+	return unaryCall(p.egress, ctx, decideCall(req.Model),
+		// Built at each attempt, once admitted (spec §6.2.1).
+		attemptPost{
+			request: req,
+			url:     func() (string, error) { return p.endpointURL("decisions") },
+			encode:  func() ([]byte, error) { return body, nil },
+			headers: func(r *http.Request) error { return p.applyHeaders(r, false) },
+		}.build,
+		func(r errorResponse) *LlmProviderError {
+			if err := overContext(r.status, openRouterErrorMessage(r.body), req.Model); err != nil {
+				return err
+			}
+			return p.classifyError(r, req.Model)
+		},
+		func(raw []byte) (*DecisionResponse, error) { return parseOpenRouterDecision(req, raw) },
+		decideCallUsage,
+	)
+}
+
+// parseOpenRouterDecision is the answer to req in the body of a 2xx answer from OpenRouter's decision route:
+// System One's, with the cost and the receipt in UpstreamRoute as on its chat.
+func parseOpenRouterDecision(req DecisionRequest, raw []byte) (*DecisionResponse, error) {
+	body, err := readSystemOneBody(raw)
+	if err != nil {
+		return nil, err
+	}
+	route, err := parseOpenRouterRoute(body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := readSystemOneDecision(req, body)
+	if err != nil {
+		return nil, err
+	}
+	resp.UpstreamRoute = route
+	return resp, nil
+}
+
+// openRouterErrorMessage is the message of an OpenRouter error body: error.message with the provider's text
+// after it, or the body's own text when it has no error.message string.
+func openRouterErrorMessage(body []byte) string {
+	named := withProviderMessage(body)
+	val, _ := decodeJSONMap(named)
+	errObj, _ := jsonMap(val, "error")
+	if message, ok := jsonString(errObj, "message"); ok {
+		return message
+	}
+	return string(named)
+}
 
 func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 	var preferences any
