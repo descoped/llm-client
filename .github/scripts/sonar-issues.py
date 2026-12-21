@@ -7,9 +7,10 @@ Usage: SONAR_TOKEN=... sonar-issues.py <project key> (--branch NAME | --pull-req
 With --report-task (the scanner's .scannerwork/report-task.txt) it first waits for SonarCloud to finish processing that
 analysis, so the list is the one the analysis produced, and adds the quality gate's verdict.
 
-With --triage it then marks each issue the file lists that is still open: accepted or a false positive, with the file's
-reason as the issue's comment. The file is a JSON list of entries, each exactly
-    {"key": "<issue key>", "rule": "<rule>", "file": "<path>", "resolution": "accept" | "falsepositive",
+With --triage it then marks each issue the file lists that is still open as a false positive, with the file's reason
+(the proof) as the issue's comment. Every other finding is fixed in the code, so there is no other resolution. The
+file is a JSON list of entries, each exactly
+    {"key": "<issue key>", "rule": "<rule>", "file": "<path>", "resolution": "falsepositive",
      "reason": "<one line>"}
 An entry is applied only when the open issue's rule and file are the ones it names; otherwise the run fails, so a stale
 or mistyped entry never marks another issue. An entry whose issue is not open in this analysis is left alone.
@@ -49,7 +50,7 @@ HTTP_FORBIDDEN = 403
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 TRIAGE_FIELDS = {"key", "rule", "file", "resolution", "reason"}
-RESOLUTIONS = {"accept": "accepted", "falsepositive": "false positive"}
+RESOLUTIONS = {"falsepositive": "false positive"}
 
 
 class SonarError(Exception):

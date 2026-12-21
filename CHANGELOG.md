@@ -319,6 +319,8 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **TypeScript:** `ProviderProfile` validation no longer takes time quadratic in the length of a deployment with a long
+  run of whitespace or a base URL with a long run of `/`.
 - **TypeScript, Python, Java and Go:** every operation builds its request inside the attempt, once the limiter has
   admitted it, as the [attempt loop](spec/v0.1.md#621-the-attempt-loop) says: the URL, the headers and the body
   encoded to bytes. Text that is not [well-formed](spec/v0.1.md#common-request-and-sampling-rules), such as a lone
