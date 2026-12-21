@@ -59,7 +59,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
@@ -368,7 +368,7 @@ class GeminiProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_gemini_body(req)
@@ -407,7 +407,7 @@ class GeminiProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_gemini_body(req)
@@ -436,7 +436,7 @@ class GeminiProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         if isinstance(self._credential, GcpAdcCredential):
             raise LlmProviderError.configuration(
                 "list_models is not supported for Gemini Vertex (gcp_adc)"

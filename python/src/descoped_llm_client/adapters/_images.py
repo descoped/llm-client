@@ -24,7 +24,7 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
 )
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import (
     _IMAGE_MEDIA_TYPE,
@@ -129,7 +129,7 @@ def _preflight(
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise refuse("provider has been closed")
+        raise refuse(PROVIDER_CLOSED)
     req = request if isinstance(request, ImageRequest) else ImageRequest.from_dict(request)
     if _is_blank(req.model):
         raise refuse("request.model must not be empty")

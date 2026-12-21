@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Generic, NoReturn, Protocol, Self, TypeVa
 
 import httpx
 
-from descoped_llm_client.error import LlmProviderError, UpstreamTimeoutPhase
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError, UpstreamTimeoutPhase
 from descoped_llm_client.limiter import AttemptOutcome, CallInfo, Limiter, Permit
 from descoped_llm_client.observed import CHAT_CHUNKS, StreamItem
 from descoped_llm_client.observer import Operation, RetrySource, RetryWait, active, attempt_end
@@ -823,7 +823,7 @@ class HttpEgress:
             # place fails like any call on a closed provider, and sends nothing.
             try:
                 if self._client.is_closed:
-                    raise LlmProviderError.configuration("provider has been closed")
+                    raise LlmProviderError.configuration(PROVIDER_CLOSED)
                 req = self._build(build_request)
             except BaseException as exc:
                 permit.release(_outcome_error(exc))

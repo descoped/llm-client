@@ -59,7 +59,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import LlmProviderError, RateLimitReason
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     OPENAI_COMPUTER_CALL,
@@ -294,7 +294,7 @@ class OpenAiResponsesProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_responses_body(req, stream=False)
@@ -333,7 +333,7 @@ class OpenAiResponsesProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_responses_body(req, stream=True)
@@ -362,7 +362,7 @@ class OpenAiResponsesProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         return await self._egress.unary(
             cancel,
             CallSpec.list_models(),

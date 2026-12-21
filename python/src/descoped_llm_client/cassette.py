@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.provider import (
     CancellationToken,
     Embedder,
@@ -294,7 +294,7 @@ class ReplayProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         req = coerce_request(request)
         digest = request_digest(req)
         q = self._queues.get(digest)
@@ -311,7 +311,7 @@ class ReplayProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
 
     async def list_models(
@@ -321,7 +321,7 @@ class ReplayProvider(LlmProvider):
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._closed:
-            raise LlmProviderError.configuration("provider has been closed")
+            raise LlmProviderError.configuration(PROVIDER_CLOSED)
         raise LlmProviderError.configuration("ReplayProvider does not support list_models")
 
     async def aclose(self) -> None:

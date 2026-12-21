@@ -25,7 +25,7 @@ from descoped_llm_client.egress import (
     HttpSpeechStream,
     SseDecoder,
 )
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.error import PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import SPEECH_CHUNKS, counted_tokens
 from descoped_llm_client.provider import (
     CancellationToken,
@@ -162,7 +162,7 @@ def _preflight(
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
     if connection.is_closed():
-        raise refuse("provider has been closed")
+        raise refuse(PROVIDER_CLOSED)
     req = request if isinstance(request, SpeechRequest) else SpeechRequest.from_dict(request)
     if _is_blank(req.model):
         raise refuse("request.model must not be empty")

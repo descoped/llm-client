@@ -25,6 +25,10 @@ class RateLimitReason(StrEnum):
     LIMITER = "limiter"
 
 
+#: The message of the `configuration` error that every operation on a closed provider fails with.
+PROVIDER_CLOSED = "provider has been closed"
+
+
 # --- Closed LlmProviderError variants (12) ---
 
 
