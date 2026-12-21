@@ -551,7 +551,8 @@
         "wire/anthropic/err-mcp-authorization-closed-before-retry-stream",
         "wire/anthropic/tool-search-unary",
         "wire/anthropic/tool-search-stream",
-        "wire/anthropic/tool-use-namespace-left-out"
+        "wire/anthropic/tool-use-namespace-left-out",
+        "wire/anthropic/err-provider-options-before-admission"
       ]
     },
     {

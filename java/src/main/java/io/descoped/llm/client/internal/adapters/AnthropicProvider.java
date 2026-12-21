@@ -196,6 +196,8 @@ public final class AnthropicProvider implements LlmProvider {
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
         boolean mcp = hasMcp(request);
+        McpTokens.Slots tokens = new McpTokens.Slots();
+        JsonValue.JsonObject wire = buildBody(request, false, tokens);
 
         String model = request.model();
         return egress.unary(
@@ -203,12 +205,7 @@ public final class AnthropicProvider implements LlmProvider {
                 HttpEgress.CallSpec.dispatch(model),
                 // Built at each attempt, once it is admitted: an MCP server's token is read
                 // then (spec §6.2.1).
-                () ->
-                        buildHttpRequest(
-                                endpointUri(),
-                                AdapterSupport.jsonBody(buildBody(request, false)),
-                                false,
-                                mcp),
+                () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -232,6 +229,8 @@ public final class AnthropicProvider implements LlmProvider {
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
         boolean mcp = hasMcp(request);
+        McpTokens.Slots tokens = new McpTokens.Slots();
+        JsonValue.JsonObject wire = buildBody(request, true, tokens);
 
         HttpEgress.StreamHead head =
                 egress.stream(
@@ -239,12 +238,7 @@ public final class AnthropicProvider implements LlmProvider {
                         HttpEgress.CallSpec.dispatchStream(request.model()),
                         // Built at each attempt, once it is admitted: an MCP server's token is
                         // read then (spec §6.2.1).
-                        () ->
-                                buildHttpRequest(
-                                        endpointUri(),
-                                        AdapterSupport.jsonBody(buildBody(request, true)),
-                                        true,
-                                        mcp),
+                        () -> buildHttpRequest(endpointUri(), tokens.encode(wire), true, mcp),
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
@@ -475,7 +469,7 @@ public final class AnthropicProvider implements LlmProvider {
      * top of the body.
      */
     private static List<JsonValue> wireProviderTool(
-            ProviderTool tool, JsonValue.JsonObject.Builder body) {
+            ProviderTool tool, JsonValue.JsonObject.Builder body, McpTokens.Slots tokens) {
         return switch (tool) {
             case ProviderTool.WebSearch search ->
                     List.of(webTool("web_search_20250305", "web_search", search));
@@ -495,7 +489,7 @@ public final class AnthropicProvider implements LlmProvider {
             case ProviderTool.FileSearch _ ->
                     throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.FILE_SEARCH)
                             .toException();
-            case ProviderTool.Mcp(var servers) -> mcpToolsets(servers, body);
+            case ProviderTool.Mcp(var servers) -> mcpToolsets(servers, body, tokens);
             // The BM25 variant takes a query in words, as OpenAI's search does (spec §7).
             case ProviderTool.ToolSearch _ ->
                     List.of(
@@ -508,7 +502,7 @@ public final class AnthropicProvider implements LlmProvider {
 
     /** One {@code mcp_toolset} per server, and the servers in the top-level {@code mcp_servers}. */
     private static List<JsonValue> mcpToolsets(
-            List<McpServer> servers, JsonValue.JsonObject.Builder body) {
+            List<McpServer> servers, JsonValue.JsonObject.Builder body, McpTokens.Slots tokens) {
         List<JsonValue> wireServers = new ArrayList<>(servers.size());
         List<JsonValue> toolsets = new ArrayList<>(servers.size());
         for (McpServer server : servers) {
@@ -517,7 +511,7 @@ public final class AnthropicProvider implements LlmProvider {
                             .put("type", "url")
                             .put("url", server.url())
                             .put("name", server.name());
-            String token = McpTokens.token(server);
+            String token = tokens.slot(server, "");
             if (token != null) {
                 wire.put("authorization_token", token);
             }
@@ -592,7 +586,8 @@ public final class AnthropicProvider implements LlmProvider {
         return wire.build();
     }
 
-    private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
+    private static JsonValue.JsonObject buildBody(
+            LlmRequest request, boolean stream, McpTokens.Slots tokens) {
         Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
         List<Message> nonSystem = new ArrayList<>();
         for (Message m : request.messages()) {
@@ -726,7 +721,7 @@ public final class AnthropicProvider implements LlmProvider {
                 tools.add(tool.build());
             }
             for (ProviderTool tool : request.providerTools()) {
-                tools.addAll(wireProviderTool(tool, body));
+                tools.addAll(wireProviderTool(tool, body, tokens));
             }
             if (request.computerUse() != null) {
                 tools.add(wireComputerUse(request.computerUse()));

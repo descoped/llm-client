@@ -155,17 +155,15 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
+        McpTokens.Slots tokens = new McpTokens.Slots();
+        JsonValue.JsonObject wire = buildBody(request, false, tokens);
         String model = request.model();
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
                 // Built at each attempt, once it is admitted: an MCP server's token is read
                 // then (spec §6.2.1).
-                () ->
-                        postRequest(
-                                endpointUri(),
-                                "application/json",
-                                AdapterSupport.jsonBody(buildBody(request, false))),
+                () -> postRequest(endpointUri(), "application/json", tokens.encode(wire)),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -206,6 +204,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
+        McpTokens.Slots tokens = new McpTokens.Slots();
+        JsonValue.JsonObject wire = buildBody(request, true, tokens);
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
@@ -213,7 +213,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         // Built at each attempt, once it is admitted: an MCP server's token is
                         // read then (spec §6.2.1).
                         () -> {
-                            byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
+                            byte[] payload = tokens.encode(wire);
                             HttpRequest.Builder rb =
                                     HttpEgress.newRequestBuilder(endpointUri())
                                             .header("content-type", "application/json")
@@ -374,7 +374,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     /** The entries of {@code tools} for a provider tool: one per MCP server, one for any other. */
-    private static List<JsonValue> wireProviderTool(ProviderTool tool) {
+    private static List<JsonValue> wireProviderTool(ProviderTool tool, McpTokens.Slots tokens) {
         return switch (tool) {
             case ProviderTool.WebSearch(_, var allowed, var blocked, var location) -> {
                 JsonValue.JsonObject.Builder wire =
@@ -426,7 +426,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                     .put("type", "mcp")
                                     .put("server_label", server.name())
                                     .put("server_url", server.url());
-                    String token = McpTokens.token(server);
+                    String token = tokens.slot(server, "");
                     if (token != null) {
                         entry.put("authorization", token);
                     }
@@ -539,7 +539,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 .toException();
     }
 
-    private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
+    private static JsonValue.JsonObject buildBody(
+            LlmRequest request, boolean stream, McpTokens.Slots tokens) {
         Optional<String> instructions = AdapterSupport.extractSingleSystemText(request.messages());
         Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
         List<JsonValue> inputItems = new ArrayList<>();
@@ -682,7 +683,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 tools.add(tool.build());
             }
             for (ProviderTool tool : request.providerTools()) {
-                tools.addAll(wireProviderTool(tool));
+                tools.addAll(wireProviderTool(tool, tokens));
                 // OpenAI limits the calls of all its tools together; pre-flight keeps search the
                 // only one.
                 if (tool instanceof ProviderTool.WebSearch(var maxUses, _, _, _)

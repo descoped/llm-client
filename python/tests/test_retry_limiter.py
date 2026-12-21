@@ -26,7 +26,10 @@ from descoped_llm_client import (
     LlmProvider,
     LlmProviderError,
     LlmRequest,
+    Mcp,
+    McpServer,
     Message,
+    OauthBearerCredential,
     Operation,
     Permit,
     ProviderKind,
@@ -41,8 +44,11 @@ from descoped_llm_client import (
     RetrySource,
     UpstreamTimeoutErrorDetail,
     UpstreamTimeoutPhase,
+    anthropic,
     collect_stream,
     create_provider,
+    gemini,
+    openai,
     openai_compatible,
 )
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead
@@ -576,3 +582,58 @@ async def test_a_waiting_attempt_is_admitted_when_a_pause_set_while_it_waits_end
     )
     await waiter
     assert 0.19 <= time.monotonic() - started < 1.5
+
+
+# spec §2.5, step 13: ``provider_options`` that cannot be merged into the body are refused
+# pre-flight, before any attempt is admitted, so a limiter that would refuse is never asked. An MCP
+# server in the request changes nothing.
+
+
+class _CountingRefusal:
+    def __init__(self) -> None:
+        self.acquired = 0
+
+    async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
+        self.acquired += 1
+        raise LlmProviderError.rate_limited(RateLimitReason.LIMITER)
+
+
+_CLOSED = "http://127.0.0.1:1"
+
+
+@pytest.mark.parametrize(
+    ("kind", "field"),
+    [("openai", "model"), ("anthropic", "model"), ("gemini", "contents"), ("compat", "model")],
+)
+async def test_a_provider_options_refusal_comes_before_admission(kind: str, field: str) -> None:
+    limiter = _CountingRefusal()
+    options = ClientOptions(limiter=limiter)
+    provider = {
+        "openai": lambda: openai("sk-test", base_url=_CLOSED, options=options),
+        "anthropic": lambda: anthropic("sk-ant-test", base_url=_CLOSED, options=options),
+        "gemini": lambda: gemini("key", base_url=_CLOSED, options=options),
+        "compat": lambda: openai_compatible(_CLOSED, options=options),
+    }[kind]()
+    server = McpServer(
+        name="docs",
+        url="https://mcp.example.com/mcp",
+        authorization=OauthBearerCredential("mcp-token"),
+    )
+    tools = [()] if kind == "compat" else [(), (Mcp(servers=(server,)),)]
+    async with provider:
+        for provider_tools in tools:
+            req = LlmRequest(
+                model="m",
+                messages=[Message.user("hi")],
+                max_tokens=16,
+                provider_options={field: "taken"},
+                provider_tools=provider_tools,
+            )
+            with pytest.raises(LlmProviderError) as unary:
+                await provider.dispatch(req)
+            assert unary.value.kind == "configuration"
+            with pytest.raises(LlmProviderError) as streamed:
+                async for _ in await provider.dispatch_stream(req):
+                    pass
+            assert streamed.value.kind == "configuration"
+    assert limiter.acquired == 0

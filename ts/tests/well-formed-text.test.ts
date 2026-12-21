@@ -231,3 +231,71 @@ describe("well-formed text is checked once an attempt is admitted", () => {
     expect(released[0]?.error?.kind).toBe("configuration");
   });
 });
+
+// A vendor's answer may hold a lone surrogate written as an escape in a tool call's arguments. It
+// reaches the caller as it is, as in Python and Java: only a request refuses text that is not
+// well-formed (spec §7).
+describe("lone surrogates in a vendor's answer", () => {
+  let server: Server;
+  let base: string;
+  let events = "";
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(events);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  async function streamedArgs(provider: LlmProvider): Promise<string> {
+    let args = "";
+    for await (const chunk of await provider.dispatchStream(request("m", [userMessage("hi")]))) {
+      if (chunk.kind === "tool_use_delta") {
+        args += chunk.partial_args;
+      }
+    }
+    return args;
+  }
+
+  it("passes a Gemini function call's arguments on as they are", async () => {
+    const answer = {
+      candidates: [
+        {
+          content: { role: "model", parts: [{ functionCall: { name: "t", args: { k: "x\\ud800" } } }] },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+    };
+    events = `data: ${JSON.stringify(answer).replace("x\\\\ud800", "x\\ud800")}\n\n`;
+    expect(await streamedArgs(gemini("key", { base_url: base }))).toBe('{"k":"x\ud800"}');
+  });
+
+  it("passes an OpenAI computer call's actions on as they are", async () => {
+    const item = { id: "cu_1", type: "computer_call", call_id: "call_1" };
+    const done = { ...item, status: "completed", actions: [{ type: "type", text: "x\\ud800" }] };
+    const event = (type: string, body: Record<string, unknown>) =>
+      `event: ${type}\ndata: ${JSON.stringify({ type, ...body }).replace("x\\\\ud800", "x\\ud800")}\n\n`;
+    events =
+      event("response.output_item.added", { output_index: 0, item: { ...item, status: "in_progress" } }) +
+      event("response.output_item.done", { output_index: 0, item: done }) +
+      event("response.completed", {
+        response: {
+          id: "r",
+          status: "completed",
+          model: "m",
+          output: [done],
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      });
+    expect(await streamedArgs(openai("sk-test", { base_url: base }))).toBe(
+      '{"actions":[{"text":"x\ud800","type":"type"}]}',
+    );
+  });
+});

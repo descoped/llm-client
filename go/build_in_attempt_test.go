@@ -118,3 +118,61 @@ func TestIllFormedTextFailsInTheAdmittedAttempt(t *testing.T) {
 		t.Fatalf("want nothing sent, got %d requests", n)
 	}
 }
+
+// countingRefusal refuses every attempt and counts the attempts it was asked about.
+type countingRefusal struct{ acquired atomic.Int32 }
+
+func (l *countingRefusal) Acquire(context.Context, CallInfo) (Permit, error) {
+	l.acquired.Add(1)
+	return nil, NewRateLimitedErrorWithReason(RateLimitReasonLimiter, nil)
+}
+
+// spec §2.5, step 13: ProviderOptions that cannot be merged into the body are refused pre-flight,
+// before any attempt is admitted, so a limiter that would refuse is never asked. An MCP server in
+// the request changes nothing.
+func TestProviderOptionsRefusalComesBeforeAdmission(t *testing.T) {
+	ctx := context.Background()
+	limiter := &countingRefusal{}
+	opts := DefaultClientOptions()
+	opts.Limiter = limiter
+	with := []DirectOption{WithBaseURL(closedPort), WithClientOptions(opts)}
+	kinds := []struct {
+		name, field string
+		make        func() (LlmProvider, error)
+	}{
+		{"openai", "model", func() (LlmProvider, error) { return OpenAI("sk-test", with...) }},
+		{"anthropic", "model", func() (LlmProvider, error) { return Anthropic("sk-ant-test", with...) }},
+		{"gemini", "contents", func() (LlmProvider, error) { return Gemini("key", with...) }},
+		{"openai_compatible", "model", func() (LlmProvider, error) {
+			return OpenAICompatible(closedPort, "", WithClientOptions(opts))
+		}},
+	}
+	token, err := NewOAuthBearerCredential("mcp-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp := []ProviderTool{MCPTool{Servers: []MCPServer{{
+		Name: "docs", URL: "https://mcp.example.com/mcp", Authorization: token,
+	}}}}
+	for _, kind := range kinds {
+		provider := mustProvider(t)(kind.make())
+		tools := [][]ProviderTool{nil}
+		if kind.name != "openai_compatible" {
+			tools = append(tools, mcp)
+		}
+		for _, providerTools := range tools {
+			req := wellFormedRequest("m", UserMessage("hi"))
+			req.ProviderOptions = map[string]any{kind.field: "taken"}
+			req.ProviderTools = providerTools
+			if _, err := provider.Dispatch(ctx, req); errorKind(t, err) != ErrKindConfiguration {
+				t.Errorf("%s, %d provider tools: got %v", kind.name, len(providerTools), err)
+			}
+			if _, err := provider.DispatchStream(ctx, req); errorKind(t, err) != ErrKindConfiguration {
+				t.Errorf("%s, %d provider tools, streamed: got %v", kind.name, len(providerTools), err)
+			}
+		}
+	}
+	if n := limiter.acquired.Load(); n != 0 {
+		t.Fatalf("the limiter was asked %d times", n)
+	}
+}
