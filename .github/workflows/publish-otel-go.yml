@@ -13,7 +13,7 @@ name: Publish the Go OpenTelemetry package
 # The `verify` job checks the module path, formatting, vet and build without the go environment or write access. The
 # `tag` job pushes the tag and runs no Go build.
 #
-# dry_run runs `verify` only, from any branch, at the commit of the branch, and pushes no tag.
+# dry_run runs `verify` only, from main, and pushes no tag.
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ on:
         description: The released version, for example 0.1.0 (tags otel/go/v0.1.0 on v0.1.0)
         required: true
       dry_run:
-        description: Verify the Go module from this branch only; push no tag
+        description: Verify the Go module from main only; push no tag
         type: boolean
         default: false
 
@@ -50,7 +50,7 @@ jobs:
             echo "::error::version must be like 0.1.0, was '$VERSION'"
             exit 1
           fi
-          if [ "$DRY_RUN" != true ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
             exit 1
           fi

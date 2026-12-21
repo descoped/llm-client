@@ -123,10 +123,9 @@ publishing.
   a deployment of its own and costs **1 release and 16 files** (jar, POM, sources, Javadoc, each with `.md5`, `.sha1`,
   and `.asc`): Java or Java OpenTelemetry alone costs 1 release and 16 files, both cost **2 releases and 32 files**.
 - Dry-run the workflows of the packages the release publishes on `main` before cutting the tag (none uploads,
-  publishes, or pushes a tag; the release check only warns there). The OpenTelemetry workflows also dry-run from any
-  other branch, to check a change to them before it merges. Their dry run checks what it can before the client is on
-  its registry: the Rust one builds against the client beside it when crates.io has no client it accepts, and the Go one
-  only warns when the proxy does not serve the client yet.
+  publishes, or pushes a tag; the release check only warns there). The OpenTelemetry workflows' dry run checks what it
+  can before the client is on its registry: the Rust one builds against the client beside it when crates.io has no
+  client it accepts, and the Go one only warns when the proxy does not serve the client yet.
 
 ```sh
 gh workflow run release.yml --ref main -f version=0.1.0 -f dry_run=true

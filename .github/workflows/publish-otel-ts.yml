@@ -14,8 +14,8 @@ name: Publish the TypeScript OpenTelemetry package
 # (pnpm, tsc) runs where a publish token can be minted or is held. The `publish` job runs only setup-node and
 # `npm publish` of the uploaded tarball, which runs no lifecycle scripts.
 #
-# dry_run builds, packs, checks the tarball, and runs `npm publish --dry-run` in `pack` only, from any branch, at the
-# commit of the branch; the `publish` job does not run.
+# dry_run builds, packs, checks the tarball, and runs `npm publish --dry-run` from main in `pack` only; the `publish`
+# job does not run.
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +23,7 @@ on:
         description: The released version, for example 0.1.0 (the tag is v0.1.0)
         required: true
       dry_run:
-        description: Build, pack and run npm publish --dry-run from this branch only; publish nothing
+        description: Build, pack and run npm publish --dry-run from main only; publish nothing
         type: boolean
         default: false
 
@@ -53,7 +53,7 @@ jobs:
             echo "::error::version must be like 0.1.0, was '$VERSION'"
             exit 1
           fi
-          if [ "$DRY_RUN" != true ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
             exit 1
           fi

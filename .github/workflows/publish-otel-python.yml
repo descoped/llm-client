@@ -10,8 +10,7 @@ name: Publish the Python OpenTelemetry package
 # workflow, and the pypi environment, with PEP 740 attestations. It reads no PyPI token. Before the first version, the
 # project needs a pending publisher on PyPI (RELEASING.md, "First release of a new package").
 #
-# dry_run builds and verifies the wheel and sdist from any branch, at the commit of the branch, without running the
-# publish job.
+# dry_run builds and verifies the wheel and sdist from main without running the publish job.
 on:
   workflow_dispatch:
     inputs:
@@ -19,7 +18,7 @@ on:
         description: The released version, for example 0.1.0 (the tag is v0.1.0)
         required: true
       dry_run:
-        description: Build and verify wheel and sdist from this branch only; publish nothing
+        description: Build and verify wheel and sdist from main only; publish nothing
         type: boolean
         default: false
 
@@ -49,7 +48,7 @@ jobs:
             echo "::error::version must be like 0.1.0, was '$VERSION'"
             exit 1
           fi
-          if [ "$DRY_RUN" != true ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
             exit 1
           fi
