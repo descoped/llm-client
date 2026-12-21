@@ -645,6 +645,62 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-400-text-body-names-the-context",
+      "description": "A 400 whose body is not JSON has no error message to match: it is status with the body as its text, also when that text names a context length",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Too long"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "text/plain"
+            },
+            "body_text": "The prompt is longer than this server's maximum context length."
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "The prompt is longer than this server's maximum context length."
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-stream-error-event-context-exceeded",
       "description": "A mid-stream error event with code context_length_exceeded classifies as context_exceeded, as the unary 400 does",
       "mode": "stream",
