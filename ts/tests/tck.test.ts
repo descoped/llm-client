@@ -108,6 +108,7 @@ import {
   type DecisionCapabilities,
   type DecisionResponse,
   type DecisionState,
+  type StatePart,
   type FinishReason,
   type Question,
   type QuestionType,
@@ -1427,6 +1428,7 @@ function decisionCapabilitiesFrom(value: unknown): DecisionCapabilities {
     ),
     yes_no_definitions: v["yes_no_definitions"] === true,
     state_json: v["state_json"] === true,
+    state_parts: v["state_parts"] === true,
     refusal: v["refusal"] === true,
   };
 }
@@ -2818,14 +2820,31 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
           assertNever(q);
       }
     }
+    const parts: StatePart[] = [
+      { kind: "text", text: "x" },
+      { kind: "json", value: {} },
+      { kind: "image", source: { kind: "url", url: "https://example.com/a.png" } },
+    ];
+    for (const p of parts) {
+      switch (p.kind) {
+        case "text":
+        case "json":
+        case "image":
+          break;
+        default:
+          assertNever(p);
+      }
+    }
     const states: DecisionState[] = [
       { kind: "text", text: "x" },
       { kind: "json", value: {} },
+      { kind: "parts", parts },
     ];
     for (const s of states) {
       switch (s.kind) {
         case "text":
         case "json":
+        case "parts":
           break;
         default:
           assertNever(s);

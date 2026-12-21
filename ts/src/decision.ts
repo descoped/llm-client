@@ -3,16 +3,18 @@
 
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
-import { isBlank } from "./provider.js";
+import { checkImageSource, isBlank } from "./provider.js";
 import {
   assertObject,
   isPlainObject,
   optionalString,
+  parseMediaSource,
   providerOptions,
   rejectUnknownKeys,
   requireString,
   type JsonObject,
   type JsonValue,
+  type MediaSource,
   type UpstreamRoute,
 } from "./types.js";
 
@@ -36,10 +38,23 @@ export interface DecisionRequest {
   readonly provider_options?: JsonObject;
 }
 
-/** What the questions are about: a text, or a JSON object or array. */
+/** What the questions are about: a text, a JSON object or array, or several parts. */
 export type DecisionState =
   | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "json"; readonly value: JsonValue };
+  | { readonly kind: "json"; readonly value: JsonValue }
+  /**
+   * Texts, JSON values and images together, in the order given; an image alone is one part. Refused where
+   * `DecisionCapabilities.state_parts` is `false`.
+   */
+  | { readonly kind: "parts"; readonly parts: readonly StatePart[] };
+
+/** One part of a `parts` state. */
+export type StatePart =
+  | { readonly kind: "text"; readonly text: string }
+  /** A JSON object or array. */
+  | { readonly kind: "json"; readonly value: JsonValue }
+  /** An image, as its bytes or by its address. */
+  | { readonly kind: "image"; readonly source: MediaSource };
 
 /**
  * One question. Its `id` is the name its answer comes back under; `instructions` is the question, or the
@@ -88,6 +103,8 @@ export interface DecisionCapabilities {
   readonly yes_no_definitions: boolean;
   /** Whether a JSON state is sent as JSON; `false` means as its JSON text. */
   readonly state_json: boolean;
+  /** Whether the wire has a form for a state of parts; `false` means such a state is refused. */
+  readonly state_parts: boolean;
   /** Whether the wire can answer a question with a refusal. */
   readonly refusal: boolean;
 }
@@ -174,8 +191,10 @@ const DECISION_REQUEST_KEYS: ReadonlySet<string> = new Set([
   "questions",
   "provider_options",
 ]);
-const TEXT_STATE_KEYS: ReadonlySet<string> = new Set(["kind", "text"]);
-const JSON_STATE_KEYS: ReadonlySet<string> = new Set(["kind", "value"]);
+const STATE_TEXT_KEYS: ReadonlySet<string> = new Set(["kind", "text"]);
+const STATE_JSON_KEYS: ReadonlySet<string> = new Set(["kind", "value"]);
+const STATE_PARTS_KEYS: ReadonlySet<string> = new Set(["kind", "parts"]);
+const STATE_IMAGE_KEYS: ReadonlySet<string> = new Set(["kind", "source"]);
 const YES_NO_KEYS: ReadonlySet<string> = new Set([
   "kind",
   "id",
@@ -189,8 +208,8 @@ const CHOICE_OPTION_KEYS: ReadonlySet<string> = new Set(["name", "description"])
 
 /**
  * Strictly decodes the JSON form of a `DecisionRequest` (`spec/v0.1.md` §7.6): an unknown key, in the state, a
- * question or an option too, or a value of the wrong type is `configuration`. The rules of the request are
- * `checkDecisionRequest`'s.
+ * part of it, a question or an option too, or a value of the wrong type is `configuration`. The rules of the
+ * request are `checkDecisionRequest`'s.
  */
 export function parseDecisionRequest(value: unknown): DecisionRequest {
   const label = "DecisionRequest";
@@ -214,20 +233,59 @@ function parseDecisionState(value: unknown): DecisionState {
   const kind = obj["kind"];
   switch (kind) {
     case "text":
-      rejectUnknownKeys(obj, TEXT_STATE_KEYS, label);
-      return { kind, text: requireString(obj, "text", label) };
-    case "json": {
-      rejectUnknownKeys(obj, JSON_STATE_KEYS, label);
-      const state = obj["value"];
-      // How deep it may be is a rule of the request: only what is not JSON is refused here.
-      if (!Object.hasOwn(obj, "value") || jsonShape(state, MAX_STATE_DEPTH) === "not_json") {
-        throw LlmClientError.configuration(`${label}.value must be a JSON value`);
+      return parseStateText(obj, label);
+    case "json":
+      return parseStateJson(obj, label);
+    case "parts": {
+      rejectUnknownKeys(obj, STATE_PARTS_KEYS, label);
+      const parts = obj["parts"];
+      if (!Array.isArray(parts)) {
+        throw LlmClientError.configuration(`${label}.parts must be an array`);
       }
-      return { kind, value: state as JsonValue };
+      return { kind, parts: parts.map((part, i) => parseStatePart(part, `${label}.parts[${i}]`)) };
     }
     default:
-      throw LlmClientError.configuration(`${label}.kind must be text or json`);
+      throw LlmClientError.configuration(`${label}.kind must be text, json or parts`);
   }
+}
+
+function parseStatePart(value: unknown, label: string): StatePart {
+  const obj = assertObject(value, label);
+  const kind = obj["kind"];
+  switch (kind) {
+    case "text":
+      return parseStateText(obj, label);
+    case "json":
+      return parseStateJson(obj, label);
+    case "image":
+      rejectUnknownKeys(obj, STATE_IMAGE_KEYS, label);
+      return { kind, source: parseMediaSource(obj["source"]) };
+    default:
+      throw LlmClientError.configuration(`${label}.kind must be text, json or image`);
+  }
+}
+
+/** A text: the whole state, or a part of it. */
+function parseStateText(
+  obj: Record<string, unknown>,
+  label: string,
+): Extract<StatePart, { kind: "text" }> {
+  rejectUnknownKeys(obj, STATE_TEXT_KEYS, label);
+  return { kind: "text", text: requireString(obj, "text", label) };
+}
+
+/** A JSON value: the whole state, or a part of it. */
+function parseStateJson(
+  obj: Record<string, unknown>,
+  label: string,
+): Extract<StatePart, { kind: "json" }> {
+  rejectUnknownKeys(obj, STATE_JSON_KEYS, label);
+  const value = obj["value"];
+  // How deep it may be is a rule of the request: only what is not JSON is refused here.
+  if (!Object.hasOwn(obj, "value") || jsonShape(value, MAX_STATE_DEPTH) === "not_json") {
+    throw LlmClientError.configuration(`${label}.value must be a JSON value`);
+  }
+  return { kind: "json", value: value as JsonValue };
 }
 
 function parseQuestion(value: unknown, index: number): Question {
@@ -290,7 +348,7 @@ function parseChoiceOption(value: unknown, label: string): ChoiceOption {
 
 /**
  * The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.1.md` §7.6): a break, or a question
- * the `capabilities` cannot send, is `configuration`. Pure: it makes no call.
+ * or a state the `capabilities` cannot send, is `configuration`. Pure: it makes no call.
  */
 export function checkDecisionRequest(
   request: DecisionRequest,
@@ -323,38 +381,67 @@ export function checkDecisionRequest(
       throw LlmClientError.configuration("this decider has no definitions for a yes/no question");
     }
   }
+  if (request.state.kind === "parts" && !capabilities.state_parts) {
+    throw LlmClientError.configuration("this decider has no state made of parts");
+  }
 }
 
+/** The rules of a state, whatever the decider can send. */
 function checkState(state: DecisionState): void {
   switch (state.kind) {
     case "text":
-      if (isBlank(state.text)) {
-        throw LlmClientError.configuration("a text state must not be empty");
+      return checkStateText(state.text, "a text state");
+    case "json":
+      return checkStateJson(state.value, "a JSON state");
+    case "parts":
+      if (state.parts.length === 0) {
+        throw LlmClientError.configuration("a state of parts must have at least one part");
       }
-      return;
-    case "json": {
-      const { value } = state;
-      if (!isPlainObject(value) && !Array.isArray(value)) {
-        throw LlmClientError.configuration("a JSON state must be an object or an array");
-      }
-      const shape = jsonShape(value, MAX_STATE_DEPTH);
-      switch (shape) {
-        case "json":
-          return;
-        case "not_json":
-          throw LlmClientError.configuration(
-            "a JSON state must hold only JSON values, and no number that is not finite",
-          );
-        case "too_deep":
-          throw LlmClientError.configuration(
-            `a JSON state must not be nested more than ${MAX_STATE_DEPTH} levels deep`,
-          );
-        default:
-          return assertNever(shape, "unhandled JSON shape");
-      }
-    }
+      return state.parts.forEach(checkStatePart);
     default:
       assertNever(state, "unhandled DecisionState");
+  }
+}
+
+function checkStatePart(part: StatePart): void {
+  switch (part.kind) {
+    case "text":
+      return checkStateText(part.text, "a text part of the state");
+    case "json":
+      return checkStateJson(part.value, "a JSON part of the state");
+    case "image":
+      return checkImageSource(part.source);
+    default:
+      assertNever(part, "unhandled StatePart");
+  }
+}
+
+/** `what` names the text in the error. */
+function checkStateText(text: string, what: string): void {
+  if (isBlank(text)) {
+    throw LlmClientError.configuration(`${what} must not be empty`);
+  }
+}
+
+/** `what` names the value in the error. */
+function checkStateJson(value: JsonValue, what: string): void {
+  if (!isPlainObject(value) && !Array.isArray(value)) {
+    throw LlmClientError.configuration(`${what} must be an object or an array`);
+  }
+  const shape = jsonShape(value, MAX_STATE_DEPTH);
+  switch (shape) {
+    case "json":
+      return;
+    case "not_json":
+      throw LlmClientError.configuration(
+        `${what} must hold only JSON values, and no number that is not finite`,
+      );
+    case "too_deep":
+      throw LlmClientError.configuration(
+        `${what} must not be nested more than ${MAX_STATE_DEPTH} levels deep`,
+      );
+    default:
+      assertNever(shape, "unhandled JSON shape");
   }
 }
 
