@@ -19,19 +19,22 @@ import (
 
 // TypeSafe's System One decision protocol (spec §7.6), as TypeSafe, the hosts that serve its protocol and local
 // decision servers speak it: POST {base}/v1/systemone for decisions and GET {base}/v1/models for the model list.
-// A system_one provider gives out a Decider and no other call interface.
+// A system_one provider gives out a Decider and no other call interface. OpenRouter's decision route speaks the
+// same protocol, so the openrouter decider writes its body and reads its answer here.
 
 const SystemOneDefaultBaseURL = "https://api.typesafe.ai"
 
 // decisionSumTolerance is how far the probabilities of one answer may add up away from 1.
 const decisionSumTolerance = 1e-6
 
-// systemOneContextExceeded holds the phrases of an error that says the state does not fit the model: TypeSafe's
-// code, llama.cpp's 500 and Ollama's 400. They are matched on the lowercased text of the error.
-var systemOneContextExceeded = []string{
+// overContextPhrases holds the phrases of an error that says the state does not fit the model: TypeSafe's code,
+// llama.cpp's 500, Ollama's 400 and DeepInfra's 400 for a decision model, which reads a prompt in one step. They
+// are matched on the lowercased text of the error.
+var overContextPhrases = []string{
 	"max_tokens_exceeded",
 	"is too large to process",
 	"the prompt is longer than the context length",
+	"prompt tokens exceed max_num_batched_tokens",
 }
 
 // SystemOneProvider implements system_one: decisions and the model list, no chat.
@@ -224,7 +227,11 @@ func parseSystemOneModels(raw []byte) ([]ModelInfo, error) {
 type systemOneDecider struct{ p *SystemOneProvider }
 
 // Capabilities is every question type, with definitions, JSON states and refusals.
-func (systemOneDecider) Capabilities() DecisionCapabilities {
+func (systemOneDecider) Capabilities() DecisionCapabilities { return systemOneCapabilities() }
+
+// systemOneCapabilities is what the protocol can send: every question type, definitions of yes and no, a JSON
+// state and a refusal.
+func systemOneCapabilities() DecisionCapabilities {
 	return DecisionCapabilities{
 		QuestionTypes:    NewQuestionTypeSet(AllQuestionTypes()...),
 		YesNoDefinitions: true,
@@ -244,7 +251,7 @@ func (d systemOneDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 	if err := CheckDecisionRequest(req, d.Capabilities()); err != nil {
 		return nil, err
 	}
-	body, err := systemOneBody(req)
+	body, err := systemOneBody(req, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -269,8 +276,9 @@ func (d systemOneDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 }
 
 // systemOneBody is the body of POST /v1/systemone (spec §7.6), with the members of questions and of a choice's
-// criteria in the order given, and any that ProviderOptions adds after them. The request has been checked.
-func systemOneBody(req DecisionRequest) ([]byte, error) {
+// criteria in the order given, and any that ProviderOptions adds after them. provider, when not nil, is
+// OpenRouter's preferences object. The request has been checked.
+func systemOneBody(req DecisionRequest, provider any) ([]byte, error) {
 	questions := make(map[string]any, len(req.Questions))
 	ids := make([]string, 0, len(req.Questions))
 	for _, question := range req.Questions {
@@ -285,11 +293,15 @@ func systemOneBody(req DecisionRequest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := withProviderOptions(map[string]any{
+	fields := map[string]any{
 		"model":     req.Model,
 		"state":     state,
 		"questions": questions,
-	}, req.ProviderOptions)
+	}
+	if provider != nil {
+		fields["provider"] = provider
+	}
+	body, err := withProviderOptions(fields, req.ProviderOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +416,16 @@ func (o orderedObject) MarshalJSON() ([]byte, error) {
 
 // parseSystemOneAnswer is the answer to req in the body of a 2xx answer (spec §7.6, "Reading the answer").
 func parseSystemOneAnswer(req DecisionRequest, raw []byte) (*DecisionResponse, error) {
+	body, err := readSystemOneBody(raw)
+	if err != nil {
+		return nil, err
+	}
+	return readSystemOneDecision(req, body)
+}
+
+// readSystemOneBody is the body of a 2xx answer: a JSON object, each key once, nested at most MaxStateDepth
+// levels.
+func readSystemOneBody(raw []byte) (map[string]any, error) {
 	decoded, err := decodeUniqueKeys(raw)
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid decision JSON: %v", err))
@@ -412,6 +434,12 @@ func parseSystemOneAnswer(req DecisionRequest, raw []byte) (*DecisionResponse, e
 	if !ok {
 		return nil, NewParseError("the decision answer is not a JSON object")
 	}
+	return body, nil
+}
+
+// readSystemOneDecision is the answer to req in a body readSystemOneBody read. It takes the body over: what no
+// field names is left in it as the response's Vendor.
+func readSystemOneDecision(req DecisionRequest, body map[string]any) (*DecisionResponse, error) {
 	if truncated, _ := body["truncated"].(bool); truncated {
 		return nil, NewContextExceededError(req.Model, nil, nil)
 	}
@@ -752,15 +780,25 @@ func decodeUniqueValue(dec *json.Decoder, levelsLeft int) (any, error) {
 // model name: an over-context error is context_exceeded whatever its status, except a 429.
 func classifySystemOneError(r errorResponse, model string) *LlmProviderError {
 	text := systemOneErrorText(r.body)
-	if r.status != http.StatusTooManyRequests && r.status >= 400 {
-		lower := strings.ToLower(text)
-		for _, phrase := range systemOneContextExceeded {
-			if strings.Contains(lower, phrase) {
-				return NewContextExceededError(model, nil, nil)
-			}
-		}
+	if err := overContext(r.status, text, model); err != nil {
+		return err
 	}
 	return classifyGenericStatus(r, text)
+}
+
+// overContext is context_exceeded when an error of status, 400 or above but not 429, says in text that the state
+// does not fit the model (spec §7.6, System One rule 2), whatever the status says; nil otherwise.
+func overContext(status int, text, model string) *LlmProviderError {
+	if status == http.StatusTooManyRequests || status < 400 {
+		return nil
+	}
+	lower := strings.ToLower(text)
+	for _, phrase := range overContextPhrases {
+		if strings.Contains(lower, phrase) {
+			return NewContextExceededError(model, nil, nil)
+		}
+	}
+	return nil
 }
 
 // systemOneErrorText is the text of an error body, read from the shapes the servers of the protocol send; any

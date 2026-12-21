@@ -127,15 +127,14 @@ func TestDecideCallUsageReportsAbsentCountsAsZero(t *testing.T) {
 	}
 }
 
-func TestOnlySystemOneReadsADecision(t *testing.T) {
+func TestOnlySystemOneAndOpenRouterReadADecision(t *testing.T) {
 	req := textDecision(YesNoQuestion{ID: "a", Instructions: "x"})
 	for _, kind := range AllProviderKinds() {
 		_, err := ParseDecision(kind, req, []byte("{}"))
 		switch kind {
-		case ProviderKindSystemOne:
+		case ProviderKindSystemOne, ProviderKindOpenRouter:
 			requireDecisionErrorKind(t, err, ErrKindParse)
-		case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic,
-			ProviderKindOpenRouter:
+		case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic:
 			requireDecisionErrorKind(t, err, ErrKindConfiguration)
 		}
 	}
@@ -147,7 +146,7 @@ func TestSystemOneBodyKeepsTheOrderOfQuestionsAndOptions(t *testing.T) {
 		ChoiceQuestion{ID: "b", Instructions: "x", Options: []ChoiceOption{{Name: "zeta"}, {Name: "alpha", Description: new("A")}}},
 		YesNoQuestion{ID: "a", Instructions: "x"},
 	)
-	body, err := systemOneBody(req)
+	body, err := systemOneBody(req, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +159,13 @@ func TestSystemOneBodyKeepsTheOrderOfQuestionsAndOptions(t *testing.T) {
 	req.ProviderOptions = map[string]any{"questions": map[string]any{
 		"b": map[string]any{"criteria": map[string]any{"beta": "B"}}, "y": map[string]any{},
 	}}
-	body, err = systemOneBody(req)
+	body, err = systemOneBody(req, map[string]any{"sort": "price"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(body), `"criteria":{"zeta":null,"alpha":"A","beta":"B"}`) ||
-		!strings.Contains(string(body), `"type":"noul"},"y":{}}`) {
+		!strings.Contains(string(body), `"type":"noul"},"y":{}}`) ||
+		!strings.Contains(string(body), `"provider":{"sort":"price"}`) {
 		t.Fatalf("got %s", body)
 	}
 }
@@ -197,6 +197,7 @@ func TestSystemOneOverContextIsKeyedOnTheTextNotTheStatus(t *testing.T) {
 		{400, `{"detail":{"code":"max_tokens_exceeded","message":"m"}}`},
 		{500, `{"error":{"message":"input (9 tokens) is too large to process"}}`},
 		{400, `{"error":"The prompt is longer than the context length"}`},
+		{400, `{"error":{"message":"question 'q': 9 prompt tokens exceed max_num_batched_tokens=8","type":"BadRequestError","code":400}}`},
 	} {
 		err := classifySystemOneError(errorResponse{status: c.status, body: []byte(c.body), kind: ProviderKindSystemOne}, "m")
 		if pe := requireDecisionErrorKind(t, err, ErrKindContextExceeded); pe.Model != "m" {
@@ -346,4 +347,62 @@ func TestSystemOneProviderHasNoChatPreflight(t *testing.T) {
 	err := PreflightCheck(context.Background(), replayChat{}, ProviderKindSystemOne, AuthModeAPIKey,
 		LlmRequest{Model: "m", MaxTokens: 16}, false)
 	requireDecisionErrorKind(t, err, ErrKindConfiguration)
+}
+
+func TestOnlyOpenRouterGivesOutADeciderBesideItsChat(t *testing.T) {
+	openRouter, err := OpenRouter("sk-or-canary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer openRouter.Close()
+	if _, ok := openRouter.Decider(); !ok {
+		t.Fatal("no decider")
+	}
+	if _, ok := openRouter.Chat(); !ok {
+		t.Fatal("no chat")
+	}
+	compatible, err := OpenAICompatible("http://127.0.0.1:8080", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer compatible.Close()
+	if _, ok := compatible.Decider(); ok {
+		t.Fatal("Chat Completions has no decider")
+	}
+}
+
+func TestOpenRouterDecisionCarriesTheCostAndTheReceipt(t *testing.T) {
+	req := textDecision(YesNoQuestion{ID: "q", Instructions: "Q?"})
+	body := []byte(`{"model":"m-1","answers":{"q":{"type":"noul","noul":0.5}},` +
+		`"usage":{"input_tokens":3,"cost":1.1e-7},"id":"gen-dec-1","provider":"P"}`)
+	resp, err := parseOpenRouterDecision(req, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := resp.UpstreamRoute
+	if route == nil || *route.SettledCostUSD != "0.00000011" || *route.ProviderReceipt != "gen-dec-1" {
+		t.Fatalf("%+v", route)
+	}
+	if resp.Usage.Vendor["cost"] != json.Number("1.1e-7") || resp.Vendor["id"] != "gen-dec-1" {
+		t.Fatalf("%+v %+v", resp.Usage.Vendor, resp.Vendor)
+	}
+	systemOne, err := parseSystemOneAnswer(req, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if systemOne.UpstreamRoute != nil {
+		t.Fatal("only the openrouter decider reads a route")
+	}
+}
+
+func TestOpenRouterErrorMessageHoldsTheProviderText(t *testing.T) {
+	raw := `{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":` +
+		`"{\"error\":{\"message\":\"9 prompt tokens exceed max_num_batched_tokens=8\"}}"}}}`
+	if got := openRouterErrorMessage([]byte(raw)); got !=
+		"Provider returned error: 9 prompt tokens exceed max_num_batched_tokens=8" {
+		t.Fatal(got)
+	}
+	if got := openRouterErrorMessage([]byte("Bad Gateway")); got != "Bad Gateway" {
+		t.Fatal(got)
+	}
 }
