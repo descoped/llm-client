@@ -104,7 +104,8 @@ func applyDirectOptions(baseURL *string, opts []DirectOption) directConfig {
 	return cfg
 }
 
-// OpenAI constructs an OpenAI Responses API provider directly from an API key.
+// OpenAI constructs an OpenAI Responses API provider directly from an API key. It gives out a Decider over
+// OpenAI's decision route (spec §7.6) beside its other call interfaces.
 func OpenAI(apiKey string, opts ...DirectOption) (Provider, error) {
 	cfg := applyDirectOptions(nil, opts)
 	profile, err := NewProviderProfile(ProviderProfileParams{

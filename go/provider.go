@@ -414,8 +414,8 @@ type Provider interface {
 	ImageGenerator() (ImageGenerator, bool)
 	// SpeechGenerator returns the provider's text to speech (spec §7.5), or false when it has none.
 	SpeechGenerator() (SpeechGenerator, bool)
-	// Decider returns the provider's decisions (spec §7.6): system_one and openrouter give them out; false when
-	// it has none.
+	// Decider returns the provider's decisions (spec §7.6): system_one, openrouter and openai give them
+	// out; false when it has none.
 	Decider() (Decider, bool)
 }
 
