@@ -45,7 +45,7 @@ describe("transport failures", () => {
     // Nothing listens on port 1.
     using provider = openaiCompatible("http://127.0.0.1:1");
     const err = await provider
-      .dispatch(
+      .chat!.dispatch(
         createRequest({
           model: "m",
           max_tokens: 16,

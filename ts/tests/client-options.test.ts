@@ -73,8 +73,8 @@ describe("resolveClientOptions", () => {
   it.each([
     ["null", null],
     ["a plain array", ["streaming"]],
-  ])("refuses a capabilitiesOverride that is %s, on every kind of provider", (_name, value) => {
-    const options = { capabilitiesOverride: value } as unknown as ClientOptions;
+  ])("refuses a chatCapabilitiesOverride that is %s, on every kind of provider", (_name, value) => {
+    const options = { chatCapabilitiesOverride: value } as unknown as ClientOptions;
     const kinds = ["openai", "openai_compatible", "gemini", "anthropic", "openrouter"] as const;
     for (const kind of [undefined, ...kinds]) {
       let error: unknown;
@@ -94,13 +94,13 @@ describe("resolveClientOptions", () => {
       }
       expect(error).toBeInstanceOf(LlmClientError);
       expect((error as LlmClientError).error.kind).toBe("configuration");
-      expect((error as LlmClientError).message).toContain("capabilitiesOverride");
+      expect((error as LlmClientError).message).toContain("chatCapabilitiesOverride");
     }
   });
 
-  it("takes a Set as capabilitiesOverride", () => {
+  it("takes a Set as chatCapabilitiesOverride", () => {
     const capabilities = new Set(["streaming"] as const);
-    expect(resolveClientOptions({ capabilitiesOverride: capabilities }).capabilitiesOverride).toBe(
+    expect(resolveClientOptions({ chatCapabilitiesOverride: capabilities }).chatCapabilitiesOverride).toBe(
       capabilities,
     );
   });

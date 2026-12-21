@@ -29,7 +29,8 @@ import {
   type FinishReason,
   type JsonObject,
   type LlmObserver,
-  type LlmProvider,
+  type Chat,
+  type Provider,
   type LlmRequest,
   type LlmResponse,
   type Message,
@@ -351,11 +352,12 @@ function reportOk(targetName: string, model: string, check: string, usage: Token
 }
 
 export async function runSmokeTarget(
-  provider: LlmProvider,
+  provider: Provider,
   targetName: string,
   model: string,
   promptCache: EdgeVendor | undefined,
 ): Promise<void> {
+  const chat = chatOf(provider);
   // 1. unary_text
   const pongRequest = createRequest({
     model,
@@ -363,7 +365,7 @@ export async function runSmokeTarget(
     max_tokens: 1024,
   });
 
-  const unaryResp = await provider.dispatch(pongRequest);
+  const unaryResp = await chat.dispatch(pongRequest);
   expect(unaryResp.model_id.trim().length, `${targetName} unary_text: non-empty model_id`).toBeGreaterThan(0);
   expect(concatText(unaryResp.content).trim().length, `${targetName} unary_text: non-empty text`).toBeGreaterThan(0);
   expect(unaryResp.usage.input_tokens, `${targetName} unary_text: input_tokens > 0`).toBeGreaterThan(0);
@@ -375,7 +377,7 @@ export async function runSmokeTarget(
   reportOk(targetName, model, "unary_text", unaryResp.usage);
 
   // 2. stream_text
-  const stream = await provider.dispatchStream(pongRequest);
+  const stream = await chat.dispatchStream(pongRequest);
   const aggregator = new StreamAggregator();
   let textDeltaCount = 0;
   for await (const chunk of stream) {
@@ -405,7 +407,7 @@ export async function runSmokeTarget(
     tool_choice: { kind: "auto" },
   });
 
-  const turn1Resp = await provider.dispatch(turn1Req);
+  const turn1Resp = await chat.dispatch(turn1Req);
   const toolUseBlocks = turn1Resp.content.filter(
     (block): block is Extract<ContentBlock, { kind: "tool_use" }> => block.kind === "tool_use",
   );
@@ -440,7 +442,7 @@ export async function runSmokeTarget(
     tool_choice: { kind: "none" },
   });
 
-  const turn2Resp = await provider.dispatch(turn2Req);
+  const turn2Resp = await chat.dispatch(turn2Req);
   expect(
     concatText(turn2Resp.content).trim().length,
     `${targetName} tool_roundtrip turn 2: non-empty text`,
@@ -470,7 +472,7 @@ export async function runSmokeTarget(
     },
   });
 
-  const structuredResp = await provider.dispatch(structuredReq);
+  const structuredResp = await chat.dispatch(structuredReq);
   const structuredText = concatText(structuredResp.content).trim();
   let parsed: unknown;
   try {
@@ -498,8 +500,8 @@ export async function runSmokeTarget(
       max_tokens: 16,
       prompt_caching: true,
     });
-    const first = await provider.dispatch(cacheReq);
-    const second = await provider.dispatch(cacheReq);
+    const first = await chat.dispatch(cacheReq);
+    const second = await chat.dispatch(cacheReq);
     const cached = second.usage.cached_tokens;
     if ((cached === 0 && promptCache.cacheGuaranteed) || cached > second.usage.input_tokens) {
       throw new Error(
@@ -565,7 +567,7 @@ function badKeyProvider(
   vendor: EdgeVendor,
   baseUrl: string | undefined,
   options?: ClientOptions,
-): LlmProvider {
+): Provider {
   const profile = ProviderProfile.create({
     id: vendor.badKeyProfile,
     kind: vendor.kind,
@@ -706,10 +708,10 @@ function checkCitations(resp: LlmResponse): { cited: boolean; misfit: string | u
 
 /** Streams `request` through the aggregator; returns the reply and the chunk kinds the checks look for. */
 async function streamCollect(
-  provider: LlmProvider,
+  chat: Chat,
   request: LlmRequest,
 ): Promise<{ resp: LlmResponse; seen: StreamingChunk["kind"][] }> {
-  const stream = await provider.dispatchStream(request);
+  const stream = await chat.dispatchStream(request);
   const aggregator = new StreamAggregator();
   const seen: StreamingChunk["kind"][] = [];
   for await (const chunk of stream) {
@@ -751,7 +753,7 @@ function cosine(a: Float32Array, b: Float32Array): number {
  * What a server of one's own does beside chat, when its model is named. Such a server may count no tokens, and give
  * no word times.
  */
-async function runCompatExtras(recorded: LlmProvider, targetName: string, model: string): Promise<void> {
+async function runCompatExtras(recorded: Provider, targetName: string, model: string): Promise<void> {
   const fail = (check: string, msg: string): Error => new Error(`${targetName}/${check} ${msg}`);
 
   const embeddingModel = envNonEmpty("SMOKE_COMPAT_EMBEDDING_MODEL");
@@ -812,8 +814,17 @@ async function runCompatExtras(recorded: LlmProvider, targetName: string, model:
   }
 }
 
+/** The provider's chat, which every adapter gives out. */
+function chatOf(provider: Provider): Chat {
+  const chat = provider.chat;
+  if (chat === undefined) {
+    throw new Error("the provider gives out no chat");
+  }
+  return chat;
+}
+
 /** The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV. */
-async function speak(provider: LlmProvider, speechModel: string, voice: string | undefined): Promise<TokenUsage> {
+async function speak(provider: Provider, speechModel: string, voice: string | undefined): Promise<TokenUsage> {
   const generator = provider.speechGenerator;
   if (generator === undefined) {
     throw new Error("the provider gives out no speech generator");
@@ -841,7 +852,7 @@ async function speak(provider: LlmProvider, speechModel: string, voice: string |
  * end chunk.
  */
 async function speakStream(
-  provider: LlmProvider,
+  provider: Provider,
   speechModel: string,
   voice: string | undefined,
 ): Promise<TokenUsage> {
@@ -895,13 +906,15 @@ async function speakStream(
 
 export async function runEdges(
   vendor: EdgeVendor,
-  recorded: LlmProvider,
-  direct: LlmProvider,
-  badKey: LlmProvider,
+  recorded: Provider,
+  direct: Provider,
+  badKey: Provider,
   targetName: string,
   model: string,
 ): Promise<void> {
   const fail = (check: string, msg: string): Error => new Error(`${targetName}/${check} ${msg}`);
+  const recordedChat = chatOf(recorded);
+  const directChat = chatOf(direct);
   const pongMessages = [systemMessage(SYSTEM_PROMPT), userMessage(PONG_PROMPT)];
 
   // unicode: non-ASCII and escaped characters out and back.
@@ -912,7 +925,7 @@ export async function runEdges(
       // Room for a model that reasons by default before it answers.
       max_tokens: 1024,
     });
-    const resp = await recorded.dispatch(req).catch((e: unknown) => {
+    const resp = await recordedChat.dispatch(req).catch((e: unknown) => {
       throw fail("unicode", `dispatch failed: ${errorText(e)}`);
     });
     const text = concatText(resp.content);
@@ -934,7 +947,7 @@ export async function runEdges(
       if (level === "none" && vendor.nonePreflight) {
         let outcome: string;
         try {
-          const resp = await recorded.dispatch(req);
+          const resp = await recordedChat.dispatch(req);
           outcome = `a reply from ${resp.model_id}`;
         } catch (e) {
           if (e instanceof LlmClientError && e.kind === "configuration") {
@@ -947,7 +960,7 @@ export async function runEdges(
       }
       let resp: LlmResponse;
       try {
-        resp = await recorded.dispatch(req);
+        resp = await recordedChat.dispatch(req);
       } catch (e) {
         if (!refusedByModel(e)) {
           throw fail("reasoning", `${level} dispatch failed: ${errorText(e)}`);
@@ -971,7 +984,7 @@ export async function runEdges(
       messages: [systemMessage(SYSTEM_PROMPT), userMessage("Count from 1 to 50, separated by spaces.")],
       max_tokens: vendor.minTokens,
     });
-    const resp = await recorded.dispatch(req).catch((e: unknown) => {
+    const resp = await recordedChat.dispatch(req).catch((e: unknown) => {
       throw fail("max_tokens", `dispatch failed: ${errorText(e)}`);
     });
     if (resp.finish_reason.kind !== "max_tokens") {
@@ -996,7 +1009,7 @@ export async function runEdges(
       if (preflight) {
         let outcome: string;
         try {
-          const resp = await recorded.dispatch(req);
+          const resp = await recordedChat.dispatch(req);
           outcome = `a reply from ${resp.model_id}`;
         } catch (e) {
           if (e instanceof LlmClientError && e.kind === "configuration") {
@@ -1009,7 +1022,7 @@ export async function runEdges(
       }
       let resp: LlmResponse;
       try {
-        resp = await recorded.dispatch(req);
+        resp = await recordedChat.dispatch(req);
       } catch (e) {
         if (!refusedByModel(e)) {
           throw fail("sampling", `${name} dispatch failed: ${errorText(e)}`);
@@ -1040,7 +1053,7 @@ export async function runEdges(
     });
     let resp: LlmResponse | undefined;
     try {
-      resp = await recorded.dispatch(req);
+      resp = await recordedChat.dispatch(req);
     } catch (e) {
       if (!vendor.reasoningOptional || !refusedByModel(e)) {
         throw fail("structured_reasoning", `dispatch failed: ${errorText(e)}`);
@@ -1068,7 +1081,7 @@ export async function runEdges(
     });
     let resp: LlmResponse | undefined;
     try {
-      resp = await recorded.dispatch(req);
+      resp = await recordedChat.dispatch(req);
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("tool_choice_required", `dispatch failed: ${errorText(e)}`);
@@ -1094,7 +1107,7 @@ export async function runEdges(
     });
     let resp: LlmResponse | undefined;
     try {
-      resp = await recorded.dispatch(req);
+      resp = await recordedChat.dispatch(req);
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("tool_choice_named", `dispatch failed: ${errorText(e)}`);
@@ -1119,7 +1132,7 @@ export async function runEdges(
       512,
       { tool_choice: { kind: "auto" } },
     );
-    const turn1Resp = await recorded.dispatch(turn1).catch((e: unknown) => {
+    const turn1Resp = await recordedChat.dispatch(turn1).catch((e: unknown) => {
       throw fail("parallel_tools", `turn 1 failed: ${errorText(e)}`);
     });
     const calls: readonly ToolUseBlock[] = responseToolUses(turn1Resp);
@@ -1139,7 +1152,7 @@ export async function runEdges(
       tools: [WEATHER_TOOL],
       tool_choice: { kind: "none" },
     });
-    const turn2Resp = await direct.dispatch(turn2).catch((e: unknown) => {
+    const turn2Resp = await directChat.dispatch(turn2).catch((e: unknown) => {
       throw fail("parallel_tools", `turn 2 failed: ${errorText(e)}`);
     });
     if (
@@ -1156,7 +1169,7 @@ export async function runEdges(
     const req = weatherRequest(model, "What is the weather in Oslo right now? Use the tool.", 256, {
       tool_choice: { kind: "auto" },
     });
-    const { resp, seen } = await streamCollect(direct, req).catch((e: unknown) => {
+    const { resp, seen } = await streamCollect(directChat, req).catch((e: unknown) => {
       throw fail("stream_tool", `stream failed: ${errorText(e)}`);
     });
     const city = responseToolUses(resp)[0]?.input["city"];
@@ -1196,7 +1209,7 @@ export async function runEdges(
         tools: SMOKE_TOOL_DEFINITIONS,
         tool_choice: { kind: "auto" },
       });
-      const { resp } = await streamCollect(direct, req).catch((e: unknown) => {
+      const { resp } = await streamCollect(directChat, req).catch((e: unknown) => {
         throw fail("tool_loop", `round ${usages.length + 1} failed: ${errorText(e)}`);
       });
       usages.push(resp.usage);
@@ -1253,7 +1266,7 @@ export async function runEdges(
     });
     let resp: LlmResponse | undefined;
     try {
-      resp = await direct.dispatch(req);
+      resp = await directChat.dispatch(req);
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("media_input", `dispatch failed: ${errorText(e)}`);
@@ -1277,7 +1290,7 @@ export async function runEdges(
       createRequest({ model, messages: [...messages], tools: [tool], max_tokens: 1024 });
     let turn1: LlmResponse;
     try {
-      turn1 = await direct.dispatch(lookRequest());
+      turn1 = await directChat.dispatch(lookRequest());
     } catch (e) {
       throw fail("tool_media", `turn 1 dispatch failed: ${errorText(e)}`);
     }
@@ -1292,7 +1305,7 @@ export async function runEdges(
     messages.push(toAssistantMessage(turn1), toolResultsMessage(results));
     let turn2: LlmResponse | undefined;
     try {
-      turn2 = await direct.dispatch(lookRequest());
+      turn2 = await directChat.dispatch(lookRequest());
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("tool_media", `turn 2 dispatch failed: ${errorText(e)}`);
@@ -1324,7 +1337,7 @@ export async function runEdges(
     );
     let turn1: LlmResponse | undefined;
     try {
-      turn1 = (await streamCollect(direct, searchRequest([question]))).resp;
+      turn1 = (await streamCollect(directChat, searchRequest([question]))).resp;
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("web_search", `turn 1 stream failed: ${errorText(e)}`);
@@ -1347,7 +1360,7 @@ export async function runEdges(
         toAssistantMessage(turn1),
         userMessage("Say that again in Norwegian."),
       ];
-      const turn2 = await direct.dispatch(searchRequest(messages)).catch((e: unknown) => {
+      const turn2 = await directChat.dispatch(searchRequest(messages)).catch((e: unknown) => {
         throw fail("web_search", `turn 2 dispatch failed: ${errorText(e)}`);
       });
       if (concatText(turn2.content).trim().length === 0) {
@@ -1372,7 +1385,7 @@ export async function runEdges(
     });
     let resp: LlmResponse | undefined;
     try {
-      resp = await direct.dispatch(req);
+      resp = await directChat.dispatch(req);
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("web_fetch", `dispatch failed: ${errorText(e)}`);
@@ -1408,7 +1421,7 @@ export async function runEdges(
       });
     let turn1: LlmResponse | undefined;
     try {
-      turn1 = (await streamCollect(direct, codeRequest([question]))).resp;
+      turn1 = (await streamCollect(directChat, codeRequest([question]))).resp;
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("code_execution", `turn 1 stream failed: ${errorText(e)}`);
@@ -1431,7 +1444,7 @@ export async function runEdges(
       ];
       let turn2: LlmResponse;
       try {
-        turn2 = await direct.dispatch(codeRequest(again, container));
+        turn2 = await directChat.dispatch(codeRequest(again, container));
       } catch (e) {
         throw fail("code_execution", `turn 2 dispatch failed: ${errorText(e)}`);
       }
@@ -1456,7 +1469,7 @@ export async function runEdges(
       });
     let turn1: LlmResponse | undefined;
     try {
-      turn1 = (await streamCollect(direct, screenRequest([question]))).resp;
+      turn1 = (await streamCollect(directChat, screenRequest([question]))).resp;
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("computer_use", `turn 1 stream failed: ${errorText(e)}`);
@@ -1483,7 +1496,7 @@ export async function runEdges(
       );
       let turn2: LlmResponse;
       try {
-        turn2 = await direct.dispatch(
+        turn2 = await directChat.dispatch(
           screenRequest([question, toAssistantMessage(turn1), toolResultsMessage(results)]),
         );
       } catch (e) {
@@ -1514,7 +1527,7 @@ export async function runEdges(
     );
     let turn1: LlmResponse | undefined;
     try {
-      turn1 = await direct.dispatch(mcpRequest([question]));
+      turn1 = await directChat.dispatch(mcpRequest([question]));
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("mcp", `turn 1 dispatch failed: ${errorText(e)}`);
@@ -1530,7 +1543,7 @@ export async function runEdges(
       }
       let turn2: LlmResponse;
       try {
-        turn2 = await direct.dispatch(
+        turn2 = await directChat.dispatch(
           mcpRequest([
             question,
             toAssistantMessage(turn1),
@@ -1578,7 +1591,7 @@ export async function runEdges(
     const question = userMessage("What is the weather in Oslo? Use your tools.");
     let turn1: LlmResponse | undefined;
     try {
-      turn1 = await direct.dispatch(searchRequest([question]));
+      turn1 = await directChat.dispatch(searchRequest([question]));
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("tool_search", `turn 1 dispatch failed: ${errorText(e)}`);
@@ -1595,7 +1608,7 @@ export async function runEdges(
       }
       let turn2: LlmResponse;
       try {
-        turn2 = await direct.dispatch(
+        turn2 = await directChat.dispatch(
           searchRequest([
             question,
             toAssistantMessage(turn1),
@@ -1624,7 +1637,7 @@ export async function runEdges(
     );
     let collected: { resp: LlmResponse; seen: StreamingChunk["kind"][] } | undefined;
     try {
-      collected = await streamCollect(direct, turn1);
+      collected = await streamCollect(directChat, turn1);
     } catch (e) {
       if (!vendor.reasoningOptional || !refusedByModel(e)) {
         throw fail("thinking_replay", `turn 1 stream failed: ${errorText(e)}`);
@@ -1654,7 +1667,7 @@ export async function runEdges(
         tool_choice: { kind: "auto" },
         reasoning: "high",
       });
-      const turn2Resp = await direct.dispatch(turn2).catch((e: unknown) => {
+      const turn2Resp = await directChat.dispatch(turn2).catch((e: unknown) => {
         throw fail("thinking_replay", `turn 2 failed: ${errorText(e)}`);
       });
       if (concatText(turn2Resp.content).trim().length === 0) {
@@ -1676,7 +1689,7 @@ export async function runEdges(
       max_tokens: 1024,
     });
     const controller = new AbortController();
-    const stream = await direct.dispatchStream(req, controller.signal).catch((e: unknown) => {
+    const stream = await directChat.dispatchStream(req, controller.signal).catch((e: unknown) => {
       throw fail("cancel_stream", `dispatchStream failed: ${errorText(e)}`);
     });
     const consume = async (): Promise<"cancelled" | "ended"> => {
@@ -1843,13 +1856,13 @@ export async function runEdges(
   // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
   const expectStatus = async (
     check: string,
-    provider: LlmProvider,
+    provider: Provider,
     req: LlmRequest,
     status: number,
   ): Promise<void> => {
     let outcome: string;
     try {
-      const resp = await provider.dispatch(req);
+      const resp = await chatOf(provider).dispatch(req);
       outcome = `a reply from ${resp.model_id}`;
     } catch (e) {
       if (e instanceof LlmClientError && e.error.kind === "status" && e.error.status === status) {

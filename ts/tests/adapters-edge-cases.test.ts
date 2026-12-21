@@ -24,7 +24,7 @@ import {
   validateDialect,
   type ClientOptions,
   type JsonValue,
-  type LlmProvider,
+  type Provider,
   type ReasoningField,
   type ImageRequest,
   type TranscriptionRequest,
@@ -99,7 +99,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           base_url: baseUrl,
         });
         using provider = createProvider(profile, null);
-        await provider.dispatch(
+        await provider.chat!.dispatch(
           parseLlmRequest({
             model: "gpt-compat",
             max_tokens: 32,
@@ -126,7 +126,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // 2. Fail closed on invalid block placements
         await expect(
-          provider.dispatch(
+          provider.chat!.dispatch(
             parseLlmRequest({
               model: "gpt-compat",
               max_tokens: 32,
@@ -143,7 +143,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "internal");
 
         await expect(
-          provider.dispatch(
+          provider.chat!.dispatch(
             parseLlmRequest({
               model: "gpt-compat",
               max_tokens: 32,
@@ -167,7 +167,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         });
         const azCred = ProviderCredential.apiKey("az-secret");
         using azProvider = createProvider(azProfile, azCred);
-        await azProvider.dispatch(
+        await azProvider.chat!.dispatch(
           parseLlmRequest({
             model: "gpt-compat",
             max_tokens: 32,
@@ -209,7 +209,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           base_url: baseUrl,
         });
         using provider = createProvider(profile, null);
-        const stream = await provider.dispatchStream(
+        const stream = await provider.chat!.dispatchStream(
           parseLlmRequest({
             model: "m",
             max_tokens: 32,
@@ -284,7 +284,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         using provider = createProvider(profile, cred);
 
         const mintedId = "gemini:get_weather:11111111-2222-3333-4444-555555555555";
-        const resp = await provider.dispatch(
+        const resp = await provider.chat!.dispatch(
           parseLlmRequest({
             model: "gemini/3.8",
             max_tokens: 64,
@@ -328,7 +328,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // Unknown tool_use_id fails closed with internal error
         await expect(
-          provider.dispatch(
+          provider.chat!.dispatch(
             parseLlmRequest({
               model: "gemini-3.8-flash",
               max_tokens: 64,
@@ -346,7 +346,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // Zero candidates with promptFeedback.blockReason
         mode = "blocked";
-        const blocked = await provider.dispatch(
+        const blocked = await provider.chat!.dispatch(
           parseLlmRequest({
             model: "gemini-3.8-flash",
             max_tokens: 64,
@@ -361,7 +361,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         // 400 INVALID_ARGUMENT context overflow
         mode = "overflow";
         await expect(
-          provider.dispatch(
+          provider.chat!.dispatch(
             parseLlmRequest({
               model: "gemini-3.8-flash",
               max_tokens: 64,
@@ -404,7 +404,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // Missing signature on replayed thinking -> configuration error
         await expect(
-          provider.dispatch(
+          provider.chat!.dispatch(
             parseLlmRequest({
               model: "claude-sonnet-4-5",
               max_tokens: 64,
@@ -421,7 +421,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // Trailing assistant turn -> internal error
         await expect(
-          provider.dispatch(
+          provider.chat!.dispatch(
             parseLlmRequest({
               model: "claude-sonnet-4-5",
               max_tokens: 64,
@@ -435,7 +435,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // 400 prompt is too long -> context_exceeded
         await expect(
-          provider.dispatch(
+          provider.chat!.dispatch(
             parseLlmRequest({
               model: "claude-sonnet-4-5",
               max_tokens: 64,
@@ -477,7 +477,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         });
 
         // 403 with moderation metadata -> filtered
-        await expect(provider.dispatch(req)).rejects.toSatisfy(
+        await expect(provider.chat!.dispatch(req)).rejects.toSatisfy(
           (e: unknown) =>
             e instanceof LlmClientError &&
             e.error.kind === "filtered" &&
@@ -486,7 +486,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // 403 without moderation metadata -> status
         bodyToSend = { error: { message: "Forbidden" } };
-        await expect(provider.dispatch(req)).rejects.toSatisfy(
+        await expect(provider.chat!.dispatch(req)).rejects.toSatisfy(
           (e: unknown) =>
             e instanceof LlmClientError && e.error.kind === "status" && e.error.status === 403,
         );
@@ -494,7 +494,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         // 408 -> transient
         statusToSend = 408;
         bodyToSend = { error: { message: "Request timeout" } };
-        await expect(provider.dispatch(req)).rejects.toSatisfy(
+        await expect(provider.chat!.dispatch(req)).rejects.toSatisfy(
           (e: unknown) =>
             e instanceof LlmClientError && e.error.kind === "transient" && e.error.status === 408,
         );
@@ -502,7 +502,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         // 502 -> transient, with or without metadata
         statusToSend = 502;
         bodyToSend = { error: { message: "No route configured" } };
-        await expect(provider.dispatch(req)).rejects.toSatisfy(
+        await expect(provider.chat!.dispatch(req)).rejects.toSatisfy(
           (e: unknown) =>
             e instanceof LlmClientError && e.error.kind === "transient" && e.error.status === 502,
         );
@@ -557,7 +557,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           max_tokens: 32,
           messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
         });
-        expect((await provider.dispatch(req)).content).toEqual([
+        expect((await provider.chat!.dispatch(req)).content).toEqual([
           {
             kind: "thinking",
             text: "",
@@ -565,7 +565,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           },
         ]);
         const aggregator = new StreamAggregator();
-        for await (const chunk of await provider.dispatchStream(req)) {
+        for await (const chunk of await provider.chat!.dispatchStream(req)) {
           aggregator.push(chunk);
         }
         expect(aggregator.finalize().content).toEqual([
@@ -596,7 +596,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         });
         let caught: LlmClientError | undefined;
         try {
-          await provider.dispatchStream(req);
+          await provider.chat!.dispatchStream(req);
         } catch (err) {
           if (err instanceof LlmClientError) {
             caught = err;
@@ -686,7 +686,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
       const t0 = Date.now();
       let unaryErr: LlmClientError | undefined;
       try {
-        await provider.dispatch(req);
+        await provider.chat!.dispatch(req);
       } catch (err) {
         if (err instanceof LlmClientError) {
           unaryErr = err;
@@ -701,7 +701,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
       const t1 = Date.now();
       let streamErr: LlmClientError | undefined;
       try {
-        await provider.dispatchStream(req);
+        await provider.chat!.dispatchStream(req);
       } catch (err) {
         if (err instanceof LlmClientError) {
           streamErr = err;
@@ -775,15 +775,15 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         });
 
         encodingMode = "gzip";
-        const gzResp = await provider.dispatch(req);
+        const gzResp = await provider.chat!.dispatch(req);
         expect(gzResp.content).toEqual([{ kind: "text", text: "decoded-gzip" }]);
 
         encodingMode = "br";
-        const brResp = await provider.dispatch(req);
+        const brResp = await provider.chat!.dispatch(req);
         expect(brResp.content).toEqual([{ kind: "text", text: "decoded-br" }]);
 
         encodingMode = "stream-gzip";
-        await expect(provider.dispatchStream(req)).rejects.toSatisfy(
+        await expect(provider.chat!.dispatchStream(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "parse",
         );
         expect(capturedAcceptEncoding).toBe("identity");
@@ -811,12 +811,12 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         });
 
         // Unary 205 yields empty body -> typed parse error, never uncaught TypeError.
-        await expect(provider.dispatch(req)).rejects.toSatisfy(
+        await expect(provider.chat!.dispatch(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "parse",
         );
 
         // Stream 205 resolves cleanly with null body (yields only initial model_id chunk).
-        const stream = await provider.dispatchStream(req);
+        const stream = await provider.chat!.dispatchStream(req);
         const chunks = [];
         for await (const ch of stream) {
           chunks.push(ch);
@@ -863,7 +863,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
       serverSocketClosed = new Promise<void>((resolve) => {
         markClosed = resolve;
       });
-      const stream1 = await provider.dispatchStream(req);
+      const stream1 = await provider.chat!.dispatchStream(req);
       let seen = 0;
       for await (const _chunk of stream1) {
         seen += 1;
@@ -882,7 +882,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         markClosed = resolve;
       });
       const ac = new AbortController();
-      const stream2 = await provider.dispatchStream(req, ac.signal);
+      const stream2 = await provider.chat!.dispatchStream(req, ac.signal);
       const it = stream2[Symbol.asyncIterator]();
       const ret = await it.return?.();
       expect(ret?.done).toBe(true);
@@ -964,7 +964,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         });
         using cred = ProviderCredential.apiKey("az-secret");
         using provider = createProvider(azProfile, cred);
-        await provider.dispatch(req);
+        await provider.chat!.dispatch(req);
         expect(urls[urls.length - 1]).toBe(
           "/openai/deployments/gpt%2Fv1/chat/completions?api-version=2025-04-01",
         );
@@ -1422,7 +1422,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         for (const sc of scenarios) {
           // 1. Caller closes credential immediately after createProvider; provider still works.
-          let providerRef!: LlmProvider;
+          let providerRef!: Provider;
           {
             const callerCred = sc.makeCred();
             using provider = createProvider(sc.profile, callerCred);
@@ -1432,7 +1432,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               expect(callerCred.isClosed, sc.label).toBe(true);
             }
 
-            const unary = await provider.dispatch(req);
+            const unary = await provider.chat!.dispatch(req);
             expect(unary.content, `${sc.label} unary`).toEqual([
               { kind: "text", text: sc.expectedText },
             ]);
@@ -1442,7 +1442,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               );
             }
 
-            const stream = await provider.dispatchStream(req);
+            const stream = await provider.chat!.dispatchStream(req);
             const agg = new StreamAggregator();
             for await (const ch of stream) {
               agg.push(ch);
@@ -1474,8 +1474,8 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           // 3. Subsequent dispatch / dispatchStream / listModels fail closed with 0 network calls.
           const countBefore = requestCount;
           for (const op of [
-            () => providerRef.dispatch(req),
-            () => providerRef.dispatchStream(req),
+            () => providerRef.chat!.dispatch(req),
+            () => providerRef.chat!.dispatchStream(req),
             () => providerRef.listModels(),
           ]) {
             let caught: unknown;
@@ -1496,10 +1496,10 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           // 4. Pre-aborted AbortSignal still yields cancelled before closed check.
           const ac = new AbortController();
           ac.abort();
-          await expect(providerRef.dispatch(req, ac.signal)).rejects.toSatisfy(
+          await expect(providerRef.chat!.dispatch(req, ac.signal)).rejects.toSatisfy(
             (e: unknown) => e instanceof LlmClientError && e.kind === "cancelled",
           );
-          await expect(providerRef.dispatchStream(req, ac.signal)).rejects.toSatisfy(
+          await expect(providerRef.chat!.dispatchStream(req, ac.signal)).rejects.toSatisfy(
             (e: unknown) => e instanceof LlmClientError && e.kind === "cancelled",
           );
           await expect(providerRef.listModels(ac.signal)).rejects.toSatisfy(
@@ -1616,7 +1616,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           expect(transcriber).toBe(inner.transcriber);
           imageGenerator = recorder.imageGenerator;
           expect(imageGenerator).toBe(inner.imageGenerator);
-          const resp = await recorder.dispatch(req);
+          const resp = await recorder.chat!.dispatch(req);
           expect(resp.content).toEqual([{ kind: "text", text: "recorded" }]);
           cassette = recorder.toCassette("close-test");
         }
@@ -1633,10 +1633,10 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         await expect(
           imageGenerator?.generateImage({ model: "m", prompt: "a circle" }),
         ).rejects.toMatchObject({ kind: "configuration" });
-        await expect(inner.dispatch(req)).rejects.toSatisfy(
+        await expect(inner.chat!.dispatch(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );
-        await expect(inner.dispatchStream(req)).rejects.toSatisfy(
+        await expect(inner.chat!.dispatchStream(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );
         await expect(inner.listModels()).rejects.toSatisfy(
@@ -1648,10 +1648,10 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const replayer = ReplayProvider.fromCassette("openai_compatible", cassette);
         replayer.close();
         expect(() => replayer.close()).not.toThrow();
-        await expect(replayer.dispatch(req)).rejects.toSatisfy(
+        await expect(replayer.chat.dispatch(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );
-        await expect(replayer.dispatchStream(req)).rejects.toSatisfy(
+        await expect(replayer.chat.dispatchStream(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );
         await expect(replayer.listModels()).rejects.toSatisfy(
@@ -1659,7 +1659,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         );
         const ac = new AbortController();
         ac.abort();
-        await expect(replayer.dispatch(req, ac.signal)).rejects.toSatisfy(
+        await expect(replayer.chat.dispatch(req, ac.signal)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "cancelled",
         );
       },

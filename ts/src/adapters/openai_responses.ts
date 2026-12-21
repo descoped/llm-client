@@ -11,7 +11,6 @@ import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   OPENAI_COMPUTER_CALL,
-  preflightCheck,
   refuseCancelledOrClosed,
   resolveClientOptions,
   toolsetsById,
@@ -20,7 +19,8 @@ import {
   type Embedder,
   type ImageGenerator,
   type Transcriber,
-  type LlmProvider,
+  type Chat,
+  type Provider,
 } from "../provider.js";
 import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
@@ -35,7 +35,7 @@ import {
   type LlmRequest,
   type LlmResponse,
   type ModelInfo,
-  type ProviderCapability,
+  type ChatCapability,
   type ProviderTool,
   type StreamingChunk,
   type TokenUsage,
@@ -69,6 +69,7 @@ import {
   urlCitation,
   wireLocation,
 } from "./shared.js";
+import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
 import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
 import { HttpImageGenerator, openAiImageBody, refusedPromptIn } from "./images.js";
@@ -77,8 +78,7 @@ import { HttpTranscriber, openAiTranscriptionBody } from "./transcription.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
 
-const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
-  "basic_completion",
+const DEFAULT_OPENAI_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
@@ -92,12 +92,12 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
   "file_search",
 ];
 
-export class OpenAiResponsesProvider implements LlmProvider {
+export class OpenAiResponsesProvider implements Provider {
   readonly #profile: ProviderProfile;
   readonly #credential: ProviderCredential;
   readonly #authMode: ProviderAuthMode;
   readonly #egress: HttpEgress;
-  readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly chat: Chat;
   readonly embedder: Embedder;
   readonly transcriber: Transcriber;
   readonly imageGenerator: ImageGenerator;
@@ -129,10 +129,15 @@ export class OpenAiResponsesProvider implements LlmProvider {
     this.#profile = profile;
     this.#credential = ownedCredential;
     this.#authMode = ownedCredential.authMode();
-    this.#capabilities =
-      resolved.capabilitiesOverride !== undefined
-        ? new Set(resolved.capabilitiesOverride)
-        : new Set(DEFAULT_OPENAI_CAPABILITIES);
+    this.chat = new HttpChat({
+      kind: "openai",
+      authMode: this.#authMode,
+      capabilities: chatCapabilities(resolved, DEFAULT_OPENAI_CAPABILITIES),
+      minOutputTokens: 16,
+      isClosed: () => this.#closed,
+      send: (request, signal) => this.#send(request, signal),
+      sendStream: (request, signal) => this.#sendStream(request, signal),
+    });
     this.embedder = new HttpEmbedder({
       kind: profile.kind,
       egress: this.#egress,
@@ -183,17 +188,8 @@ export class OpenAiResponsesProvider implements LlmProvider {
     return this.#authMode;
   }
 
-  capabilities(): ReadonlySet<ProviderCapability> {
-    return new Set(this.#capabilities);
-  }
-
-  minOutputTokens(): number {
-    return 16;
-  }
-
-  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    preflightCheck(this, request, false, signal);
+  /** One unary chat request, after the chat's pre-flight. */
+  async #send(request: LlmRequest, signal: AbortSignal | undefined): Promise<LlmResponse> {
     const body = buildResponsesBody(request, false);
 
     return this.#egress.unary(
@@ -218,9 +214,8 @@ export class OpenAiResponsesProvider implements LlmProvider {
     );
   }
 
-  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    refuseCancelledOrClosed(signal, this.#closed);
-    preflightCheck(this, request, true, signal);
+  /** One streaming chat request, after the chat's pre-flight. */
+  async #sendStream(request: LlmRequest, signal: AbortSignal | undefined): Promise<ChunkStream> {
     const body = buildResponsesBody(request, true);
 
     const head = await this.#egress.stream(

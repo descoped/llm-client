@@ -12,7 +12,7 @@ import {
   createRequest,
   gemini,
   LlmClientError,
-  type LlmProvider,
+  type Provider,
   type LlmRequest,
   openai,
   preflightCheck,
@@ -21,6 +21,11 @@ import {
   requestToJson,
   userMessage,
 } from "../src/index.js";
+
+/** The pre-flight of the provider's chat. */
+function preflightFor(provider: Provider, request: LlmRequest, streaming: boolean): void {
+  preflightCheck(provider.chat!, provider.kind(), provider.authMode(), request, streaming);
+}
 
 const TOKEN = "mcp-secret-token-0451";
 
@@ -70,7 +75,7 @@ describe("an MCP server's authorization", () => {
     const forged = { kind: "oauth_bearer", isClosed: false } as unknown as ProviderCredential;
     let caught: unknown;
     try {
-      preflightCheck(anthropic("sk-ant-mcp-test"), request(forged), false);
+      preflightFor(anthropic("sk-ant-mcp-test"), request(forged), false);
     } catch (err) {
       caught = err;
     }
@@ -96,7 +101,7 @@ describe("an MCP server's authorization", () => {
       await new Promise<void>((done) => server.close(() => done()));
     });
 
-    const providers: readonly (readonly [string, () => LlmProvider])[] = [
+    const providers: readonly (readonly [string, () => Provider])[] = [
       ["anthropic", () => anthropic("sk-ant-mcp-test", { base_url: baseUrl })],
       ["openai", () => openai("sk-mcp-test", { base_url: baseUrl })],
       ["gemini", () => gemini("AIza-mcp-test", { base_url: baseUrl })],
@@ -107,8 +112,8 @@ describe("an MCP server's authorization", () => {
       const token = ProviderCredential.oauthBearer(TOKEN);
       token.close();
       for (const call of [
-        () => provider.dispatch(request(token)),
-        () => provider.dispatchStream(request(token)),
+        () => provider.chat!.dispatch(request(token)),
+        () => provider.chat!.dispatchStream(request(token)),
       ]) {
         const caught: unknown = await call().then(
           () => undefined,

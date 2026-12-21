@@ -6,7 +6,7 @@ import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   ALL_PROVIDER_AUTH_MODES,
-  ALL_PROVIDER_CAPABILITIES,
+  ALL_CHAT_CAPABILITIES,
   ALL_PROVIDER_KINDS,
   ALL_REASONING_FIELDS,
   ALL_REASONING_EFFORTS,
@@ -45,7 +45,7 @@ import {
   parseLlmResponse,
   parseMessage,
   parseModelSpec,
-  parseProviderCapability,
+  parseChatCapability,
   parseDelayHint,
   parseStreamingChunk,
   ProfileValidationError,
@@ -102,7 +102,7 @@ import {
   type FinishReason,
   type JsonValue,
   type LlmCassette,
-  type LlmProvider,
+  type Provider,
   type LlmProviderError,
   type EmbeddingResponse,
   type TranscriptionResponse,
@@ -113,7 +113,7 @@ import {
   type LlmResponse,
   type ModelInfo,
   type ModelSpec,
-  type ProviderCapability,
+  type ChatCapability,
   type ProviderKind,
   type ReasoningField,
   type ResponseFormat,
@@ -394,7 +394,7 @@ function runReconcileVectors(passed: string[], failed: string[]): void {
   };
   const catalog: ModelSpec[] = doc.catalog.map(parseModelSpec);
   for (const c of doc.cases) {
-    const listed = c.listed.map((id) => ({ id, capabilities: new Set<ProviderCapability>() }));
+    const listed = c.listed.map((id) => ({ id, capabilities: new Set<ChatCapability>() }));
     const got = reconcileCatalog(c.kind, catalog, listed);
     if (
       deepEqual(got.uncataloged, c.expected.uncataloged) &&
@@ -1272,7 +1272,7 @@ async function runCassetteReplayCase(
       continue;
     }
     if (step.op === "embedder") {
-      const { embedder }: LlmProvider = replayer;
+      const { embedder }: Provider = replayer;
       if ((embedder === undefined) !== step.expected_absent) {
         throw new Error(`step ${i}: expected ${JSON.stringify(step)}`);
       }
@@ -1286,10 +1286,10 @@ async function runCassetteReplayCase(
     try {
       switch (step.op) {
         case "dispatch":
-          got = await replayer.dispatch(parseLlmRequest(step.request), ac.signal);
+          got = await replayer.chat.dispatch(parseLlmRequest(step.request), ac.signal);
           break;
         case "dispatch_stream":
-          await replayer.dispatchStream(parseLlmRequest(step.request), ac.signal);
+          await replayer.chat.dispatchStream(parseLlmRequest(step.request), ac.signal);
           break;
         case "list_models":
           await replayer.listModels(ac.signal);
@@ -1719,10 +1719,10 @@ async function executeWireScenario(
       ? parseCredentialFixture(credRaw as Record<string, unknown>)
       : null;
 
-  let capabilitiesOverride: Set<ProviderCapability> | undefined;
-  if (Array.isArray(profV["capabilities_override"])) {
-    capabilitiesOverride = new Set(
-      (profV["capabilities_override"] as unknown[]).map(parseProviderCapability),
+  let chatCapabilitiesOverride: Set<ChatCapability> | undefined;
+  if (Array.isArray(profV["chat_capabilities_override"])) {
+    chatCapabilitiesOverride = new Set(
+      (profV["chat_capabilities_override"] as unknown[]).map(parseChatCapability),
     );
   }
 
@@ -1758,7 +1758,7 @@ async function executeWireScenario(
     }
   }
   const opts: ClientOptions = {
-    ...(capabilitiesOverride !== undefined ? { capabilitiesOverride } : {}),
+    ...(chatCapabilitiesOverride !== undefined ? { chatCapabilitiesOverride } : {}),
     ...(typeof co?.["unary_deadline_ms"] === "number"
       ? { unaryDeadlineMs: co["unary_deadline_ms"] }
       : {}),
@@ -1899,14 +1899,14 @@ async function executeWireScenario(
         sc["mcp_authorization"],
         mcpCloseTimers,
       );
-      response = await provider.dispatch(request, ac.signal);
+      response = await provider.chat!.dispatch(request, ac.signal);
     } else if (mode === "stream") {
       const request = withMcpAuthorization(
         parseLlmRequest(sc["request"]),
         sc["mcp_authorization"],
         mcpCloseTimers,
       );
-      const stream = await provider.dispatchStream(request, ac.signal);
+      const stream = await provider.chat!.dispatchStream(request, ac.signal);
       if (typeof sc["abandon_after_chunks"] === "number") {
         const iterator = stream[Symbol.asyncIterator]();
         for (let i = 0; i < sc["abandon_after_chunks"]; i++) {
@@ -2323,10 +2323,10 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         sampling: { temperature: 0.2 },
       });
 
-      const liveResp = await recorder.dispatch(req);
+      const liveResp = await recorder.chat!.dispatch(req);
       const cassette = recorder.toCassette("local-echo");
       using replayer = ReplayProvider.fromCassette("openai_compatible", cassette);
-      const replayResp = await replayer.dispatch(req);
+      const replayResp = await replayer.chat.dispatch(req);
       expect(replayResp).toEqual(liveResp);
       // Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
     } finally {
@@ -2410,8 +2410,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       messages: [userMessage("hi")],
     });
     for (const op of [
-      () => provider.dispatch(req),
-      () => provider.dispatchStream(req),
+      () => provider.chat!.dispatch(req),
+      () => provider.chat!.dispatchStream(req),
       () => provider.listModels(),
     ]) {
       try {
@@ -2439,7 +2439,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       return originalFill.call(this, value, start, end);
     };
     try {
-      const factories: Array<[string, (secret: string) => LlmProvider]> = [
+      const factories: Array<[string, (secret: string) => Provider]> = [
         ["openai", (secret) => openai(secret)],
         ["gemini", (secret) => gemini(secret)],
         ["geminiVertex", (secret) => geminiVertex("demo-proj", "europe-west4", secret)],
@@ -2691,9 +2691,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
           assertNever(e);
       }
     }
-    for (const cap of ALL_PROVIDER_CAPABILITIES) {
+    for (const cap of ALL_CHAT_CAPABILITIES) {
       switch (cap) {
-        case "basic_completion":
         case "streaming":
         case "tool_use":
         case "structured_outputs":
@@ -2849,7 +2848,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         id: "m1",
         context_window: 1000,
         max_output: 100,
-        capabilities: ["basic_completion"],
+        capabilities: ["streaming"],
         rogue_key: true,
       }),
     ).toThrow(/unknown field 'rogue_key'/);
@@ -2905,7 +2904,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         display_name: "One",
         context_window: 128000,
         max_output: 4096,
-        capabilities: ["basic_completion"],
+        capabilities: ["streaming"],
       }),
       parseModelSpec({
         id: "m-two",
@@ -2914,7 +2913,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         display_name: "Two",
         context_window: 128000,
         max_output: 4096,
-        capabilities: ["basic_completion"],
+        capabilities: ["streaming"],
       }),
     ];
     expect(() => resolveModelRoute("shared", dupCatalog, [dupProfile])).toThrow(

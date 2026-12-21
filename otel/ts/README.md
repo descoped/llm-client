@@ -26,7 +26,11 @@ sdk.start();
 const observer = new OpenTelemetryObserver({ providerNames: { "openai-compatible": "ollama" } });
 {
   using provider = openaiCompatible(process.env.LLM_BASE_URL!, undefined, { observer });
-  const reply = await provider.dispatch(
+  const chat = provider.chat;
+  if (chat === undefined) {
+    throw new Error("the provider has no chat");
+  }
+  const reply = await chat.dispatch(
     createRequest({ model: "llama3.2:1b", messages: [userMessage("Ping")], max_tokens: 32 }),
   );
   console.log(responseText(reply));

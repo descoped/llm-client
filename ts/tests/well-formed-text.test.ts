@@ -10,7 +10,7 @@ import {
   gemini,
   type Limiter,
   LlmClientError,
-  type LlmProvider,
+  type Provider,
   type Message,
   openai,
   openaiCompatible,
@@ -45,9 +45,9 @@ describe("well-formed request text", () => {
   it("refuses a lone surrogate in the body, unary and streamed", async () => {
     const provider = openaiCompatible(CLOSED);
     const req = request("m", [userMessage(LONE)]);
-    expect(await kindOf(() => provider.dispatch(req))).toBe("configuration");
+    expect(await kindOf(() => provider.chat!.dispatch(req))).toBe("configuration");
     const firstChunk = async () => {
-      for await (const chunk of await provider.dispatchStream(req)) {
+      for await (const chunk of await provider.chat!.dispatchStream(req)) {
         return chunk;
       }
       return undefined;
@@ -62,7 +62,7 @@ describe("well-formed request text", () => {
       { role: "assistant", content: [{ kind: "tool_use", id: "c1", name: "t", input: { k: "\udc00" } }] },
       { role: "user", content: [{ kind: "tool_result", tool_use_id: "c1", output: "ok", is_error: false }] },
     ]);
-    expect(await kindOf(() => provider.dispatch(req))).toBe("configuration");
+    expect(await kindOf(() => provider.chat!.dispatch(req))).toBe("configuration");
   });
 
   it("refuses a lone surrogate anywhere in a form: a field, an option and the name of an option", async () => {
@@ -80,18 +80,18 @@ describe("well-formed request text", () => {
 
   it("refuses a lone surrogate in a URL path segment and a query value", async () => {
     const vertexless = gemini("key", { base_url: CLOSED });
-    expect(await kindOf(() => vertexless.dispatch(request(`g-${LONE}`, [userMessage("hi")])))).toBe(
+    expect(await kindOf(() => vertexless.chat!.dispatch(request(`g-${LONE}`, [userMessage("hi")])))).toBe(
       "configuration",
     );
     const azure = azureOpenai(CLOSED, "dep", `2024-${LONE}`, "key");
-    expect(await kindOf(() => azure.dispatch(request("m", [userMessage("hi")])))).toBe("configuration");
+    expect(await kindOf(() => azure.chat!.dispatch(request("m", [userMessage("hi")])))).toBe("configuration");
     expect(await kindOf(() => azure.listModels())).toBe("configuration");
   });
 
   it("sends well-formed text that only looks like an escape", async () => {
     const provider = openaiCompatible(CLOSED);
     for (const text of ["back\\ud800slash", "\\\\ud800", "pair 😀 😀"]) {
-      const kind = await kindOf(() => provider.dispatch(request("m", [userMessage(text)])));
+      const kind = await kindOf(() => provider.chat!.dispatch(request("m", [userMessage(text)])));
       expect(kind, text).not.toBe("configuration");
     }
   });
@@ -120,7 +120,7 @@ describe("well-formed pagination cursors", () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  async function listKind(provider: LlmProvider): Promise<string> {
+  async function listKind(provider: Provider): Promise<string> {
     return kindOf(() => provider.listModels());
   }
 
@@ -192,8 +192,8 @@ describe("well-formed text is checked once an attempt is admitted", () => {
 
   // Every operation of the attempt loop, each with one string that is not well-formed.
   const operations: ReadonlyArray<readonly [string, (options: ClientOptions) => Promise<unknown>]> = [
-    ["dispatch", (o) => compat(o).dispatch(chat)],
-    ["dispatch_stream", async (o) => first(await compat(o).dispatchStream(chat))],
+    ["dispatch", (o) => compat(o).chat!.dispatch(chat)],
+    ["dispatch_stream", async (o) => first(await compat(o).chat!.dispatchStream(chat))],
     ["embed", (o) => compat(o).embedder!.embed({ model: "m", inputs: ["ok", LONE] })],
     ["generate_image", (o) => compat(o).imageGenerator!.generateImage({ model: "m", prompt: LONE })],
     [
@@ -203,10 +203,10 @@ describe("well-formed text is checked once an attempt is admitted", () => {
     ["transcribe", (o) => compat(o).transcriber!.transcribe({ model: "m", audio: WAV, prompt: LONE })],
     ["generate_speech", (o) => compat(o).speechGenerator!.generateSpeech(speech)],
     ["generate_speech_stream", async (o) => first(await compat(o).speechGenerator!.generateSpeechStream(speech))],
-    ["dispatch, JSON inside a string", (o) => compat(o).dispatch(replay)],
+    ["dispatch, JSON inside a string", (o) => compat(o).chat!.dispatch(replay)],
     [
       "dispatch, the model in the URL",
-      (o) => gemini("key", { base_url: base, ...o }).dispatch(request(`g-${LONE}`, [userMessage("hi")])),
+      (o) => gemini("key", { base_url: base, ...o }).chat!.dispatch(request(`g-${LONE}`, [userMessage("hi")])),
     ],
   ];
 
@@ -253,9 +253,9 @@ describe("lone surrogates in a vendor's answer", () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  async function streamedArgs(provider: LlmProvider): Promise<string> {
+  async function streamedArgs(provider: Provider): Promise<string> {
     let args = "";
-    for await (const chunk of await provider.dispatchStream(request("m", [userMessage("hi")]))) {
+    for await (const chunk of await provider.chat!.dispatchStream(request("m", [userMessage("hi")]))) {
       if (chunk.kind === "tool_use_delta") {
         args += chunk.partial_args;
       }
