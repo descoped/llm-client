@@ -2,12 +2,13 @@
 its protocol and local decision servers speak it: ``POST {base}/v1/systemone`` for decisions and
 ``GET {base}/v1/models`` for the model list. A `system_one` provider gives out a `Decider` and no
 other call interface. OpenRouter's decision route speaks the same protocol, so the `openrouter`
-decider writes its body and reads its answer here."""
+decider writes its body and reads its answer here, and the `openai` decider reads its body, its
+usage and its numbers with the readers here."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
@@ -512,10 +513,15 @@ def _keyed(
         if probability is None:
             raise fail(f"the probability of {key!r} is not a number from 0 to 1")
         read.append(probability)
-    total = sum(read)
+    _check_sum(read, fail)
+    return tuple(read)
+
+
+def _check_sum(probabilities: Sequence[float], fail: Callable[[str], LlmProviderError]) -> None:
+    """The probabilities of one answer add up to 1 within `_SUM_TOLERANCE`."""
+    total = sum(probabilities)
     if abs(total - 1.0) > _SUM_TOLERANCE:
         raise fail(f"the probabilities add up to {total}, not 1")
-    return tuple(read)
 
 
 def _parse_models(raw_body: bytes) -> list[ModelInfo]:

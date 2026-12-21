@@ -1,12 +1,13 @@
 """Decisions (spec §7.6): the request rules, the System One body and answer, errors, and what a
-`system_one` or `openrouter` provider gives out. The TCK pins the shared cases; these pin the
-Python forms."""
+`system_one`, `openrouter` or `openai` provider gives out. The TCK pins the shared cases; these
+pin the Python forms."""
 
 from __future__ import annotations
 
 import json
 import math
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -43,6 +44,7 @@ from descoped_llm_client import (
     azure_openai,
     check_decision_request,
     create_provider,
+    openai,
     openai_compatible,
     openrouter,
     parse_decision,
@@ -50,11 +52,13 @@ from descoped_llm_client import (
     system_one,
 )
 from descoped_llm_client.adapters._common import json_body
+from descoped_llm_client.adapters._openai_decisions import over_context, request_body
 from descoped_llm_client.adapters.openai_chat import (
     OpenAiChatProvider,
     _error_message,
     parse_decision_answer,
 )
+from descoped_llm_client.adapters.openai_responses import OpenAiResponsesProvider
 from descoped_llm_client.adapters.system_one import (
     SystemOneProvider,
     _classify_error,
@@ -260,7 +264,7 @@ def test_kinds_without_a_decider_have_no_answer() -> None:
     for kind in ProviderKind:
         with pytest.raises(LlmProviderError) as err:
             parse_decision(kind, request, b"{}")
-        decides = kind in (ProviderKind.SYSTEM_ONE, ProviderKind.OPENROUTER)
+        decides = kind in (ProviderKind.SYSTEM_ONE, ProviderKind.OPENROUTER, ProviderKind.OPENAI)
         expected = "parse" if decides else "configuration"
         assert err.value.kind == expected
 
@@ -381,12 +385,17 @@ async def test_a_chat_request_to_system_one_is_refused() -> None:
         assert err.value.kind == "configuration"
 
 
-async def test_only_openrouter_gives_out_a_decider_beside_its_chat() -> None:
+async def test_openrouter_and_openai_give_out_a_decider_beside_their_chat() -> None:
     async with openrouter("sk-or-canary") as routed:
         decider = routed.decider()
         assert decider is not None
         assert decider.capabilities() == ALL
         assert routed.chat() is not None
+    async with openai("sk-canary") as direct:
+        decider = direct.decider()
+        assert decider is not None
+        assert decider.capabilities() == replace(ALL, yes_no_definitions=False)
+        assert direct.chat() is not None
     async with openai_compatible("http://127.0.0.1:8080") as local:
         assert local.decider() is None
     async with azure_openai(
@@ -446,3 +455,86 @@ async def test_closing_openrouter_wipes_the_secret_and_ends_the_decider() -> Non
         await decider.decide(_request(YesNoQuestion(id="a", instructions="x")))
     assert err.value.kind == "configuration"
     assert "sk-or-canary" not in repr(err.value)
+
+
+def test_the_openai_body_lists_the_questions_in_order_and_takes_a_tuple_state() -> None:
+    request = DecisionRequest(
+        model="m",
+        state=JsonState(({"order": 1},)),
+        questions=(
+            ScoreQuestion(id="z", instructions="x", levels=("low", "high")),
+            YesNoQuestion(id="a", instructions="x"),
+        ),
+    )
+    assert json_body(request_body(request)) == (
+        b'{"model":"m","input":[{"role":"user","content":[{"type":"input_json",'
+        b'"data":[{"order":1}]}]}],"questions":['
+        b'{"type":"score","name":"z","instructions":"x","levels":[{"label":"low"},{"label":"high"}]},'
+        b'{"type":"predicate","name":"a","instructions":"x"}]}'
+    )
+
+
+async def test_openai_refuses_a_tuple_state_of_anything_but_objects() -> None:
+    async with openai("sk-canary", base_url="http://127.0.0.1:9") as provider:
+        decider = provider.decider()
+        assert decider is not None
+        with pytest.raises(LlmProviderError) as err:
+            await decider.decide(
+                DecisionRequest(
+                    model="m",
+                    state=JsonState(({"a": 1}, 2)),
+                    questions=(YesNoQuestion(id="a", instructions="x"),),
+                )
+            )
+    assert err.value.kind == "configuration"
+    assert "array of objects" in str(err.value)
+
+
+@pytest.mark.parametrize("value", [True, [1], {"a": 1}, None, "1"])
+def test_an_openai_level_index_is_a_number(value: object) -> None:
+    # True equals 1 in Python, and a list or an object is no dict key.
+    entries = [{"value": 0, "probability": 0.5}, {"value": value, "probability": 0.5}]
+    answer = {"type": "score", "name": "a", "probabilities": entries}
+    with pytest.raises(LlmProviderError) as err:
+        parse_decision(
+            ProviderKind.OPENAI,
+            _request(ScoreQuestion(id="a", instructions="x", levels=("low", "high"))),
+            json.dumps({"answers": [answer]}).encode(),
+        )
+    assert err.value.kind == "parse"
+
+
+def test_the_openai_over_context_error_is_a_400_without_a_code() -> None:
+    def error(status: int, **fields: object) -> LlmProviderError | None:
+        body = {"error": {"message": "Decision input exceeds the token limit.", **fields}}
+        return over_context(
+            ErrorResponse(
+                status=status,
+                body=json.dumps(body).encode(),
+                retry_after_ms=None,
+                kind=ProviderKind.OPENAI,
+            ),
+            "m",
+        )
+
+    found = error(400, type="invalid_request_error", code=None)
+    assert found is not None
+    assert found.kind == "context_exceeded"
+    assert error(500) is None
+    assert error(400, code="other") is None
+    assert error(400, type="server_error") is None
+    assert error(400, message=7) is None
+
+
+async def test_closing_openai_wipes_the_secret_and_ends_the_decider() -> None:
+    provider = openai("sk-canary")
+    decider = provider.decider()
+    assert decider is not None
+    assert isinstance(provider, OpenAiResponsesProvider)
+    owned = provider._credential
+    await provider.aclose()
+    assert owned.is_closed
+    with pytest.raises(LlmProviderError) as err:
+        await decider.decide(_request(YesNoQuestion(id="a", instructions="x")))
+    assert err.value.kind == "configuration"
+    assert "sk-canary" not in repr(err.value)
