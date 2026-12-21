@@ -70,7 +70,7 @@ pub use types::{
     ImageUsage, LlmRequest, LlmResponse, Mcp, McpServer, MediaSource, Message, ModelInfo,
     ModelSpec, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling,
     SpeechChunk, SpeechFormat, SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk,
-    TokenUsage, ToolChoice, ToolDefinition, ToolUseRef, TranscriptSegment, TranscriptWord,
-    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage, UpstreamRoute, UserLocation,
-    WebFetch, WebSearch,
+    TokenUsage, ToolChoice, ToolDefinition, ToolSearch, ToolUseRef, TranscriptSegment,
+    TranscriptWord, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage, UpstreamRoute,
+    UserLocation, WebFetch, WebSearch,
 };
