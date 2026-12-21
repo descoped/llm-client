@@ -14,7 +14,7 @@ assistants that work with them.
 
 ## Start here
 
-- [How it works](how-it-works.md): the parts a call passes through, and how five implementations stay alike.
+- [How it works](how-it-works.md): the parts a call passes through, and how the implementations stay alike.
 - [Design principles](design.md): the wire boundary llm-client owns and the factual reason for each invariant.
 - [Glossary](glossary.md): the terms llm-client uses, each defined once.
 
@@ -24,14 +24,14 @@ assistants that work with them.
 
 ### Core
 
-- [Providers and endpoints](guide/providers.md): the five provider kinds, profile rules, direct factories, and choosing
+- [Providers and endpoints](guide/providers.md): the provider kinds, profile rules, direct factories, and choosing
   Responses or Chat Completions.
 - [Credentials](guide/credentials.md): credential variants, provider compatibility rules, and auth mode projections.
 - [Requests](guide/requests.md): `LlmRequest`, messages, content blocks, sampling, and preflight checks.
 - [Responses](guide/responses.md): `LlmResponse`, projections, per-vendor token accounting, and finish reasons.
 - [Tool use](guide/tool-use.md): tool definitions, tool choice, multi-turn loops, and signature replay.
-- [Provider tools](guide/provider-tools.md): web search and fetch, code execution and file search on the provider's own
-  servers, with their options, sources, and paused answers.
+- [Provider tools](guide/provider-tools.md): web search and fetch, code execution, file search, MCP servers and tool
+  search on the provider's own servers, with their options, sources, and paused answers.
 - [Computer use](guide/computer-use.md): the provider's own actions on a screen, the screenshots you answer with, and
   safety checks.
 - [Reasoning](guide/reasoning.md): reasoning effort per dialect and verbatim thinking round trips.
@@ -48,7 +48,7 @@ assistants that work with them.
 ### Reliability and security
 
 - [Errors](guide/errors.md): the closed `LlmProviderError` vocabulary, related error sets, and error hygiene.
-- [Retries and timeouts](guide/retries-and-timeouts.md): `ClientOptions`, the four timeouts, the attempt loop, the
+- [Retries and timeouts](guide/retries-and-timeouts.md): `ClientOptions`, the timeouts, the attempt loop, the
   retry policies, delay hints, redirect refusal, and body limits.
 - [Limiters](guide/limiters.md): the `Limiter` contract, `AimdLimiter` and `AimdCore`, and writing your own limiter.
 - [Cancellation](guide/cancellation.md): per-language cancellation primitives, retry-wait interruption, and tie rules.
@@ -72,7 +72,8 @@ assistants that work with them.
 
 ## Working on llm-client
 
-- [Architecture](developer/architecture.md): internal layers, five implementation layouts, and runtime dependencies.
+- [Architecture](developer/architecture.md): internal layers, the layout of each implementation, and runtime
+  dependencies.
 - [Specification](developer/specification.md): how `spec/v0.1.md` and `spec/schemas/` are structured and validated.
 - [Conformance suite](developer/tck.md): Layer 1 vectors, Layer 2 wire scenarios, loopback server, and parity gate.
 - [Wire adapters](developer/wire-adapters.md): adapter translation rules and every union touched by a new kind.

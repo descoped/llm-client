@@ -1,6 +1,6 @@
 ---
 title: How it works
-description: The parts a call passes through in llm-client, and how the repository keeps five implementations alike.
+description: The parts a call passes through in llm-client, and how the repository keeps the implementations alike.
 order: 1
 ---
 
@@ -9,7 +9,7 @@ order: 1
 ![How a call travels from your code to the vendor and back](images/topology.svg)
 
 Your code builds an `LlmRequest` and calls `dispatch`, which returns one typed response, or `dispatch_stream`, which
-returns typed chunks. Four parts handle the call, in this order.
+returns typed chunks. These parts handle the call, in this order.
 
 - **Provider.** A direct factory (`openai`, `anthropic`, `gemini`, `openrouter` and the others) or `create_provider`
   builds it from a profile, which holds endpoint settings and no secret, and a credential, which holds the key. The
@@ -29,13 +29,13 @@ returns typed chunks. Four parts handle the call, in this order.
 `ImageGenerator` and a `SpeechGenerator`, whose calls go through the same adapter and egress and return vectors, text,
 images or audio.
 
-Two things sit around the call. `RecordingProvider` wraps any provider to record its exchanges in a cassette, and
-`ReplayProvider` replays a cassette offline. An observer you pass in the client options receives an event for every HTTP
-attempt and for every finished call.
+Cassettes and the observer sit around the call. `RecordingProvider` wraps any provider to record its exchanges in a
+cassette, and `ReplayProvider` replays a cassette offline. An observer you pass in the client options receives an event
+for every HTTP attempt and for every finished call.
 
-## How the repository keeps five implementations alike
+## How the repository keeps the implementations alike
 
-![One specification, one shared test suite, five implementations](images/repository.svg)
+![One specification, one shared test suite, an implementation per language](images/repository.svg)
 
 [`spec/v0.1.md`](../spec/v0.1.md) defines the behaviour. The shared tests in [`tck/`](../tck/README.md) check it: pure
 vectors for rules, wire scenarios that run each implementation against a loopback HTTP server, and a parity gate that

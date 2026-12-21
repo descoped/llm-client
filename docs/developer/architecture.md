@@ -8,7 +8,7 @@ order: 1
 
 ![Internal layers inside each language implementation](images/layers.svg)
 
-Each language implementation divides the wire boundary into six layers so vendor protocol code stays separate from
+Each language implementation divides the wire boundary into layers so vendor protocol code stays separate from
 transport, validation, and telemetry. Factories pair a validated profile with an isolated credential, pre-flight guards
 reject invalid requests early, and shared egress owns HTTP timeouts, the attempt loop with its retry policy and
 limiter, cancellation, and SSE framing.
@@ -40,7 +40,7 @@ dedicated Responses adapter.
 
 In Rust, TypeScript, Python, and Go, concrete adapter constructors reject a non-empty `ClientOptions.observer` so
 telemetry cannot be dropped silently. In Java, `module-info.java` prevents direct construction by keeping every
-`internal.*` package unexported. Across all five implementations, observers attach through the provider factories, which
+`internal.*` package unexported. In every implementation, observers attach through the provider factories, which
 wrap the built provider and route per-attempt hooks through shared egress.
 
 ## Runtime dependencies and HTTP stacks
@@ -58,12 +58,12 @@ automatic HTTP redirects and enforces the same timeout, body-cap, retry and admi
 
 TypeScript uses Node's `node:http` and `node:https` modules so egress controls connect, header, and raw-byte
 stream-idle timers directly and preserves exact request targets. Rust enables `serde_json`'s `float_roundtrip` feature
-and `ryu` so RFC 8785 cassette digests match the other four languages.
+and `ryu` so RFC 8785 cassette digests match the other languages.
 
 ## Next
 
 - [Specification](specification.md) describes how `spec/v0.1.md` and its JSON schemas define the contract.
 - [Conformance suite](tck.md) covers the shared test vectors, wire server scenarios, and parity gate.
 - [Wire adapters](wire-adapters.md) details per-provider endpoints, authentication headers, and payload translations.
-- [Changing behaviour](changing-behaviour.md) walks through the spec-first change order across all five
+- [Changing behaviour](changing-behaviour.md) walks through the spec-first change order across every
   implementations.

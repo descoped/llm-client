@@ -40,8 +40,8 @@ Transport layers sanitize failures before raising [errors](errors.md). Rust stri
 malformed keys (leading or trailing spaces, newlines, control bytes, and non-ASCII) before they ever reach the HTTP
 stack.
 
-All five HTTP clients disable automatic `3xx` redirects. Any redirect response fails closed as `LlmProviderError.status`
-so outbound authentication headers never cross origins or downgrade to `http://`.
+Every language's HTTP client disables automatic `3xx` redirects. Any redirect response fails closed as
+`LlmProviderError.status` so outbound authentication headers never cross origins or downgrade to `http://`.
 
 ## Provider-owned copy and memory wiping
 

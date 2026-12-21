@@ -9,7 +9,7 @@ section: Testing and observability
 
 A [cassette](../glossary.md#cassette) (`LlmCassette`) stores recorded unary `LlmResponse` values keyed by a
 cross-language SHA-256 digest of each `LlmRequest`. `RecordingProvider` captures exchanges from any `LlmProvider`, and
-`ReplayProvider` serves them offline without network access. Because all five implementations hash the same canonical
+`ReplayProvider` serves them offline without network access. Because every implementation hashes the same canonical
 JSON representation, a cassette recorded in one language replays in every other language.
 
 ```python

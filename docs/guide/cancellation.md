@@ -13,7 +13,7 @@ ecosystem's native cancellation primitive and maps cooperative aborts to `LlmPro
 
 ## Primitives across languages
 
-See [Names across languages](names.md) for full type and method signatures across all five implementations.
+See [Names across languages](names.md) for full type and method signatures in every language.
 
 | Language | Primitive | Optional or required | Native runtime notes |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ See [Names across languages](names.md) for full type and method signatures acros
 
 ## Lifecycle rules
 
-All five implementations enforce the same cancellation checkpoints across unary calls, streaming calls, and model
+Every implementation enforces the same cancellation checkpoints across unary calls, streaming calls, and model
 listings.
 
 - **Checked first on entry.** Each of these calls checks cancellation before the closed-provider check, before preflight

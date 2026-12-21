@@ -8,7 +8,7 @@ section: Reliability and security
 
 # Errors
 
-Every provider call reports failure through a closed `LlmProviderError` sum type with twelve variants. Matching on the
+Every provider call reports failure through a closed `LlmProviderError` sum type. Matching on the
 closed error kind separates caller mistakes, vendor refusals, transient upstream conditions, and cancellation without
 parsing message text.
 

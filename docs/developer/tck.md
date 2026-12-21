@@ -1,7 +1,7 @@
 ---
 title: Conformance suite
 description: >-
-  Layer 1 vectors, Layer 2 wire scenarios, the loopback server and the parity gate that hold all five implementations
+  Layer 1 vectors, Layer 2 wire scenarios, the loopback server and the parity gate that hold every implementation
   alike.
 order: 3
 ---
@@ -47,7 +47,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against a standalone 
 | `images.json` | `generate_image` on every kind that has it: new images and changed ones, every field, media types stated and read from the first bytes, drafts left out, refused prompts, answers without an image, preflight refusals, observer events, and the kinds without an `ImageGenerator`. |
 | `speech.json` | `generate_speech` on every kind that has it: request bodies with every field, the audio as the body of the answer and its media type as sent, unstated or of another kind, Gemini's audio part, answers without audio or cut off, preflight refusals, and the kinds without a `SpeechGenerator`; `generate_speech_stream` on the same kinds: the body as audio chunks while it arrives, Gemini's event stream, retries before the head, a body cut off or idle, and a stream left early. |
 | `gemini.json` | `generateContent` unary and `?alt=sse` streaming, `thoughtSignature` echo, tool-name recovery, safety filtering, encoded path segments, and `ResilientRetry` backoff on a `503`. |
-| `list-models.json` | `list_models` across all five adapters, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
+| `list-models.json` | `list_models` across every adapter, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |
 | `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, the shipped and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, broken connections, `302` refusal, observer events, and stream abandonment. |
 | `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
@@ -105,7 +105,7 @@ under `not_applicable`, never under `passed`, and the gate fails when the two li
 Use `just` recipes at the repository root to validate fixtures, test the loopback server, or run full language gates.
 
 ```sh
-just check            # validate fixtures, test tck/server, run all five implementations and parity gate
+just check            # validate fixtures, test tck/server, run every implementation and parity gate
 just tck-validate     # run tck/verify_parity.py on schemas, manifest, vectors, and wire files
 just tck-server-test  # run unit tests for llm-client-tck-server
 just tck-rust         # lint, test, and verify parity for Rust (also tck-ts, tck-python, tck-java, tck-go)
