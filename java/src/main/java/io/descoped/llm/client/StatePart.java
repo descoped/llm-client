@@ -42,25 +42,6 @@ public sealed interface StatePart permits StatePart.Text, StatePart.Json, StateP
     }
 
     /**
-     * Serializes this part to its canonical {@link JsonValue.JsonObject} representation.
-     *
-     * @return JSON object
-     */
-    default JsonValue.JsonObject toJson() {
-        return switch (this) {
-            case Text(var text) ->
-                    JsonValue.objectBuilder().put("kind", "text").put("text", text).build();
-            case Json(var value) ->
-                    JsonValue.objectBuilder().put("kind", "json").put("value", value).build();
-            case Image(var source) ->
-                    JsonValue.objectBuilder()
-                            .put("kind", "image")
-                            .put("source", source.toJson())
-                            .build();
-        };
-    }
-
-    /**
      * Strictly parses a part from JSON, refusing unknown fields and kinds, in an image's source
      * too.
      *

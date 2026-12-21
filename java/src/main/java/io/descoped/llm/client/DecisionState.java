@@ -54,30 +54,6 @@ public sealed interface DecisionState
     }
 
     /**
-     * Serializes this state to its canonical {@link JsonValue.JsonObject} representation.
-     *
-     * @return JSON object
-     */
-    default JsonValue.JsonObject toJson() {
-        return switch (this) {
-            case Text(var text) ->
-                    JsonValue.objectBuilder().put("kind", "text").put("text", text).build();
-            case Json(var value) ->
-                    JsonValue.objectBuilder().put("kind", "json").put("value", value).build();
-            case Parts(var parts) ->
-                    JsonValue.objectBuilder()
-                            .put("kind", "parts")
-                            .put(
-                                    "parts",
-                                    new JsonValue.JsonArray(
-                                            parts.stream()
-                                                    .map(part -> (JsonValue) part.toJson())
-                                                    .toList()))
-                            .build();
-        };
-    }
-
-    /**
      * Strictly parses a state from JSON, refusing unknown fields and kinds, in a part too.
      *
      * @param value JSON object

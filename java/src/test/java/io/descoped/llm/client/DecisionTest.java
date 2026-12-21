@@ -98,7 +98,7 @@ class DecisionTest {
     }
 
     @Test
-    void aStateHasItsJsonForm() {
+    void aStateIsReadFromItsJsonForm() {
         DecisionState state =
                 DecisionState.parts(
                         StatePart.text("a"),
@@ -112,11 +112,7 @@ class DecisionTest {
                         + "\"media_type\":\"image/png\",\"data\":\"iVBORw0KGgo=\"}},"
                         + "{\"kind\":\"image\",\"source\":{\"kind\":\"url\","
                         + "\"url\":\"https://example.com/a.png\"}}]}";
-        assertEquals(json, JsonCodec.stringify(state.toJson()));
-        for (DecisionState each :
-                List.of(state, DecisionState.text("a"), DecisionState.json(JsonValue.array()))) {
-            assertEquals(each, DecisionState.fromJson(each.toJson()));
-        }
+        assertEquals(state, DecisionState.fromJson(JsonCodec.parse(json)));
     }
 
     @Test
