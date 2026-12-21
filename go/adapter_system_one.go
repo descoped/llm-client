@@ -20,7 +20,8 @@ import (
 // TypeSafe's System One decision protocol (spec §7.6), as TypeSafe, the hosts that serve its protocol and local
 // decision servers speak it: POST {base}/v1/systemone for decisions and GET {base}/v1/models for the model list.
 // A system_one provider gives out a Decider and no other call interface. OpenRouter's decision route speaks the
-// same protocol, so the openrouter decider writes its body and reads its answer here.
+// same protocol, so the openrouter decider writes its body and reads its answer here, and the openai decider reads
+// its answers with the readers here.
 
 const SystemOneDefaultBaseURL = "https://api.typesafe.ai"
 
@@ -474,7 +475,7 @@ func readSystemOneDecision(req DecisionRequest, body map[string]any) (*DecisionR
 		if !ok {
 			return nil, NewParseError(fmt.Sprintf("the answer to %q is not an object", id))
 		}
-		answer, err := readDecisionAnswer(question, maps.Clone(fields))
+		answer, err := systemOneAnswers.read(question, maps.Clone(fields))
 		if err != nil {
 			return nil, err
 		}
@@ -554,10 +555,37 @@ func (r answerReader) vendor() map[string]any {
 	return r.fields
 }
 
-// readDecisionAnswer reads one answer, of the question's type or a refusal.
-func readDecisionAnswer(question Question, fields map[string]any) (Answer, error) {
+// answerForm is how a wire writes an answer, where System One's and OpenAI's differ.
+type answerForm struct {
+	// yesNoType is the type of the answer to a yes_no question, and yesNoField the field with its probability.
+	yesNoType, yesNoField string
+	// legend is whether the answer to a score question gives the levels again as legend.
+	legend bool
+	// byName reads the probabilities of the options with names, in their order.
+	byName func(value any, names []string) ([]float64, error)
+	// byLevel reads the probabilities of the levels 0 to count-1, in their order.
+	byLevel func(value any, count int) ([]float64, error)
+}
+
+// systemOneAnswers is System One's form: probabilities are an object, keyed by option name or level index.
+var systemOneAnswers = answerForm{
+	yesNoType:  "noul",
+	yesNoField: "noul",
+	legend:     true,
+	byName:     keyedProbabilities,
+	byLevel: func(value any, count int) ([]float64, error) {
+		indexes := make([]string, count)
+		for i := range indexes {
+			indexes[i] = strconv.Itoa(i)
+		}
+		return keyedProbabilities(value, indexes)
+	},
+}
+
+// read reads one answer, of the question's type or a refusal. It takes the fields over.
+func (f answerForm) read(question Question, fields map[string]any) (Answer, error) {
 	r := answerReader{id: question.QuestionID(), fields: fields}
-	wireType, err := wireAnswerType(question)
+	wireType, err := f.wireType(question)
 	if err != nil {
 		return nil, err
 	}
@@ -581,24 +609,24 @@ func readDecisionAnswer(question Question, fields map[string]any) (Answer, error
 	}
 	switch q := question.(type) {
 	case YesNoQuestion:
-		probability, err := r.probability("noul")
+		probability, err := r.probability(f.yesNoField)
 		if err != nil {
 			return nil, err
 		}
 		return YesNoAnswer{ID: r.id, Probability: probability, Confidence: confidence, Vendor: r.vendor()}, nil
 	case ChoiceQuestion:
-		return readChoiceAnswer(r, q, confidence)
+		return f.readChoice(r, q, confidence)
 	case ScoreQuestion:
-		return readScoreAnswer(r, q, confidence)
+		return f.readScore(r, q, confidence)
 	}
 	return nil, NewInternalError(fmt.Sprintf("unreachable question %T", question))
 }
 
-// wireAnswerType is the type the wire gives the answer to a question.
-func wireAnswerType(question Question) (string, error) {
+// wireType is the type the wire gives the answer to a question.
+func (f answerForm) wireType(question Question) (string, error) {
 	switch question.(type) {
 	case YesNoQuestion:
-		return "noul", nil
+		return f.yesNoType, nil
 	case ChoiceQuestion:
 		return "choice", nil
 	case ScoreQuestion:
@@ -607,7 +635,7 @@ func wireAnswerType(question Question) (string, error) {
 	return "", NewInternalError(fmt.Sprintf("unreachable question %T", question))
 }
 
-func readChoiceAnswer(r answerReader, q ChoiceQuestion, confidence *float64) (Answer, error) {
+func (f answerForm) readChoice(r answerReader, q ChoiceQuestion, confidence *float64) (Answer, error) {
 	answer := ChoiceAnswer{ID: r.id, Confidence: confidence}
 	if value, ok := r.take("choice"); ok {
 		name, isText := value.(string)
@@ -621,7 +649,7 @@ func readChoiceAnswer(r answerReader, q ChoiceQuestion, confidence *float64) (An
 		for _, option := range q.Options {
 			names = append(names, option.Name)
 		}
-		read, err := keyedProbabilities(value, names)
+		read, err := f.byName(value, names)
 		if err != nil {
 			return nil, r.fail(err.Error())
 		}
@@ -634,10 +662,12 @@ func readChoiceAnswer(r answerReader, q ChoiceQuestion, confidence *float64) (An
 	return answer, nil
 }
 
-func readScoreAnswer(r answerReader, q ScoreQuestion, confidence *float64) (Answer, error) {
+func (f answerForm) readScore(r answerReader, q ScoreQuestion, confidence *float64) (Answer, error) {
 	answer := ScoreAnswer{ID: r.id, Confidence: confidence}
-	// The levels again by index: the caller has them.
-	delete(r.fields, "legend")
+	if f.legend {
+		// The levels again by index: the caller has them.
+		delete(r.fields, "legend")
+	}
 	top := float64(len(q.Levels) - 1)
 	if value, ok := r.take("score"); ok {
 		score, isNumber := numberOf(value)
@@ -647,11 +677,7 @@ func readScoreAnswer(r answerReader, q ScoreQuestion, confidence *float64) (Answ
 		answer.Score = &score
 	}
 	if value, ok := r.take("probabilities"); ok {
-		indexes := make([]string, len(q.Levels))
-		for i := range indexes {
-			indexes[i] = strconv.Itoa(i)
-		}
-		read, err := keyedProbabilities(value, indexes)
+		read, err := f.byLevel(value, len(q.Levels))
 		if err != nil {
 			return nil, r.fail(err.Error())
 		}
@@ -672,7 +698,6 @@ func keyedProbabilities(value any, keys []string) ([]float64, error) {
 		return nil, errors.New("probabilities does not have one entry per option or level")
 	}
 	read := make([]float64, 0, len(keys))
-	sum := 0.0
 	for _, key := range keys {
 		entry, ok := object[key]
 		if !ok {
@@ -683,12 +708,20 @@ func keyedProbabilities(value any, keys []string) ([]float64, error) {
 			return nil, fmt.Errorf("the probability of %q is not a number from 0 to 1", key)
 		}
 		read = append(read, p)
+	}
+	return read, checkAddsUpToOne(read)
+}
+
+// checkAddsUpToOne refuses the probabilities of one answer that do not add up to 1 within decisionSumTolerance.
+func checkAddsUpToOne(probabilities []float64) error {
+	sum := 0.0
+	for _, p := range probabilities {
 		sum += p
 	}
 	if math.Abs(sum-1) > decisionSumTolerance {
-		return nil, fmt.Errorf("the probabilities add up to %v, not 1", sum)
+		return fmt.Errorf("the probabilities add up to %v, not 1", sum)
 	}
-	return read, nil
+	return nil
 }
 
 // probabilityOf is a JSON number from 0 to 1.

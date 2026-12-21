@@ -127,14 +127,14 @@ func TestDecideCallUsageReportsAbsentCountsAsZero(t *testing.T) {
 	}
 }
 
-func TestOnlySystemOneAndOpenRouterReadADecision(t *testing.T) {
+func TestOnlyKindsWithADeciderReadADecision(t *testing.T) {
 	req := textDecision(YesNoQuestion{ID: "a", Instructions: "x"})
 	for _, kind := range AllProviderKinds() {
 		_, err := ParseDecision(kind, req, []byte("{}"))
 		switch kind {
-		case ProviderKindSystemOne, ProviderKindOpenRouter:
+		case ProviderKindSystemOne, ProviderKindOpenRouter, ProviderKindOpenAI:
 			requireDecisionErrorKind(t, err, ErrKindParse)
-		case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic:
+		case ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic:
 			requireDecisionErrorKind(t, err, ErrKindConfiguration)
 		}
 	}
@@ -349,17 +349,21 @@ func TestSystemOneProviderHasNoChatPreflight(t *testing.T) {
 	requireDecisionErrorKind(t, err, ErrKindConfiguration)
 }
 
-func TestOnlyOpenRouterGivesOutADeciderBesideItsChat(t *testing.T) {
-	openRouter, err := OpenRouter("sk-or-canary")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer openRouter.Close()
-	if _, ok := openRouter.Decider(); !ok {
-		t.Fatal("no decider")
-	}
-	if _, ok := openRouter.Chat(); !ok {
-		t.Fatal("no chat")
+func TestOpenRouterAndOpenAIGiveOutADeciderBesideTheirChat(t *testing.T) {
+	for name, build := range map[string]func(string, ...DirectOption) (Provider, error){
+		"openrouter": OpenRouter, "openai": OpenAI,
+	} {
+		p, err := build("sk-canary")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		if _, ok := p.Decider(); !ok {
+			t.Fatalf("%s: no decider", name)
+		}
+		if _, ok := p.Chat(); !ok {
+			t.Fatalf("%s: no chat", name)
+		}
 	}
 	compatible, err := OpenAICompatible("http://127.0.0.1:8080", "")
 	if err != nil {
@@ -405,4 +409,32 @@ func TestOpenRouterErrorMessageHoldsTheProviderText(t *testing.T) {
 	if got := openRouterErrorMessage([]byte("Bad Gateway")); got != "Bad Gateway" {
 		t.Fatal(got)
 	}
+}
+
+// The over-context message of OpenAI's decision route is read by decide alone: a chat's 400 with it stays a status.
+func TestOpenAIDecisionOverContextIsNotTheChatsRule(t *testing.T) {
+	r := errorResponse{status: 400, kind: ProviderKindOpenAI, body: []byte(
+		`{"error":{"message":"Decision input exceeds the token limit.","type":"invalid_request_error","code":null}}`)}
+	pe := requireDecisionErrorKind(t, classifyOpenAIDecisionError(r, "m"), ErrKindContextExceeded)
+	if pe.Model != "m" {
+		t.Fatal(pe)
+	}
+	requireDecisionErrorKind(t, classifyOpenAIError(r, "m"), ErrKindStatus)
+}
+
+// Go only: a state of Go types is checked and sent as the JSON encoding/json writes of it.
+func TestOpenAIDecisionStateOfGoTypes(t *testing.T) {
+	type order struct {
+		ID int `json:"id"`
+	}
+	input, err := openAIDecisionInput(JSONState{Value: []order{{ID: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(input); string(got) !=
+		`[{"content":[{"data":[{"id":1}],"type":"input_json"}],"role":"user"}]` {
+		t.Fatalf("got %s", got)
+	}
+	_, err = openAIDecisionInput(JSONState{Value: []int{1}})
+	requireDecisionErrorKind(t, err, ErrKindConfiguration)
 }

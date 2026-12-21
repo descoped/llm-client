@@ -158,6 +158,14 @@ func (p *OpenAIResponsesProvider) embeddingsURL(string) (string, error) {
 	return base + "/v1/embeddings", nil
 }
 
+func (p *OpenAIResponsesProvider) decisionsURL() (string, error) {
+	base := OpenAIDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	return base + "/v1/decisions", nil
+}
+
 func (p *OpenAIResponsesProvider) checkOpen(ctx context.Context) error {
 	if ctx != nil && ctx.Err() != nil {
 		return NewCancelledError()
@@ -333,8 +341,8 @@ func (p *OpenAIResponsesProvider) Transcriber() (Transcriber, bool) {
 // SpeechGenerator reports none: OpenAI's own speech models are deprecated (spec §7.5).
 func (p *OpenAIResponsesProvider) SpeechGenerator() (SpeechGenerator, bool) { return nil, false }
 
-// Decider reports none: only system_one and openrouter have decisions (spec §7.6).
-func (p *OpenAIResponsesProvider) Decider() (Decider, bool) { return nil, false }
+// Decider returns OpenAI's decision route (spec §7.6, OpenAI); the provider always has one.
+func (p *OpenAIResponsesProvider) Decider() (Decider, bool) { return openAIDecider{p}, true }
 
 func (p *OpenAIResponsesProvider) ImageGenerator() (ImageGenerator, bool) {
 	return &httpImageGenerator{
