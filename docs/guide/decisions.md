@@ -8,8 +8,15 @@ section: Core
 # Decisions
 
 A decision model reads a state, a text or a JSON value, and returns calibrated probabilities for questions about it. It
-writes no text. The `system_one` provider kind speaks TypeSafe's System One decision protocol (`POST /v1/systemone`).
-Its provider gives out a `Decider` and no chat, and one `decide` call asks every question of a request about one state.
+writes no text. A provider that offers decisions gives out a `Decider`, and one `decide` call asks every question of a
+request about one state.
+
+| Kind | Route | Other calls |
+|---|---|---|
+| `system_one` | `POST /v1/systemone`: TypeSafe's System One decision protocol, at TypeSafe or a local server | `list_models` only |
+| `openrouter` | `POST /decisions`: OpenRouter's decision models, with the same questions and answers | Chat and the kind's other calls |
+
+Every other kind has no decider.
 
 ## Example
 
@@ -104,10 +111,11 @@ The order of `options` is kept on the wire, because it can change the answer. Ev
 sent and is absent when it sent none: llm-client computes no probability, pick, score, or confidence. `confidence` is a
 different figure at each provider, so read it as its provider defines it.
 
-Each answer and the response carry `vendor`: the fields the provider sent that no field names, as received. The
-response also has `model`, the model the provider names when it names one, and `usage`: `input_tokens`,
-`output_tokens` and `cached_input_tokens` when reported, and its own `vendor` for the usage fields no field names.
-`usage` is absent when the provider reports no `input_tokens`.
+Each answer and the response carry `vendor`: the fields the provider sent that no field names, as received. The response
+also has `model`, the model the provider names when it names one, and `usage`: `input_tokens`, `output_tokens` and
+`cached_input_tokens` when reported, and its own `vendor` for the usage fields no field names. `usage` is absent when
+the provider reports no `input_tokens`. `upstream_route` is set by `openrouter` only: the settled cost and the receipt,
+read as in [a chat response](responses.md#routing-metadata).
 
 `DecisionRequest` takes `model`, `state`, `questions`, and optional `provider_options` (see
 [Provider options](requests.md#provider-options)). The state is `text` or `json`; a `json` state is an object or an
@@ -115,9 +123,10 @@ array and is sent as JSON.
 
 ## Capabilities
 
-`decider.capabilities()` returns `DecisionCapabilities`, which the provider kind decides, never a model name. A
-`system_one` decider has every question type and every flag set. A model may still refuse a kind of question it does
-not take; that comes back as its answer.
+`decider.capabilities()` returns `DecisionCapabilities`, which the provider kind decides, never a model name. The
+deciders of `system_one` and `openrouter` have every question type and every flag set. A model may still not take a
+kind of question. The provider then says so in its answer: `refused` for that question, or an error for the call, which
+on OpenRouter is a `400` that reads as `status`.
 
 | Field | Meaning |
 |---|---|
@@ -147,13 +156,15 @@ read from its JSON form.
 | Condition | Error |
 |---|---|
 | The answer has `truncated: true` | `context_exceeded`: the model did not read the whole state |
-| An error text that says the state does not fit the model (TypeSafe, llama.cpp, Ollama) | `context_exceeded` |
+| An error text that says the state does not fit the model (TypeSafe, llama.cpp, Ollama, or a provider behind OpenRouter) | `context_exceeded` |
 | A question without an answer, an answer to a question not asked, or an answer of the wrong kind | `parse` |
 | A probability or `confidence` outside `0` to `1`, a `choice` that is no option, or a `score` outside the levels | `parse` |
 | `probabilities` without exactly one entry per option or level, or not adding up to `1` within `1e-6` | `parse` |
 | An answer body nested more than 64 levels deep | `parse` |
 | HTTP `429` | `rate_limited` (`rate`) |
-| Any other `5xx`, `529` included | `transient` |
+| HTTP `402` from OpenRouter | `configuration` |
+| HTTP `403` from OpenRouter for moderation | `filtered` |
+| Any other `5xx`, `529` included, and `408` from OpenRouter | `transient` |
 | Any other status | `status` |
 
 A server may also shorten a long state to fit the model without saying so. That answer looks like any other, and the
@@ -166,8 +177,12 @@ client cannot detect it. The full rules are in [the specification](../../spec/v0
 protocol, such as Ollama (`http://localhost:11434`) and llama.cpp's `llama-server`, work as they are. The `system_one`
 direct factory takes an optional API key and a `base_url`; an OAuth token goes through `create_provider`.
 
-`list_models` reads the `models` list of `GET /v1/models`, for each `name` only. TypeSafe and `llama-server` send that
-list; Ollama sends only OpenAI's `data` list, which fails with `parse`.
+An `openrouter` decider uses what the provider's chat uses: the `api_key`, the attribution headers, and the [provider
+preferences](retries-and-timeouts.md#clientoptions) of `ClientOptions`. To run the example above there, build the
+provider with `openrouter(api_key)` and name one of OpenRouter's decision models in `model`.
+
+On `system_one`, `list_models` reads the `models` list of `GET /v1/models`, for each `name` only. TypeSafe and
+`llama-server` send that list; Ollama sends only OpenAI's `data` list, which fails with `parse`.
 
 ## Cassettes and observer
 
