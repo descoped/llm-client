@@ -161,9 +161,9 @@ fn local_openai_compatible_example() -> Result<Arc<dyn Provider>, Box<dyn std::e
 }
 ```
 
-### Decisions (`system_one`, `openrouter`)
+### Decisions (`system_one`, `openrouter`, `openai`)
 
-A `system_one` provider speaks TypeSafe's System One decision protocol and gives out a `Decider` and no chat. `decide` asks typed questions about one state and returns the probabilities the model sent ([Decisions](../docs/guide/decisions.md)). An `openrouter` provider gives out a `Decider` too, over OpenRouter's `/decisions` route, with its cost and receipt in `upstream_route`, and so does an `openai` provider, over OpenAI's `/v1/decisions` route, whose yes/no questions take no definitions of yes and no.
+A `system_one` provider speaks TypeSafe's System One decision protocol and gives out a `Decider` and no chat. `decide` asks typed questions about one state and returns the probabilities the model sent ([Decisions](../docs/guide/decisions.md)). An `openrouter` provider gives out a `Decider` too, over OpenRouter's `/decisions` route, with its cost and receipt in `upstream_route`, and so does an `openai` provider, over OpenAI's `/v1/decisions` route, whose yes/no questions take no definitions of yes and no. On `openai` the state may also be `DecisionState::parts`: texts, JSON values and images (`StatePart`) in the order given; an image alone is one part.
 
 ```rust
 async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {

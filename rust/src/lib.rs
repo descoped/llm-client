@@ -28,8 +28,8 @@ pub use cassette::{
 pub use credential::{ProviderAuthMode, ProviderCredential};
 pub use decision::{
     Answer, ChoiceOption, ChoiceProbability, DecisionCapabilities, DecisionRequest,
-    DecisionResponse, DecisionState, DecisionUsage, Question, QuestionType, check_decision_request,
-    parse_decision,
+    DecisionResponse, DecisionState, DecisionUsage, Question, QuestionType, StatePart,
+    check_decision_request, parse_decision,
 };
 pub use egress::{
     MAX_DATA_RESPONSE_BODY_BYTES, MAX_ERROR_BODY_BYTES, MAX_RESPONSE_BODY_BYTES,
