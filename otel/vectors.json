@@ -1423,7 +1423,8 @@
             "attempts": 1,
             "usage": {
               "input_tokens": 130,
-              "output_tokens": 0
+              "output_tokens": 0,
+              "cached_tokens": 0
             }
           }
         }
