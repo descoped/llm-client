@@ -107,6 +107,8 @@ export interface DecisionUsage {
   readonly input_tokens: number;
   readonly output_tokens?: number;
   readonly cached_input_tokens?: number;
+  /** The fields of the provider's `usage` that no count here names, as received: a cost, for one. Absent when there are none. */
+  readonly vendor?: JsonObject;
 }
 
 /**
