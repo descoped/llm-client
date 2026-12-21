@@ -1,0 +1,701 @@
+// TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
+// and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for the
+// model list. A `system_one` provider gives out a `Decider` and no other call interface.
+
+import {
+  cloneCredential,
+  exposeCredential,
+  type ProviderAuthMode,
+  type ProviderCredential,
+} from "../credential.js";
+import {
+  ALL_QUESTION_TYPES,
+  checkDecisionRequest,
+  parseDecisionRequest,
+  type Answer,
+  type ChoiceProbability,
+  type DecisionCapabilities,
+  type DecisionRequest,
+  type DecisionResponse,
+  type DecisionUsage,
+  type Question,
+} from "../decision.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
+import { LlmClientError } from "../error.js";
+import { assertNever } from "../exhaustive.js";
+import { decisionTokens } from "../observer.js";
+import type { ProviderKind, ProviderProfile } from "../profile.js";
+import {
+  refuseCancelledOrClosed,
+  resolveClientOptions,
+  type ClientOptions,
+  type Decider,
+  type Provider,
+} from "../provider.js";
+import {
+  isPlainObject,
+  parseWireJson,
+  writtenAsInteger,
+  type JsonObject,
+  type ModelInfo,
+} from "../types.js";
+import {
+  asNonEmptyString,
+  asRecord,
+  decodeUtf8Lossy,
+  jsonInString,
+  modelsPageJson,
+  nonNegIntField,
+  parseVendorJson,
+  requireWellFormedJson,
+} from "./shared.js";
+import { withOptions } from "./provider_options.js";
+
+export const SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
+
+/** How far the probabilities of one answer may add up away from 1. */
+const SUM_TOLERANCE = 1e-6;
+
+/**
+ * The phrases of an error that says the state does not fit the model: TypeSafe's code, llama.cpp's `500` and
+ * Ollama's `400`. Matched on the lowercased text of the error.
+ */
+const CONTEXT_EXCEEDED_PHRASES = [
+  "max_tokens_exceeded",
+  "is too large to process",
+  "the prompt is longer than the context length",
+] as const;
+
+/** A JSON body is read as UTF-8 as it is: a byte order mark is not JSON (RFC 8259 §8.1). */
+const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export class SystemOneProvider implements Provider {
+  readonly #profile: ProviderProfile;
+  readonly #credential: ProviderCredential | undefined;
+  readonly #authMode: ProviderAuthMode;
+  readonly #egress: HttpEgress;
+  readonly decider: Decider;
+  #closed = false;
+
+  constructor(
+    profile: ProviderProfile,
+    credential: ProviderCredential | null | undefined,
+    options: ClientOptions = {},
+  ) {
+    if (profile.kind !== "system_one") {
+      throw LlmClientError.configuration("SystemOneProvider requires ProviderKind 'system_one'");
+    }
+    let authMode: ProviderAuthMode = "unspecified";
+    if (credential === null || credential === undefined) {
+      if (!profile.allowsAuthless) {
+        throw LlmClientError.configuration(
+          "system_one requires an api_key or oauth_bearer credential unless its base_url is a loopback address",
+        );
+      }
+    } else {
+      if (credential.isClosed) {
+        throw LlmClientError.configuration("credential has been closed");
+      }
+      const credKind = credential.kind;
+      switch (credKind) {
+        case "api_key":
+        case "oauth_bearer":
+          break;
+        case "gcp_adc":
+          throw LlmClientError.configuration(
+            `system_one requires an api_key or oauth_bearer credential, got ${credential.authMode()}`,
+          );
+        default:
+          assertNever(credKind, "unhandled ProviderCredentialKind");
+      }
+      authMode = credential.authMode();
+    }
+    const resolved = resolveClientOptions(options);
+    // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
+    this.#egress = new HttpEgress(resolved, profile);
+    this.#profile = profile;
+    this.#credential =
+      credential === null || credential === undefined ? undefined : cloneCredential(credential);
+    this.#authMode = authMode;
+    this.decider = {
+      capabilities: systemOneCapabilities,
+      decide: (request, signal) => this.#decide(request, signal),
+    };
+  }
+
+  name(): string {
+    return this.#profile.id;
+  }
+
+  kind(): ProviderKind {
+    return "system_one";
+  }
+
+  authMode(): ProviderAuthMode {
+    return this.#authMode;
+  }
+
+  async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    refuseCancelledOrClosed(signal, this.#closed);
+    return this.#egress.unary(
+      signal,
+      CallSpec.listModels(),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+      () => ({ url: this.#url("/v1/models"), method: "GET", headers: this.#authHeaders() }),
+      (resp) => classifySystemOneError(resp, ""),
+      parseSystemOneModels,
+      () => undefined,
+    );
+  }
+
+  async #decide(unchecked: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionResponse> {
+    refuseCancelledOrClosed(signal, this.#closed);
+    // A caller without types may pass anything.
+    const request = parseDecisionRequest(unchecked);
+    checkDecisionRequest(request, systemOneCapabilities());
+    const body = systemOneBody(request);
+    return this.#egress.unary(
+      signal,
+      CallSpec.decide(request.model),
+      // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
+      () => ({
+        url: this.#url("/v1/systemone"),
+        method: "POST",
+        headers: { ...this.#authHeaders(), "content-type": "application/json" },
+        body,
+      }),
+      (resp) => classifySystemOneError(resp, request.model),
+      (raw) => parseSystemOneAnswer(request, raw),
+      (response) => decisionTokens(response.usage),
+    );
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#credential?.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+
+  #url(path: string): string {
+    return `${this.#profile.baseUrl ?? SYSTEM_ONE_DEFAULT_BASE_URL}${path}`;
+  }
+
+  /** `Authorization: Bearer` with the secret of an `api_key` or `oauth_bearer`; none on a keyless loopback. */
+  #authHeaders(): Record<string, string> {
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
+    if (this.#credential === undefined) {
+      return {};
+    }
+    const exposed = exposeCredential(this.#credential);
+    switch (exposed.kind) {
+      case "api_key":
+        return { authorization: `Bearer ${exposed.key}` };
+      case "oauth_bearer":
+        return { authorization: `Bearer ${exposed.token}` };
+      case "gcp_adc":
+        throw LlmClientError.configuration("system_one rejects a gcp_adc credential");
+      default:
+        return assertNever(exposed, "unhandled ExposedCredential");
+    }
+  }
+}
+
+/** Every question type, definitions, JSON state and refusals: the wire has a form for each. */
+function systemOneCapabilities(): DecisionCapabilities {
+  return {
+    question_types: new Set(ALL_QUESTION_TYPES),
+    yes_no_definitions: true,
+    state_json: true,
+    refusal: true,
+  };
+}
+
+/**
+ * The body of `POST /v1/systemone`, with the members of `questions` and of a choice's `criteria` in the order
+ * given, and any that `provider_options` adds after them. A JavaScript object puts keys that look like array
+ * indexes first, so the order is written here, not left to `JSON.stringify`.
+ */
+export function systemOneBody(request: DecisionRequest): string {
+  const questions = Object.fromEntries(
+    request.questions.map((question) => [question.id, wireQuestion(question)]),
+  );
+  const state = request.state.kind === "text" ? request.state.text : request.state.value;
+  const body = withOptions({ model: request.model, state, questions }, request);
+  const byId = new Map(request.questions.map((question) => [question.id, question]));
+  const ids = request.questions.map((question) => question.id);
+  return requireWellFormedJson(
+    writeObject(body, [], (key, value) =>
+      key === "questions" && isPlainObject(value)
+        ? writeObject(value, ids, (id, fields) => {
+            const question = byId.get(id);
+            if (question?.kind !== "choice" || !isPlainObject(fields)) {
+              return JSON.stringify(fields);
+            }
+            const names = question.options.map((option) => option.name);
+            return writeObject(fields, [], (field, criteria) =>
+              field === "criteria" && isPlainObject(criteria)
+                ? writeObject(criteria, names, (_, v) => JSON.stringify(v))
+                : JSON.stringify(criteria),
+            );
+          })
+        : JSON.stringify(value),
+    ),
+  );
+}
+
+function wireQuestion(question: Question): Record<string, unknown> {
+  switch (question.kind) {
+    case "yes_no": {
+      const criteria = {
+        ...(question.true_means !== undefined ? { true: question.true_means } : {}),
+        ...(question.false_means !== undefined ? { false: question.false_means } : {}),
+      };
+      return {
+        type: "noul",
+        instructions: question.instructions,
+        ...(Object.keys(criteria).length > 0 ? { criteria } : {}),
+      };
+    }
+    case "choice":
+      return {
+        type: "choice",
+        instructions: question.instructions,
+        // fromEntries makes each name a key of its own, `__proto__` too.
+        criteria: Object.fromEntries(
+          question.options.map((option) => [option.name, option.description ?? null]),
+        ),
+      };
+    case "score":
+      return { type: "score", instructions: question.instructions, criteria: question.levels };
+    default:
+      return assertNever(question, "unhandled Question");
+  }
+}
+
+/** `map` as JSON text, the keys of `first` that it has first, in that order, then the others; `member` writes each value. */
+function writeObject(
+  map: Record<string, unknown>,
+  first: readonly string[],
+  member: (key: string, value: unknown) => string,
+): string {
+  const leading = new Set(first);
+  const keys = [
+    ...first.filter((key) => Object.hasOwn(map, key)),
+    ...Object.keys(map).filter((key) => !leading.has(key)),
+  ];
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${member(key, map[key])}`).join(",")}}`;
+}
+
+/** The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, "Reading the answer"). */
+export function parseSystemOneAnswer(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
+  const body = readUniqueKeys(raw);
+  if (!isPlainObject(body)) {
+    throw LlmClientError.parse("the decision answer is not a JSON object");
+  }
+  if (body["truncated"] === true) {
+    throw LlmClientError.contextExceeded(request.model);
+  }
+  const fields = new Fields(body);
+  const model = asNonEmptyString(fields.take("model"));
+  const usage = decisionUsage(asRecord(fields.take("usage")));
+  const answers = fields.take("answers");
+  if (!isPlainObject(answers)) {
+    throw LlmClientError.parse("the decision answer has no object of answers");
+  }
+  const asked = new Set(request.questions.map((question) => question.id));
+  const unasked = Object.keys(answers).find((id) => !asked.has(id));
+  if (unasked !== undefined) {
+    throw LlmClientError.parse(`an answer for ${JSON.stringify(unasked)}, which was not asked`);
+  }
+  const read = request.questions.map((question) => {
+    const id = JSON.stringify(question.id);
+    if (!Object.hasOwn(answers, question.id)) {
+      throw LlmClientError.parse(`no answer to ${id}`);
+    }
+    const answer = answers[question.id];
+    if (!isPlainObject(answer)) {
+      throw LlmClientError.parse(`the answer to ${id} is not an object`);
+    }
+    return readAnswer(question, new Fields(answer));
+  });
+  const vendor = fields.rest();
+  return {
+    ...(model !== undefined ? { model } : {}),
+    answers: read,
+    ...(usage !== undefined ? { usage } : {}),
+    ...(vendor !== undefined ? { vendor } : {}),
+  };
+}
+
+/** The JSON of a body whose objects each hold a key once: a wrong answer is not read as a right one. */
+function readUniqueKeys(raw: Uint8Array): unknown {
+  let text: string;
+  try {
+    text = strictDecoder.decode(raw);
+  } catch (err) {
+    throw LlmClientError.parse(
+      `invalid decision JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const value = parseVendorJson(text, "decision");
+  const repeated = repeatedKey(text);
+  if (repeated !== undefined) {
+    throw LlmClientError.parse(
+      `invalid decision JSON: the key ${JSON.stringify(repeated)} is given twice`,
+    );
+  }
+  return value;
+}
+
+/**
+ * The first key that an object of JSON text holds twice, or `undefined`. The text is valid JSON: a string is
+ * read to its closing quote, and a key is told from a value by the `{`, `,` or `:` before it.
+ */
+function repeatedKey(text: string): string | undefined {
+  // One entry per open object or array: the keys of an object, `undefined` for an array.
+  const open: Array<Set<string> | undefined> = [];
+  let expectKey = false;
+  for (let i = 0; i < text.length; i++) {
+    switch (text[i]) {
+      case "{":
+        open.push(new Set());
+        expectKey = true;
+        break;
+      case "[":
+        open.push(undefined);
+        expectKey = false;
+        break;
+      case "}":
+      case "]":
+        open.pop();
+        expectKey = false;
+        break;
+      case ",":
+        expectKey = open.at(-1) !== undefined;
+        break;
+      case ":":
+        expectKey = false;
+        break;
+      case '"': {
+        let end = i + 1;
+        while (text[end] !== '"') {
+          end += text[end] === "\\" ? 2 : 1;
+        }
+        const keys = open.at(-1);
+        if (expectKey && keys !== undefined) {
+          const key = JSON.parse(text.slice(i, end + 1)) as string;
+          if (keys.has(key)) {
+            return key;
+          }
+          keys.add(key);
+          expectKey = false;
+        }
+        i = end;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return undefined;
+}
+
+/** The fields of an object, taken one by one; the rest are the `vendor` fields. */
+class Fields {
+  readonly #object: Record<string, unknown>;
+  readonly #taken = new Set<string>();
+
+  constructor(object: Record<string, unknown>) {
+    this.#object = object;
+  }
+
+  /** The field, taken; one whose value is `null` is absent. */
+  take(name: string): unknown {
+    this.#taken.add(name);
+    const value = Object.hasOwn(this.#object, name) ? this.#object[name] : undefined;
+    return value === null ? undefined : value;
+  }
+
+  /** The fields not taken, as received; `undefined` when there are none. */
+  rest(): JsonObject | undefined {
+    const rest = Object.entries(this.#object).filter(([name]) => !this.#taken.has(name));
+    return rest.length > 0 ? (Object.fromEntries(rest) as JsonObject) : undefined;
+  }
+}
+
+/** `usage`, read as token counts; absent without `input_tokens` (spec §7.6). */
+function decisionUsage(usage: Record<string, unknown> | undefined): DecisionUsage | undefined {
+  const inputTokens = nonNegIntField(usage, "input_tokens");
+  if (inputTokens === undefined) {
+    return undefined;
+  }
+  const outputTokens = nonNegIntField(usage, "output_tokens");
+  const cachedTokens = nonNegIntField(asRecord(usage?.["input_tokens_details"]), "cached_tokens");
+  return {
+    input_tokens: inputTokens,
+    ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
+    ...(cachedTokens !== undefined ? { cached_input_tokens: cachedTokens } : {}),
+  };
+}
+
+/** One answer, of the question's type or a refusal. */
+function readAnswer(question: Question, answer: Fields): Answer {
+  const { id } = question;
+  const parse = (detail: string): LlmClientError =>
+    LlmClientError.parse(`the answer to ${JSON.stringify(id)}: ${detail}`);
+  const wireType = wireTypeOf(question);
+  const found = answer.take("type");
+  if (found === "refusal") {
+    return withVendor({ kind: "refused", id }, answer);
+  }
+  if (found !== wireType) {
+    throw parse(
+      `its type is ${found === undefined ? "absent" : jsonInString(found)}, not ${wireType} or refusal`,
+    );
+  }
+  const confidence = optional(answer.take("confidence"), (v) => {
+    if (!isProbability(v)) {
+      throw parse("confidence is not a number from 0 to 1");
+    }
+    return v;
+  });
+  switch (question.kind) {
+    case "yes_no": {
+      const probability = optional(answer.take("noul"), (v) => {
+        if (!isProbability(v)) {
+          throw parse("noul is not a number from 0 to 1");
+        }
+        return v;
+      });
+      return withVendor(
+        {
+          kind: "yes_no",
+          id,
+          ...(probability !== undefined ? { probability } : {}),
+          ...(confidence !== undefined ? { confidence } : {}),
+        },
+        answer,
+      );
+    }
+    case "choice": {
+      const names = question.options.map((option) => option.name);
+      const choice = optional(answer.take("choice"), (v) => {
+        if (typeof v !== "string" || !names.includes(v)) {
+          throw parse("choice is not the name of an option");
+        }
+        return v;
+      });
+      const probabilities = optional(answer.take("probabilities"), (v) =>
+        keyed(v, names, parse).map(
+          (probability, i): ChoiceProbability => ({ name: names[i]!, probability }),
+        ),
+      );
+      return withVendor(
+        {
+          kind: "choice",
+          id,
+          ...(choice !== undefined ? { choice } : {}),
+          ...(probabilities !== undefined ? { probabilities } : {}),
+          ...(confidence !== undefined ? { confidence } : {}),
+        },
+        answer,
+      );
+    }
+    case "score": {
+      // The levels again by index: the caller has them.
+      answer.take("legend");
+      const top = question.levels.length - 1;
+      const score = optional(answer.take("score"), (v) => {
+        if (typeof v !== "number" || v < 0 || v > top) {
+          throw parse(`score is not a number from 0 to ${top}`);
+        }
+        return v;
+      });
+      const indexes = question.levels.map((_, i) => String(i));
+      const probabilities = optional(answer.take("probabilities"), (v) => keyed(v, indexes, parse));
+      return withVendor(
+        {
+          kind: "score",
+          id,
+          ...(score !== undefined ? { score } : {}),
+          ...(probabilities !== undefined ? { probabilities } : {}),
+          ...(confidence !== undefined ? { confidence } : {}),
+        },
+        answer,
+      );
+    }
+    default:
+      return assertNever(question, "unhandled Question");
+  }
+}
+
+function wireTypeOf(question: Question): string {
+  switch (question.kind) {
+    case "yes_no":
+      return "noul";
+    case "choice":
+      return "choice";
+    case "score":
+      return "score";
+    default:
+      return assertNever(question, "unhandled Question");
+  }
+}
+
+/** The answer with the fields of the wire's answer that it does not name, when there are any. */
+function withVendor<A extends Answer>(answer: A, fields: Fields): A {
+  const vendor = fields.rest();
+  return vendor === undefined ? answer : { ...answer, vendor };
+}
+
+function optional<T>(value: unknown, read: (value: unknown) => T): T | undefined {
+  return value === undefined ? undefined : read(value);
+}
+
+function isProbability(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1;
+}
+
+/** The probabilities of an object whose keys are exactly `keys`, in their order, adding up to 1. */
+function keyed(
+  value: unknown,
+  keys: readonly string[],
+  parse: (detail: string) => LlmClientError,
+): number[] {
+  if (!isPlainObject(value)) {
+    throw parse("probabilities is not an object");
+  }
+  if (Object.keys(value).length !== keys.length) {
+    throw parse("probabilities does not have one entry per option or level");
+  }
+  const read = keys.map((key) => {
+    if (!Object.hasOwn(value, key)) {
+      throw parse(`probabilities has no entry for ${JSON.stringify(key)}`);
+    }
+    const p = value[key];
+    if (!isProbability(p)) {
+      throw parse(`the probability of ${JSON.stringify(key)} is not a number from 0 to 1`);
+    }
+    return p;
+  });
+  const sum = read.reduce((total, p) => total + p, 0);
+  if (Math.abs(sum - 1) > SUM_TOLERANCE) {
+    throw parse(`the probabilities add up to ${sum}, not 1`);
+  }
+  return read;
+}
+
+/** `GET /v1/models` in TypeSafe's shape: `models[].name`, read for the id alone (spec §7.1). */
+export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
+  const models = asRecord(modelsPageJson(raw, "models list"))?.["models"];
+  if (!Array.isArray(models)) {
+    throw LlmClientError.parse("models list response missing 'models' array");
+  }
+  return models.map((entry: unknown) => {
+    const id = asNonEmptyString(asRecord(entry)?.["name"]);
+    if (id === undefined) {
+      throw LlmClientError.parse("models list entry missing non-empty 'name'");
+    }
+    return { id };
+  });
+}
+
+/** A non-`2xx` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a model name. */
+export function classifySystemOneError(resp: ErrorResponse, model: string): LlmClientError {
+  const text = errorText(resp.body);
+  if (resp.status !== 429 && resp.status >= 400) {
+    const lower = text.toLowerCase();
+    if (CONTEXT_EXCEEDED_PHRASES.some((phrase) => lower.includes(phrase))) {
+      return LlmClientError.contextExceeded(model);
+    }
+  }
+  return classifyGenericStatus(resp, text);
+}
+
+/** The text of an error body, read from the shapes the servers of the protocol send. */
+export function errorText(body: Uint8Array): string {
+  let fields: Record<string, unknown> | undefined;
+  try {
+    fields = asRecord(parseWireJson(strictDecoder.decode(body)));
+  } catch {
+    fields = undefined;
+  }
+  if (fields === undefined) {
+    return decodeUtf8Lossy(body);
+  }
+  const detail = fields["detail"];
+  const error = fields["error"];
+  if (typeof detail === "string") {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    const text = validationText(detail);
+    if (text !== undefined) {
+      return text;
+    }
+  }
+  if (isPlainObject(detail)) {
+    return codedMessage(detail) ?? jsonInString(detail);
+  }
+  if (isPlainObject(error)) {
+    const text = codedMessage(error);
+    if (text !== undefined) {
+      return text;
+    }
+  }
+  const text = codedMessage(fields);
+  if (text !== undefined) {
+    return text;
+  }
+  if (typeof error === "string") {
+    return error;
+  }
+  return decodeUtf8Lossy(body);
+}
+
+/** FastAPI's validation entries: each `msg`, after its `loc` joined with `.` and `: `. */
+function validationText(entries: readonly unknown[]): string | undefined {
+  const texts = entries.flatMap((raw) => {
+    const entry = asRecord(raw);
+    const message = entry?.["msg"];
+    if (typeof message !== "string") {
+      return [];
+    }
+    const location = locationOf(entry?.["loc"]);
+    return [location === undefined ? message : `${location}: ${message}`];
+  });
+  return texts.length > 0 ? texts.join("; ") : undefined;
+}
+
+/** A non-empty `loc` of strings and integers, joined with `.`; anything else is none. */
+function locationOf(loc: unknown): string | undefined {
+  if (!Array.isArray(loc) || loc.length === 0) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  for (const [i, part] of loc.entries()) {
+    if (typeof part === "string") {
+      parts.push(part);
+    } else if (typeof part === "number" && Number.isSafeInteger(part) && writtenAsInteger(loc, String(i))) {
+      parts.push(String(part));
+    } else {
+      return undefined;
+    }
+  }
+  return parts.join(".");
+}
+
+/** An object's `message` string, after its `code`, or else its `type`, and `: ` when that is a non-empty string. */
+function codedMessage(object: Record<string, unknown>): string | undefined {
+  const message = object["message"];
+  if (typeof message !== "string") {
+    return undefined;
+  }
+  const prefix = asNonEmptyString(object["code"]) ?? asNonEmptyString(object["type"]);
+  return prefix === undefined ? message : `${prefix}: ${message}`;
+}

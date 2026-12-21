@@ -109,6 +109,7 @@ function hasInputType(kind: ProviderKind): boolean {
     case "openai":
     case "openai_compatible":
     case "anthropic":
+    case "system_one":
       return false;
     default:
       return assertNever(kind, "unhandled ProviderKind");

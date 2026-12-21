@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_PROVIDER_AUTH_MODES,
   ALL_CHAT_CAPABILITIES,
+  ALL_QUESTION_TYPES,
   ALL_PROVIDER_KINDS,
   ALL_REASONING_FIELDS,
   ALL_REASONING_EFFORTS,
@@ -19,6 +20,7 @@ import {
   azureOpenai,
   bodyDelayHint,
   captureSafeHeaders,
+  checkDecisionRequest,
   coerceViaToolUse,
   collectStream,
   createProvider,
@@ -37,6 +39,8 @@ import {
   openaiCompatible,
   openrouter,
   parseContentBlock,
+  parseDecision,
+  parseDecisionRequest,
   parseEmbeddingRequest,
   parseTranscriptionRequest,
   parseImageRequest,
@@ -61,6 +65,7 @@ import {
   requestToJson,
   ResilientRetry,
   resolveModelRoute,
+  systemOne,
   responseParseJson,
   responseText,
   responseContainerId,
@@ -98,8 +103,14 @@ import {
   type RetrySource,
   type Step,
   type UpstreamTimeoutPhase,
+  type Answer,
   type ContentBlock,
+  type DecisionCapabilities,
+  type DecisionResponse,
+  type DecisionState,
   type FinishReason,
+  type Question,
+  type QuestionType,
   type JsonValue,
   type LlmCassette,
   type Provider,
@@ -1163,7 +1174,12 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/request-decoding.json")) as {
     cases: Array<{
       id: string;
-      type?: "embedding_request" | "transcription_request" | "image_request" | "speech_request";
+      type?:
+        | "embedding_request"
+        | "transcription_request"
+        | "image_request"
+        | "speech_request"
+        | "decision_request";
       request: unknown;
       expected: { ok: boolean };
     }>;
@@ -1187,6 +1203,9 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
         case "speech_request":
           parseSpeechRequest(c.request);
           break;
+        case "decision_request":
+          parseDecisionRequest(c.request);
+          break;
         default:
           assertNever(c.type);
       }
@@ -1207,7 +1226,7 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
 }
 
 interface CassetteReplayStep {
-  op: "dispatch" | "dispatch_stream" | "list_models" | "embedder" | "close";
+  op: "dispatch" | "dispatch_stream" | "list_models" | "embedder" | "decider" | "close";
   request?: unknown;
   cancelled?: boolean;
   expected_absent?: boolean;
@@ -1278,6 +1297,13 @@ async function runCassetteReplayCase(
       }
       continue;
     }
+    if (step.op === "decider") {
+      const { decider }: Provider = replayer;
+      if ((decider === undefined) !== step.expected_absent) {
+        throw new Error(`step ${i}: expected ${JSON.stringify(step)}`);
+      }
+      continue;
+    }
     const ac = new AbortController();
     if (step.cancelled === true) {
       ac.abort();
@@ -1322,6 +1348,87 @@ async function runCassetteReplayCase(
       );
     }
   }
+}
+
+/** `decisions.json` (spec §7.6, §8.1): the rules of a decision request and the reading of an answer. */
+function runDecisionVectors(passed: string[], failed: string[]): void {
+  const path = join(REPO_ROOT, "tck/vectors/decisions.json");
+  const doc = loadJson(path) as { cases: Array<Record<string, unknown> & { id: string }> };
+  // A body is sent as the file writes it: `12.0` stays `12.0`, which a count refuses (spec §7).
+  const { rawJSON } = JSON as unknown as { rawJSON(text: string): unknown };
+  const written = JSON.parse(
+    readFileSync(path, "utf8"),
+    (_key: string, value: unknown, context?: { source?: string }) =>
+      typeof value === "number" ? rawJSON(context!.source!) : value,
+  ) as { cases: Array<{ body_json?: unknown }> };
+  for (const [i, c] of doc.cases.entries()) {
+    try {
+      runDecisionCase(c, written.cases[i]!.body_json);
+      passed.push(c.id);
+    } catch (err) {
+      console.error(`FAIL ${c.id}: ${err instanceof Error ? err.message : inspect(err)}`);
+      failed.push(c.id);
+    }
+  }
+}
+
+function runDecisionCase(c: Record<string, unknown>, writtenBody: unknown): void {
+  const request = parseDecisionRequest(c["request"]);
+  const exp = c["expected"] as { ok: boolean; response?: unknown; error?: Record<string, unknown> };
+  let got: DecisionResponse | undefined;
+  try {
+    switch (c["operation"]) {
+      case "check_decision_request":
+        checkDecisionRequest(request, decisionCapabilitiesFrom(c["capabilities"]));
+        break;
+      case "parse_decision": {
+        const body =
+          typeof c["body_text"] === "string" ? c["body_text"] : JSON.stringify(writtenBody);
+        got = parseDecision(
+          c["provider_kind"] as ProviderKind,
+          request,
+          new TextEncoder().encode(body),
+        );
+        break;
+      }
+      default:
+        throw new Error(`unknown operation ${String(c["operation"])}`);
+    }
+  } catch (err) {
+    if (!(err instanceof LlmClientError) || exp.ok) {
+      throw err;
+    }
+    if (err.kind !== exp.error?.["kind"]) {
+      throw new Error(`error ${JSON.stringify(err.error)}, expected ${JSON.stringify(exp.error)}`);
+    }
+    return;
+  }
+  if (!exp.ok) {
+    throw new Error(`succeeded, expected ${JSON.stringify(exp.error)}`);
+  }
+  if (exp.response !== undefined && !deepEqual(got, exp.response)) {
+    throw new Error(`response\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp.response)}`);
+  }
+}
+
+/** The JSON form of `DecisionCapabilities`, with `question_types` as a list. */
+function decisionCapabilitiesFrom(value: unknown): DecisionCapabilities {
+  const v = value as Record<string, unknown>;
+  const types = v["question_types"] as unknown[];
+  return {
+    question_types: new Set(
+      types.map((t) => {
+        const found = ALL_QUESTION_TYPES.find((known) => known === t);
+        if (found === undefined) {
+          throw new Error(`unknown question type ${String(t)}`);
+        }
+        return found;
+      }),
+    ),
+    yes_no_definitions: v["yes_no_definitions"] === true,
+    state_json: v["state_json"] === true,
+    refusal: v["refusal"] === true,
+  };
 }
 
 function runResponseHelperVectors(passed: string[], failed: string[]): void {
@@ -1816,7 +1923,7 @@ async function executeWireScenario(
 
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   // Taken before the provider is closed: closing must end it too.
-  const { embedder, transcriber, imageGenerator, speechGenerator } = provider;
+  const { embedder, transcriber, imageGenerator, speechGenerator, decider } = provider;
   const closeAfterMs = co?.["close_after_ms"];
   if (closeAfterMs === 0) {
     provider.close();
@@ -1833,6 +1940,7 @@ async function executeWireScenario(
   let transcribed: TranscriptionResponse | undefined;
   let drawn: ImageResponse | undefined;
   let spoken: SpeechResponse | undefined;
+  let decided: DecisionResponse | undefined;
   const heard: SpeechChunk[] = [];
   let caughtErr: LlmClientError | undefined;
 
@@ -1893,13 +2001,28 @@ async function executeWireScenario(
         }
         heard.push(next.value);
       }
+    } else if (mode === "decide") {
+      if ((decider === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+        throw new Error(`decider there: ${decider !== undefined}`);
+      }
+      if (decider === undefined) {
+        return;
+      }
+      decided = await decider.decide(parseDecisionRequest(sc["request"]), ac.signal);
     } else if (mode === "unary") {
+      const { chat } = provider;
+      if ((chat === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+        throw new Error(`chat there: ${chat !== undefined}`);
+      }
+      if (chat === undefined) {
+        return;
+      }
       const request = withMcpAuthorization(
         parseLlmRequest(sc["request"]),
         sc["mcp_authorization"],
         mcpCloseTimers,
       );
-      response = await provider.chat!.dispatch(request, ac.signal);
+      response = await chat.dispatch(request, ac.signal);
     } else if (mode === "stream") {
       const request = withMcpAuthorization(
         parseLlmRequest(sc["request"]),
@@ -2095,6 +2218,12 @@ async function executeWireScenario(
       }
     } else if (mode === "generate_speech_stream") {
       // The chunks, compared above, are the answer.
+    } else if (mode === "decide") {
+      if (!deepEqual(decided, exp["decision_response"])) {
+        throw new Error(
+          `decision response mismatch\ngot: ${JSON.stringify(decided)}\nexp: ${JSON.stringify(exp["decision_response"])}`,
+        );
+      }
     } else if (mode === "transcribe") {
       if (!deepEqual(transcribed, exp["transcription_response"])) {
         throw new Error(
@@ -2115,7 +2244,7 @@ async function executeWireScenario(
   } else if (outcome === "error") {
     if (caughtErr === undefined) {
       throw new Error(
-        `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? transcribed ?? drawn ?? response)}`,
+        `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? transcribed ?? drawn ?? decided ?? response)}`,
       );
     }
     const expErr = exp["error"] as Record<string, unknown>;
@@ -2258,6 +2387,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runSafeHeaderVectors(passed, failed, notApplicable);
       runCassetteVectors(passed, failed);
       runRequestDecodingVectors(passed, failed);
+      runDecisionVectors(passed, failed);
       await runCassetteReplayVectors(passed, failed);
       runResponseHelperVectors(passed, failed);
       runMessageHelperVectors(passed, failed);
@@ -2334,7 +2464,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     }
   });
 
-  it("constructs all 7 direct vendor factories, fails closed on invalid input, and wipes secrets on close", async () => {
+  it("constructs all 8 direct vendor factories, fails closed on invalid input, and wipes secrets on close", async () => {
     expect(MAX_MODEL_LIST_PAGES).toBe(20);
 
     {
@@ -2374,6 +2504,15 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       );
       expect(p7.kind()).toBe("openai_compatible");
       expect(p7.authMode()).toBe("api_key");
+
+      using p8 = systemOne("ts-key");
+      expect(p8.kind()).toBe("system_one");
+      expect(p8.authMode()).toBe("api_key");
+      expect(p8.decider).toBeDefined();
+      expect(p8.chat).toBeUndefined();
+
+      using p8Local = systemOne(undefined, { base_url: "http://127.0.0.1:11434" });
+      expect(p8Local.authMode()).toBe("unspecified");
     }
 
     // Fail-closed validation checks
@@ -2400,6 +2539,9 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     expectConfigErr(() =>
       azureOpenai("https://example.openai.azure.com", "..", "2024-10-21", "az-key"),
     );
+    expectConfigErr(() => systemOne());
+    expectConfigErr(() => systemOne(undefined, { base_url: "https://decisions.example.com" }));
+    expectConfigErr(() => systemOne("ts-key", { base_url: "http://decisions.example.com" }));
 
     // Closing a factory-constructed provider wipes secret bytes and fails closed on subsequent calls.
     const provider = openai("sk-wipe-canary-secret");
@@ -2451,6 +2593,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
           (secret) =>
             azureOpenai("https://example.openai.azure.com", "gpt-6-luna", "2024-10-21", secret),
         ],
+        ["systemOne", (secret) => systemOne(secret)],
       ];
       for (const [name, build] of factories) {
         const closeCanary = `sk-${name}-close-wipe-canary`;
@@ -2642,9 +2785,67 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "gemini":
         case "anthropic":
         case "openrouter":
+        case "system_one":
           break;
         default:
           assertNever(k);
+      }
+    }
+    for (const t of ALL_QUESTION_TYPES) {
+      switch (t) {
+        case "yes_no":
+        case "choice":
+        case "score":
+          break;
+        default:
+          assertNever(t);
+      }
+    }
+    const questions: Question[] = [
+      { kind: "yes_no", id: "a", instructions: "x" },
+      { kind: "choice", id: "b", instructions: "x", options: [{ name: "p" }, { name: "q" }] },
+      { kind: "score", id: "c", instructions: "x", levels: ["low", "high"] },
+    ];
+    for (const q of questions) {
+      const kind: QuestionType = q.kind;
+      switch (q.kind) {
+        case "yes_no":
+        case "choice":
+        case "score":
+          expect(kind).toBe(q.kind);
+          break;
+        default:
+          assertNever(q);
+      }
+    }
+    const states: DecisionState[] = [
+      { kind: "text", text: "x" },
+      { kind: "json", value: {} },
+    ];
+    for (const s of states) {
+      switch (s.kind) {
+        case "text":
+        case "json":
+          break;
+        default:
+          assertNever(s);
+      }
+    }
+    const answers: Answer[] = [
+      { kind: "yes_no", id: "a" },
+      { kind: "choice", id: "b" },
+      { kind: "score", id: "c" },
+      { kind: "refused", id: "d" },
+    ];
+    for (const a of answers) {
+      switch (a.kind) {
+        case "yes_no":
+        case "choice":
+        case "score":
+        case "refused":
+          break;
+        default:
+          assertNever(a);
       }
     }
     for (const p of ALL_UPSTREAM_TIMEOUT_PHASES) {

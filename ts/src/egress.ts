@@ -252,6 +252,7 @@ export function captureSafeHeaders(
       lower === "request-id" ||
       lower === "anthropic-request-id" ||
       lower === "x-request-id" ||
+      lower === "x-typesafe-request-id" ||
       lower.startsWith("x-ratelimit") ||
       lower.startsWith("anthropic-ratelimit");
     if (allowed) {
@@ -692,6 +693,10 @@ export class CallSpec {
     return new CallSpec("generate_speech_stream", model);
   }
 
+  static decide(model: string): CallSpec {
+    return new CallSpec("decide", model);
+  }
+
   /** The most bytes a `2xx` body of this call may have (spec §6.1). */
   get bodyLimit(): number {
     switch (this.operation) {
@@ -699,6 +704,7 @@ export class CallSpec {
       case "dispatch_stream":
       case "list_models":
       case "transcribe":
+      case "decide":
         return MAX_RESPONSE_BODY_BYTES;
       case "embed":
       case "generate_image":

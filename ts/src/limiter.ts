@@ -335,6 +335,7 @@ export class AimdCore {
           case "generate_image":
           case "generate_speech":
           case "generate_speech_stream":
+          case "decide":
             return { provider: info.provider, model: info.model };
           case "list_models":
             return { provider: info.provider, model: undefined };

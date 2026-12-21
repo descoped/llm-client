@@ -11,6 +11,7 @@ import {
   collectStream,
   createProvider,
   createRequest,
+  decisionAnswer,
   gemini,
   openai,
   parseModelSpec,
@@ -24,6 +25,7 @@ import {
   responseText,
   responseToolUses,
   systemMessage,
+  systemOne,
   toAssistantMessage,
   toolResultBlock,
   toolResultsMessage,
@@ -107,6 +109,76 @@ describe("ts/README.md quickstart snippets", () => {
           output_tokens: 9,
           cached_tokens: 0,
         });
+      },
+    );
+  });
+
+  it("runs the decisions snippet", async () => {
+    await withLoopbackServer(
+      (req, _body, res) => {
+        if (req.method === "POST" && req.url === "/v1/systemone" && req.headers.authorization === undefined) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              model: "laya",
+              answers: {
+                refund: { type: "noul", noul: 0.875 },
+                topic: {
+                  type: "choice",
+                  choice: "delivery",
+                  probabilities: { delivery: 0.75, billing: 0.125, other: 0.125 },
+                  confidence: 0.5,
+                },
+                urgency: { type: "score", score: 1.25, probabilities: { "0": 0.125, "1": 0.5, "2": 0.375 } },
+              },
+              usage: { input_tokens: 130, output_tokens: 0 },
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      },
+      async (baseUrl) => {
+        using provider = systemOne(undefined, { base_url: baseUrl });
+        const decider = provider.decider;
+        if (decider === undefined) {
+          throw new Error("the provider has no decider");
+        }
+        const response = await decider.decide({
+          model: "hf.co/ggml-org/Laya-GGUF:latest",
+          state: {
+            kind: "text",
+            text: "A customer writes: my parcel never arrived and I want my money back.",
+          },
+          questions: [
+            { kind: "yes_no", id: "refund", instructions: "Does the customer ask for a refund?" },
+            {
+              kind: "choice",
+              id: "topic",
+              instructions: "What is the message about?",
+              options: [
+                { name: "delivery", description: "Shipping and delivery" },
+                { name: "billing" },
+                { name: "other" },
+              ],
+            },
+            {
+              kind: "score",
+              id: "urgency",
+              instructions: "How urgent is the message?",
+              levels: ["low", "medium", "high"],
+            },
+          ],
+        });
+        const topic = decisionAnswer(response, "topic");
+        expect(topic?.kind === "choice" ? topic.choice : undefined).toBe("delivery");
+        expect(topic?.kind === "choice" ? topic.probabilities : undefined).toEqual([
+          { name: "delivery", probability: 0.75 },
+          { name: "billing", probability: 0.125 },
+          { name: "other", probability: 0.125 },
+        ]);
+        expect(response.answers.map((answer) => answer.id)).toEqual(["refund", "topic", "urgency"]);
       },
     );
   });
@@ -453,7 +525,7 @@ describe("ts/README.md quickstart snippets", () => {
   it("typechecks every verbatim TypeScript code block in ts/README.md", () => {
     const readme = readFileSync(README_PATH, "utf8");
     const tsBlocks = [...readme.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
-    expect(tsBlocks).toHaveLength(7);
+    expect(tsBlocks).toHaveLength(8);
 
     const combined = tsBlocks.join("\n");
     expect(combined).toContain('"gpt-6-luna"');
@@ -469,6 +541,7 @@ describe("ts/README.md quickstart snippets", () => {
     expect(combined).toContain("provider.listModels()");
     expect(combined).toContain("new ResilientRetry(");
     expect(combined).toContain("new AimdLimiter(");
+    expect(combined).toContain("decider.decide(");
 
     const tsRoot = join(__dirname, "..");
     const tscBin = join(tsRoot, "node_modules/.bin/tsc");

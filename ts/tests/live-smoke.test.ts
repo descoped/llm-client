@@ -294,6 +294,7 @@ function edgeVendor(kind: ProviderKind): EdgeVendor | undefined {
       return GEMINI_EDGES;
     case "openai_compatible":
     case "openrouter":
+    case "system_one":
       return undefined;
   }
 }
