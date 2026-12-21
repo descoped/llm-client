@@ -6397,6 +6397,85 @@
       }
     },
     {
+      "id": "wire/anthropic/err-mcp-authorization-closed-before-retry-stream",
+      "description": "The same as a stream: the credential closed while dispatch_stream waits to retry a 429 ends the call as configuration, and the retry is not sent",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck",
+          "close_after_ms": 200
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1000"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "Number of requests has exceeded your rate limit."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/tool-search-unary",
       "description": "Deferred tools and a deferred MCP server with the BM25 search tool; the search and its result become provider_tool blocks and the loaded tool's call a tool_use",
       "mode": "unary",

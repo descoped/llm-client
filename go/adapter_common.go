@@ -491,8 +491,9 @@ func (t mcpToken) MarshalJSON() ([]byte, error) {
 	return marshalJSONNoEscape(t.prefix + string(token))
 }
 
-// attemptBody encodes the request body what for one attempt, reading each MCP server's token now: a
-// credential closed by then is the configuration error of its mcpToken, any other failure internal.
+// attemptBody encodes a request body for one attempt and reads each MCP server's token as it does: a
+// credential closed by then fails with the configuration error of its mcpToken, and any other failure
+// to encode is internal, named after what, the kind of request.
 func attemptBody(body map[string]any, what string) ([]byte, error) {
 	encoded, err := marshalJSONNoEscape(body)
 	if err != nil {

@@ -110,29 +110,39 @@ func parseTCKCredential(m map[string]any) (*ProviderCredential, error) {
 // setMCPAuthorization gives the request's MCP servers the credentials the scenario names
 // (mcp_authorization), which the JSON form of a request cannot hold. An entry with closed: true is
 // closed once set; one with close_after_ms is closed that long after the call starts, which is now.
-func setMCPAuthorization(req LlmRequest, auth any) error {
+// The caller calls stop when the call ends, so a timer that has not fired yet is cancelled.
+func setMCPAuthorization(req LlmRequest, auth any) (stop func(), err error) {
+	var timers []*time.Timer
+	stop = func() {
+		for _, timer := range timers {
+			timer.Stop()
+		}
+	}
 	byName, _ := auth.(map[string]any)
 	for name, value := range byName {
 		server := findMCPServer(req, name)
 		if server == nil {
-			return fmt.Errorf("mcp_authorization names no server %q", name)
+			stop()
+			return nil, fmt.Errorf("mcp_authorization names no server %q", name)
 		}
 		spec, _ := value.(map[string]any)
 		credential, err := parseTCKCredential(spec)
 		if err != nil {
-			return fmt.Errorf("mcp_authorization: %w", err)
+			stop()
+			return nil, fmt.Errorf("mcp_authorization: %w", err)
 		}
 		if closed, _ := spec["closed"].(bool); closed {
 			if err := credential.Close(); err != nil {
-				return fmt.Errorf("mcp_authorization: %w", err)
+				stop()
+				return nil, fmt.Errorf("mcp_authorization: %w", err)
 			}
 		}
 		if closeAfterMs, ok := jsonUint64(spec, "close_after_ms"); ok {
-			time.AfterFunc(time.Duration(closeAfterMs)*time.Millisecond, func() { _ = credential.Close() })
+			timers = append(timers, time.AfterFunc(time.Duration(closeAfterMs)*time.Millisecond, func() { _ = credential.Close() }))
 		}
 		server.Authorization = credential
 	}
-	return nil
+	return stop, nil
 }
 
 // closeMCPAuthorization closes the credentials setMCPAuthorization gave the request's MCP servers.
@@ -739,9 +749,11 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 		if err := json.Unmarshal(reqBytes, &req); err != nil {
 			t.Fatalf("%s: unmarshal LlmRequest: %v", id, err)
 		}
-		if err := setMCPAuthorization(req, c["mcp_authorization"]); err != nil {
+		stopMCPTimers, err := setMCPAuthorization(req, c["mcp_authorization"])
+		if err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
+		stopMCPTimers()
 		marshaled, err := json.Marshal(req)
 		if err != nil {
 			t.Fatalf("%s: marshal LlmRequest: %v", id, err)
@@ -1661,9 +1673,11 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	if err := json.Unmarshal(reqBytes, &req); err != nil {
 		return fmt.Errorf("parse LlmRequest: %w", err)
 	}
-	if err := setMCPAuthorization(req, sc["mcp_authorization"]); err != nil {
+	stopMCPTimers, err := setMCPAuthorization(req, sc["mcp_authorization"])
+	if err != nil {
 		return err
 	}
+	defer stopMCPTimers()
 
 	received := []StreamingChunk{}
 	abandoned := false

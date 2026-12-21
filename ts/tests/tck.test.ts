@@ -169,9 +169,14 @@ function deepEqual(a: unknown, b: unknown): boolean {
 /**
  * The request with the credentials the scenario names for its MCP servers (`mcp_authorization`),
  * which the JSON form of a request cannot hold. An entry with `closed: true` is closed once set;
- * one with `close_after_ms` is closed that long after the call starts, which is now.
+ * one with `close_after_ms` is closed that long after the call starts, which is now, by a timer
+ * added to `closeTimers` for the caller to clear when the call ends.
  */
-function withMcpAuthorization(request: LlmRequest, auth: unknown): LlmRequest {
+function withMcpAuthorization(
+  request: LlmRequest,
+  auth: unknown,
+  closeTimers?: ReturnType<typeof setTimeout>[],
+): LlmRequest {
   if (auth === undefined || auth === null) {
     return request;
   }
@@ -183,7 +188,10 @@ function withMcpAuthorization(request: LlmRequest, auth: unknown): LlmRequest {
       }
       const closeAfterMs = value["close_after_ms"];
       if (typeof closeAfterMs === "number") {
-        setTimeout(() => credential.close(), closeAfterMs);
+        if (closeTimers === undefined) {
+          throw new Error("close_after_ms needs closeTimers");
+        }
+        closeTimers.push(setTimeout(() => credential.close(), closeAfterMs));
       }
       return [name, credential];
     }),
@@ -1816,6 +1824,7 @@ async function executeWireScenario(
     closeTimer = setTimeout(() => provider.close(), closeAfterMs);
   }
 
+  const mcpCloseTimers: ReturnType<typeof setTimeout>[] = [];
   const received: StreamingChunk[] = [];
   let abandoned = false;
   let response: LlmResponse | undefined;
@@ -1885,10 +1894,18 @@ async function executeWireScenario(
         heard.push(next.value);
       }
     } else if (mode === "unary") {
-      const request = withMcpAuthorization(parseLlmRequest(sc["request"]), sc["mcp_authorization"]);
+      const request = withMcpAuthorization(
+        parseLlmRequest(sc["request"]),
+        sc["mcp_authorization"],
+        mcpCloseTimers,
+      );
       response = await provider.dispatch(request, ac.signal);
     } else if (mode === "stream") {
-      const request = withMcpAuthorization(parseLlmRequest(sc["request"]), sc["mcp_authorization"]);
+      const request = withMcpAuthorization(
+        parseLlmRequest(sc["request"]),
+        sc["mcp_authorization"],
+        mcpCloseTimers,
+      );
       const stream = await provider.dispatchStream(request, ac.signal);
       if (typeof sc["abandon_after_chunks"] === "number") {
         const iterator = stream[Symbol.asyncIterator]();
@@ -1932,6 +1949,7 @@ async function executeWireScenario(
     }
   } finally {
     clearTimeout(closeTimer);
+    mcpCloseTimers.forEach(clearTimeout);
     if (cancelTimer !== undefined) {
       clearTimeout(cancelTimer);
     }
