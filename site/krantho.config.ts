@@ -1,8 +1,8 @@
 import { defineKranthoConfig } from '@krantho/config'
 
 const description =
-  "A direct LLM client for Rust, TypeScript, Python, Java, Kotlin and Go: validated parameters and credentials in, the vendor's " +
-  'own wire request out, a typed response or a stream of typed chunks back.'
+  'Call any LLM the same way from Rust, TypeScript, Python, Java, Kotlin and Go. One typed API reaches the hosted ' +
+  'vendors and the models you run yourself, and its calls work the same way in every language.'
 
 /**
  * The site of llm-client: a landing page and the documentation. The documentation pages are the markdown files
@@ -36,7 +36,7 @@ export default defineKranthoConfig({
             name: 'llm-client',
             description,
             applicationCategory: 'DeveloperApplication',
-            programmingLanguage: ['Rust', 'TypeScript', 'Python', 'Java', 'Go'],
+            programmingLanguage: ['Rust', 'TypeScript', 'Python', 'Java', 'Kotlin', 'Go'],
             license: 'https://github.com/descoped/llm-client/blob/main/LICENSE',
             author: { '@type': 'Organization', name: 'Descoped', url: 'https://descoped.io' },
           },
