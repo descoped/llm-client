@@ -242,6 +242,41 @@ class _KeyState:
     def has_room(self, now_ms: int) -> bool:
         return self.paused_at(now_ms) is None and self.in_flight < self.places()
 
+    def count_good(self, max_limit: int) -> None:
+        """A good answer: when the good count reaches ``floor(limit)``, the limit grows by one, up
+        to ``max_limit``, and the count restarts."""
+        self.good += 1
+        if self.good >= self.places():
+            self.limit = min(self.limit + 1.0, float(max_limit))
+            self.good = 0
+
+    def cut(self, factor: float, min_limit: int) -> None:
+        """A busy answer admitted in the current epoch: the limit shrinks by ``factor``, down to
+        ``min_limit``, the good count restarts and the epoch advances."""
+        self.limit = max(self.limit * factor, float(min_limit))
+        self.good = 0
+        self.epoch += 1
+
+    def pause(self, until_ms: int) -> None:
+        """Pauses the key until ``until_ms``; a later pause end is kept."""
+        current = self.paused_until_ms
+        self.paused_until_ms = until_ms if current is None else max(current, until_ms)
+
+    def refuse_overdue(self, now_ms: int, max_queue_wait_ms: int) -> list[Refusal]:
+        """Refuses each attempt that has waited ``max_queue_wait`` or longer, with the remaining
+        pause rounded up to seconds; the others keep their place in arrival order."""
+        until = self.paused_at(now_ms)
+        retry_after_seconds = None if until is None else _ceil_seconds(until - now_ms)
+        refused: list[Refusal] = []
+        kept: deque[tuple[int, int]] = deque()
+        for attempt_id, queued_at in self.waiting:
+            if now_ms - queued_at >= max_queue_wait_ms:
+                refused.append(Refusal(id=attempt_id, retry_after_seconds=retry_after_seconds))
+            else:
+                kept.append((attempt_id, queued_at))
+        self.waiting = kept
+        return refused
+
 
 def _ceil_seconds(ms: int) -> int:
     return -(-ms // 1000)
@@ -353,32 +388,22 @@ class AimdCore:
         not admitted is ignored."""
         entry = self._admitted.pop(id, None)
         state = None if entry is None else self._keys.get(entry[0])
-        if entry is not None and state is not None:
-            admitted_epoch = entry[1]
-            state.in_flight = max(state.in_flight - 1, 0)
-            error = outcome.error
-            if error is None:
-                status = outcome.http_status
-                if status is not None and 200 <= status < 300:
-                    state.good += 1
-                    if state.good >= state.places():
-                        state.limit = min(state.limit + 1.0, float(self._params.max_limit))
-                        state.good = 0
-            elif _is_busy(error):
-                hint = outcome.retry_after_ms
-                if admitted_epoch == state.epoch:
-                    factor = (
-                        self._params.decrease_factor
-                        if hint is None
-                        else self._params.hinted_decrease_factor
-                    )
-                    state.limit = max(state.limit * factor, float(self._params.min_limit))
-                    state.good = 0
-                    state.epoch += 1
-                if hint is not None:
-                    until = now_ms + min(hint, self._max_pause_ms)
-                    current = state.paused_until_ms
-                    state.paused_until_ms = until if current is None else max(current, until)
+        if entry is None or state is None:
+            return self.advance(now_ms)
+        state.in_flight = max(state.in_flight - 1, 0)
+        error = outcome.error
+        hint = outcome.retry_after_ms
+        status = outcome.http_status
+        if error is None and status is not None and 200 <= status < 300:
+            state.count_good(self._params.max_limit)
+        elif error is not None and _is_busy(error):
+            # One cut per epoch, so that a burst of answers to one overload cuts the limit once.
+            if entry[1] == state.epoch:
+                params = self._params
+                factor = params.decrease_factor if hint is None else params.hinted_decrease_factor
+                state.cut(factor, params.min_limit)
+            if hint is not None:
+                state.pause(now_ms + min(hint, self._max_pause_ms))
         return self.advance(now_ms)
 
     def advance(self, now_ms: int) -> Step:
@@ -392,20 +417,12 @@ class AimdCore:
                 state.paused_until_ms = None
         for key, state in states:
             while state.waiting and state.has_room(now_ms):
-                id, _ = state.waiting.popleft()
+                attempt_id, _ = state.waiting.popleft()
                 state.in_flight += 1
-                self._admitted[id] = (key, state.epoch)
-                step.admitted.append(id)
+                self._admitted[attempt_id] = (key, state.epoch)
+                step.admitted.append(attempt_id)
         for _, state in states:
-            until = state.paused_at(now_ms)
-            retry_after_seconds = None if until is None else _ceil_seconds(until - now_ms)
-            kept: deque[tuple[int, int]] = deque()
-            for id, queued_at in state.waiting:
-                if now_ms - queued_at >= self._max_queue_wait_ms:
-                    step.refused.append(Refusal(id=id, retry_after_seconds=retry_after_seconds))
-                else:
-                    kept.append((id, queued_at))
-            state.waiting = kept
+            step.refused.extend(state.refuse_overdue(now_ms, self._max_queue_wait_ms))
         return step
 
     def withdraw(self, id: int, now_ms: int) -> Step:
@@ -497,18 +514,18 @@ class AimdLimiter:
     async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
-        id = next(self._ids)
+        attempt_id = next(self._ids)
         queued_at = self._now_ms()
         with self._lock:
-            admission = self._core.try_acquire(info, id, queued_at)
+            admission = self._core.try_acquire(info, attempt_id, queued_at)
             match admission:
                 case AdmissionAdmitted():
-                    return _AimdPermit(self, id)
+                    return _AimdPermit(self, attempt_id)
                 case AdmissionRefused(retry_after_seconds=seconds):
                     raise _refused(seconds)
                 case AdmissionQueued():
                     waiter = _Waiter(asyncio.get_running_loop())
-                    self._waiters[id] = waiter
+                    self._waiters[attempt_id] = waiter
                 case _:
                     assert_never(admission)
             queue_end = queued_at + self._core.max_queue_wait_ms
@@ -518,31 +535,40 @@ class AimdLimiter:
                 with self._lock:
                     decision = waiter.decision
                     if decision is not None:
-                        del self._waiters[id]
+                        del self._waiters[attempt_id]
                         taken = True
-                        match decision:
-                            case AdmissionAdmitted():
-                                return _AimdPermit(self, id)
-                            case AdmissionRefused(retry_after_seconds=seconds):
-                                raise _refused(seconds)
-                            case _:
-                                assert_never(decision)
+                        return self._take(attempt_id, decision)
                     waiter.event.clear()
                     paused = self._core.snapshot(info).paused_until_ms
                     wake_ms = queue_end if paused is None else min(paused, queue_end)
-                timeout = max(wake_ms - self._now_ms(), 0) / 1000
-                if await self._wait(waiter.event, cancel, timeout):
+                try:
+                    async with asyncio.timeout(max(wake_ms - self._now_ms(), 0) / 1000):
+                        await self._wait(waiter.event, cancel)
                     continue
+                except TimeoutError:
+                    # Cancellation wins a tie with the timeout.
+                    if cancel is not None and cancel.is_cancelled:
+                        raise LlmProviderError.cancelled() from None
                 now = self._now_ms()
                 with self._lock:
                     self._deliver(self._core.advance(now))
         finally:
             if not taken:
-                self._give_up(id)
+                self._give_up(attempt_id)
+
+    def _take(self, attempt_id: int, decision: AdmissionAdmitted | AdmissionRefused) -> Permit:
+        """The permit of a waiting attempt that was admitted; a refusal raises."""
+        match decision:
+            case AdmissionAdmitted():
+                return _AimdPermit(self, attempt_id)
+            case AdmissionRefused(retry_after_seconds=seconds):
+                raise _refused(seconds)
+            case _:
+                assert_never(decision)
 
     @staticmethod
-    async def _wait(event: asyncio.Event, cancel: CancellationToken | None, timeout: float) -> bool:
-        """Waits for a wake-up (True) or the timeout (False); cancellation wins ties."""
+    async def _wait(event: asyncio.Event, cancel: CancellationToken | None) -> None:
+        """Waits for a wake-up; cancellation wins ties."""
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         woken = asyncio.ensure_future(event.wait())
@@ -550,13 +576,12 @@ class AimdLimiter:
         if cancel is not None:
             waits.append(asyncio.ensure_future(cancel.wait()))
         try:
-            await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for waiting in waits:
                 waiting.cancel()
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
-        return woken.done() and not woken.cancelled()
 
     def _give_up(self, id: int) -> None:
         """Withdraws a waiting attempt whose `acquire` ended without taking its decision, or

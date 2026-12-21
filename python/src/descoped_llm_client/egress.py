@@ -17,7 +17,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC
 from typing import TYPE_CHECKING, Any, Generic, NoReturn, Protocol, Self, TypeVar, assert_never
 
@@ -275,39 +275,48 @@ def body_delay_hint(kind: ProviderKind, body: bytes, now_epoch_s: float) -> int 
     time until a per-minute limit of OpenRouter resets. Everything else gives None."""
     match kind:
         case ProviderKind.GEMINI:
-            try:
-                parsed: object = _loads_strict_json(body)
-            except (ValueError, RecursionError):
-                return None
-            if gemini_quota(parsed):
-                return None
-            retry_info = _google_details(parsed, _GEMINI_RETRY_INFO)
-            if not retry_info:
-                return None
-            delay = retry_info[0].get("retryDelay")
-            return _parse_proto_duration_ms(delay) if isinstance(delay, str) else None
+            return _gemini_delay_hint(body)
         case ProviderKind.OPENROUTER:
-            try:
-                value: object = _loads_strict_json(body)
-            except (ValueError, RecursionError):
-                return None
-            for key in ("error", "metadata"):
-                value = value.get(key) if isinstance(value, dict) else None
-            if not isinstance(value, dict):
-                return None
-            headers = value.get("headers")
-            reset = headers.get("X-RateLimit-Reset") if isinstance(headers, dict) else None
-            if value.get("limit_source") not in _OPENROUTER_MINUTE_LIMITS or not isinstance(
-                reset, str
-            ):
-                return None
-            reset_ms = _parse_unsigned(reset)
-            wait = 0 if reset_ms is None else reset_ms - int(now_epoch_s * 1000)
-            return wait if wait > 0 else None
+            return _openrouter_delay_hint(body, now_epoch_s)
         case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.ANTHROPIC:
             return None
         case _:
             assert_never(kind)
+
+
+def _gemini_delay_hint(body: bytes) -> int | None:
+    """The ``RetryInfo.retryDelay`` of a Gemini rate limit, rounded up; a quota gives none."""
+    try:
+        parsed: object = _loads_strict_json(body)
+    except (ValueError, RecursionError):
+        return None
+    if gemini_quota(parsed):
+        return None
+    retry_info = _google_details(parsed, _GEMINI_RETRY_INFO)
+    if not retry_info:
+        return None
+    delay = retry_info[0].get("retryDelay")
+    return _parse_proto_duration_ms(delay) if isinstance(delay, str) else None
+
+
+def _openrouter_delay_hint(body: bytes, now_epoch_s: float) -> int | None:
+    """The time until a per-minute limit of OpenRouter resets, from
+    ``error.metadata.headers.X-RateLimit-Reset``."""
+    try:
+        value: object = _loads_strict_json(body)
+    except (ValueError, RecursionError):
+        return None
+    for key in ("error", "metadata"):
+        value = value.get(key) if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        return None
+    headers = value.get("headers")
+    reset = headers.get("X-RateLimit-Reset") if isinstance(headers, dict) else None
+    if value.get("limit_source") not in _OPENROUTER_MINUTE_LIMITS or not isinstance(reset, str):
+        return None
+    reset_ms = _parse_unsigned(reset)
+    wait = 0 if reset_ms is None else reset_ms - int(now_epoch_s * 1000)
+    return wait if wait > 0 else None
 
 
 def ceil_seconds(ms: int) -> int:
@@ -486,6 +495,18 @@ class PermitGuard:
                 loop.call_soon_threadsafe(_release, permit, outcome)
                 return
         _release(permit, outcome)
+
+
+@dataclass(frozen=True, slots=True)
+class _Exchange:
+    """What one attempt's send got back (spec §6.2.1, steps 2 and 3): a response with a `2xx`
+    head, or the attempt's error with its delay hint; the status when a head arrived."""
+
+    outcome: httpx.Response | LlmProviderError
+    duration: float
+    status: int | None = None
+    safe_headers: dict[str, str] = field(default_factory=dict)
+    retry_after_ms: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -776,17 +797,28 @@ class HttpEgress:
 
     def _build(
         self,
+        permit: PermitGuard,
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
     ) -> httpx.Request:
+        """Builds the request only once admitted (spec §6.2.1, step 2): a provider closed while
+        the call waited for a retry or a place fails like any call on a closed provider, and
+        sends nothing. A build that fails releases the permit with its error."""
         url_error: str | None = None
         try:
+            if self._client.is_closed:
+                raise LlmProviderError.configuration(PROVIDER_CLOSED)
             return build_request(self._client)
         except (httpx.InvalidURL, UnicodeError) as exc:
             # A URL httpx refuses (a bad IPv6 literal, an xn-- label that is not IDNA); nothing is
             # sent. The body is encoded by the adapters (json_body). Raised outside the handler so
             # the builtin error, which holds the URL, is not chained.
             url_error = type(exc).__name__
-        raise LlmProviderError.configuration(f"request URL is not usable: {url_error}")
+        except BaseException as exc:
+            permit.release(_outcome_error(exc))
+            raise
+        error = LlmProviderError.configuration(f"request URL is not usable: {url_error}")
+        permit.release(error)
+        raise error
 
     async def _attempts(
         self,
@@ -802,118 +834,153 @@ class HttpEgress:
 
         ``deadline`` (loop time) bounds a unary call as a whole, waits and admissions included;
         a stream's attempts are bounded by `awaiting_response` each."""
-        loop = asyncio.get_running_loop()
         attempt = 0
         while True:
             attempt += 1
             if cancel is not None and cancel.is_cancelled:
                 raise LlmProviderError.cancelled()
             permit, queued = await self._admit(cancel, call, deadline, phase)
-
-            if deadline is not None:
-                step_timeout = deadline - loop.time()
-                if step_timeout <= 0.0:
-                    timed_out = LlmProviderError.upstream_timeout(phase)
-                    permit.release(timed_out)
-                    raise timed_out
-            else:
-                step_timeout = self._options.awaiting_response
-
-            # Built only once admitted: a provider closed while the call waited for a retry or a
-            # place fails like any call on a closed provider, and sends nothing.
-            try:
-                if self._client.is_closed:
-                    raise LlmProviderError.configuration(PROVIDER_CLOSED)
-                req = self._build(build_request)
-            except BaseException as exc:
-                permit.release(_outcome_error(exc))
-                raise
-
+            step_timeout = self._attempt_timeout(permit, deadline, phase)
+            req = self._build(permit, build_request)
             sent_at = time.monotonic()
-            status: int | None = None
-            safe: dict[str, str] = {}
-            retry_after_ms: int | None = None
-            accepted: httpx.Response | None = None
             try:
-                try:
-                    resp = await cancel_or(
-                        cancel,
-                        self._send_once(req, step_timeout, phase),
-                        on_discard=lambda r: r.aclose(),
-                    )
-                except LlmProviderError as exc:
-                    error = exc
-                    duration = time.monotonic() - sent_at
-                else:
-                    status = resp.status_code
-                    duration = time.monotonic() - sent_at
-                    permit.head(status, resp.headers)
-                    safe = capture_safe_headers(resp.headers) if active() else {}
-                    if 200 <= status < 300:
-                        accepted = resp
-                    else:
-                        retry_after_ms = parse_delay_hint(resp.headers, time.time())
-                        body_timeout = (
-                            self._options.awaiting_response
-                            if deadline is None
-                            else deadline - loop.time()
-                        )
-                        try:
-                            body = await cancel_or(
-                                cancel, self._read_error_body(resp, body_timeout, phase)
-                            )
-                            # A header hint wins; a 429's body may give one (spec §6.2.4).
-                            if retry_after_ms is None and status == 429:
-                                retry_after_ms = body_delay_hint(self._kind, body, time.time())
-                            error = classify(
-                                ErrorResponse(status, body, retry_after_ms, self._kind)
-                            )
-                        except LlmProviderError as exc:
-                            error = exc
-                        finally:
-                            await resp.aclose()
+                exchange = await self._exchange(
+                    cancel, req, step_timeout, deadline, phase, permit, classify, sent_at
+                )
             except BaseException as exc:
                 # Native cancellation (or a fault) while the attempt was in flight.
                 attempt_end(None, {}, time.monotonic() - sent_at, None, queued)
                 permit.release(_outcome_error(exc))
                 raise
-
-            if accepted is not None:
-                attempt_end(status, safe, duration, None, queued)
-                try:
-                    self._on_success(call)
-                except BaseException as exc:
-                    # Not an `Exception`, which `_on_success` contains: the caller gets no response.
-                    permit.release(_outcome_error(exc))
-                    await accepted.aclose()
-                    raise
-                return accepted, permit
-
-            permit.release(error, retry_after_ms)
-
-            # Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all
-            # before any 2xx head. Never a cancellation or a refused redirect.
-            redirect = status is not None and 300 <= status < 400
-            decision: RetryDecision | None = (
-                RetryDecisionStop()
-                if redirect or _is_cancelled(error)
-                else self._decide(call, attempt, error, retry_after_ms)
-            )
-            if decision is None or not _valid_decision(decision):
-                attempt_end(status, safe, duration, None, queued)
-                raise LlmProviderError.internal(
-                    "retry policy returned a decision that is not a stop or a retry with a "
-                    "whole number of milliseconds >= 0"
-                )
-            match decision:
-                case RetryDecisionStop():
-                    attempt_end(status, safe, duration, None, queued)
-                    raise error
-                case RetryDecisionRetry(delay_ms=delay_ms, source=source):
-                    attempt_end(status, safe, duration, RetryWait(delay_ms, source), queued)
-                case _:
-                    assert_never(decision)
+            error = exchange.outcome
+            if isinstance(error, httpx.Response):
+                attempt_end(exchange.status, exchange.safe_headers, exchange.duration, None, queued)
+                await self._accept(call, permit, error)
+                return error, permit
+            permit.release(error, exchange.retry_after_ms)
+            delay_ms = self._retry_delay(call, attempt, exchange, error, queued)
             await self._wait(cancel, deadline, phase, delay_ms)
+
+    def _attempt_timeout(
+        self, permit: PermitGuard, deadline: float | None, phase: UpstreamTimeoutPhase
+    ) -> float:
+        """How long the attempt may wait for its head: what is left of a unary call's deadline,
+        or `awaiting_response` for a stream. A deadline already passed releases the permit and
+        ends the call as `upstream_timeout`."""
+        if deadline is None:
+            return self._options.awaiting_response
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0.0:
+            timed_out = LlmProviderError.upstream_timeout(phase)
+            permit.release(timed_out)
+            raise timed_out
+        return remaining
+
+    async def _exchange(
+        self,
+        cancel: CancellationToken | None,
+        req: httpx.Request,
+        step_timeout: float,
+        deadline: float | None,
+        phase: UpstreamTimeoutPhase,
+        permit: PermitGuard,
+        classify: Callable[[ErrorResponse], LlmProviderError],
+        sent_at: float,
+    ) -> _Exchange:
+        """Sends the request and classifies the outcome (spec §6.2.1, steps 2 and 3): a `2xx`
+        head is accepted; anything else becomes the attempt's error with its delay hint."""
+        try:
+            resp = await cancel_or(
+                cancel,
+                self._send_once(req, step_timeout, phase),
+                on_discard=lambda r: r.aclose(),
+            )
+        except LlmProviderError as exc:
+            return _Exchange(exc, time.monotonic() - sent_at)
+        status = resp.status_code
+        duration = time.monotonic() - sent_at
+        permit.head(status, resp.headers)
+        safe = capture_safe_headers(resp.headers) if active() else {}
+        if 200 <= status < 300:
+            return _Exchange(resp, duration, status, safe)
+        error, retry_after_ms = await self._classify_failure(
+            cancel, resp, deadline, phase, classify
+        )
+        return _Exchange(error, duration, status, safe, retry_after_ms)
+
+    async def _classify_failure(
+        self,
+        cancel: CancellationToken | None,
+        resp: httpx.Response,
+        deadline: float | None,
+        phase: UpstreamTimeoutPhase,
+        classify: Callable[[ErrorResponse], LlmProviderError],
+    ) -> tuple[LlmProviderError, int | None]:
+        """The error of a non-2xx response, read from its body, and its delay hint. A header hint
+        wins; a 429's body may give one (spec §6.2.4). The response is closed."""
+        status = resp.status_code
+        retry_after_ms = parse_delay_hint(resp.headers, time.time())
+        body_timeout = (
+            self._options.awaiting_response
+            if deadline is None
+            else deadline - asyncio.get_running_loop().time()
+        )
+        try:
+            body = await cancel_or(cancel, self._read_error_body(resp, body_timeout, phase))
+            if retry_after_ms is None and status == 429:
+                retry_after_ms = body_delay_hint(self._kind, body, time.time())
+            return classify(ErrorResponse(status, body, retry_after_ms, self._kind)), retry_after_ms
+        except LlmProviderError as exc:
+            return exc, retry_after_ms
+        finally:
+            await resp.aclose()
+
+    async def _accept(self, call: CallSpec, permit: PermitGuard, accepted: httpx.Response) -> None:
+        """A `2xx` head is a success: the policy's `on_success` is called once (spec §6.2.1, step
+        3). A non-`Exception` it raises, which `_on_success` does not contain, releases the
+        permit and closes the response: the caller gets none."""
+        try:
+            self._on_success(call)
+        except BaseException as exc:
+            permit.release(_outcome_error(exc))
+            await accepted.aclose()
+            raise
+
+    def _retry_delay(
+        self,
+        call: CallSpec,
+        attempt: int,
+        exchange: _Exchange,
+        error: LlmProviderError,
+        queued: float | None,
+    ) -> int:
+        """Decides on a failed attempt (spec §6.2.1, step 5) and reports its end: the delay before
+        the next attempt, or the call's error when it stops. Only a failure that is retryable in
+        kind asks the policy: a non-2xx, non-3xx status, a transport error or a timeout, all
+        before any 2xx head; never a cancellation or a refused redirect."""
+        status = exchange.status
+        end = (status, exchange.safe_headers, exchange.duration)
+        redirect = status is not None and 300 <= status < 400
+        decision: RetryDecision | None = (
+            RetryDecisionStop()
+            if redirect or _is_cancelled(error)
+            else self._decide(call, attempt, error, exchange.retry_after_ms)
+        )
+        if decision is None or not _valid_decision(decision):
+            attempt_end(*end, None, queued)
+            raise LlmProviderError.internal(
+                "retry policy returned a decision that is not a stop or a retry with a "
+                "whole number of milliseconds >= 0"
+            )
+        match decision:
+            case RetryDecisionStop():
+                attempt_end(*end, None, queued)
+                raise error
+            case RetryDecisionRetry(delay_ms=delay_ms, source=source):
+                attempt_end(*end, RetryWait(delay_ms, source), queued)
+                return delay_ms
+            case _:
+                assert_never(decision)
 
     async def _admit(
         self,
@@ -1098,25 +1165,23 @@ class HttpEgress:
         idle = self._options.stream_idle
         # The latest usage a chunk stated, reported to the limiter when the stream ends.
         usage = items.no_usage
+        # The initial chunks first, then each piece the decoder reads from the body.
+        pending: Iterable[C] = initial_chunks
+        ended = False
         try:
-            for chunk in initial_chunks:
-                if cancel is not None and cancel.is_cancelled:
-                    raise LlmProviderError.cancelled()
-                usage = items.usage(chunk) or usage
-                yield chunk
-
             byte_iter = resp.aiter_raw().__aiter__()
             while True:
-                raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
-                decoded = decoder.finish() if raw_bytes is None else decoder.push(raw_bytes)
-                for c in decoded:
+                for c in pending:
                     if cancel is not None and cancel.is_cancelled:
                         raise LlmProviderError.cancelled()
                     usage = items.usage(c) or usage
                     yield c
-                if raw_bytes is None:
+                if ended:
                     permit.release(None, None, usage)
                     return
+                raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
+                ended = raw_bytes is None
+                pending = decoder.finish() if raw_bytes is None else decoder.push(raw_bytes)
         except BaseException as exc:
             # Released before the error reaches the consumer; GeneratorExit (closed early) and
             # native cancellation release as cancelled.

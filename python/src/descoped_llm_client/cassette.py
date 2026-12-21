@@ -58,20 +58,26 @@ def _jcs_number(val: int | float) -> str:
         return f"{sign}{int(a)}"
     s = repr(a)
     if "e" in s or "E" in s:
-        mant, exp_s = s.lower().split("e")
-        exp = int(exp_s)
-        digits = mant.replace(".", "")
-        if -6 <= exp < 21:
-            if exp >= 0:
-                int_len = exp + 1
-                if int_len >= len(digits):
-                    return f"{sign}{digits}{'0' * (int_len - len(digits))}"
-                return f"{sign}{digits[:int_len]}.{digits[int_len:]}"
-            return f"{sign}0.{'0' * (-exp - 1)}{digits}"
-        exp_sign = "+" if exp >= 0 else "-"
-        trimmed_mant = mant.removesuffix(".0")
-        return f"{sign}{trimmed_mant}e{exp_sign}{abs(exp)}"
+        return f"{sign}{_ecmascript_from_exponent(s)}"
     return f"{sign}{s.removesuffix('.0')}"
+
+
+def _ecmascript_from_exponent(s: str) -> str:
+    """A positive double that repr() printed in exponent notation, as ECMAScript's
+    Number::toString prints it: plain digits when the exponent is in [-6, 21), else exponent
+    notation with a signed exponent and no ``.0``."""
+    mant, exp_s = s.lower().split("e")
+    exp = int(exp_s)
+    if not -6 <= exp < 21:
+        exp_sign = "+" if exp >= 0 else "-"
+        return f"{mant.removesuffix('.0')}e{exp_sign}{abs(exp)}"
+    digits = mant.replace(".", "")
+    if exp < 0:
+        return f"0.{'0' * (-exp - 1)}{digits}"
+    int_len = exp + 1
+    if int_len >= len(digits):
+        return f"{digits}{'0' * (int_len - len(digits))}"
+    return f"{digits[:int_len]}.{digits[int_len:]}"
 
 
 def jcs_canonicalize(value: Any) -> str:
