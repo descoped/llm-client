@@ -87,7 +87,7 @@ func hasComputerUse(kind ProviderKind) bool {
 	switch kind {
 	case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic:
 		return true
-	case ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindSystemOne:
 		return false
 	}
 	return false
@@ -111,7 +111,7 @@ func checkComputerUse(kind ProviderKind, req LlmRequest) error {
 		if _, none := req.ToolChoice.(ToolChoiceNone); none {
 			return NewConfigurationError("Gemini uses the computer even when tool_choice is none; leave computer_use out")
 		}
-	case ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindSystemOne:
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func checkToolResultForm(kind ProviderKind, result ToolResultBlock, toolsets map
 		if toolsets[result.ToolUseID] == openAIComputerCall && !isOneScreenshot(result) {
 			return NewConfigurationError("the result of an OpenAI computer call is one image, with no text and no error")
 		}
-	case ProviderKindGemini:
+	case ProviderKindGemini, ProviderKindSystemOne:
 	}
 	return nil
 }

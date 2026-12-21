@@ -129,7 +129,7 @@ func RateLimitReasonFor(kind ProviderKind, body []byte) RateLimitReason {
 		if val, err := decodeJSONMap(body); err == nil {
 			quota = geminiQuota(val)
 		}
-	case ProviderKindOpenRouter:
+	case ProviderKindOpenRouter, ProviderKindSystemOne:
 	}
 	return quotaOrRate(quota)
 }
@@ -221,7 +221,7 @@ func BodyDelayHint(kind ProviderKind, body []byte, now time.Time) (millis int64,
 			return int64(min(reset-nowMs, math.MaxInt64)), true
 		}
 		return 0, false
-	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic:
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic, ProviderKindSystemOne:
 		return 0, false
 	}
 	return 0, false
@@ -289,6 +289,7 @@ func CaptureSafeHeaders(headers http.Header) map[string]string {
 			lower == "request-id" ||
 			lower == "anthropic-request-id" ||
 			lower == "x-request-id" ||
+			lower == "x-typesafe-request-id" ||
 			strings.HasPrefix(lower, "x-ratelimit") ||
 			strings.HasPrefix(lower, "anthropic-ratelimit")
 		if allowed && len(headers[name]) > 0 {
@@ -424,10 +425,14 @@ func generateSpeechStreamCall(model string) *callSpec {
 	return &callSpec{operation: OperationGenerateSpeechStream, model: model, started: time.Now()}
 }
 
+func decideCall(model string) *callSpec {
+	return &callSpec{operation: OperationDecide, model: model, started: time.Now()}
+}
+
 // bodyLimit is the most bytes a 2xx body of this call may have (spec §6.1).
 func (c *callSpec) bodyLimit() int64 {
 	switch c.operation {
-	case OperationDispatch, OperationDispatchStream, OperationListModels, OperationTranscribe:
+	case OperationDispatch, OperationDispatchStream, OperationListModels, OperationTranscribe, OperationDecide:
 		return MaxResponseBodyBytes
 	case OperationEmbed, OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream:
 		return MaxDataResponseBodyBytes

@@ -168,7 +168,7 @@ func hasEmbeddingInputType(kind ProviderKind) bool {
 	switch kind {
 	case ProviderKindOpenRouter, ProviderKindGemini:
 		return true
-	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic:
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic, ProviderKindSystemOne:
 		return false
 	}
 	return false
