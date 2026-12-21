@@ -377,7 +377,8 @@ impl LlmObserver for OpenTelemetryObserver {
             | Operation::Transcribe
             | Operation::GenerateImage
             | Operation::GenerateSpeech
-            | Operation::GenerateSpeechStream => {
+            | Operation::GenerateSpeechStream
+            | Operation::Decide => {
                 self.measure(event, &attributes);
             }
             Operation::Embed => self.measure_embeddings(event, &attributes),
@@ -417,6 +418,7 @@ fn operation_name(operation: Operation, kind: ProviderKind) -> &'static str {
                 "speech_generation"
             }
         }
+        Operation::Decide => "decision",
         Operation::ListModels => "list_models",
     }
 }
@@ -430,6 +432,7 @@ fn provider_name(profile: &str, kind: ProviderKind) -> &'static str {
         ProviderKind::Gemini => "gcp.gemini",
         ProviderKind::Anthropic => "anthropic",
         ProviderKind::Openrouter => "openrouter",
+        ProviderKind::SystemOne => "system_one",
     }
 }
 
