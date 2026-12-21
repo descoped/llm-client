@@ -317,7 +317,7 @@
       "profile": {
         "id": "openai-basic",
         "kind": "openai",
-        "capabilities_override": ["basic_completion"]
+        "chat_capabilities_override": []
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -395,7 +395,7 @@
       "profile": {
         "id": "openai-basic",
         "kind": "openai",
-        "capabilities_override": ["basic_completion"]
+        "chat_capabilities_override": []
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -431,7 +431,7 @@
       "profile": {
         "id": "openai-basic",
         "kind": "openai",
-        "capabilities_override": ["basic_completion"]
+        "chat_capabilities_override": []
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -880,7 +880,7 @@
       "id": "wire/preflight/order-tool-names-before-capability",
       "description": "Duplicate tool names on a model without tool_use are configuration: the tools are checked before the capabilities",
       "mode": "unary",
-      "profile": { "id": "openai-basic", "kind": "openai", "capabilities_override": ["basic_completion"] },
+      "profile": { "id": "openai-basic", "kind": "openai", "chat_capabilities_override": [] },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
         "model": "gpt-6.2-sol",
@@ -908,7 +908,7 @@
       "id": "wire/preflight/order-capability-before-schema",
       "description": "A schema outside the dialect on a model without structured_outputs is capability_unsupported: the capability is checked before the schema",
       "mode": "unary",
-      "profile": { "id": "openai-basic", "kind": "openai", "capabilities_override": ["basic_completion"] },
+      "profile": { "id": "openai-basic", "kind": "openai", "chat_capabilities_override": [] },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
         "model": "gpt-6.2-sol",
@@ -1539,9 +1539,9 @@
     },
     {
       "id": "wire/preflight/err-web-fetch-without-wire-form-despite-override",
-      "description": "Naming web_fetch in capabilities_override does not give OpenAI's wire a form for it, so it is still refused",
+      "description": "Naming web_fetch in chat_capabilities_override does not give OpenAI's wire a form for it, so it is still refused",
       "mode": "unary",
-      "profile": { "id": "openai-tck", "kind": "openai", "capabilities_override": ["basic_completion", "web_fetch"] },
+      "profile": { "id": "openai-tck", "kind": "openai", "chat_capabilities_override": ["web_fetch"] },
       "credential": { "kind": "api_key", "key": "sk-tck" },
       "request": {
         "model": "any-model",
@@ -1652,13 +1652,12 @@
     },
     {
       "id": "wire/preflight/err-code-execution-without-wire-form-despite-override",
-      "description": "Naming code_execution in capabilities_override does not give OpenRouter's wire a form for it",
+      "description": "Naming code_execution in chat_capabilities_override does not give OpenRouter's wire a form for it",
       "mode": "unary",
       "profile": {
         "id": "openrouter-tck",
         "kind": "openrouter",
-        "capabilities_override": [
-          "basic_completion",
+        "chat_capabilities_override": [
           "code_execution"
         ]
       },
@@ -1702,13 +1701,12 @@
     },
     {
       "id": "wire/preflight/err-file-search-without-wire-form-despite-override",
-      "description": "Naming file_search in capabilities_override does not give Anthropic's wire a form for it",
+      "description": "Naming file_search in chat_capabilities_override does not give Anthropic's wire a form for it",
       "mode": "unary",
       "profile": {
         "id": "anthropic-tck",
         "kind": "anthropic",
-        "capabilities_override": [
-          "basic_completion",
+        "chat_capabilities_override": [
           "file_search"
         ]
       },
@@ -2137,13 +2135,12 @@
     },
     {
       "id": "wire/preflight/err-computer-use-without-wire-form-despite-override",
-      "description": "Naming computer_use in capabilities_override does not give Chat Completions a form for it",
+      "description": "Naming computer_use in chat_capabilities_override does not give Chat Completions a form for it",
       "mode": "unary",
       "profile": {
         "id": "compat-tck",
         "kind": "openai_compatible",
-        "capabilities_override": [
-          "basic_completion",
+        "chat_capabilities_override": [
           "computer_use"
         ]
       },
@@ -4060,13 +4057,12 @@
     },
     {
       "id": "wire/preflight/err-mcp-without-wire-form-despite-override",
-      "description": "Naming mcp in capabilities_override does not give Chat Completions a form for it",
+      "description": "Naming mcp in chat_capabilities_override does not give Chat Completions a form for it",
       "mode": "unary",
       "profile": {
         "id": "compat-tck",
         "kind": "openai_compatible",
-        "capabilities_override": [
-          "basic_completion",
+        "chat_capabilities_override": [
           "mcp"
         ]
       },
@@ -4368,13 +4364,12 @@
     },
     {
       "id": "wire/preflight/err-tool-search-without-wire-form-despite-override",
-      "description": "Naming tool_search in capabilities_override does not give Chat Completions a form for it",
+      "description": "Naming tool_search in chat_capabilities_override does not give Chat Completions a form for it",
       "mode": "unary",
       "profile": {
         "id": "compat-tck",
         "kind": "openai_compatible",
-        "capabilities_override": [
-          "basic_completion",
+        "chat_capabilities_override": [
           "tool_use",
           "tool_search"
         ]

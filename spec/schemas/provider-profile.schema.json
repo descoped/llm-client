@@ -69,10 +69,9 @@
       "type": "string",
       "enum": ["reasoning_content", "reasoning"]
     },
-    "ProviderCapability": {
+    "ChatCapability": {
       "type": "string",
       "enum": [
-        "basic_completion",
         "streaming",
         "tool_use",
         "structured_outputs",
@@ -119,7 +118,7 @@
         },
         "capabilities": {
           "type": "array",
-          "items": { "$ref": "#/$defs/ProviderCapability" },
+          "items": { "$ref": "#/$defs/ChatCapability" },
           "uniqueItems": true
         },
         "supported_reasoning": {

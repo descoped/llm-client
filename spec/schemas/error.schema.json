@@ -5,10 +5,9 @@
   "description": "Closed error vocabularies for descoped/llm-client v0.1.",
   "$ref": "#/$defs/LlmProviderError",
   "$defs": {
-    "ProviderCapability": {
+    "ChatCapability": {
       "type": "string",
       "enum": [
-        "basic_completion",
         "streaming",
         "tool_use",
         "structured_outputs",
@@ -53,7 +52,7 @@
           "required": ["kind", "capability"],
           "properties": {
             "kind": { "const": "capability_unsupported" },
-            "capability": { "$ref": "#/$defs/ProviderCapability" }
+            "capability": { "$ref": "#/$defs/ChatCapability" }
           }
         },
         {

@@ -1863,14 +1863,12 @@
     },
     {
       "id": "wire/embeddings/openai-capabilities-override",
-      "description": "capabilities_override describes chat: the embedder is there and works",
+      "description": "chat_capabilities_override describes chat: the embedder is there and works",
       "mode": "embed",
       "profile": {
         "id": "openai-embed",
         "kind": "openai",
-        "capabilities_override": [
-          "basic_completion"
-        ]
+        "chat_capabilities_override": []
       },
       "credential": {
         "kind": "api_key",

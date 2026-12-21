@@ -48,9 +48,9 @@
             "deployment": { "type": "string" },
             "reasoning_field": { "$ref": "provider-profile.schema.json#/$defs/ReasoningField" },
             "base_url_suffix": { "type": "string" },
-            "capabilities_override": {
+            "chat_capabilities_override": {
               "type": "array",
-              "items": { "$ref": "provider-profile.schema.json#/$defs/ProviderCapability" },
+              "items": { "$ref": "provider-profile.schema.json#/$defs/ChatCapability" },
               "uniqueItems": true
             }
           }
