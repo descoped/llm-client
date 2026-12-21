@@ -29,7 +29,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
-/** Decisions ({@code spec/v0.1.md} §7.6): the types, the request rules and the System One wire. */
+/**
+ * Decisions ({@code spec/v0.1.md} §7.6): the types, the request rules, the System One wire and
+ * OpenRouter's decision route.
+ */
 class DecisionTest {
     private static final DecisionCapabilities ALL =
             new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, true);
@@ -123,8 +126,8 @@ class DecisionTest {
         for (ProviderKind kind : ProviderKind.values()) {
             LlmProviderError error = refusal(() -> Decisions.parse(kind, request, body));
             switch (kind) {
-                case SYSTEM_ONE -> assertInstanceOf(LlmProviderError.Parse.class, error);
-                case OPENAI, OPENAI_COMPATIBLE, GEMINI, ANTHROPIC, OPENROUTER ->
+                case SYSTEM_ONE, OPENROUTER -> assertInstanceOf(LlmProviderError.Parse.class, error);
+                case OPENAI, OPENAI_COMPATIBLE, GEMINI, ANTHROPIC ->
                         assertInstanceOf(LlmProviderError.Configuration.class, error);
             }
         }
@@ -288,6 +291,11 @@ class DecisionTest {
             {"400", "{\"detail\":{\"code\":\"max_tokens_exceeded\",\"message\":\"m\"}}"},
             {"500", "{\"error\":{\"message\":\"input (9 tokens) is too large to process\"}}"},
             {"400", "{\"error\":\"The prompt is longer than the context length\"}"},
+            {
+                "400",
+                "{\"error\":{\"message\":\"question 'q': 9 prompt tokens exceed max_num_batched_tokens=8\","
+                        + "\"type\":\"BadRequestError\",\"code\":400}}"
+            },
         };
         for (String[] c : cases) {
             LlmProviderError error = exchange(request, Integer.parseInt(c[0]), c[1]).error();
@@ -296,6 +304,79 @@ class DecisionTest {
         LlmProviderError limited =
                 exchange(request, 429, "{\"detail\":\"max_tokens_exceeded\"}").error();
         assertInstanceOf(LlmProviderError.RateLimited.class, limited);
+    }
+
+    @Test
+    void onlyOpenRouterOfTheChatKindsGivesOutADecider() {
+        try (Provider openrouter = LlmProviders.openrouter("sk-or-canary")) {
+            assertTrue(openrouter.chat().isPresent());
+            assertEquals(ALL, openrouter.decider().orElseThrow().capabilities());
+        }
+        try (Provider compatible = LlmProviders.openaiCompatible("http://127.0.0.1:8080")) {
+            assertTrue(compatible.chat().isPresent());
+            assertTrue(compatible.decider().isEmpty());
+        }
+    }
+
+    @Test
+    void aClosedOpenRouterProviderEndsItsDecider() {
+        Decider decider;
+        try (Provider provider = LlmProviders.openrouter("sk-or-canary")) {
+            decider = provider.decider().orElseThrow();
+        }
+        LlmProviderException ex =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> decider.decide(request(Question.yesNo("a", "x"))));
+        assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        assertFalse(String.valueOf(ex).contains("sk-or-canary"));
+    }
+
+    @Test
+    void theOpenRouterAnswerCarriesTheCostAndTheReceipt() {
+        DecisionRequest request = request(Question.yesNo("q", "Q?"));
+        byte[] body =
+                ("{\"model\":\"m-1\",\"answers\":{\"q\":{\"type\":\"noul\",\"noul\":0.5}},"
+                                + "\"usage\":{\"input_tokens\":3,\"cost\":1.1e-7},\"id\":\"gen-dec-1\",\"provider\":\"P\"}")
+                        .getBytes(StandardCharsets.UTF_8);
+        DecisionResponse response = Decisions.parse(ProviderKind.OPENROUTER, request, body);
+        assertEquals(new UpstreamRoute("0.00000011", "gen-dec-1"), response.upstreamRoute());
+        assertEquals(JsonValue.of(1.1e-7), response.usage().vendor().get("cost"));
+        assertEquals(JsonValue.of("gen-dec-1"), response.vendor().get("id"));
+        assertEquals(
+                "{\"settled_cost_usd\":\"0.00000011\",\"provider_receipt\":\"gen-dec-1\"}",
+                JsonCodec.stringify(response.toJson().get("upstream_route")));
+        assertEquals(null, Decisions.parse(ProviderKind.SYSTEM_ONE, request, body).upstreamRoute());
+    }
+
+    @Test
+    void openRouterSendsItsPreferencesAndReadsItsErrors() throws Exception {
+        DecisionRequest request = request(Question.yesNo("a", "x"));
+        JsonValue preferences = JsonCodec.parse("{\"sort\":\"price\"}");
+        String answer = "{\"answers\":{\"a\":{\"type\":\"refusal\"}},\"id\":\"gen-1\"}";
+        Exchange sent = openRouterExchange(request, preferences, 200, answer);
+        assertEquals(
+                "{\"model\":\"m\",\"state\":\"state\",\"questions\":{"
+                        + "\"a\":{\"type\":\"noul\",\"instructions\":\"x\"}},\"provider\":{\"sort\":\"price\"}}",
+                sent.body());
+        assertEquals(new UpstreamRoute(null, "gen-1"), sent.response().upstreamRoute());
+        String wrapped =
+                "{\"error\":{\"message\":\"Provider returned error\",\"code\":400,\"metadata\":{\"raw\":"
+                        + "\"{\\\"error\\\":{\\\"message\\\":\\\"9 prompt tokens exceed max_num_batched_tokens=8\\\"}}\"}}}";
+        assertEquals(
+                new LlmProviderError.ContextExceeded("m", null, null),
+                openRouterExchange(request, null, 400, wrapped).error());
+        String inMessage =
+                "{\"error\":{\"message\":\"HTTP 400: {\\\"detail\\\":\\\"9 prompt tokens exceed "
+                        + "max_num_batched_tokens=8\\\"}\",\"code\":400}}";
+        assertEquals(
+                new LlmProviderError.ContextExceeded("m", null, null),
+                openRouterExchange(request, null, 400, inMessage).error());
+        String refused =
+                "{\"error\":{\"message\":\"The model does not take score questions\",\"code\":400,"
+                        + "\"metadata\":{\"accepted_question_types\":[\"noul\"]}}}";
+        assertInstanceOf(
+                LlmProviderError.Status.class, openRouterExchange(request, null, 400, refused).error());
     }
 
     /** What one decide call sent and how it ended. */
@@ -307,14 +388,47 @@ class DecisionTest {
      */
     private static Exchange exchange(DecisionRequest request, int status, String answer)
             throws Exception {
+        return exchange(
+                request,
+                status,
+                answer,
+                (url, options) -> LlmProviders.systemOne(url, options),
+                ClientOptions.builder());
+    }
+
+    /** As {@link #exchange}, against an {@code openrouter} provider sending {@code preferences}. */
+    private static Exchange openRouterExchange(
+            DecisionRequest request, JsonValue preferences, int status, String answer)
+            throws Exception {
+        return exchange(
+                request,
+                status,
+                answer,
+                (url, options) -> LlmProviders.openrouter("sk-or-canary", url, options),
+                ClientOptions.builder().openrouterProviderPreferences(preferences));
+    }
+
+    /** A provider of one kind, built for a loopback base URL. */
+    private interface Factory {
+        Provider create(String baseUrl, ClientOptions options);
+    }
+
+    private static Exchange exchange(
+            DecisionRequest request,
+            int status,
+            String answer,
+            Factory factory,
+            ClientOptions.Builder options)
+            throws Exception {
         try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             CompletableFuture<String> seen = new CompletableFuture<>();
             Thread.ofVirtual().start(() -> answerOnce(server, status, answer, seen));
-            ClientOptions options = ClientOptions.builder().retryPolicy(NoRetry.INSTANCE).build();
             DecisionResponse response = null;
             LlmProviderError error = null;
             try (Provider provider =
-                    LlmProviders.systemOne("http://127.0.0.1:" + server.getLocalPort(), options)) {
+                    factory.create(
+                            "http://127.0.0.1:" + server.getLocalPort(),
+                            options.retryPolicy(NoRetry.INSTANCE).build())) {
                 response = provider.decider().orElseThrow().decide(request);
             } catch (LlmProviderException ex) {
                 error = ex.error();
