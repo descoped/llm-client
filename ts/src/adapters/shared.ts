@@ -47,12 +47,26 @@ export function compareCodePoints(a: string, b: string): number {
 
 const NOT_WELL_FORMED = "request is not encodable: a string is not well-formed Unicode";
 
-/** A lone surrogate as `JSON.stringify` writes it: `\udxxx` after an even run of backslashes. */
-const LONE_SURROGATE_ESCAPE = /(?<=(?:^|[^\\])(?:\\\\)*)\\u(d[89a-f][0-9a-f]{2})/;
+/**
+ * Each escape of JSON text, read from the left: a backslash and the character it escapes, so an
+ * escaped backslash is passed whole and never starts a `\u`. A lone surrogate is the one escape
+ * `JSON.stringify` writes as `\udxxx` (a pair is written as itself); its four hex digits are group 1.
+ */
+const JSON_ESCAPES = /\\(?:u(d[89a-f][0-9a-f]{2})|[^])/g;
+
+/** Whether JSON text holds a string with a lone surrogate. */
+function hasLoneSurrogate(text: string): boolean {
+  for (const [, hex] of text.matchAll(JSON_ESCAPES)) {
+    if (hex !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** Refuses JSON text that holds a string with a lone surrogate (spec §7, "Well-formed text"). */
 function requireWellFormedJson(text: string): string {
-  if (LONE_SURROGATE_ESCAPE.test(text)) {
+  if (hasLoneSurrogate(text)) {
     throw LlmClientError.configuration(NOT_WELL_FORMED);
   }
   return text;
@@ -76,8 +90,6 @@ export function requireWellFormed(text: string): string {
   return text;
 }
 
-const LONE_SURROGATE_ESCAPES = new RegExp(LONE_SURROGATE_ESCAPE.source, "g");
-
 /**
  * JSON written into a string value of a vendor's wire (spec §7, "JSON inside a string"): no
  * whitespace, object keys sorted by code point at every level, non-ASCII text as itself. A lone
@@ -85,8 +97,8 @@ const LONE_SURROGATE_ESCAPES = new RegExp(LONE_SURROGATE_ESCAPE.source, "g");
  * an attempt (spec §6.2.1, step 2), never sent as an escape.
  */
 export function jsonInString(value: unknown): string {
-  return writeInString(value).replace(LONE_SURROGATE_ESCAPES, (_escape, hex: string) =>
-    String.fromCodePoint(Number.parseInt(hex, 16)),
+  return writeInString(value).replace(JSON_ESCAPES, (escape, hex: string | undefined) =>
+    hex === undefined ? escape : String.fromCodePoint(Number.parseInt(hex, 16)),
   );
 }
 

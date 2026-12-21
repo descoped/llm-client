@@ -19,12 +19,12 @@ public record UserLocation(
         @Nullable String country,
         @Nullable String timezone) {
 
-    private static final String REGION = "region";
-    private static final String COUNTRY = "country";
-    private static final String TIMEZONE = "timezone";
+    private static final String REGION_KEY = "region";
+    private static final String COUNTRY_KEY = "country";
+    private static final String TIMEZONE_KEY = "timezone";
 
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("city", REGION, COUNTRY, TIMEZONE);
+            Set.of("city", REGION_KEY, COUNTRY_KEY, TIMEZONE_KEY);
 
     /**
      * Serializes this location to JSON (omitting absent fields).
@@ -37,13 +37,13 @@ public record UserLocation(
             b.put("city", city);
         }
         if (region != null) {
-            b.put(REGION, region);
+            b.put(REGION_KEY, region);
         }
         if (country != null) {
-            b.put(COUNTRY, country);
+            b.put(COUNTRY_KEY, country);
         }
         if (timezone != null) {
-            b.put(TIMEZONE, timezone);
+            b.put(TIMEZONE_KEY, timezone);
         }
         return b.build();
     }
@@ -58,8 +58,8 @@ public record UserLocation(
         JsonFields fields = JsonFields.of(value, "UserLocation", KNOWN_FIELDS);
         return new UserLocation(
                 fields.optionalString("city"),
-                fields.optionalString(REGION),
-                fields.optionalString(COUNTRY),
-                fields.optionalString(TIMEZONE));
+                fields.optionalString(REGION_KEY),
+                fields.optionalString(COUNTRY_KEY),
+                fields.optionalString(TIMEZONE_KEY));
     }
 }

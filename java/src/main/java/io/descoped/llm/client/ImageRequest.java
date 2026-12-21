@@ -41,15 +41,15 @@ public record ImageRequest(
         @Nullable Integer count,
         @Nullable Long seed,
         JsonValue.JsonObject providerOptions) {
-    private static final String MODEL = "model";
-    private static final String PROMPT = "prompt";
-    private static final String IMAGES = "images";
+    private static final String MODEL_KEY = "model";
+    private static final String PROMPT_KEY = "prompt";
+    private static final String IMAGES_KEY = "images";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    MODEL,
-                    PROMPT,
-                    IMAGES,
+                    MODEL_KEY,
+                    PROMPT_KEY,
+                    IMAGES_KEY,
                     "size",
                     "aspect_ratio",
                     "resolution",
@@ -62,9 +62,9 @@ public record ImageRequest(
 
     /** Compact constructor taking an immutable copy of the images. */
     public ImageRequest {
-        Objects.requireNonNull(model, MODEL);
-        Objects.requireNonNull(prompt, PROMPT);
-        images = List.copyOf(Objects.requireNonNull(images, IMAGES));
+        Objects.requireNonNull(model, MODEL_KEY);
+        Objects.requireNonNull(prompt, PROMPT_KEY);
+        images = List.copyOf(Objects.requireNonNull(images, IMAGES_KEY));
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -264,9 +264,9 @@ public record ImageRequest(
         JsonFields fields = JsonFields.of(value, "ImageRequest", KNOWN_FIELDS);
         JsonValue.JsonObject size = fields.optionalObject("size");
         return new ImageRequest(
-                fields.string(MODEL),
-                fields.string(PROMPT),
-                fields.listOrEmpty(IMAGES, MediaSource::fromJson),
+                fields.string(MODEL_KEY),
+                fields.string(PROMPT_KEY),
+                fields.listOrEmpty(IMAGES_KEY, MediaSource::fromJson),
                 size == null ? null : ImageSize.fromJson(size),
                 fields.optionalString("aspect_ratio"),
                 fields.optionalString("resolution"),

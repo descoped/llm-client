@@ -19,11 +19,11 @@ public record Sampling(
     /** Empty default sampling controls. */
     public static final Sampling EMPTY = new Sampling(null, null, null);
 
-    private static final String TEMPERATURE = "temperature";
-    private static final String TOP_P = "top_p";
-    private static final String TOP_K = "top_k";
+    private static final String TEMPERATURE_KEY = "temperature";
+    private static final String TOP_P_KEY = "top_p";
+    private static final String TOP_K_KEY = "top_k";
 
-    private static final Set<String> KNOWN_FIELDS = Set.of(TEMPERATURE, TOP_P, TOP_K);
+    private static final Set<String> KNOWN_FIELDS = Set.of(TEMPERATURE_KEY, TOP_P_KEY, TOP_K_KEY);
 
     /**
      * Validates the sampling controls: a JSON number is finite, and {@code top_k} is never
@@ -56,13 +56,13 @@ public record Sampling(
     public JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
         if (temperature != null) {
-            b.put(TEMPERATURE, temperature);
+            b.put(TEMPERATURE_KEY, temperature);
         }
         if (topP != null) {
-            b.put(TOP_P, topP);
+            b.put(TOP_P_KEY, topP);
         }
         if (topK != null) {
-            b.put(TOP_K, topK.longValue());
+            b.put(TOP_K_KEY, topK.longValue());
         }
         return b.build();
     }
@@ -88,9 +88,9 @@ public record Sampling(
                         .toException();
             }
         }
-        Double temp = optDouble(obj.get(TEMPERATURE), TEMPERATURE);
-        Double topP = optDouble(obj.get(TOP_P), TOP_P);
-        Integer topK = optUnsignedInt(obj.get(TOP_K), TOP_K);
+        Double temp = optDouble(obj.get(TEMPERATURE_KEY), TEMPERATURE_KEY);
+        Double topP = optDouble(obj.get(TOP_P_KEY), TOP_P_KEY);
+        Integer topK = optUnsignedInt(obj.get(TOP_K_KEY), TOP_K_KEY);
         return new Sampling(temp, topP, topK);
     }
 

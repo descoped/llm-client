@@ -960,7 +960,10 @@ class HttpEgress:
         retryable in kind asks the policy: a non-2xx, non-3xx status, a transport error or a
         timeout, all before any 2xx head; never a cancellation or a refused redirect."""
         status = exchange.status
-        end = (status, exchange.safe_headers, exchange.duration)
+
+        def report(retry: RetryWait | None) -> None:
+            attempt_end(status, exchange.safe_headers, exchange.duration, retry, queued)
+
         redirect = status is not None and 300 <= status < 400
         decision: RetryDecision | None = (
             RetryDecisionStop()
@@ -968,17 +971,17 @@ class HttpEgress:
             else self._decide(call, attempt, error, exchange.retry_after_ms)
         )
         if decision is None or not _valid_decision(decision):
-            attempt_end(*end, None, queued)
+            report(None)
             raise LlmProviderError.internal(
                 "retry policy returned a decision that is not a stop or a retry with a "
                 "whole number of milliseconds >= 0"
             )
         match decision:
             case RetryDecisionStop():
-                attempt_end(*end, None, queued)
+                report(None)
                 raise error
             case RetryDecisionRetry(delay_ms=delay_ms, source=source):
-                attempt_end(*end, RetryWait(delay_ms, source), queued)
+                report(RetryWait(delay_ms, source))
                 return delay_ms
             case _:
                 assert_never(decision)

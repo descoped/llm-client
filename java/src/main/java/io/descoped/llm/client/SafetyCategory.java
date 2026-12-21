@@ -74,7 +74,7 @@ public sealed interface SafetyCategory
             case Other(var reason) ->
                     JsonValue.objectBuilder()
                             .put("kind", "other")
-                            .put(Other.REASON, reason)
+                            .put(Other.REASON_KEY, reason)
                             .build();
         };
     }
@@ -142,9 +142,9 @@ public sealed interface SafetyCategory
                 yield GENERAL_HARMS;
             }
             case "other" -> {
-                rejectUnknown(obj, Set.of("kind", Other.REASON));
+                rejectUnknown(obj, Set.of("kind", Other.REASON_KEY));
                 String reason =
-                        obj.getString(Other.REASON)
+                        obj.getString(Other.REASON_KEY)
                                 .orElseThrow(
                                         () ->
                                                 new LlmProviderError.Configuration(
@@ -205,11 +205,11 @@ public sealed interface SafetyCategory
      * @param reason vendor refusal reason
      */
     record Other(String reason) implements SafetyCategory {
-        private static final String REASON = "reason";
+        private static final String REASON_KEY = "reason";
 
         /** Compact constructor checking non-null reason. */
         public Other {
-            Objects.requireNonNull(reason, REASON);
+            Objects.requireNonNull(reason, REASON_KEY);
         }
     }
 }

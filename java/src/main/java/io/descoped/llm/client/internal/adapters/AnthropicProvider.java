@@ -769,8 +769,9 @@ public final class AnthropicProvider implements LlmProvider {
                             .put("name", t.name())
                             .put("description", t.description())
                             .put("input_schema", t.inputSchema());
-            if (t.strict() != null) {
-                tool.put("strict", t.strict());
+            Boolean strict = t.strict();
+            if (strict != null) {
+                tool.put("strict", strict);
             }
             if (Boolean.TRUE.equals(t.deferLoading())) {
                 tool.put("defer_loading", true);

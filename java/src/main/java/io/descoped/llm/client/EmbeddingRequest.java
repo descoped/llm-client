@@ -28,16 +28,16 @@ public record EmbeddingRequest(
         @Nullable Integer dimensions,
         @Nullable String inputType,
         JsonValue.JsonObject providerOptions) {
-    private static final String MODEL = "model";
-    private static final String INPUTS = "inputs";
+    private static final String MODEL_KEY = "model";
+    private static final String INPUTS_KEY = "inputs";
 
     private static final Set<String> KNOWN_FIELDS =
-            Set.of(MODEL, INPUTS, "dimensions", "input_type", "provider_options");
+            Set.of(MODEL_KEY, INPUTS_KEY, "dimensions", "input_type", "provider_options");
 
     /** Compact constructor taking an immutable copy of the texts. */
     public EmbeddingRequest {
-        Objects.requireNonNull(model, MODEL);
-        inputs = List.copyOf(Objects.requireNonNull(inputs, INPUTS));
+        Objects.requireNonNull(model, MODEL_KEY);
+        inputs = List.copyOf(Objects.requireNonNull(inputs, INPUTS_KEY));
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -102,8 +102,8 @@ public record EmbeddingRequest(
     public static EmbeddingRequest fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "EmbeddingRequest", KNOWN_FIELDS);
         return new EmbeddingRequest(
-                fields.string(MODEL),
-                fields.strings(INPUTS),
+                fields.string(MODEL_KEY),
+                fields.strings(INPUTS_KEY),
                 fields.optionalInt("dimensions"),
                 fields.optionalString("input_type"),
                 fields.objectOrEmpty("provider_options"));

@@ -23,27 +23,27 @@ public final class ProviderProfile {
     private static final Pattern WHITE_SPACE = Pattern.compile("\\p{IsWhite_Space}");
 
     private static final Pattern WHITE_SPACE_EDGES =
-            Pattern.compile("(?:^\\p{IsWhite_Space}+)|(?:\\p{IsWhite_Space}+$)");
+            Pattern.compile("^\\p{IsWhite_Space}+|\\p{IsWhite_Space}+$");
 
-    private static final String BASE_URL = "base_url";
-    private static final String API_VERSION = "api_version";
-    private static final String DEPLOYMENT = "deployment";
-    private static final String REASONING_FIELD = "reasoning_field";
-    private static final String SERVES = "serves";
-    private static final String DEFAULT_MODEL = "default_model";
-    private static final String DEFAULT_REASONING = "default_reasoning";
+    private static final String BASE_URL_KEY = "base_url";
+    private static final String API_VERSION_KEY = "api_version";
+    private static final String DEPLOYMENT_KEY = "deployment";
+    private static final String REASONING_FIELD_KEY = "reasoning_field";
+    private static final String SERVES_KEY = "serves";
+    private static final String DEFAULT_MODEL_KEY = "default_model";
+    private static final String DEFAULT_REASONING_KEY = "default_reasoning";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     "id",
                     "kind",
-                    BASE_URL,
-                    API_VERSION,
-                    DEPLOYMENT,
-                    REASONING_FIELD,
-                    SERVES,
-                    DEFAULT_MODEL,
-                    DEFAULT_REASONING);
+                    BASE_URL_KEY,
+                    API_VERSION_KEY,
+                    DEPLOYMENT_KEY,
+                    REASONING_FIELD_KEY,
+                    SERVES_KEY,
+                    DEFAULT_MODEL_KEY,
+                    DEFAULT_REASONING_KEY);
 
     private final String id;
     private final ProviderKind kind;
@@ -115,13 +115,14 @@ public final class ProviderProfile {
             return;
         }
         if (params.apiVersion() != null) {
-            throw new ProfileError.FieldNotHonoured(API_VERSION, params.kind()).toException();
+            throw new ProfileError.FieldNotHonoured(API_VERSION_KEY, params.kind()).toException();
         }
         if (params.deployment() != null) {
-            throw new ProfileError.FieldNotHonoured(DEPLOYMENT, params.kind()).toException();
+            throw new ProfileError.FieldNotHonoured(DEPLOYMENT_KEY, params.kind()).toException();
         }
         if (params.reasoningField() != null) {
-            throw new ProfileError.FieldNotHonoured(REASONING_FIELD, params.kind()).toException();
+            throw new ProfileError.FieldNotHonoured(REASONING_FIELD_KEY, params.kind())
+                    .toException();
         }
     }
 
@@ -208,13 +209,13 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidId("invalid kind").toException();
         }
 
-        String baseUrl = optString(obj.get(BASE_URL), BASE_URL);
-        String apiVersion = optString(obj.get(API_VERSION), API_VERSION);
-        String deployment = optString(obj.get(DEPLOYMENT), DEPLOYMENT);
-        String defaultModel = optString(obj.get(DEFAULT_MODEL), DEFAULT_MODEL);
+        String baseUrl = optString(obj.get(BASE_URL_KEY), BASE_URL_KEY);
+        String apiVersion = optString(obj.get(API_VERSION_KEY), API_VERSION_KEY);
+        String deployment = optString(obj.get(DEPLOYMENT_KEY), DEPLOYMENT_KEY);
+        String defaultModel = optString(obj.get(DEFAULT_MODEL_KEY), DEFAULT_MODEL_KEY);
 
         List<String> serves = List.of();
-        JsonValue servesVal = obj.get(SERVES);
+        JsonValue servesVal = obj.get(SERVES_KEY);
         if (servesVal != null && !servesVal.isNull()) {
             JsonValue.JsonArray arr =
                     servesVal
@@ -238,9 +239,9 @@ public final class ProviderProfile {
         }
 
         ReasoningField reasoningField =
-                optionalWireValue(obj, REASONING_FIELD, ReasoningField::fromWireValue);
+                optionalWireValue(obj, REASONING_FIELD_KEY, ReasoningField::fromWireValue);
         ReasoningEffort defaultReasoning =
-                optionalWireValue(obj, DEFAULT_REASONING, ReasoningEffort::fromWireValue);
+                optionalWireValue(obj, DEFAULT_REASONING_KEY, ReasoningEffort::fromWireValue);
 
         return of(
                 new ProviderProfileParams(
@@ -264,17 +265,19 @@ public final class ProviderProfile {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
         b.put("id", id);
         b.put("kind", kind.wireValue());
-        b.put(BASE_URL, baseUrl);
-        b.put(API_VERSION, apiVersion);
-        b.put(DEPLOYMENT, deployment);
-        b.put(REASONING_FIELD, reasoningField == null ? null : reasoningField.wireValue());
+        b.put(BASE_URL_KEY, baseUrl);
+        b.put(API_VERSION_KEY, apiVersion);
+        b.put(DEPLOYMENT_KEY, deployment);
+        b.put(REASONING_FIELD_KEY, reasoningField == null ? null : reasoningField.wireValue());
         List<JsonValue> servesJson = new ArrayList<>(serves.size());
         for (String s : serves) {
             servesJson.add(JsonValue.of(s));
         }
-        b.put(SERVES, JsonValue.array(servesJson));
-        b.put(DEFAULT_MODEL, defaultModel);
-        b.put(DEFAULT_REASONING, defaultReasoning == null ? null : defaultReasoning.wireValue());
+        b.put(SERVES_KEY, JsonValue.array(servesJson));
+        b.put(DEFAULT_MODEL_KEY, defaultModel);
+        b.put(
+                DEFAULT_REASONING_KEY,
+                defaultReasoning == null ? null : defaultReasoning.wireValue());
         return b.build();
     }
 

@@ -33,17 +33,17 @@ public record TranscriptionRequest(
         boolean wordTimestamps,
         boolean speakers,
         JsonValue.JsonObject providerOptions) {
-    private static final String MODEL = "model";
-    private static final String AUDIO = "audio";
-    private static final String LANGUAGES = "languages";
-    private static final String VOCABULARY = "vocabulary";
+    private static final String MODEL_KEY = "model";
+    private static final String AUDIO_KEY = "audio";
+    private static final String LANGUAGES_KEY = "languages";
+    private static final String VOCABULARY_KEY = "vocabulary";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    MODEL,
-                    AUDIO,
-                    LANGUAGES,
-                    VOCABULARY,
+                    MODEL_KEY,
+                    AUDIO_KEY,
+                    LANGUAGES_KEY,
+                    VOCABULARY_KEY,
                     "prompt",
                     "word_timestamps",
                     "speakers",
@@ -51,10 +51,10 @@ public record TranscriptionRequest(
 
     /** Compact constructor taking immutable copies of the lists. */
     public TranscriptionRequest {
-        Objects.requireNonNull(model, MODEL);
-        Objects.requireNonNull(audio, AUDIO);
-        languages = List.copyOf(Objects.requireNonNull(languages, LANGUAGES));
-        vocabulary = List.copyOf(Objects.requireNonNull(vocabulary, VOCABULARY));
+        Objects.requireNonNull(model, MODEL_KEY);
+        Objects.requireNonNull(audio, AUDIO_KEY);
+        languages = List.copyOf(Objects.requireNonNull(languages, LANGUAGES_KEY));
+        vocabulary = List.copyOf(Objects.requireNonNull(vocabulary, VOCABULARY_KEY));
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -189,10 +189,10 @@ public record TranscriptionRequest(
     public static TranscriptionRequest fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "TranscriptionRequest", KNOWN_FIELDS);
         return new TranscriptionRequest(
-                fields.string(MODEL),
-                MediaSource.fromJson(fields.object(AUDIO)),
-                fields.stringsOrEmpty(LANGUAGES),
-                fields.stringsOrEmpty(VOCABULARY),
+                fields.string(MODEL_KEY),
+                MediaSource.fromJson(fields.object(AUDIO_KEY)),
+                fields.stringsOrEmpty(LANGUAGES_KEY),
+                fields.stringsOrEmpty(VOCABULARY_KEY),
                 fields.optionalString("prompt"),
                 Boolean.TRUE.equals(fields.optionalBoolean("word_timestamps")),
                 Boolean.TRUE.equals(fields.optionalBoolean("speakers")),

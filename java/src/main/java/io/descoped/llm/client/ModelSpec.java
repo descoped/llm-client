@@ -34,26 +34,26 @@ public record ModelSpec(
         Set<ProviderCapability> capabilities,
         List<ReasoningEffort> supportedReasoning) {
 
-    private static final String PROVIDER = "provider";
+    private static final String PROVIDER_KEY = "provider";
 
-    private static final String ALIASES = "aliases";
-    private static final String CAPABILITIES = "capabilities";
-    private static final String SUPPORTED_REASONING = "supported_reasoning";
+    private static final String ALIASES_KEY = "aliases";
+    private static final String CAPABILITIES_KEY = "capabilities";
+    private static final String SUPPORTED_REASONING_KEY = "supported_reasoning";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    PROVIDER,
+                    PROVIDER_KEY,
                     "id",
-                    ALIASES,
+                    ALIASES_KEY,
                     "display_name",
                     "context_window",
                     "max_output",
-                    CAPABILITIES,
-                    SUPPORTED_REASONING);
+                    CAPABILITIES_KEY,
+                    SUPPORTED_REASONING_KEY);
 
     /** Compact constructor creating defensive immutable collections. */
     public ModelSpec {
-        Objects.requireNonNull(provider, PROVIDER);
+        Objects.requireNonNull(provider, PROVIDER_KEY);
         Objects.requireNonNull(id, "id");
         aliases = aliases == null ? List.of() : List.copyOf(aliases);
         capabilities =
@@ -86,7 +86,7 @@ public record ModelSpec(
             }
         }
         String provider =
-                obj.getString(PROVIDER)
+                obj.getString(PROVIDER_KEY)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -100,9 +100,9 @@ public record ModelSpec(
                                                         "ModelSpec missing string 'id'")
                                                 .toException());
 
-        JsonValue.JsonArray aliasArr = optionalArray(obj, ALIASES);
+        JsonValue.JsonArray aliasArr = optionalArray(obj, ALIASES_KEY);
         List<String> aliases =
-                aliasArr == null ? List.of() : stringArray(aliasArr, ALIASES, alias -> alias);
+                aliasArr == null ? List.of() : stringArray(aliasArr, ALIASES_KEY, alias -> alias);
 
         String displayName = null;
         JsonValue dnVal = obj.get("display_name");
@@ -132,21 +132,23 @@ public record ModelSpec(
                                                 .toException());
 
         JsonValue.JsonArray capsArr =
-                obj.getArray(CAPABILITIES)
+                obj.getArray(CAPABILITIES_KEY)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "ModelSpec missing array 'capabilities'")
                                                 .toException());
         EnumSet<ProviderCapability> caps = EnumSet.noneOf(ProviderCapability.class);
-        caps.addAll(stringArray(capsArr, CAPABILITIES, ProviderCapability::fromWireValue));
+        caps.addAll(stringArray(capsArr, CAPABILITIES_KEY, ProviderCapability::fromWireValue));
 
-        JsonValue.JsonArray reasoningArr = optionalArray(obj, SUPPORTED_REASONING);
+        JsonValue.JsonArray reasoningArr = optionalArray(obj, SUPPORTED_REASONING_KEY);
         List<ReasoningEffort> reasoning =
                 reasoningArr == null
                         ? List.of()
                         : stringArray(
-                                reasoningArr, SUPPORTED_REASONING, ReasoningEffort::fromWireValue);
+                                reasoningArr,
+                                SUPPORTED_REASONING_KEY,
+                                ReasoningEffort::fromWireValue);
 
         return new ModelSpec(
                 provider, id, aliases, displayName, contextWindow, maxOutput, caps, reasoning);

@@ -803,14 +803,17 @@ public final class GeminiProvider implements LlmProvider {
     private static JsonValue.JsonObject generationConfig(LlmRequest request) {
         JsonValue.JsonObject.Builder genCfg =
                 JsonValue.objectBuilder().put("maxOutputTokens", request.maxTokens());
-        if (request.sampling().temperature() != null) {
-            genCfg.put("temperature", request.sampling().temperature());
+        Double temperature = request.sampling().temperature();
+        if (temperature != null) {
+            genCfg.put("temperature", temperature);
         }
-        if (request.sampling().topP() != null) {
-            genCfg.put("topP", request.sampling().topP());
+        Double topP = request.sampling().topP();
+        if (topP != null) {
+            genCfg.put("topP", topP);
         }
-        if (request.sampling().topK() != null) {
-            genCfg.put("topK", request.sampling().topK().longValue());
+        Integer topK = request.sampling().topK();
+        if (topK != null) {
+            genCfg.put("topK", topK.longValue());
         }
         if (request.reasoning() != null) {
             String level =

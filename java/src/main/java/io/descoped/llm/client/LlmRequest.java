@@ -45,38 +45,38 @@ public record LlmRequest(
         @Nullable ComputerUse computerUse,
         JsonValue.JsonObject providerOptions) {
 
-    private static final String MODEL = "model";
-    private static final String MESSAGES = "messages";
-    private static final String MAX_TOKENS = "max_tokens";
-    private static final String TOOLS = "tools";
-    private static final String TOOL_CHOICE = "tool_choice";
-    private static final String RESPONSE_FORMAT = "response_format";
-    private static final String SAMPLING = "sampling";
-    private static final String REASONING = "reasoning";
-    private static final String PROMPT_CACHING = "prompt_caching";
-    private static final String PROVIDER_TOOLS = "provider_tools";
-    private static final String COMPUTER_USE = "computer_use";
-    private static final String PROVIDER_OPTIONS = "provider_options";
+    private static final String MODEL_KEY = "model";
+    private static final String MESSAGES_KEY = "messages";
+    private static final String MAX_TOKENS_KEY = "max_tokens";
+    private static final String TOOLS_KEY = "tools";
+    private static final String TOOL_CHOICE_KEY = "tool_choice";
+    private static final String RESPONSE_FORMAT_KEY = "response_format";
+    private static final String SAMPLING_KEY = "sampling";
+    private static final String REASONING_KEY = "reasoning";
+    private static final String PROMPT_CACHING_KEY = "prompt_caching";
+    private static final String PROVIDER_TOOLS_KEY = "provider_tools";
+    private static final String COMPUTER_USE_KEY = "computer_use";
+    private static final String PROVIDER_OPTIONS_KEY = "provider_options";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
-                    MODEL,
-                    MESSAGES,
-                    MAX_TOKENS,
-                    TOOLS,
-                    TOOL_CHOICE,
-                    RESPONSE_FORMAT,
-                    SAMPLING,
-                    REASONING,
-                    PROMPT_CACHING,
-                    PROVIDER_TOOLS,
-                    COMPUTER_USE,
-                    PROVIDER_OPTIONS);
+                    MODEL_KEY,
+                    MESSAGES_KEY,
+                    MAX_TOKENS_KEY,
+                    TOOLS_KEY,
+                    TOOL_CHOICE_KEY,
+                    RESPONSE_FORMAT_KEY,
+                    SAMPLING_KEY,
+                    REASONING_KEY,
+                    PROMPT_CACHING_KEY,
+                    PROVIDER_TOOLS_KEY,
+                    COMPUTER_USE_KEY,
+                    PROVIDER_OPTIONS_KEY);
 
     /** Compact constructor enforcing defaults and defensive immutable copies. */
     public LlmRequest {
-        Objects.requireNonNull(model, MODEL);
-        messages = List.copyOf(Objects.requireNonNull(messages, MESSAGES));
+        Objects.requireNonNull(model, MODEL_KEY);
+        messages = List.copyOf(Objects.requireNonNull(messages, MESSAGES_KEY));
         tools = tools == null ? List.of() : List.copyOf(tools);
         responseFormat = responseFormat == null ? ResponseFormat.AUTO : responseFormat;
         sampling = sampling == null ? Sampling.EMPTY : sampling;
@@ -104,40 +104,40 @@ public record LlmRequest(
      */
     public JsonValue.JsonObject toJson() {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
-        b.put(MODEL, model);
+        b.put(MODEL_KEY, model);
         List<JsonValue> msgList = new ArrayList<>(messages.size());
         for (Message m : messages) {
             msgList.add(m.toJson());
         }
-        b.put(MESSAGES, JsonValue.array(msgList));
-        b.put(MAX_TOKENS, maxTokens);
+        b.put(MESSAGES_KEY, JsonValue.array(msgList));
+        b.put(MAX_TOKENS_KEY, maxTokens);
         List<JsonValue> toolList = new ArrayList<>(tools.size());
         for (ToolDefinition t : tools) {
             toolList.add(t.toJson());
         }
-        b.put(TOOLS, JsonValue.array(toolList));
+        b.put(TOOLS_KEY, JsonValue.array(toolList));
         if (toolChoice != null) {
-            b.put(TOOL_CHOICE, toolChoice.toJson());
+            b.put(TOOL_CHOICE_KEY, toolChoice.toJson());
         }
-        b.put(RESPONSE_FORMAT, responseFormat.toJson());
-        b.put(SAMPLING, sampling.toJson());
+        b.put(RESPONSE_FORMAT_KEY, responseFormat.toJson());
+        b.put(SAMPLING_KEY, sampling.toJson());
         if (reasoning != null) {
-            b.put(REASONING, reasoning.wireValue());
+            b.put(REASONING_KEY, reasoning.wireValue());
         }
         if (promptCaching) {
-            b.put(PROMPT_CACHING, true);
+            b.put(PROMPT_CACHING_KEY, true);
         }
         if (!providerTools.isEmpty()) {
             b.put(
-                    PROVIDER_TOOLS,
+                    PROVIDER_TOOLS_KEY,
                     JsonValue.array(
                             providerTools.stream().<JsonValue>map(ProviderTool::toJson).toList()));
         }
         if (computerUse != null) {
-            b.put(COMPUTER_USE, computerUse.toJson());
+            b.put(COMPUTER_USE_KEY, computerUse.toJson());
         }
         if (!providerOptions.isEmpty()) {
-            b.put(PROVIDER_OPTIONS, providerOptions);
+            b.put(PROVIDER_OPTIONS_KEY, providerOptions);
         }
         return b.build();
     }
@@ -175,14 +175,14 @@ public record LlmRequest(
             }
         }
         String model =
-                obj.getString(MODEL)
+                obj.getString(MODEL_KEY)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
                                                         "LlmRequest missing string field 'model'")
                                                 .toException());
         JsonValue.JsonArray msgArr =
-                obj.getArray(MESSAGES)
+                obj.getArray(MESSAGES_KEY)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -193,7 +193,7 @@ public record LlmRequest(
             messages.add(Message.fromJson(m));
         }
         long maxTokensLong =
-                obj.getLong(MAX_TOKENS)
+                obj.getLong(MAX_TOKENS_KEY)
                         .orElseThrow(
                                 () ->
                                         new LlmProviderError.Configuration(
@@ -205,15 +205,15 @@ public record LlmRequest(
                     .toException();
         }
 
-        List<ToolDefinition> tools = optional(obj, TOOLS, LlmRequest::toolsFromJson, List.of());
-        ToolChoice toolChoice = optional(obj, TOOL_CHOICE, ToolChoice::fromJson);
+        List<ToolDefinition> tools = optional(obj, TOOLS_KEY, LlmRequest::toolsFromJson, List.of());
+        ToolChoice toolChoice = optional(obj, TOOL_CHOICE_KEY, ToolChoice::fromJson);
         ResponseFormat responseFormat =
-                optional(obj, RESPONSE_FORMAT, ResponseFormat::fromJson, ResponseFormat.AUTO);
-        Sampling sampling = optional(obj, SAMPLING, Sampling::fromJson, Sampling.EMPTY);
-        ReasoningEffort reasoning = optional(obj, REASONING, LlmRequest::reasoningFromJson);
+                optional(obj, RESPONSE_FORMAT_KEY, ResponseFormat::fromJson, ResponseFormat.AUTO);
+        Sampling sampling = optional(obj, SAMPLING_KEY, Sampling::fromJson, Sampling.EMPTY);
+        ReasoningEffort reasoning = optional(obj, REASONING_KEY, LlmRequest::reasoningFromJson);
         boolean promptCaching =
-                optional(obj, PROMPT_CACHING, LlmRequest::promptCachingFromJson, Boolean.FALSE);
-        ComputerUse computerUse = optional(obj, COMPUTER_USE, ComputerUse::fromJson);
+                optional(obj, PROMPT_CACHING_KEY, LlmRequest::promptCachingFromJson, Boolean.FALSE);
+        ComputerUse computerUse = optional(obj, COMPUTER_USE_KEY, ComputerUse::fromJson);
 
         JsonFields fields = new JsonFields(obj, "LlmRequest");
         return new LlmRequest(
@@ -226,9 +226,9 @@ public record LlmRequest(
                 sampling,
                 reasoning,
                 promptCaching,
-                fields.listOrEmpty(PROVIDER_TOOLS, ProviderTool::fromJson),
+                fields.listOrEmpty(PROVIDER_TOOLS_KEY, ProviderTool::fromJson),
                 computerUse,
-                fields.objectOrEmpty(PROVIDER_OPTIONS));
+                fields.objectOrEmpty(PROVIDER_OPTIONS_KEY));
     }
 
     /** The value of the optional field {@code key}, or {@code null} when it is absent or null. */
@@ -300,8 +300,8 @@ public record LlmRequest(
         private JsonValue.JsonObject providerOptions = JsonValue.JsonObject.EMPTY;
 
         private Builder(String model, List<Message> messages, int maxTokens) {
-            this.model = Objects.requireNonNull(model, MODEL);
-            this.messages = List.copyOf(Objects.requireNonNull(messages, MESSAGES));
+            this.model = Objects.requireNonNull(model, MODEL_KEY);
+            this.messages = List.copyOf(Objects.requireNonNull(messages, MESSAGES_KEY));
             this.maxTokens = maxTokens;
         }
 
