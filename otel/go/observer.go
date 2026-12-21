@@ -17,7 +17,7 @@ import (
 
 const (
 	// Version is the version of this module, reported as the version of its instrumentation scope.
-	Version = "0.1.1"
+	Version = "0.2.0"
 
 	scopeName = "github.com/descoped/llm-client/otel/go"
 	schemaURL = "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev"

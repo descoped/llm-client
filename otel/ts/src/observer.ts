@@ -22,7 +22,7 @@ import {
 
 const PACKAGE = "@descoped/llm-client-otel";
 /** @internal The version in `package.json`; a test keeps the two alike. */
-export const VERSION = "0.1.1";
+export const VERSION = "0.2.0";
 const SCHEMA_URL = "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev";
 const OWN = "io.descoped.llm_client.";
 // The buckets of the GenAI conventions stop at a minute; ours go on to the client's ten.

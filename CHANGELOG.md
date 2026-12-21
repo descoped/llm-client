@@ -2,7 +2,50 @@
 
 All notable changes to `descoped/llm-client` are documented here.
 
-## Unreleased
+## 0.2.0 - 2026-12-21
+
+Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry
+
+A minor release of all five clients, and the first release of their OpenTelemetry packages. The same contract runs in
+every language, held to the shared test suite.
+
+### Highlights
+
+- **More than chat.** A provider now gives out an embedder, a transcriber (speech to text), an image generator and a
+  speech generator (text to speech, also streamed), each where its vendor offers one: see
+  [embeddings](docs/guide/embeddings.md), [transcription](docs/guide/transcription.md),
+  [images](docs/guide/images.md) and [speech](docs/guide/speech.md).
+- **Tools the provider runs.** `provider_tools` covers the vendor's own web search and web fetch, code execution, file
+  search, MCP servers and tool search. Computer use has a request field of its own. A tool can ask for strict arguments,
+  and a tool result can hold images and PDFs.
+- **Images and PDFs as input** in a user message, and reasoning through OpenRouter and the Chat Completions dialect.
+- **Retries and admission you choose.** A pluggable `RetryPolicy`: `RateLimitRetry` (the default), `ResilientRetry`
+  and `NoRetry`. An optional `Limiter`: `AimdLimiter` adapts how many attempts run at once. `rate_limited` says whether
+  the limit is a rate or a quota.
+- **`provider_options`** on every request passes vendor fields the contract does not name, and refuses one that
+  collides with a field it does.
+- **`list_models`** reports what the provider publishes about each model, and nothing it does not.
+- **OpenTelemetry.** An optional package per language reports every call as a span and as metrics, with a Grafana
+  dashboard (`otel/`).
+
+### Upgrade notes
+
+Breaking changes, by language. The entries below give the details.
+
+- **All five languages:**
+  - `ClientOptions.retry_policy` replaces `max_rate_limit_retries`.
+  - `ModelInfo.capabilities` holds what the provider publishes, not the adapter's set.
+  - `ReasoningEffort` has two more levels, `xhigh` and `max`, for exhaustive matches.
+- **Rust:**
+  - `HttpEgress::new` is removed, and the `egress` module is private.
+  - `ProviderProfileParams` has the field `reasoning_field`.
+- **Java:**
+  - `RetryDecision.STOP` is gone; use `RetryDecision.stop()`.
+  - `ProviderProfileParams` has `reasoningField`.
+  - The canonical constructors of `LlmRequest`, `EmbeddingRequest`, `TranscriptionRequest` and `ImageRequest` take one
+    more component, `providerOptions`.
+- **Go:** both `LlmObserver` methods take the caller's `context.Context` first.
+- **The OpenTelemetry packages** need client 0.2.0 or later.
 
 ### Changed
 
@@ -322,6 +365,86 @@ All notable changes to `descoped/llm-client` are documented here.
   retries, latency percentiles, limiter queue times and the limit it ended on. `--repeats` alternates the two limiter
   settings and swaps their order on each repeat, so both meet the vendor in the same state; `--stream` streams each call
   and reports the time to the first output chunk.
+- **TCK:** `wire/anthropic/err-429-zero-retries-caller-paces` pins a `RateLimitRetry` with `max_retries` 0: the first
+  `429` returns `rate_limited` at once, and the observer gets the status, `Retry-After` and `anthropic-ratelimit-*`
+  headers. Wire scenarios accept `client_options.retry_policy`. The spec and the retries guide describe pacing calls
+  with the caller's own limiter.
+- **TCK:** cassette replay vectors in `cassette-digest.json`, run by all five languages against `ReplayProvider` loaded
+  from the cassette's JSON form: per-digest FIFO order with each response, opaque values included, replayed exactly as
+  recorded; the `internal` miss; `dispatch_stream` refused as `capability_unsupported` and `list_models` as
+  `configuration`; cancellation checked first and `configuration` after close. Further cases pin strict loading: an
+  unknown key on the cassette, an entry or a response, an unknown finish reason, a negative token count, and an unknown
+  capability. The spec now states that loading refuses such a cassette. The hand-written replay checks in the runners
+  that these cases replace are gone.
+- **TCK:** wire cases for the two Gemini auth rows of the spec's table that no case dispatched:
+  `wire/gemini/vertex-gcp-adc-streaming-path-and-bearer` (the Vertex project/location publisher path with `alt=sse`, the
+  access token only as `Authorization: Bearer`) and `wire/gemini/developer-oauth-bearer-unary` (an `oauth_bearer` token
+  as `Authorization: Bearer`, never `x-goog-api-key`).
+- **TCK:** `validate_dialect` vectors for each disallowed keyword, an unsupported format, an external and an unresolved
+  `$ref`, `minItems: 2`, both limits and their boundaries, and `properties` under a node without `type`; the `$ref`
+  cycle vector now pins its path, and three vectors pin which violation comes first (property names written out of
+  order, a name outside the BMP, `$defs` names). Wire cases `err-blank-tool-name`, `err-compat-unsupported-top-k` and
+  `err-openrouter-unsupported-top-k`. `request-decoding.json`, a new vector file: a request whose `tool_choice` or
+  `response_format` carries a key its kind does not define is refused, unit variants included. `model-routing.json`
+  cases take an `operation` (default `resolve_model_route`), with two `refuse_ambiguous_routes` cases, as the spec
+  already said the file covers.
+- **Spec:** the list of what is refused before a request names whitespace-only tool names and `prompt_caching`. A
+  non-finite `temperature` or `top_p` is refused before any request, and the walk order of `validate_dialect` is stated
+  (code-point order of property and `$defs` names).
+- **TCK:** `sse-parser.json` cases built by a `generated` field (fed in 64 KiB pushes, with an expected error required
+  to come from a push): an oversized line that never ends, so the 1 MiB line cap must hold while a line is read and not
+  only at its terminator or EOF, and the 32 MiB event cap from both sides.
+- **TCK:** `wire/openai-responses/err-request-deadline-slow-body` pins that `unary_deadline` bounds the full body read
+  and not only the wait for headers: the headers arrive at once and the body stalls halfway.
+- **TCK:** `wire/openai-responses/unary-incomplete-content-filter-tool` and `streaming-incomplete-content-filter-tool`,
+  the same incomplete reply cut by `content_filter` in unary and streaming mode.
+- **TCK:** `wire/openai-chat/unary-content-filter-with-tool-call` and `streaming-content-filter-with-tool-call`, one
+  Chat reply with a complete tool call and `finish_reason: "content_filter"` in both modes.
+- **TCK:** `wire/openai-responses/err-stream-error-event-context-exceeded` and
+  `err-stream-error-event-context-exceeded-by-message`, the first wire cases with a Responses mid-stream `error` event.
+- **TCK:** `wire/openai-responses/err-stream-error-event-without-message`, `err-context-exceeded-400-empty-code`, and
+  the pair `unary-incomplete-truncated-args-tool` / `streaming-incomplete-truncated-args-tool`.
+- **TCK:** the runner knob `drop_after_ms`, which abandons a call through the language's native task cancellation (a
+  dropped future in Rust, a cancelled task in Python, an interrupted thread in Java, the `AbortSignal` in TypeScript,
+  the context in Go), with the wire cases `err-dropped-dispatch-reports-cancelled` and
+  `err-dropped-dispatch-stream-reports-cancelled`.
+- **TCK:** `NaN`, `Infinity` and `-Infinity` are named as malformed JSON and pinned in every language:
+  `vectors/aggregator/err-invalid-tool-args-non-finite`, `wire/openai-chat/err-unary-tool-args-non-finite` and
+  `wire/anthropic/err-unary-tool-input-non-finite`.
+- **TypeScript and Python:** `parse_json` (`responseParseJson`) refuses a number that overflows a double (`1e400`) with
+  `parse` instead of returning `Infinity` or `inf`, as Rust, Java and Go already did and as vendor JSON already is; TCK
+  vector `vectors/response-helpers/parse-json-err-number-overflows-double`.
+- **Python:** a request map with a `NaN` or infinite `sampling.temperature` or `sampling.top_p` is refused as
+  `configuration`, as in TypeScript.
+- **Python:** a native `task.cancel()` (from `asyncio.timeout`, a `TaskGroup` or `wait_for`) that lands while a call
+  made with a `CancellationToken` finishes is no longer swallowed, so the call can no longer return normally after its
+  task was cancelled; one that lands while the token's cancellation drains the in-flight work stays
+  `asyncio.CancelledError` instead of becoming `LlmProviderError.cancelled`.
+- **Python:** more than 100 concurrent calls on one provider are all sent. The httpx client had a hidden 100-connection
+  cap, and a call past it failed as `upstream_timeout` without being sent; like the other languages, there is now no
+  client-side cap.
+- **Python:** a request that cannot be encoded (a lone surrogate in a text, a tool input or a tool error output, `NaN`
+  in sampling or a tool input, a non-JSON value in a tool input) or a base URL httpx refuses when it builds the request
+  (a malformed IPv6 literal, an `xn--` label that is not IDNA) is refused as `configuration` before any network call
+  instead of escaping as `UnicodeEncodeError`, `ValueError`, `TypeError` or `httpx.InvalidURL`; Chat Completions and
+  Responses no longer write `NaN` into a replayed tool call's `arguments`, nor send a lone surrogate there escaped as
+  `\ud83d`. The adapters encode the body themselves, so only an encoding failure becomes `configuration`; any other
+  fault while a request is built surfaces as itself. `request_digest` refuses a lone surrogate as `internal`, as it
+  already did for `NaN`.
+- **Python:** every error class (`LlmProviderError`, `ProfileError`, `ModelRouteError`, `AggregatorError`,
+  `CoercionError`, `DialectViolationError`, `SseParseError`) survives `pickle`, `copy.copy` and `copy.deepcopy` with its
+  detail, so one failed call in a `ProcessPoolExecutor` worker reaches the parent as that error instead of breaking the
+  pool.
+- **Python:** a provider closed while a call waits out a `429` makes that call fail as `configuration` ("provider has
+  been closed"), with or without a key; a keyless loopback provider raised httpx's bare `RuntimeError`.
+- **TCK:** credential refusals now pin that the error never echoes the refused secret (`expected.must_not_contain` on
+  refusal cases, checked against the error's message, string and debug forms in every runner), and that a key with DEL,
+  NUL or TAB, and a blank `oauth_bearer` token, are refused.
+- **Python:** the credential vectors also check that `pickle`, `copy` and `deepcopy` of a credential fail with
+  `TypeError`, and that every format spec gives `<redacted:kind>`.
+- **TypeScript, Java:** tests read the secret bytes after a close. TypeScript records the zero-fill of each provider's
+  own copy on `close()` and `[Symbol.dispose]()` for all seven factories; Java checks that the credential's box and each
+  provider's own copy are all zeros after close, for every adapter and auth-header branch.
 
 ### Fixed
 
@@ -747,89 +870,6 @@ All notable changes to `descoped/llm-client` are documented here.
   `configuration`, as the spec requires. It raised a builtin `UnicodeEncodeError` whose `.object` held the whole secret.
 - **TypeScript:** a concrete adapter that refuses `ClientOptions.observer` no longer leaves an unwiped copy of the
   secret behind. Each adapter builds its egress, which holds the refusal, before it copies the credential.
-
-### Added
-
-- **TCK:** `wire/anthropic/err-429-zero-retries-caller-paces` pins `max_rate_limit_retries = 0`: the first `429` returns
-  `rate_limited` at once, and the observer gets the status, `Retry-After` and `anthropic-ratelimit-*` headers. Wire
-  scenarios accept `client_options.max_rate_limit_retries`. The spec and the retries guide describe pacing calls with
-  the caller's own limiter.
-- **TCK:** cassette replay vectors in `cassette-digest.json`, run by all five languages against `ReplayProvider` loaded
-  from the cassette's JSON form: per-digest FIFO order with each response, opaque values included, replayed exactly as
-  recorded; the `internal` miss; `dispatch_stream` refused as `capability_unsupported` and `list_models` as
-  `configuration`; cancellation checked first and `configuration` after close. Further cases pin strict loading: an
-  unknown key on the cassette, an entry or a response, an unknown finish reason, a negative token count, and an unknown
-  capability. The spec now states that loading refuses such a cassette. The hand-written replay checks in the runners
-  that these cases replace are gone.
-- **TCK:** wire cases for the two Gemini auth rows of the spec's table that no case dispatched:
-  `wire/gemini/vertex-gcp-adc-streaming-path-and-bearer` (the Vertex project/location publisher path with `alt=sse`, the
-  access token only as `Authorization: Bearer`) and `wire/gemini/developer-oauth-bearer-unary` (an `oauth_bearer` token
-  as `Authorization: Bearer`, never `x-goog-api-key`).
-- **TCK:** `validate_dialect` vectors for each disallowed keyword, an unsupported format, an external and an unresolved
-  `$ref`, `minItems: 2`, both limits and their boundaries, and `properties` under a node without `type`; the `$ref`
-  cycle vector now pins its path, and three vectors pin which violation comes first (property names written out of
-  order, a name outside the BMP, `$defs` names). Wire cases `err-blank-tool-name`, `err-compat-unsupported-top-k` and
-  `err-openrouter-unsupported-top-k`. `request-decoding.json`, a new vector file: a request whose `tool_choice` or
-  `response_format` carries a key its kind does not define is refused, unit variants included. `model-routing.json`
-  cases take an `operation` (default `resolve_model_route`), with two `refuse_ambiguous_routes` cases, as the spec
-  already said the file covers.
-- **Spec:** the list of what is refused before a request names whitespace-only tool names and `prompt_caching`. A
-  non-finite `temperature` or `top_p` is refused before any request, and the walk order of `validate_dialect` is stated
-  (code-point order of property and `$defs` names).
-- **TCK:** `sse-parser.json` cases built by a `generated` field (fed in 64 KiB pushes, with an expected error required
-  to come from a push): an oversized line that never ends, so the 1 MiB line cap must hold while a line is read and not
-  only at its terminator or EOF, and the 32 MiB event cap from both sides.
-- **TCK:** `wire/openai-responses/err-request-deadline-slow-body` pins that `unary_deadline` bounds the full body read
-  and not only the wait for headers: the headers arrive at once and the body stalls halfway.
-- **TCK:** `wire/openai-responses/unary-incomplete-content-filter-tool` and `streaming-incomplete-content-filter-tool`,
-  the same incomplete reply cut by `content_filter` in unary and streaming mode.
-- **TCK:** `wire/openai-chat/unary-content-filter-with-tool-call` and `streaming-content-filter-with-tool-call`, one
-  Chat reply with a complete tool call and `finish_reason: "content_filter"` in both modes.
-- **TCK:** `wire/openai-responses/err-stream-error-event-context-exceeded` and
-  `err-stream-error-event-context-exceeded-by-message`, the first wire cases with a Responses mid-stream `error` event.
-- **TCK:** `wire/openai-responses/err-stream-error-event-without-message`, `err-context-exceeded-400-empty-code`, and
-  the pair `unary-incomplete-truncated-args-tool` / `streaming-incomplete-truncated-args-tool`.
-- **TCK:** the runner knob `drop_after_ms`, which abandons a call through the language's native task cancellation (a
-  dropped future in Rust, a cancelled task in Python, an interrupted thread in Java, the `AbortSignal` in TypeScript,
-  the context in Go), with the wire cases `err-dropped-dispatch-reports-cancelled` and
-  `err-dropped-dispatch-stream-reports-cancelled`.
-- **TCK:** `NaN`, `Infinity` and `-Infinity` are named as malformed JSON and pinned in every language:
-  `vectors/aggregator/err-invalid-tool-args-non-finite`, `wire/openai-chat/err-unary-tool-args-non-finite` and
-  `wire/anthropic/err-unary-tool-input-non-finite`.
-- **TypeScript and Python:** `parse_json` (`responseParseJson`) refuses a number that overflows a double (`1e400`) with
-  `parse` instead of returning `Infinity` or `inf`, as Rust, Java and Go already did and as vendor JSON already is; TCK
-  vector `vectors/response-helpers/parse-json-err-number-overflows-double`.
-- **Python:** a request map with a `NaN` or infinite `sampling.temperature` or `sampling.top_p` is refused as
-  `configuration`, as in TypeScript.
-- **Python:** a native `task.cancel()` (from `asyncio.timeout`, a `TaskGroup` or `wait_for`) that lands while a call
-  made with a `CancellationToken` finishes is no longer swallowed, so the call can no longer return normally after its
-  task was cancelled; one that lands while the token's cancellation drains the in-flight work stays
-  `asyncio.CancelledError` instead of becoming `LlmProviderError.cancelled`.
-- **Python:** more than 100 concurrent calls on one provider are all sent. The httpx client had a hidden 100-connection
-  cap, and a call past it failed as `upstream_timeout` without being sent; like the other languages, there is now no
-  client-side cap.
-- **Python:** a request that cannot be encoded (a lone surrogate in a text, a tool input or a tool error output, `NaN`
-  in sampling or a tool input, a non-JSON value in a tool input) or a base URL httpx refuses when it builds the request
-  (a malformed IPv6 literal, an `xn--` label that is not IDNA) is refused as `configuration` before any network call
-  instead of escaping as `UnicodeEncodeError`, `ValueError`, `TypeError` or `httpx.InvalidURL`; Chat Completions and
-  Responses no longer write `NaN` into a replayed tool call's `arguments`, nor send a lone surrogate there escaped as
-  `\ud83d`. The adapters encode the body themselves, so only an encoding failure becomes `configuration`; any other
-  fault while a request is built surfaces as itself. `request_digest` refuses a lone surrogate as `internal`, as it
-  already did for `NaN`.
-- **Python:** every error class (`LlmProviderError`, `ProfileError`, `ModelRouteError`, `AggregatorError`,
-  `CoercionError`, `DialectViolationError`, `SseParseError`) survives `pickle`, `copy.copy` and `copy.deepcopy` with its
-  detail, so one failed call in a `ProcessPoolExecutor` worker reaches the parent as that error instead of breaking the
-  pool.
-- **Python:** a provider closed while a call waits out a `429` makes that call fail as `configuration` ("provider has
-  been closed"), with or without a key; a keyless loopback provider raised httpx's bare `RuntimeError`.
-- **TCK:** credential refusals now pin that the error never echoes the refused secret (`expected.must_not_contain` on
-  refusal cases, checked against the error's message, string and debug forms in every runner), and that a key with DEL,
-  NUL or TAB, and a blank `oauth_bearer` token, are refused.
-- **Python:** the credential vectors also check that `pickle`, `copy` and `deepcopy` of a credential fail with
-  `TypeError`, and that every format spec gives `<redacted:kind>`.
-- **TypeScript, Java:** tests read the secret bytes after a close. TypeScript records the zero-fill of each provider's
-  own copy on `close()` and `[Symbol.dispose]()` for all seven factories; Java checks that the credential's box and each
-  provider's own copy are all zeros after close, for every adapter and auth-header branch.
 
 ### Removed
 
