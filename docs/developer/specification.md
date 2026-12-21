@@ -1,21 +1,21 @@
 ---
 title: Specification
-description: How spec/v0.1.md and spec/schemas/ are structured and how to use them when reading or changing llm-client.
+description: Structure and validation of spec/v0.1.md and the Draft 2020-12 JSON schemas in spec/schemas/.
 order: 2
 ---
 
 # Specification
 
-[`spec/v0.1.md`](../../spec/v0.1.md) is the single normative contract shared by the Rust, TypeScript, Python, Java,
-and Go implementations of `llm-client`. Every behavioural rule lives there before any language implements it.
+[`spec/v0.1.md`](../../spec/v0.1.md) is the single normative contract shared by the Rust, TypeScript, Python, Java, and
+Go implementations of `llm-client`. Every behavioural rule is defined there before any language implements it.
 
-Keeping one language-agnostic contract prevents the implementations from diverging on wire payloads, pre-flight
-checks, or error mapping. When an implementation disagrees with `spec/v0.1.md`, the implementation is fixed unless the
-specification is updated first.
+One language-agnostic specification prevents divergence across wire payloads, pre-flight validation, and error mapping.
+When an implementation disagrees with `spec/v0.1.md`, the implementation is fixed unless the specification is updated
+first.
 
 ## Sections of `spec/v0.1.md`
 
-Each major section defines one layer of the contract.
+Each major section specifies one layer of the contract.
 
 | Section | Defines |
 |---|---|
@@ -30,8 +30,8 @@ Each major section defines one layer of the contract.
 
 ## JSON schemas in `spec/schemas/`
 
-The Draft 2020-12 JSON Schema files under `spec/schemas/` formalize the closed data shapes and TCK fixture formats.
-Each schema declares an `https://` `$id` so cross-schema `$ref` links resolve locally without network access.
+Draft 2020-12 JSON Schema files under `spec/schemas/` formalize closed data shapes and TCK fixture formats. Each schema
+declares an `https://` `$id` so cross-schema `$ref` links resolve locally without network access.
 
 | File | Validates and defines |
 |---|---|
@@ -44,10 +44,10 @@ Each schema declares an `https://` `$id` so cross-schema `$ref` links resolve lo
 `just check` runs `just tck-validate`, which invokes `tck/verify_parity.py`. The verifier checks that every schema in
 `spec/schemas/` is valid JSON declaring Draft 2020-12 and an `https://` `$id`.
 
-When Python's `jsonschema` package is installed, `tck/verify_parity.py` validates every schema with
-`Draft202012Validator.check_schema` and registers them locally. It then validates `tck/manifest.json` and every
-`tck/wire/*.json` file against those schemas. CI installs `jsonschema` and passes `--require-jsonschema` so schema
-checks cannot be skipped.
+When Python's `jsonschema` package is installed, `tck/verify_parity.py` checks every schema with
+`Draft202012Validator.check_schema`, registers them locally, and validates `tck/manifest.json` and every
+`tck/wire/*.json` file against them. CI installs `jsonschema` and passes `--require-jsonschema` so schema validation
+cannot be skipped.
 
 ```sh
 just tck-validate
@@ -55,12 +55,12 @@ uv run --with jsonschema python3 tck/verify_parity.py \
   --manifest tck/manifest.json --repo-root . --require-jsonschema
 ```
 
-## Reading the spec alongside the TCK and Rust
+## Spec, TCK, and Rust workflow
 
-The specification, conformance suite, and Rust crate answer different questions during reading and review.
+Each artifact answers a distinct question during implementation and review:
 
-- Read [`spec/v0.1.md`](../../spec/v0.1.md) for the normative contract, closed type shapes, and required error mapping.
-- Read the matching fixtures under `tck/` for concrete inputs, wire frames, and expected outcomes. See
-  [Conformance suite](tck.md) for how the TCK layers run.
-- Read the Rust crate (`rust/`) for the North Star implementation before porting a rule to TypeScript, Python, Java,
-  and Go. See [Changing behaviour](changing-behaviour.md) for the change order across the repository.
+- Read [`spec/v0.1.md`](../../spec/v0.1.md) for the normative contract, closed type shapes, and required error mappings.
+- Read matching fixtures under `tck/` for concrete inputs, wire frames, and expected outcomes; see
+  [Conformance suite](tck.md) for how the TCK layers execute.
+- Read the Rust crate (`rust/`) as the North Star implementation before porting a rule to TypeScript, Python, Java, and
+  Go; see [Changing behaviour](changing-behaviour.md) for the mandatory change order.

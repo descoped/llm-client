@@ -1,23 +1,23 @@
 ---
 title: Transcription
-description: Turn a recording into text with the provider you already have, with word times and speakers where it has them.
+description: Transcribe audio to text with optional word timestamps and speaker diarization via an existing provider.
 order: 14
 section: Core
 ---
 
 # Transcription
 
-A provider gives out a `Transcriber`, with one method: `transcribe`. It sends one recording and returns what is said in
-it. It uses the provider's own credential, address, limiter, retry policy, timeouts and observer. It ends with the
-provider: after the provider is closed, `transcribe` fails with `configuration`. Rust has no close, and a transcriber
-there works on after the provider is dropped.
+Supported providers expose a `Transcriber` with a single `transcribe` method that converts an audio recording into text.
+It inherits the parent provider's credentials, base URL, limiter, retry policy, timeouts, and observer. Its lifecycle is
+bound to the provider: calling `transcribe` after closing the provider fails with `configuration`. Rust has no explicit
+close method, and a `Transcriber` there remains usable after the provider handle is dropped.
 
-The `Transcriber` is the only sign that a provider offers speech to text: `capabilities()` is about chat. `anthropic`
-gives out none, and neither does `gemini` with `gcp_adc`.
+Checking `transcriber()` is the sole indicator of speech-to-text support; `capabilities()` applies only to chat
+completions. `anthropic` and `gemini` with `gcp_adc` return no transcriber.
 
 ## Example
 
-This Python program writes down a conversation, with a label for who speaks.
+This Python example transcribes a WAV recording with speaker diarization enabled.
 
 ```python
 import asyncio
@@ -60,22 +60,22 @@ spk:0: Great. Then we send it today.
 
 | `TranscriptionRequest` field | Meaning | `openai` | `openai_compatible` | `openrouter` | `gemini` |
 |---|---|---|---|---|---|
-| `model` | The model | yes | yes | yes | yes |
-| `audio` | The recording, as base64 data | yes | yes | yes | yes |
-| | The recording, as a URL the provider fetches | refused | refused | yes | yes |
-| `languages` | Optional. The languages that may be spoken, such as `en` | yes | one | one | yes |
-| `vocabulary` | Optional. Names and terms to expect | yes | refused | yes | yes |
-| `prompt` | Optional. A text that says what the recording is about | yes | yes | yes | refused |
-| `word_timestamps` | Asks for the start and end of every word | yes | yes | yes | yes |
-| `speakers` | Asks who says what | refused | refused | yes | yes |
-| `provider_options` | Optional. Settings of the provider that have no field here; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
+| `model` | Target transcription model identifier | yes | yes | yes | yes |
+| `audio` | Audio recording as base64 data | yes | yes | yes | yes |
+| | Audio recording as a provider-fetched URL | refused | refused | yes | yes |
+| `languages` | Optional. Expected spoken language hints (for example `en`) | yes | one | one | yes |
+| `vocabulary` | Optional. Domain terms and proper nouns to bias recognition | yes | refused | yes | yes |
+| `prompt` | Optional. Context string describing the recording | yes | yes | yes | refused |
+| `word_timestamps` | Request per-word start and end timestamps | yes | yes | yes | yes |
+| `speakers` | Request speaker diarization labels | refused | refused | yes | yes |
+| `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 
-Azure is `openai_compatible`. "Refused" means `configuration` before the network, because the provider has no field for
-it. A model may still lack what its provider has a field for, and then the provider refuses the call, as `status`:
-OpenAI's `gpt-transcribe` gives no word times, for example.
+Azure uses the `openai_compatible` adapter. "Refused" denotes a preflight `configuration` error before any network call
+because the provider lacks a matching wire field. Individual models may still reject fields supported by their provider
+with HTTP `400` (`status`)—for example, OpenAI's `gpt-transcribe` does not return word timestamps.
 
-The data needs an `audio/*` media type without parameters. All but `gemini` also want the name of the format. llm-client
-takes it from the media type, so for them it must be one of these:
+Audio inputs require a bare `audio/*` media type without parameters. Every adapter except `gemini` derives the container
+format name from the media type and requires one of the following:
 
 | Format | Media types |
 |---|---|
@@ -86,53 +86,55 @@ takes it from the media type, so for them it must be one of these:
 | WebM | `audio/webm` |
 | M4A | `audio/mp4`, `audio/m4a`, `audio/x-m4a` |
 
-An unknown key, a blank `model`, an empty text in `languages`, `vocabulary` or `prompt`, and data that is empty or not
-base64 also fail with `configuration`.
+Preflight also rejects unknown keys, a blank `model`, empty strings in `languages`, `vocabulary`, or `prompt`, and empty
+or invalid base64 audio with `configuration`.
 
 ## Response
 
 | `TranscriptionResponse` field | Meaning |
 |---|---|
-| `text` | The whole transcript. Empty when nothing is said |
-| `languages` | The languages the provider heard, in its own words: `en`, `eng` and `english` all occur |
-| `segments` | The parts the provider divides the transcript into, each with `text` and optional `start`, `end`, `speaker` and `language`. Empty when it gives none |
-| `words` | Each with `text`, `start`, `end` and an optional `speaker`. Empty when it gives none |
-| `model` | The model the provider names in its answer. Absent when it names none |
-| `usage` | What the provider counted: `audio_seconds`, or `input_tokens` and `output_tokens`. Absent when it reports neither |
-| `upstream_route` | `openrouter` only: the host that answered, and the cost |
+| `text` | Full transcript text; empty when no speech is detected |
+| `languages` | Provider-reported detected languages in vendor format (`en`, `eng`, `english`, etc.) |
+| `segments` | Transcript segments with `text` and optional `start`, `end`, `speaker`, and `language`; empty if omitted |
+| `words` | Word entries with `text`, `start`, `end`, and optional `speaker`; empty if omitted |
+| `model` | Model identifier reported by the provider, if present |
+| `usage` | `audio_seconds`, or `input_tokens` and `output_tokens`; absent if neither is reported |
+| `upstream_route` | `openrouter` only: upstream host and cost metadata |
 
-Times are seconds from the start of the recording. A speaker is the provider's own label, such as `spk:0`; it names no
-person. Depending on the provider it is on the segments, on the words, or on both.
+Timestamps are measured in seconds from the start of the recording. Speaker identifiers are opaque provider labels (such
+as `spk:0`), not personal names, and appear on segments, words, or both depending on the provider.
 
-## You get what you asked for
+## Strict output validation
 
-Some models ignore a request they do not understand and answer with something else. These answers fail with `parse`:
+Adapters reject responses that silently omit requested annotations or fail to produce a valid transcript. The following
+conditions fail closed with `parse`:
 
-- There is text but no word times, or no speaker, when you asked for them.
-- A Gemini model that does not transcribe answered as in a chat.
-- Gemini stopped at its output limit, so the end is missing.
+- Non-empty transcript text lacking word timestamps when `word_timestamps` was requested, or lacking speaker labels when
+  `speakers` was requested.
+- A non-transcription Gemini model replying with conversational text instead of a transcript.
+- A Gemini response truncated at its output token limit.
 
-A recording the provider blocks fails with `filtered`.
+Audio blocked by provider safety filters fails with `filtered`.
 
-llm-client cannot see a wrong or missing sentence. Listen to a sample before you rely on a model, and do not rely on the
-language of a short segment.
+Output validation verifies structure rather than transcription accuracy; evaluate model accuracy on representative audio
+samples and avoid relying on language detection for short segments.
 
-## Long recordings
+## Long recordings and chunking
 
-`transcribe` makes one call and never splits a recording. OpenAI's documentation gives a limit of 25 MB for a file, and
-a larger one fails with the provider's refusal, as `status`. Compress the recording (MP3 is far smaller than WAV), split
-it in your code, or give `gemini` and `openrouter` a URL.
+`transcribe` performs a single HTTP request and never splits audio files. OpenAI enforces a 25 MB upload limit; larger
+payloads fail upstream with `status`. Compress audio (for example MP3 instead of WAV), split recordings client-side, or
+pass a URL on `gemini` and `openrouter`.
 
-A long recording takes time. The whole call must fit in `unary_deadline`, see
-[Retries and timeouts](retries-and-timeouts.md#clientoptions).
+Large recordings increase processing latency; ensure `unary_deadline` accommodates the full call duration (see
+[Retries and timeouts](retries-and-timeouts.md#clientoptions)).
 
-## One provider, one address
+## Single base URL per provider
 
-On Azure a provider calls one deployment, so speech to text needs a provider of its own beside the one for chat. They
-can share a [limiter](limiters.md) and an [observer](observer.md).
+On Azure OpenAI, each provider instance targets a single deployment, so speech-to-text requires a separate provider
+instance from chat. Separate providers can share a [limiter](limiters.md) and an [observer](observer.md).
 
 ## Next
 
 - [Names across languages](names.md#transcription) has the names in each language.
 - [Errors](errors.md) lists every error kind.
-- [Observer](observer.md) reports the length of the recordings transcribed.
+- [Observer](observer.md) reports transcribed audio duration via `audio_seconds`.

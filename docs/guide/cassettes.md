@@ -76,10 +76,9 @@ cancelled `dispatch` calls are not recorded.
 
 Calling `into_cassette(scenario)` (or `toCassette` in TypeScript and Java) snapshots the scenario label, the inner
 provider's `capabilities()`, and all recorded entries into an `LlmCassette`. Each cassette serializes to a JSON object
-with three fields (`scenario`, `capabilities`, and `entries`). Loading one is strict: an unknown field anywhere, a
-capability outside the closed set, or a response that is not a valid `LlmResponse` (an unknown finish reason, a negative
-token count) refuses the whole cassette. See
-[Names across languages](names.md#cassettes) for exact method names in all six languages.
+with three fields (`scenario`, `capabilities`, and `entries`). Deserialization is strict: unknown fields, invalid
+capabilities, or invalid `LlmResponse` values (such as unknown finish reasons or negative token counts) reject the
+entire cassette. See [Names across languages](names.md#cassettes) for exact method names in all six languages.
 
 `ReplayProvider` loads an `LlmCassette` with a caller-supplied `ProviderKind` and indexes entries into a FIFO queue per
 digest. Calling `dispatch` with the same request multiple times returns each recorded response in capture order. When a
@@ -101,9 +100,9 @@ Every field of `LlmRequest` participates in the digest.
 
 - **Always included.** `model`, `messages`, `max_tokens`, `tools`, `response_format`, and `sampling`.
 - **Included only when set.** `tool_choice`, `reasoning`, `prompt_caching` (when true), `provider_tools` (when not
-  empty), `computer_use`, `provider_options` (when not empty), a tool's `strict`, `sampling` fields (`temperature`,
-  `top_p`, `top_k`), and optional content block fields (`citations` on `text`, `signature` on `tool_use` and
-  `thinking`, `toolset` on `tool_use`, `media` and `data` on `tool_result`, `encrypted` on `thinking`, `filename` on
+  empty), `computer_use`, `provider_options` (when not empty), `ToolDefinition.strict`, `sampling` fields
+  (`temperature`, `top_p`, `top_k`), and optional content block fields (`citations` on `text`, `signature` on `tool_use`
+  and `thinking`, `toolset` on `tool_use`, `media` and `data` on `tool_result`, `encrypted` on `thinking`, `filename` on
   `document`).
 
 Profile IDs, base URLs, credentials, `ClientOptions`, and `ProviderKind` are outside `LlmRequest` and do not affect the
@@ -117,7 +116,7 @@ Cassettes record unary `dispatch` exchanges only.
 | --- | --- | --- |
 | `dispatch` | Forwards to inner provider and records successful responses | Pops next response for request digest, or fails `internal` |
 | `dispatch_stream` | Forwards to inner provider without recording | Fails `capability_unsupported` (`streaming`) |
-| `embedder`, `transcriber`, `image_generator`, `speech_generator` | Give out the inner provider's, whose calls are not recorded | None |
+| `embedder`, `transcriber`, `image_generator`, `speech_generator` | Delegates to inner provider without recording | None |
 | `list_models` | Forwards to inner provider without recording | Fails `configuration` |
 
 `ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` even when the cassette's `capabilities` list

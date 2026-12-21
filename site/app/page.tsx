@@ -51,10 +51,10 @@ function columnsOf(html: string): { intro: string; columns: { title: string; htm
 
 /** The living figure a section shows beside its text, by the section's name */
 const figureOf: Record<string, () => React.ReactElement> = {
-  'How a call travels from your code to the vendor': () => <TopologyFigure />,
-  'Streaming ends in the same response as a plain call': () => <StreamingFigure />,
-  'Watch every attempt with one hook': () => <ObserverFigure />,
-  'One specification and one test suite for every language': () => <ParityFigure />,
+  'Request lifecycle and architecture': () => <TopologyFigure />,
+  'Streaming with unary parity': () => <StreamingFigure />,
+  'Observability with hooks and OpenTelemetry': () => <ObserverFigure />,
+  'One specification, one conformance suite': () => <ParityFigure />,
 }
 
 /** Sections shown side by side in one row, half and half: the first names the second; none */

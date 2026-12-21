@@ -1,17 +1,17 @@
 ---
 title: Glossary
-description: The terms llm-client uses, each defined once in plain language.
+description: Canonical definitions of llm-client types, mechanisms, and repository terms.
 order: 3
 ---
 
 # Glossary
 
-Each term used across the llm-client documentation is defined once here, in alphabetical order.
+Canonical definitions for every term used across the llm-client documentation, in alphabetical order.
 
 ## Adapter
 
-The vendor translation layer that turns an `LlmRequest` into a vendor's HTTP payload and maps replies back into typed
-values. Each `ProviderKind` binds to one adapter through `create_provider` or a direct vendor factory. See
+The vendor translation layer that serializes an `LlmRequest` into a vendor HTTP payload and decodes responses and errors
+into typed values. Each `ProviderKind` binds to one adapter through `create_provider` or a direct vendor factory. See
 [Wire adapters](developer/wire-adapters.md).
 
 ## Aggregator
@@ -30,12 +30,12 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 
 A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
 `multi_turn_reasoning`, `prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`,
-`tool_search`, or `computer_use`) advertised by a provider. Preflight rejects requests that need an unadvertised
+`tool_search`, or `computer_use`) advertised by a provider. Preflight rejects requests requiring an unadvertised
 capability with `capability_unsupported` before any network call. See [Providers](guide/providers.md).
 
 ## Cassette
 
-A portable JSON file (`LlmCassette`) that maps each `request_digest` to a recorded unary `LlmResponse`.
+A portable JSON file (`LlmCassette`) mapping each `request_digest` to a recorded unary `LlmResponse`.
 `RecordingProvider` writes successful `dispatch` exchanges to a cassette, and `ReplayProvider` replays them offline in
 any of the six languages. See [Cassettes](guide/cassettes.md).
 
@@ -47,13 +47,13 @@ capabilities. `resolve_model_route` matches requests against the catalog, and `r
 
 ## Citation
 
-A source the provider gives for a `text` block of its answer: a page by its `url` or a file by its name or id, and where
-reported the cited text and the part of the text it belongs to. See [Provider tools](guide/provider-tools.md#sources).
+A source attribution attached to a `text` content block: a web page (`url`) or a file (name or id), along with the cited
+excerpt and character span when reported. See [Provider tools](guide/provider-tools.md#citations-and-sources).
 
 ## Computer use
 
-The provider's own set of actions on a screen (`ComputerUse`), which the model asks for as tool calls and your code
-carries out. See [Computer use](guide/computer-use.md).
+A provider-defined set of screen interaction actions (`ComputerUse`) requested by the model as tool calls and executed
+by the host application. See [Computer use](guide/computer-use.md).
 
 ## Credential
 
@@ -63,20 +63,20 @@ provider so the provider wipes them on close. See [Credentials](guide/credential
 
 ## Dialect
 
-The cross-provider JSON Schema subset checked by `validate_dialect` before sending a `json_schema` response format. It
+The cross-provider JSON Schema subset validated by `validate_dialect` before sending a `json_schema` response format. It
 requires `additionalProperties: false` on every object, rejects external or cyclic `$ref` links, and caps optional
 properties and `anyOf` branches. See [Structured output](guide/structured-output.md).
 
 ## Egress
 
-The shared HTTP transport layer beneath every adapter (internal, not public API). It enforces timeouts, runs each
-attempt through the [limiter](#limiter) and the [retry policy](#retry-policy), refuses `3xx` redirects, bounds response
-bodies, SSE lines and SSE events, and honours cooperative cancellation. See [Architecture](developer/architecture.md).
+The shared internal HTTP transport layer beneath every adapter (not public API). It enforces timeouts, runs each attempt
+through the [limiter](#limiter) and [retry policy](#retry-policy), refuses `3xx` redirects, bounds response bodies, SSE
+lines, and SSE events, and honours cooperative cancellation. See [Architecture](developer/architecture.md).
 
 ## Embedding
 
-The vector an embedding model makes from a text, so that texts can be compared by meaning. A provider's `Embedder`
-returns them. See [Embeddings](guide/embeddings.md).
+A dense numeric vector produced from input text by an embedding model for semantic similarity comparisons, returned by a
+provider's `Embedder`. See [Embeddings](guide/embeddings.md).
 
 ## Finish reason
 
@@ -86,16 +86,15 @@ The closed `FinishReason` value on `LlmResponse` stating why generation stopped 
 
 ## Image generation
 
-Making an image from a text, or changing images. A provider's `ImageGenerator` does it. See
+Text-to-image generation and image editing performed through a provider's `ImageGenerator`. See
 [Images](guide/images.md).
 
 ## Limiter
 
-The optional `ClientOptions.limiter` that admits each HTTP attempt before it is sent and is told how it ended. It may
-make an attempt wait or refuse it as `rate_limited` with reason `limiter`. The shipped `AimdLimiter` keeps an
-additive-increase, multiplicative-decrease concurrency limit per profile and model, cut only by a `429` rate limit.
-See
-[Limiters](guide/limiters.md).
+The optional `ClientOptions.limiter` hook that gates each HTTP attempt before dispatch and receives its outcome. A
+limiter may queue an attempt or reject it as `rate_limited` with reason `limiter`. The built-in `AimdLimiter` maintains
+an additive-increase, multiplicative-decrease concurrency limit per profile and model, reducing only on `429` rate
+limits. See [Limiters](guide/limiters.md).
 
 ## Loopback exemption
 
@@ -105,33 +104,33 @@ credential. See [Providers](guide/providers.md).
 
 ## North Star
 
-The Rust implementation (`rust/`), built first after any change to the specification and conformance fixtures.
+The Rust implementation (`rust/`), updated first after any change to the specification and conformance fixtures.
 TypeScript, Python, Java, and Go follow it and match its behaviour through the shared conformance suite. See
 [Architecture](developer/architecture.md).
 
 ## Observer
 
-An optional synchronous `LlmObserver` hook set on `ClientOptions` to receive `AttemptEndEvent` per HTTP attempt and
-`CallEndEvent` once per call. Events carry only closed, secret-free metadata, and observer failures are contained
+An optional synchronous `LlmObserver` hook configured on `ClientOptions` to receive `AttemptEndEvent` per HTTP attempt
+and `CallEndEvent` once per call. Events carry only closed, secret-free metadata, and observer failures are contained
 without affecting the call. See [Observer](guide/observer.md).
 
 ## Parity
 
-The requirement that every implementation (Rust, TypeScript, Python, Java, and Go) pass every scenario in
-`tck/manifest.json` without a failure, apart from the cases the manifest lists as not applicable to a language.
-`tck/verify_parity.py` checks each language's report file against the manifest in CI. See [TCK](developer/tck.md).
+The requirement that all five implementations (Rust, TypeScript, Python, Java, and Go) pass every scenario in
+`tck/manifest.json`, excluding cases explicitly marked `not_applicable` for a language. `tck/verify_parity.py` enforces
+each language's report against the manifest in CI. See [TCK](developer/tck.md).
 
 ## Preflight
 
-The local validation pass (`preflight_check`) that runs before any HTTP request leaves the client. It checks
-cancellation, `model`, `max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules,
-finite `temperature` and `top_p`, `sampling.top_k`, `reasoning: none` on Gemini, images and PDFs, the options of
-provider tools, `strict` tools on Gemini, and computer use. See [Requests](guide/requests.md).
+The local validation pass (`preflight_check`) executed before any network I/O. It validates cancellation state, `model`,
+`max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules, finite `temperature` and
+`top_p`, `sampling.top_k`, `reasoning: none` on Gemini, image and PDF inputs, provider-tool options, `strict` tools on
+Gemini, and computer use. See [Requests](guide/requests.md).
 
 ## Profile
 
 A validated, immutable, secret-free `ProviderProfile` describing one configured endpoint (`id`, `kind`, optional
-`base_url`, Azure fields, `reasoning_field`, `serves`, and defaults). Construction refuses unknown fields and invalid or
+`base_url`, Azure fields, `reasoning_field`, `serves`, and defaults). Construction rejects unknown fields and invalid or
 non-loopback `http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
 
 ## Provider kind
@@ -142,8 +141,8 @@ credentials. See [Providers](guide/providers.md).
 
 ## Provider tool
 
-A tool the provider runs on its own servers during a call (`ProviderTool`: `web_search`, `web_fetch`,
-`code_execution`, `file_search`, `mcp` or `tool_search`), as opposed to a `ToolDefinition`, which your code runs. See
+A server-side tool executed by the vendor during a request (`ProviderTool`: `web_search`, `web_fetch`,
+`code_execution`, `file_search`, `mcp`, or `tool_search`), in contrast to a client-executed `ToolDefinition`. See
 [Provider tools](guide/provider-tools.md).
 
 ## Reasoning signature
@@ -160,9 +159,9 @@ and number formatting make `request_digest` match cassettes across all six langu
 
 ## Retry policy
 
-The `ClientOptions.retry_policy` that decides whether an attempt that failed before any `2xx` response head is tried
-again, and after how long. The default `RateLimitRetry` retries `429` rate limits; `ResilientRetry` also retries
-`5xx`, overload and transport errors, within a retry budget that successes refill; `NoRetry` retries nothing. See
+The `ClientOptions.retry_policy` hook that decides whether to retry an attempt failed before a `2xx` response head, and
+computes the backoff delay. `RateLimitRetry` (default) retries `429` rate limits; `ResilientRetry` also retries `5xx`,
+overload, and transport errors within a retry budget refilled by successes; `NoRetry` disables retries. See
 [Retries and timeouts](guide/retries-and-timeouts.md#retry-policies).
 
 ## Safe header
@@ -179,8 +178,8 @@ combines pure JSON vectors (`tck/vectors/`), loopback HTTP and SSE scenarios (`t
 
 ## Text to speech
 
-Reading a text aloud as audio. A provider's `SpeechGenerator` does it, whole or as a stream while the audio is made.
-See [Text to speech](guide/speech.md).
+Synthesizing audio from text via a provider's `SpeechGenerator`, either as a complete buffer or as a streamed byte
+sequence. See [Text to speech](guide/speech.md).
 
 ## Tool coercion
 
@@ -190,5 +189,4 @@ automatically. See [Structured output](guide/structured-output.md).
 
 ## Transcription
 
-Turning a recording of speech into text. A provider's `Transcriber` does it. See
-[Transcription](guide/transcription.md).
+Converting recorded speech audio into text via a provider's `Transcriber`. See [Transcription](guide/transcription.md).

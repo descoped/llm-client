@@ -1,34 +1,34 @@
 ---
 title: Credentials
-description: Credential variants, provider compatibility rules, auth mode projections and reusing one credential across models.
+description: Credential variants, provider compatibility matrix, auth mode projections, and credential reuse.
 order: 3
 section: Core
 ---
 
 # Credentials
 
-`ProviderCredential` holds outbound authentication material separately from `ProviderProfile`. Separating credentials
-from [profiles](providers.md) keeps profile configuration secret-free and serializable while credentials stay opaque
-and fail closed on formatting or serialization. See [Secrets](secrets.md) for redaction, wiping, and memory storage
-details, and [Glossary](../glossary.md#credential) for the term definition.
+`ProviderCredential` stores outbound authentication material separately from `ProviderProfile`. Separating credentials
+from [profiles](providers.md) keeps profile configuration secret-free and serializable while credentials remain opaque
+and fail closed on formatting or serialization. See [Secrets](secrets.md) for redaction, wiping, and storage details,
+and [Glossary](../glossary.md#credential) for the term definition.
 
-## Credential variants and input rules
+## Credential variants and validation
 
-`ProviderCredential` is a closed sum type. Each language exposes these variants under native
-constructor names listed in [Names across languages](names.md).
+`ProviderCredential` is a closed sum type. Each language exposes these variants under the native constructors listed in
+[Names across languages](names.md).
 
-- `api_key` holds an API key string (`key`).
-- `oauth_bearer` holds an OAuth bearer token string (`token`).
-- `gcp_adc` holds GCP `project`, `location`, and an optional `access_token`.
+- `api_key`: API key string (`key`).
+- `oauth_bearer`: OAuth bearer token string (`token`).
+- `gcp_adc`: GCP `project`, `location`, and optional `access_token`.
 
-Constructors validate all inputs immediately and fail with `LlmProviderError.configuration` when an input is malformed.
-Header secrets (`api_key`, `oauth_bearer`, and `gcp_adc.access_token` when present) must be non-empty, use only ASCII
-bytes `0x20` to `0x7E`, and have no leading or trailing spaces. Empty strings, whitespace-only strings, newlines,
-control characters, and non-ASCII bytes are refused upfront so a malformed key never reaches an HTTP client (see
+Constructors validate inputs immediately and fail with `LlmProviderError.configuration` on malformed values. Header
+secrets (`api_key`, `oauth_bearer`, and `gcp_adc.access_token` when present) must be non-empty, use only ASCII bytes
+`0x20` to `0x7E`, and contain no leading or trailing spaces. Empty strings, whitespace-only strings, newlines, control
+characters, and non-ASCII bytes are rejected upfront so malformed keys never reach an HTTP client (see
 [transport error sanitization](secrets.md#safe-headers-transport-errors-and-redirects)).
 
-`gcp_adc` validates `project` and `location` against `^[a-z0-9][a-z0-9-]{0,62}$`. Each value must be 1 to 63 lowercase
-ASCII letters, digits, or hyphens and start with a letter or digit.
+`gcp_adc` validates `project` and `location` against `^[a-z0-9][a-z0-9-]{0,62}$`: 1 to 63 lowercase ASCII letters,
+digits, or hyphens starting with a letter or digit.
 
 ## Provider compatibility and outbound headers
 
@@ -57,19 +57,19 @@ Calling `auth_mode()` on an `LlmProvider` returns `unspecified` for a keyless lo
 and the credential's mode for all other providers. Because `ProviderAuthMode` carries no secret bytes, it is safe for
 health checks, logs, and status endpoints.
 
-## Reusing one credential across providers and models
+## Credential reuse across profiles and models
 
-Each provider constructed with `create_provider` owns an independent copy of its credential bytes. In Rust, callers
-pass `.clone()` to reuse one credential across multiple profiles. TypeScript, Python, Java, and Go clone the secret
-buffer inside `create_provider`.
+Each provider created via `create_provider` owns an independent copy of its credential bytes. In Rust, pass `.clone()`
+to reuse one credential across multiple profiles; TypeScript, Python, Java, and Go clone the secret buffer inside
+`create_provider`.
 
-Closing the caller's `ProviderCredential` after building one or more providers does not affect those providers. Direct
-factories such as `openai`, `anthropic`, and `gemini` wrap a raw key in a credential for `create_provider` and close
-any temporary copy before returning.
+Closing the caller's `ProviderCredential` after constructing one or more providers does not affect those providers.
+Direct factories (`openai`, `anthropic`, `gemini`, and others) wrap raw keys in a temporary credential for
+`create_provider` and close the temporary copy before returning.
 
-A single provider serves any model accepted by its endpoint, so callers do not need one credential per model. See
-[Models and routing](models-and-routing.md) for routing multiple models to one provider, and [Secrets](secrets.md) for
-credential closing and wiping behaviour.
+A single provider dispatches any model accepted by its endpoint, so callers do not need one credential per model. See
+[Models and routing](models-and-routing.md) for multi-model routing, and [Secrets](secrets.md) for closing and wiping
+behavior.
 
 ## Example
 
@@ -104,7 +104,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Running the script prints the following output.
+Observed output:
 
 ```text
 credential auth_mode=api_key repr=<redacted:api_key>

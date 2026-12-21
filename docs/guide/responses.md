@@ -1,6 +1,6 @@
 ---
 title: Responses
-description: Read LlmResponse content blocks, projections, token usage accounting, finish reasons and routing receipts.
+description: LlmResponse fields, projections, finish reasons, safety categories, token usage, and routing receipts.
 order: 5
 section: Core
 ---
@@ -17,7 +17,7 @@ model ID, and optional routing metadata.
 | --- | --- | --- |
 | `content` | `ContentBlock[]` | Ordered output blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`, `provider_tool`); see [Requests](requests.md) |
 | `finish_reason` | `FinishReason` | Closed stop reason explaining why generation ended |
-| `usage` | `TokenUsage` | Normalized `input_tokens`, `output_tokens` and `cached_tokens`, and `web_search_requests` when the provider reports it |
+| `usage` | `TokenUsage` | Normalized `input_tokens`, `output_tokens`, `cached_tokens`, and optional `web_search_requests` |
 | `model_id` | `string` | Wire-reported model identifier, falling back to the requested `model` when absent |
 | `upstream_route` | `UpstreamRoute?` | Routing receipt and settled cost when reported by an aggregator (`openrouter`) |
 
@@ -26,12 +26,12 @@ model ID, and optional routing metadata.
 Projection helpers extract common views from `content` without losing the underlying blocks. Language-specific property,
 method, and free-function names are listed in [Names across languages](names.md#responses-and-projections).
 
-| Projection | Behaviour |
+| Projection | Behavior |
 | --- | --- |
 | `text` | Concatenates all `text` blocks in wire order (`""` when none exist) |
 | `thinking` | Concatenates all `thinking` blocks' text in wire order (`""` when none exist; excludes `redacted_thinking`) |
 | `tool_uses` | Returns all `tool_use` blocks in wire order; see [Tool use](tool-use.md) |
-| `container_id` | Returns the id of the container the provider ran code in, absent when no block names one; see [Provider tools](provider-tools.md#code-execution) |
+| `container_id` | ID of the provider code-execution container when present on a block; see [Provider tools](provider-tools.md#code-execution) |
 | `to_assistant_message()` | Wraps `content` verbatim in an assistant `Message` for multi-turn replay |
 | `parse_json()` | Parses `text` strictly as JSON without stripping markdown fences; see [Structured output](structured-output.md) |
 
@@ -42,26 +42,26 @@ and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message 
 
 ## Finish reasons and safety categories
 
-`finish_reason` uses a closed `FinishReason` union (see [Finish reason](../glossary.md#finish-reason)). A reply
-that ended with `end_turn` and holds a `tool_use` block becomes `tool_use`: the streaming aggregator does this for every
-kind, and `dispatch` for all but `anthropic`, which reports `tool_use` itself.
+`finish_reason` is a closed `FinishReason` union (see [Finish reason](../glossary.md#finish-reason)). A response ending
+in `end_turn` that contains a `tool_use` block normalizes to `tool_use` in the streaming aggregator for all kinds, and
+in `dispatch` for every kind except `anthropic` (which already reports `tool_use`).
 
 | Variant | Meaning |
 | --- | --- |
 | `end_turn` | Model finished naturally with no tool calls |
-| `max_tokens` | Output was cut off at `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`), at the limit of one request (Gemini `CONTINUATION`) or at the end of the context window (Anthropic `model_context_window_exceeded`) |
+| `max_tokens` | Generation stopped at `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`), per-request continuation limit (Gemini `CONTINUATION`), or context window limit (Anthropic `model_context_window_exceeded`) |
 | `stop_sequence` | Output matched a stop sequence (Anthropic `stop_sequence`) |
 | `tool_use` | Model emitted one or more tool calls |
-| `paused` | Provider stopped in the middle of its own tool calls (Anthropic `pause_turn`); see [Provider tools](provider-tools.md#a-paused-answer) |
+| `paused` | Provider paused mid-turn during provider-executed tool calls (Anthropic `pause_turn`); see [Paused turns](provider-tools.md#paused-turns) |
 | `filtered` | Output was blocked or refused; carries `reason: SafetyCategory` |
 
-When an OpenAI Responses reply is `incomplete`, a tool call it cut short is dropped and the text is kept, in `dispatch`
-and in streaming alike; `content_filter` gives `filtered` with `safety`. An `openai` stream sends a tool call's chunks
-while its arguments arrive and leaves a call cut short open, so the aggregator drops it under `max_tokens` or
+When an OpenAI Responses reply is `incomplete`, truncated tool calls are dropped while retaining emitted text in both
+`dispatch` and streaming; `content_filter` maps to `filtered` (`safety`). Because an `openai` stream emits tool-call
+chunks as arguments arrive, a truncated tool call remains open and is dropped by the aggregator under `max_tokens` or
 `filtered`.
 
-When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter keeps the refusal text in `content` and
-sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFeedback.blockReason` with no candidates,
+When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter preserves the refusal text in `content`
+and sets `finish_reason` to `filtered` (`safety`). When Gemini returns `promptFeedback.blockReason` with no candidates,
 `content` is empty and `finish_reason` carries the mapped `SafetyCategory`.
 
 `SafetyCategory` is the closed vocabulary shared by `FinishReason.filtered` and `LlmProviderError.filtered`.
@@ -83,9 +83,9 @@ sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFee
 ## Token usage accounting
 
 `TokenUsage` reports `input_tokens`, `output_tokens`, and `cached_tokens` as non-negative integers, defaulting to `0`
-when unreported. A count that is negative, fractional, written with a fraction or an exponent (`12.0`, `1e2`) or above
-`2^53 - 1` counts as unreported; a summed count above `2^53 - 1` is `2^53 - 1`. `cached_tokens` is the prompt-cache
-subset already counted inside `input_tokens`, never added on top.
+when omitted. Values that are negative, non-integer, formatted with fractional or exponent notation (`12.0`, `1e2`), or
+greater than `2^53 - 1` are treated as unreported; summed counts saturate at `2^53 - 1`. `cached_tokens` is a subset
+of `input_tokens`, never additive.
 
 | Dialect | `input_tokens` | `output_tokens` | `cached_tokens` |
 | --- | --- | --- | --- |
@@ -97,10 +97,10 @@ subset already counted inside `input_tokens`, never added on top.
 ## Routing metadata
 
 `upstream_route` is populated only by routing aggregators such as OpenRouter and is absent on direct vendor adapters.
-Its `settled_cost_usd` field holds `usage.cost` as a decimal string: a string cost as sent, and a number as the shortest
-decimal that reads back as the same double, in plain notation (`0.0000002`, never `2e-7`, and no trailing zeros), so
-every language gives the same string. A number cost that is not a finite double fails with `parse`. `provider_receipt`
-holds the upstream response `id`. The served model ID always lives on `LlmResponse.model_id`.
+`settled_cost_usd` stores `usage.cost` as a canonical decimal string: string inputs are preserved verbatim, and numeric
+inputs serialize as the shortest plain-notation decimal that round-trips to the same IEEE 754 double (`0.0000002`, never
+`2e-7`, no trailing zeros) for cross-language parity. Non-finite numeric costs fail with `parse`. `provider_receipt`
+stores the upstream response `id`, while the served model identifier always lives on `LlmResponse.model_id`.
 
 ## Example
 

@@ -1,8 +1,8 @@
 ---
 title: TypeScript
 description: >-
-  TypeScript and Node 24 idioms and runnable examples for providers, requests, tools, reasoning, structured output,
-  streaming, errors, retries, cancellation and observers.
+  TypeScript and Node 24 idioms and runnable examples for providers, requests, tools, media endpoints, streaming,
+  errors, retries, limiters, cancellation, and observers.
 order: 26
 section: Languages
 ---
@@ -80,7 +80,7 @@ try {
 }
 ```
 
-Observed output when run locally.
+Observed local output:
 
 ```text
 openai openai api_key
@@ -128,8 +128,7 @@ console.log("tools:", responseToolUses(response).length);
 console.log("replay blocks:", assistantTurn.content.length);
 ```
 
-Observed output against the local loopback test server (`tck/server`, scenario
-`wire/openai-responses/unary-chat-no-reasoning-double-count`).
+Observed output against `tck/server` (`wire/openai-responses/unary-chat-no-reasoning-double-count`):
 
 ```text
 text: Hello!
@@ -140,14 +139,14 @@ replay blocks: 2
 
 ## Tool use
 
-See [Tool use](tool-use.md) for tool choice, the loop, and what preflight refuses.
+See [Tool use](tool-use.md) for tool choice, multi-turn loops, and preflight validation.
 
 A `ToolDefinition` is a plain object with `name`, `description`, and `input_schema`. `tool_choice` is a `ToolChoice`
 object: `{ kind: "auto" }`, `{ kind: "none" }`, `{ kind: "required" }`, or `{ kind: "tool", name }`.
-`responseToolUses(response)` returns the `tool_use` blocks. Their `input` is a `JsonObject`, so narrow a value before
-using it. `toolResultBlock(call, output, isError, media, data)` takes the call block or its id, and only the first two
-arguments are required. `toolResultsMessage` puts the results in one `user` message and throws `LlmClientError` kind
-`configuration` for an empty list.
+`responseToolUses(response)` returns all `tool_use` blocks; their `input` is a `JsonObject`, so narrow fields before
+use. `toolResultBlock(call, output, isError, media, data)` accepts the call block or its ID, with only the first two
+arguments required. `toolResultsMessage` bundles result blocks into one `user` message and throws `LlmClientError`
+(`configuration`) for an empty list.
 
 ```ts
 import {
@@ -208,16 +207,17 @@ for (let round = 0; round < 5; round++) {
 
 ## Provider tools
 
-See [Provider tools](provider-tools.md) for each tool, its options, and the provider kinds that have it.
+See [Provider tools](provider-tools.md) for tool semantics, options, and provider support.
 
-A `ProviderTool` in `provider_tools` is a plain object tagged by `kind`: `web_search`, `web_fetch`, `code_execution`,
-`file_search`, `mcp`, or `tool_search`. Its options are the concept page's names, such as `max_uses` and
-`allowed_domains`. An `McpServer` takes its token as `authorization: ProviderCredential.oauthBearer(token)`, and the
-credential stays yours to close. `responseContainerId(response)` returns the container to pass as `container` in the
-next `code_execution` call. What the provider did comes back as `provider_tool` blocks, with its own JSON in `data`.
+Each `ProviderTool` entry in `provider_tools` is a plain object tagged by `kind`: `web_search`, `web_fetch`,
+`code_execution`, `file_search`, `mcp`, or `tool_search`, with `snake_case` options such as `max_uses` and
+`allowed_domains`. `McpServer` accepts `authorization: ProviderCredential.oauthBearer(token)`; the caller retains
+ownership of the credential and closes it after the call. `responseContainerId(response)` returns the container ID to
+pass as `container` on follow-up `code_execution` calls. Provider-executed tool events arrive as `provider_tool` blocks
+carrying provider-specific JSON in `data`.
 
-A citation's `start` and `end` count Unicode code points, while a TypeScript string indexes UTF-16 code units. Slice
-the spread string `[...block.text]`, as the example does.
+Citation `start` and `end` offsets count Unicode code points, whereas JavaScript strings index UTF-16 code units. Slice
+`[...block.text]` so surrogate pairs stay aligned.
 
 ```ts
 import { createRequest, openai, userMessage } from "@descoped/llm-client";
@@ -254,8 +254,8 @@ for (const block of response.content) {
 }
 ```
 
-Observed output against `tck/server` (scenario `wire/openai-responses/web-search-unary`). The block's text starts with
-an emoji, which is one code point and two UTF-16 code units, so `block.text.slice(start, end)` would be off by one.
+Observed output against `tck/server` (`wire/openai-responses/web-search-unary`). Because the block starts with an emoji
+(one code point, two UTF-16 code units), `block.text.slice(start, end)` would be off by one.
 
 ```text
 tool: web_search_call
@@ -264,13 +264,13 @@ source: https://blog.rust-lang.org/ ([blog](https://blog.rust-lang.org/))
 
 ## Computer use
 
-See [Computer use](computer-use.md) for the environments, each provider's actions, and safety checks.
+See [Computer use](computer-use.md) for supported environments, provider action schemas, and safety acknowledgements.
 
-Set `computer_use` to a `ComputerUse` object: `environment` is `"browser"`, `"mobile"`, or `"desktop"`, and
-`excluded_actions` is optional. Each action arrives as a `tool_use` block. On `openai` and `anthropic` its `toolset`
-is set, which tells it from a call to your own tools. Answer with `toolResultBlock(call, "", false, [screenshot],
-data)`: the fourth argument holds the `imageBlock`, and the fifth is a `JsonObject` with the provider's own fields,
-such as `acknowledged_safety_checks`. The example is one round of the loop.
+Set `computer_use` to a `ComputerUse` object with `environment` (`"browser"`, `"mobile"`, or `"desktop"`) and optional
+`excluded_actions`. Actions arrive as `tool_use` blocks; on `openai` and `anthropic`, `toolset` distinguishes them from
+custom tool calls. Return screenshots via `toolResultBlock(call, "", false, [screenshot], data)`, passing `imageBlock`
+entries in the fourth argument and provider-specific fields such as `acknowledged_safety_checks` in the fifth
+(`JsonObject`). The example below shows one turn.
 
 ```ts
 import { readFile } from "node:fs/promises";
@@ -311,8 +311,8 @@ for (const call of responseToolUses(reply)) {
 messages.push(toAssistantMessage(reply), toolResultsMessage(results));
 ```
 
-Observed output against `tck/server` (scenario `wire/openai-responses/computer-use-no-actions-unary`, a call whose list
-of actions is empty).
+Observed output against `tck/server` (`wire/openai-responses/computer-use-no-actions-unary`, an action list with zero
+entries):
 
 ```text
 computer_call computer {"actions":[]}
@@ -320,14 +320,14 @@ computer_call computer {"actions":[]}
 
 ## Reasoning
 
-See [Reasoning](reasoning.md) for how each provider kind sends the level and replays thinking.
+See [Reasoning](reasoning.md) for effort mapping and thinking-block replay across provider kinds.
 
-`reasoning` takes a `ReasoningEffort` string: `"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or
-`"max"`. `isReasoningEffort(value)` narrows a string read from configuration, and `ALL_REASONING_EFFORTS` lists the
-levels. Reasoning comes back as `thinking` blocks, with `text` and the optional `signature` and `encrypted`, and as
-`redacted_thinking` blocks with `data`. `responseThinking(response)` joins the thinking text, and
-`toAssistantMessage(response)` keeps every block for the next turn. For `openai_compatible`, set `reasoning_field` in
-`ProviderProfile.create` and build the provider with `createProvider`.
+`reasoning` accepts a `ReasoningEffort` string (`"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or
+`"max"`). Use `isReasoningEffort(value)` to narrow configuration strings and `ALL_REASONING_EFFORTS` to enumerate valid
+values. Reasoning returns as `thinking` blocks (`text`, optional `signature`, and `encrypted`) and `redacted_thinking`
+blocks (`data`); `responseThinking(response)` concatenates thinking text, and `toAssistantMessage(response)` preserves
+every block for replay. For `openai_compatible`, set `reasoning_field` in `ProviderProfile.create` and construct the
+provider with `createProvider`.
 
 ```ts
 import { createRequest, gemini, systemMessage, userMessage } from "@descoped/llm-client";
@@ -355,7 +355,7 @@ for (const block of response.content) {
 }
 ```
 
-Observed output against `tck/server` (scenario `wire/gemini/unary-thinking-and-usage-rollout`).
+Observed output against `tck/server` (`wire/gemini/unary-thinking-and-usage-rollout`):
 
 ```text
 thinking: Norway capital is Oslo. signed: true
@@ -364,14 +364,14 @@ text: Oslo
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the schema dialect, strict parsing, and tool coercion.
+See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, and tool coercion.
 
-Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` checks a schema without a
-call and throws `SchemaDialectError`, whose `violation` holds `path` and `reason`; preflight turns the same violation
-into `LlmClientError` kind `configuration`. `responseParseJson(response)` returns a `JsonValue` or throws
-`LlmClientError` kind `parse`. For tool coercion, `coerceViaToolUse(name, description, schema)` returns a
-`[ToolDefinition, ToolChoice]` tuple, and `extractCoercedResponse(response, name)` returns the `JsonObject` or throws
-`ToolCoercionError`, whose `kind` is `no_tool_use_block` or `tool_name_mismatch`.
+Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` validates a schema offline
+and throws `SchemaDialectError` (exposing `violation.path` and `violation.reason`); preflight validation surfaces the
+same error as `LlmClientError` (`configuration`). `responseParseJson(response)` returns a `JsonValue` or throws
+`LlmClientError` (`parse`). For tool coercion, `coerceViaToolUse(name, description, schema)` returns
+`[ToolDefinition, ToolChoice]`, and `extractCoercedResponse(response, name)` returns the `JsonObject` or throws
+`ToolCoercionError` (`no_tool_use_block` or `tool_name_mismatch`).
 
 ```ts
 import {
@@ -407,7 +407,7 @@ const response = await provider.dispatch(
 console.log(responseParseJson(response));
 ```
 
-Observed output against `tck/server` (scenario `wire/anthropic/reasoning-merges-with-json-schema`).
+Observed output against `tck/server` (`wire/anthropic/reasoning-merges-with-json-schema`):
 
 ```text
 { ok: true }
@@ -415,10 +415,10 @@ Observed output against `tck/server` (scenario `wire/anthropic/reasoning-merges-
 
 ## Embeddings
 
-See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+See [Embeddings](embeddings.md) for request parameters, truncation limits, and vector comparison.
 
-`provider.embedder` is an optional property, `undefined` when the provider has no embeddings. Each vector is a
-`Float32Array`.
+`provider.embedder` is an optional property (`undefined` when the provider does not support embeddings). Each vector is
+a `Float32Array`.
 
 ```ts
 import { openai } from "@descoped/llm-client";
@@ -437,9 +437,9 @@ vectors: 3 of 1536 numbers
 
 ## Transcription
 
-See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+See [Transcription](transcription.md) for request parameters, supported media types, and provider support.
 
-`provider.transcriber` is an optional property, `undefined` when the provider has no speech to text.
+`provider.transcriber` is an optional property (`undefined` when the provider does not support transcription).
 
 ```ts
 import { readFile } from "node:fs/promises";
@@ -464,9 +464,9 @@ The quick brown fox jumps.
 
 ## Images
 
-See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+See [Images](images.md) for request options, provider support, image editing, and refusal handling.
 
-`provider.imageGenerator` is an optional property, `undefined` when the provider makes no images.
+`provider.imageGenerator` is an optional property (`undefined` when the provider does not support image generation).
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -490,11 +490,11 @@ if (image) {
 image/jpeg
 ```
 
-## Text to speech
+## Text-to-speech
 
-See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+See [Text-to-speech](speech.md) for request options, provider support, and audio output formats.
 
-`provider.speechGenerator` is an optional property, `undefined` when the provider has no text to speech.
+`provider.speechGenerator` is an optional property (`undefined` when the provider does not support text-to-speech).
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -517,8 +517,8 @@ if (speech) {
 audio/wav
 ```
 
-`generateSpeechStream` gives the same audio as it is made, as an `AsyncIterable<SpeechChunk>`. Leaving the loop early
-ends the call.
+`generateSpeechStream` streams audio progressively as an `AsyncIterable<SpeechChunk>`. Breaking out of the `for await`
+loop cancels the in-flight request.
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -585,7 +585,7 @@ console.log("streamed:", streamed);
 console.log("final:", responseText(finalResponse), finalResponse.finish_reason.kind);
 ```
 
-Observed output against `tck/server` (scenario `wire/openai-chat/streaming-usage-and-done`).
+Observed output against `tck/server` (`wire/openai-chat/streaming-usage-and-done`):
 
 ```text
 streamed: Hello
@@ -665,7 +665,7 @@ try {
 }
 ```
 
-Observed output against `tck/server` (scenario `wire/openai-responses/err-context-exceeded-400`).
+Observed output against `tck/server` (`wire/openai-responses/err-context-exceeded-400`):
 
 ```text
 context_exceeded: gpt-6.2-sol
@@ -673,20 +673,20 @@ context_exceeded: gpt-6.2-sol
 
 ## Retries and limiters
 
-See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for what each policy retries
-and how the limiter admits attempts.
+See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for retry rules and
+`AimdLimiter` admission control.
 
 Set `retryPolicy` in `ClientOptions` or `DirectFactoryOptions` to `new RateLimitRetry(params)` (the default),
-`new ResilientRetry(params)`, or `new NoRetry()`. The parameters are camelCase and give times in milliseconds:
-`maxRetries`, `backoffBaseMs`, `backoffCeilingMs`, `maxRetryAfterMs`, and `random`, and for `ResilientRetry` also
-`maxElapsedMs`, `budgetCapacity`, `budgetRetryCost`, and `budgetSuccessCredit`. An unknown key throws `LlmClientError`
-kind `configuration`. Your own policy is an object with a synchronous `decide(context)` that returns `{ kind: "stop" }`
-or `{ kind: "retry", delay_ms, source }`, and an optional `onSuccess(info)`.
+`new ResilientRetry(params)`, or `new NoRetry()`. Parameters use `camelCase` with millisecond durations: `maxRetries`,
+`backoffBaseMs`, `backoffCeilingMs`, `maxRetryAfterMs`, and `random`, plus `maxElapsedMs`, `budgetCapacity`,
+`budgetRetryCost`, and `budgetSuccessCredit` on `ResilientRetry`. Unknown keys throw `LlmClientError`
+(`configuration`). Custom retry policies implement a synchronous `decide(context)` returning `{ kind: "stop" }` or
+`{ kind: "retry", delay_ms, source }`, plus an optional `onSuccess(info)`.
 
-Set `limiter` to `new AimdLimiter(params)`, with `key`, `initialLimit`, `minLimit`, `maxLimit`, `decreaseFactor`,
-`hintedDecreaseFactor`, `maxPauseMs`, and `maxQueueWaitMs`; `snapshot(info)` reads a key's state. Your own `Limiter`
-has `acquire(info, signal)`, which resolves to a `Permit` with `release(outcome)`. Pass the same policy or limiter
-instance to several providers to share its budget or limits.
+Set `limiter` to `new AimdLimiter(params)` using `key`, `initialLimit`, `minLimit`, `maxLimit`, `decreaseFactor`,
+`hintedDecreaseFactor`, `maxPauseMs`, and `maxQueueWaitMs`; call `snapshot(info)` to inspect a key's state. Custom
+`Limiter` implementations expose `acquire(info, signal)` resolving to a `Permit` with `release(outcome)`. Pass the same
+policy or limiter instance to multiple providers to share budgets or limits.
 
 ```ts
 import {
@@ -720,9 +720,8 @@ console.log(
 );
 ```
 
-Observed output against `tck/server` (scenario `wire/openai-responses/retry-429-then-ok`: a `429` with
-`Retry-After: 0`, then a `200`). The `429` carried a delay hint, so `hintedDecreaseFactor` cut the limit from `16` to
-`8`.
+Observed output against `tck/server` (`wire/openai-responses/retry-429-then-ok`: `429` with `Retry-After: 0`, then
+`200`). Because the `429` included a delay hint, `hintedDecreaseFactor` reduced the limit from `16` to `8`.
 
 ```text
 Pong
@@ -768,7 +767,7 @@ try {
 }
 ```
 
-Observed output when run locally.
+Observed local output:
 
 ```text
 error kind: cancelled
@@ -826,7 +825,7 @@ const replayedResponse = await replayer.dispatch(request);
 console.log("replay match:", responseText(liveResponse) === responseText(replayedResponse));
 ```
 
-Observed output against `tck/server` (scenario `wire/openai-responses/unary-chat-no-reasoning-double-count`).
+Observed output against `tck/server` (`wire/openai-responses/unary-chat-no-reasoning-double-count`):
 
 ```text
 attempt: dispatch 1 200

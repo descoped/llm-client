@@ -24,28 +24,28 @@ alike.
 > section says which packages it published. Java development `SNAPSHOT` builds are published from `main` to
 > `https://maven.descoped.io/`.
 
-## What it does
+## Capabilities
 
-- **One call for every vendor.** `dispatch` returns an `LlmResponse`; `dispatch_stream` returns chunks that fold into
-  the same `LlmResponse`. The caller always sets `model` and `max_tokens`.
-- **Images and PDFs.** A user message carries them beside its text, as data or by URL.
-- **The provider's own tools.** Web search and fetch, code execution and file search run on the provider's servers
-  inside the call, and the answer comes with its sources.
-- **Computer use.** The model asks for clicks, typing and screenshots through its provider's own tool, and your code
-  carries them out.
-- **Embeddings.** The same provider turns texts into vectors for search by meaning. llm-client never cuts or splits a
-  text.
-- **Transcription.** The same provider turns a recording into text, with word times and speakers where it has them.
-- **Images.** The same provider makes an image from a text, or changes images you have.
-- **Text to speech.** The same provider reads a text aloud, as WAV, raw samples or MP3.
-- **Typed results.** Text, thinking, tool uses, token usage and the finish reason, with vendor reasoning signatures
-  kept verbatim so a conversation can be replayed.
-- **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a provider does not
-  advertise and non-loopback `http://` URLs are refused before any network call. Secrets never appear in output.
-- **Built-in egress rules.** Timeouts, a replaceable retry policy (by default `429` retries that honour the vendor's
-  delay hint), an optional limiter that admits each attempt, cancellation, and an observer hook for every HTTP attempt
-  and every call.
-- **Offline testing.** Record exchanges as cassettes and replay them without a network.
+- **Unified chat and streaming.** `dispatch` returns an `LlmResponse`; `dispatch_stream` emits typed chunks that fold
+  into the same `LlmResponse`. Callers explicitly supply `model` and `max_tokens`.
+- **Multimodal inputs.** User messages and tool results support images and PDFs as base64 data or URLs.
+- **Provider-hosted tools.** Web search, web fetch, sandboxed code execution, file search, remote MCP servers and tool
+  search execute on the provider's side and return typed blocks and citations.
+- **Computer use.** Integrates vendor computer-control tools so your application executes UI actions and returns
+  screenshots.
+- **Embeddings.** The same provider generates vector embeddings without implicit chunking or truncation.
+- **Transcription.** Speech-to-text with word timestamps and speaker diarization where supported.
+- **Image generation and editing.** Generates and edits images via hosted APIs or local diffusion servers.
+- **Text-to-speech.** Unary and streaming speech synthesis as WAV, raw PCM or MP3.
+- **Typed responses and verbatim replay.** Structured text, reasoning, tool calls, normalized token usage and finish
+  reasons, preserving opaque reasoning signatures and hosted tool state across turns.
+- **Pre-flight validation and secret safety.** Unknown fields, incompatible credentials, duplicate tool names,
+  unadvertised capabilities and non-loopback `http://` URLs fail closed before any network call. Secrets are redacted
+  everywhere and wiped on close.
+- **Pluggable egress and observability.** Per-phase timeouts, replaceable retry policies (default `429` rate-limit
+  retries honouring vendor delay hints, opt-in `ResilientRetry` with a shared retry budget), optional `AimdLimiter`,
+  native cancellation, `LlmObserver` and optional OpenTelemetry packages with a Grafana dashboard.
+- **Cross-language cassettes.** Record and replay unary exchanges deterministically without network access.
 
 | Provider kind | Vendor API |
 |---|---|
@@ -153,7 +153,7 @@ that write code against the library. The index lists every page.
 | [`docs/design.md`](docs/design.md) | Design principles and the wire boundary llm-client owns |
 | [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, provider tools, computer use, reasoning, structured output, streaming, models and routing, embeddings, transcription, images, text to speech, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
 | [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, specification, conformance suite, wire adapters, changing behaviour, CI and releases |
-| [`docs/glossary.md`](docs/glossary.md) | Each term, defined once |
+| [`docs/glossary.md`](docs/glossary.md) | Canonical definitions for library terms |
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
 | [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |
 | Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java / Kotlin](java/README.md), [Go](go/README.md) |

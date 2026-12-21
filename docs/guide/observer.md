@@ -63,17 +63,17 @@ headers arrive, and each `list_models` page request counts as its own attempt.
 | `queued_ms` | integer or absent | Milliseconds the attempt waited in the [limiter](limiters.md)'s `acquire`; present only when a limiter is set |
 
 `RetryWait` carries `delay_ms` (the wait before the next attempt) and `source` (`RetrySource`): `retry_after` when the
-delay came from the response's `retry-after-ms` or `Retry-After` hint, or `backoff` when the policy computed it. Any
-retry decision sets it, whatever the error, including one from a policy you wrote. See
+delay came from the response's `retry-after-ms` or `Retry-After` hint, or `backoff` when the policy computed it. Every
+retry decision sets it, regardless of error kind, including custom retry policies. See
 [Retries and timeouts](retries-and-timeouts.md) for the policies and the limiter.
 
 ## Call events
 
-`on_call_end` receives one `CallEndEvent` when a call completes, fails, or closes early. A call ended by the language's
-own task cancellation (a dropped future in Rust, a cancelled task in Python, an interrupted thread in Java) reports
-outcome `error` with `error_kind` `cancelled`, after an attempt event without `http_status` for the request in flight.
-Finish reasons stay on `LlmResponse`. Token usage is repeated here, so an observer can report cost and cache hits
-without seeing the response.
+`on_call_end` receives one `CallEndEvent` when a call completes, fails, or closes early. A call ended by native task
+cancellation (a dropped future in Rust, a cancelled task in Python, or an interrupted thread in Java) emits an attempt
+event without `http_status` for the in-flight request, followed by a call event with outcome `error` and `error_kind`
+`cancelled`. Finish reasons stay on `LlmResponse`. Token usage is repeated here so an observer can report cost and cache
+hits without inspecting the response.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -85,8 +85,8 @@ without seeing the response.
 | `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (stream closed or dropped before finishing) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
 | `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
-| `usage` | `TokenUsage` or absent | `input_tokens`, `output_tokens`, `cached_tokens`, and `web_search_requests` when the provider reports it, with outcome `ok`; absent on errors, abandoned streams, and `list_models`. On `embed` it has the input tokens and no output tokens, and is absent when the provider reports no count; on `transcribe`, `generate_image`, `generate_speech` and `generate_speech_stream` it is there when the provider counts tokens |
-| `audio_seconds` | `float` or absent | The length of the recording, on `transcribe` with outcome `ok`, when the provider counts seconds |
+| `usage` | `TokenUsage` or absent | `input_tokens`, `output_tokens`, `cached_tokens`, and `web_search_requests` on `ok` outcomes when reported; absent on errors, abandoned streams, and `list_models`. Reports `input_tokens` only on `embed`, and token counts on `transcribe`, `generate_image`, `generate_speech`, and `generate_speech_stream` when the provider reports them |
+| `audio_seconds` | `float` or absent | Transcribed audio duration in seconds on `ok` `transcribe` calls, when reported by the provider |
 | `ttft_ms` | integer or absent | Streaming only; milliseconds to first `text_delta`, `thinking_delta`, `tool_use_start`, `redacted_thinking`, or `provider_tool`, or to the first `audio` chunk of `generate_speech_stream` |
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |
 | `timeout_phase` | string or absent | `request_deadline`, `awaiting_response`, or `stream_idle` when `error_kind` is `upstream_timeout` |
@@ -103,9 +103,9 @@ contain request or response bodies, URLs, credentials, model output, or headers 
 Callbacks run inline on the caller's task or thread and must not block. Share an observer across concurrent calls only
 when it is safe for concurrent access.
 
-A callback sees the caller's own context, so it can place an event under the active trace span or log a request id:
-`AsyncLocalStorage` in TypeScript, `contextvars` in Python, thread-locals in Java, and thread-locals set while the
-call's future is polled in Rust. Go passes the call's `context.Context` to both methods.
+Callbacks inherit the caller's execution context so events attach to the active trace span or request ID:
+`AsyncLocalStorage` in TypeScript, `contextvars` in Python, thread-locals in Java, and thread-locals active while
+polling the call's future in Rust. Go passes the call's `context.Context` to both methods.
 
 Any exception, panic, or rejected promise is swallowed so it never changes the call outcome, masks an error, or leaks a
 stream. Python catches `Exception` so `asyncio.CancelledError` still propagates, and Java rethrows
@@ -113,11 +113,11 @@ stream. Python catches `Exception` so `asyncio.CancelledError` still propagates,
 
 ## OpenTelemetry
 
-Each language has an optional package with an observer that reports every call as an OpenTelemetry span and as metrics,
-in the names of the OpenTelemetry conventions for generative AI. Your application chooses where the data goes. One
-observer passed to every provider covers the whole application. The Java and Go packages are published; the Rust,
-TypeScript and Python packages are built from this repository. See [`otel/`](../../otel/README.md) for what they
-report, how to set them up, and a Grafana dashboard.
+Each language ships an optional OpenTelemetry observer package that emits spans and metrics using the OpenTelemetry
+semantic conventions for generative AI. Your application configures the exporter and backend; sharing one observer
+across all providers instruments the entire process. The Java and Go packages are published; Rust, TypeScript, and
+Python packages are built from source in this repository. See [`otel/`](../../otel/README.md) for emitted attributes,
+setup instructions, and a Grafana dashboard.
 
 ## Example
 

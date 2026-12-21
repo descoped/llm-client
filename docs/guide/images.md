@@ -1,23 +1,23 @@
 ---
 title: Images
-description: Make an image from a text, or change images you have, with the provider you already have.
+description: Generate and edit images through an existing provider or local OpenAI-compatible diffusion server.
 order: 15
 section: Core
 ---
 
 # Images
 
-A provider gives out an `ImageGenerator`, with one method: `generate_image`. It makes images from a text, or from a text
-and other images. It uses the provider's own credential, address, limiter, retry policy, timeouts and observer. It ends
-with the provider: after the provider is closed, `generate_image` fails with `configuration`. Rust has no close, and an
-image generator there works on after the provider is dropped.
+Supported providers expose an `ImageGenerator` with a single `generate_image` method for text-to-image generation and
+image editing. It inherits the parent provider's credentials, base URL, limiter, retry policy, timeouts, and observer.
+Its lifecycle is bound to the provider: calling `generate_image` after closing the provider fails with `configuration`.
+Rust has no explicit close method, and an `ImageGenerator` there remains usable after the provider handle is dropped.
 
-The `ImageGenerator` is the only sign that a provider makes images: `capabilities()` is about chat. `anthropic` gives
-out none, and neither does `gemini` with `gcp_adc`.
+Checking `image_generator()` is the sole indicator of image support; `capabilities()` applies only to chat completions.
+`anthropic` and `gemini` with `gcp_adc` return no image generator.
 
 ## Example
 
-This Python program makes an image, and then changes it.
+This Python example generates an image and submits a follow-up edit request.
 
 ```python
 import asyncio
@@ -62,39 +62,40 @@ asyncio.run(main())
 image/jpeg
 ```
 
-No provider remembers an image between two calls. To change it again, send it again.
+Image generation is stateless across calls; pass the source image again for iterative edits.
 
 ## Request
 
 | `ImageRequest` field | Meaning | `openai` | `openai_compatible` | `openrouter` | `gemini` |
 |---|---|---|---|---|---|
-| `model` | The model | yes | yes | yes | yes |
-| `prompt` | What the image shows, or what to change | yes | yes | yes | yes |
-| `images` | Optional. Images to change or to work from, as base64 data or as URLs | yes | base64 data only | yes | yes |
-| `size` | Optional. `width` and `height` in pixels | yes | yes | yes | refused |
-| `aspect_ratio` | Optional. The shape, such as `16:9` | refused | refused | yes | yes |
-| `resolution` | Optional. The size class that goes with a shape, such as `2K` | refused | refused | yes | yes |
-| `quality` | Optional. The provider's own word, such as `low` or `high` | yes | yes | yes | refused |
+| `model` | Target image model identifier | yes | yes | yes | yes |
+| `prompt` | Generation or editing prompt | yes | yes | yes | yes |
+| `images` | Optional. Reference or source images for editing, as base64 data or URLs | yes | base64 data only | yes | yes |
+| `size` | Optional. Explicit `width` and `height` in pixels | yes | yes | yes | refused |
+| `aspect_ratio` | Optional. Output aspect ratio, such as `16:9` | refused | refused | yes | yes |
+| `resolution` | Optional. Resolution tier paired with `aspect_ratio`, such as `2K` | refused | refused | yes | yes |
+| `quality` | Optional. Provider-specific quality level, such as `low` or `high` | yes | yes | yes | refused |
 | `background` | Optional. `opaque` or `transparent` | yes | yes | yes | yes |
-| `output_format` | Optional. `png`, `jpeg` or `webp` | yes | yes | yes | `png`, `jpeg` |
-| `count` | Optional. How many images to make | yes | yes | yes | refused |
-| `seed` | Optional. Asks for the same image again, where the server honours it | refused | yes | yes | refused |
-| `provider_options` | Optional. Settings of the provider that have no field here; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
+| `output_format` | Optional. `png`, `jpeg`, or `webp` | yes | yes | yes | `png`, `jpeg` |
+| `count` | Optional. Number of images to generate | yes | yes | yes | refused |
+| `seed` | Optional. Reproducibility seed, where supported by the server | refused | yes | yes | refused |
+| `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 
-Azure is `openai_compatible`. "Refused" means `configuration` before the network, because the provider has no field for
-it. A model may still lack what its provider has a field for. The provider then refuses the call, as `status`, but
-`openrouter` may also leave the field out or take the nearest value. Check the size of an image that must be exact.
+Azure uses the `openai_compatible` adapter. "Refused" denotes a preflight `configuration` error before any network call
+because the provider lacks that wire field. Individual models may still reject fields supported by their provider with
+HTTP `400` (`status`), while `openrouter` may ignore unsupported fields or coerce them to the nearest supported value.
+Verify output dimensions when exact sizing is required.
 
-An unknown key, a blank `model`, an empty `prompt`, a `size` or `count` of 0, a `seed` above 2^53 − 1, an empty text in
-`aspect_ratio`, `resolution` or `quality`, and an image without data, with data that is not base64 or with a media type
-that is not `image/*` also fail with `configuration`.
+Preflight also rejects unknown keys, a blank `model`, empty `prompt`, zero `size` or `count`, `seed` above 2^53 − 1,
+blank `aspect_ratio`, `resolution`, or `quality`, and images with missing data, invalid base64, or non-`image/*` media
+types with `configuration`.
 
-A field you leave out is the provider's choice. For `quality` and `size` that is also a choice of price.
+Omitted fields defer to the provider's defaults. For `quality` and `size`, defaults directly affect billing.
 
-## A server of your own
+## Local diffusion servers
 
-`openai_compatible` also reaches an image server on your own machine. This makes an image with `sd-server` of
-stable-diffusion.cpp and changes it:
+`openai_compatible` also connects to local OpenAI-compatible image servers. This example generates and edits an image
+using `sd-server` from stable-diffusion.cpp:
 
 ```python
 import asyncio
@@ -125,45 +126,47 @@ asyncio.run(main())
 image/png
 ```
 
-A diffusion model has settings of its own, and each server takes them in its own way:
+Local diffusion servers expose model-specific parameters through distinct mechanisms:
 
-- **vLLM-Omni** takes `negative_prompt`, `num_inference_steps` and `guidance_scale`. Pass them as `provider_options`.
-- **`sd-server`** ignores `seed` and settings beside the prompt. It reads them from a tag in the prompt itself:
-  `<sd_cpp_extra_args>{"seed": 7}</sd_cpp_extra_args>`. A prompt that comes from your users can hold such a tag too.
+- **vLLM-Omni** accepts `negative_prompt`, `num_inference_steps`, and `guidance_scale` via `provider_options`.
+- **`sd-server`** ignores `seed` and top-level extra fields, reading parameters instead from an inline
+  `<sd_cpp_extra_args>{"seed": 7}</sd_cpp_extra_args>` tag inside `prompt`. Sanitize untrusted user prompts if exposing
+  `sd-server` directly.
 
 ## Response
 
 | `ImageResponse` field | Meaning |
 |---|---|
-| `images` | At least one, each with `media_type` and `data`, the bytes of the file. A provider may make fewer than `count` |
-| `model` | The model the provider names in its answer. Absent when it names none |
-| `usage` | `input_tokens` and `output_tokens`, each absent when the provider does not count it. Absent when it counts neither |
-| `upstream_route` | `openrouter` only: the host that answered, and the cost |
+| `images` | Non-empty list of generated images, each with `media_type` and raw file `data` bytes; providers may return fewer than `count` |
+| `model` | Model identifier reported by the provider, if present |
+| `usage` | `input_tokens` and `output_tokens`, each omitted when unreported; `usage` is absent if neither is reported |
+| `upstream_route` | `openrouter` only: upstream host and cost metadata |
 
-A text the model writes beside an image is left out, and so are the drafts of a Gemini model that reasons.
+Accompanying assistant text and intermediate Gemini reasoning drafts are discarded from `ImageResponse`.
 
-## Refusals and answers without an image
+## Policy refusals and empty responses
 
-A prompt that the provider refuses fails with `filtered`. `openrouter` is the exception: it passes a refusal on as a
-`400` with a sentence and no code, so it fails with `status`.
+Safety-blocked prompts fail with `filtered`. `openrouter` is the exception: it forwards refusals as HTTP `400` without a
+structured refusal code, surfacing as `status`.
 
-An answer without an image, with an image that is empty or not base64, or cut off at the output limit fails with
-`parse`. A server that answers with a link to the image fails so too: llm-client asks for the bytes and follows no link.
+Responses containing no image, empty or invalid base64 data, or output truncated at the token limit fail closed with
+`parse`. Responses returning an image URL instead of inline bytes also fail with `parse`, because llm-client requests
+raw image bytes and never fetches third-party URLs.
 
-## Time and size
+## Timeouts and size limits
 
-An image takes longer than a chat answer. The whole call must fit in `unary_deadline`, see
-[Retries and timeouts](retries-and-timeouts.md#clientoptions).
+Image generation typically takes longer than chat completion. Configure `unary_deadline` to cover the entire request
+duration (see [Retries and timeouts](retries-and-timeouts.md#clientoptions)).
 
-A large PNG can be tens of megabytes. JPEG and WebP are far smaller.
+Uncompressed PNG responses can reach tens of megabytes; prefer JPEG or WebP when bandwidth or storage matters.
 
-## One provider, one address
+## Single base URL per provider
 
-On Azure a provider calls one deployment, so images need a provider of their own beside the one for chat. They can share
-a [limiter](limiters.md) and an [observer](observer.md).
+On Azure OpenAI, each provider instance targets a single deployment, so image generation requires a separate provider
+instance from chat. Separate providers can share a [limiter](limiters.md) and an [observer](observer.md).
 
 ## Next
 
 - [Names across languages](names.md#images) has the names in each language.
 - [Errors](errors.md) lists every error kind.
-- [Requests](requests.md) has the images a chat model looks at.
+- [Requests](requests.md) covers image inputs for chat completions.

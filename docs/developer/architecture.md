@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: The internal layers of each language implementation, module layouts and runtime dependencies.
+description: Internal layering, per-language module layouts, HTTP stacks, and runtime dependencies.
 order: 1
 ---
 
@@ -8,17 +8,16 @@ order: 1
 
 ![Internal layers inside each language implementation](images/layers.svg)
 
-Each language implementation divides the wire boundary into layers so vendor protocol code stays separate from
-transport, validation, and telemetry. Factories pair a validated profile with an isolated credential, pre-flight guards
-reject invalid requests early, and shared egress owns HTTP timeouts, the attempt loop with its retry policy and
-limiter, cancellation, and SSE framing.
-Cassettes and observers wrap the boundary around the adapters; see [How it works](../how-it-works.md) and
-[Design principles](../design.md) for the call flow and invariants.
+Each language implementation separates the wire boundary into discrete layers so vendor protocol code stays decoupled
+from transport, validation, and telemetry. Factories pair a validated profile with an isolated credential, pre-flight
+guards reject invalid requests before I/O, and shared egress owns HTTP timeouts, the attempt loop with its retry policy
+and limiter, cancellation, and SSE framing. Cassettes and observers wrap the provider boundary around the adapters; see
+[How it works](../how-it-works.md) and [Design principles](../design.md) for the call flow and invariants.
 
 ## Module layout across languages
 
-Every language mirrors the same functional split, adapted to its native module system. `openai_compatible` and
-`openrouter` share one Chat Completions adapter module with distinct factory entry points, while `openai` has a
+Every implementation mirrors the same functional split, adapted to its native module system. `openai_compatible` and
+`openrouter` share one Chat Completions adapter module with distinct factory entry points, while `openai` uses a
 dedicated Responses adapter.
 
 | Concern | Rust (`rust/src/`) | TypeScript (`ts/src/`) | Python (`python/src/descoped_llm_client/`) | Java (`io.descoped.llm.client`) | Go (`go/`) |
@@ -40,13 +39,13 @@ dedicated Responses adapter.
 
 In Rust, TypeScript, Python, and Go, concrete adapter constructors reject a non-empty `ClientOptions.observer` so
 telemetry cannot be dropped silently. In Java, `module-info.java` prevents direct construction by keeping every
-`internal.*` package unexported. In every implementation, observers attach through the provider factories, which
-wrap the built provider and route per-attempt hooks through shared egress.
+`internal.*` package unexported. Across all languages, observers attach exclusively through provider factories, which
+wrap the built provider and wire per-attempt hooks through shared egress.
 
 ## Runtime dependencies and HTTP stacks
 
-Each package targets a current language toolchain and keeps its dependency footprint minimal. Every transport disables
-automatic HTTP redirects and enforces the same timeout, body-cap, retry and admission rules.
+Each package targets a current language toolchain with a minimal dependency footprint. Every transport disables
+automatic HTTP redirects and enforces the same timeout, body-cap, retry, and admission rules.
 
 | Language | Package and toolchain | HTTP stack | Runtime dependencies |
 |---|---|---|---|
@@ -65,5 +64,4 @@ and `ryu` so RFC 8785 cassette digests match the other languages.
 - [Specification](specification.md) describes how `spec/v0.1.md` and its JSON schemas define the contract.
 - [Conformance suite](tck.md) covers the shared test vectors, wire server scenarios, and parity gate.
 - [Wire adapters](wire-adapters.md) details per-provider endpoints, authentication headers, and payload translations.
-- [Changing behaviour](changing-behaviour.md) walks through the spec-first change order across every
-  implementations.
+- [Changing behaviour](changing-behaviour.md) walks through the spec-first change order across every implementation.

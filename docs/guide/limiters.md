@@ -1,20 +1,18 @@
 ---
 title: Limiters
-description: >-
-  Admit each attempt through a limiter: the Limiter contract, the shipped AimdLimiter and AimdCore, and your own.
+description: Concurrency limiting with ClientOptions.limiter, the Limiter contract, AimdLimiter, and AimdCore.
 order: 19
 section: Reliability and security
 ---
 
 # Limiters
 
-A limiter is the optional `ClientOptions.limiter` that admits each HTTP attempt before it is sent and is told how the
-attempt ended. It can hold attempts back while a vendor is answering `429` or is overloaded, and it sees every
-attempt of every call, retries included, so one limiter can pace many calls and several providers at once. The
-[retry policy](retries-and-timeouts.md#retry-policies) decides whether an attempt is tried again; the limiter decides
-when an attempt may go.
+The optional `ClientOptions.limiter` gates every HTTP attempt prior to dispatch and observes every attempt outcome. A
+single limiter instance can be shared across calls and providers to coordinate concurrency and backoff across retries.
+The [retry policy](retries-and-timeouts.md#retry-policies) decides whether to retry; the limiter decides when an
+attempt may proceed.
 
-## The limiter contract
+## Limiter contract
 
 ```mermaid
 sequenceDiagram
@@ -28,65 +26,65 @@ sequenceDiagram
     Egress->>Limiter: permit.release(AttemptOutcome)
 ```
 
-A limiter's `acquire` receives a `CallInfo` (operation, profile id, provider kind, model) and returns a `Permit` or
-an error. It may wait, must end at once as `cancelled` when the call is cancelled, and may refuse with `rate_limited`
-reason `limiter`, which ends the call without asking the policy. The egress hands each permit an `AttemptOutcome`:
-the HTTP status, the error, the delay hint, the [safe headers](secrets.md#safe-headers-transport-errors-and-redirects)
-and the token usage. One limiter can be passed to several providers to share its state, so an implementation must be
-safe for concurrent use. An `LlmProviderError` from `acquire` ends the call as it is; any other throw or panic ends it
-as `internal`, and one from `release` is ignored. The time an attempt spent in `acquire` is reported as `queued_ms` on
-its [observer](observer.md) event.
+`acquire` receives `CallInfo` (operation, profile ID, provider kind, model) and returns a `Permit` or an error. It may
+block asynchronously, must abort immediately with `cancelled` when cancelled, and may reject with `rate_limited`
+(`limiter`), terminating the call without invoking the retry policy. On completion, egress passes `AttemptOutcome`
+(HTTP status, typed error, delay hint, [safe headers](secrets.md#safe-headers-transport-errors-and-redirects), and
+token usage) to `permit.release`. Implementations must be concurrency-safe because one limiter can serve multiple
+providers. An `LlmProviderError` from `acquire` propagates verbatim; any other exception or panic maps to `internal`,
+and exceptions from `release` are ignored. Time spent in `acquire` is recorded as `queued_ms` on the
+[observer](observer.md) event.
 
-A permit is released exactly once on every path. A unary attempt releases it when its response is parsed or fails, a
-stream when it ends or fails, and a stream closed early is released as `cancelled` with its `2xx` status.
+Every permit is released exactly once. Unary attempts release on parse completion or failure; streams release on
+termination or failure, with early closure reported as `cancelled` alongside the `2xx` status.
 
 ## AimdLimiter
 
-`AimdLimiter` keeps an additive-increase, multiplicative-decrease concurrency limit per key: the profile id and
-the model (`provider_model`, the default; `list_models` uses the profile id), or the profile id alone (`provider`).
+`AimdLimiter` maintains an additive-increase, multiplicative-decrease (AIMD) concurrency limit per key:
+`(profile_id, model)` (`provider_model`, default; `list_models` keys on `profile_id`), or `profile_id` alone
+(`provider`).
 
 | Parameter | Default | Rule |
 | --- | --- | --- |
-| `initial_limit` | `64` | Between `min_limit` and `max_limit`. The default starts open, at the default `max_limit`, and does not follow the `max_limit` you set: below `64`, set both, or construction fails with `configuration` |
-| `min_limit` | `2` | At least `1`. For one attempt at a time set it to `1`, and `initial_limit` too |
-| `max_limit` | `64` | At least `min_limit` |
-| `decrease_factor` | `0.7` | In `(0, 1)`; cuts the limit on a busy answer without a delay hint |
-| `hinted_decrease_factor` | `0.5` | In `(0, 1)`; cuts the limit on a busy answer with a delay hint |
-| `max_pause` | `60 s` | Caps the pause a delay hint sets |
-| `max_queue_wait` | `60 s` | The longest an attempt waits for admission |
+| `initial_limit` | `64` | Must lie within `[min_limit, max_limit]`. Defaults to `64` independently of `max_limit`; when setting `max_limit < 64`, also set `initial_limit` or construction fails with `configuration` |
+| `min_limit` | `2` | `>= 1`. For serial execution, set both `min_limit` and `initial_limit` to `1` |
+| `max_limit` | `64` | `>= min_limit` |
+| `decrease_factor` | `0.7` | `(0, 1)`; multiplier applied on `429` (`rate`) without a delay hint |
+| `hinted_decrease_factor` | `0.5` | `(0, 1)`; multiplier applied on `429` (`rate`) with a delay hint |
+| `max_pause` | `60 s` | Upper bound on pause duration derived from a delay hint |
+| `max_queue_wait` | `60 s` | Maximum time an attempt may wait for admission |
 
-- **Admission.** An attempt goes ahead when its key is not paused and fewer than `floor(limit)` attempts are in
-  flight; others wait in arrival order. An attempt that would wait past `max_queue_wait` is refused with
-  `rate_limited` reason `limiter`, at once when the pause already outlasts it, with the remaining pause in
-  `retry_after_seconds`.
-- **Good answer** (a `2xx` head and no error): when the key has counted `floor(limit)` of them, the limit grows by one,
-  up to `max_limit`.
-- **Busy answer** (`rate_limited` reason `rate`): the limit is cut once per overload, so a burst of answers to one
-  overload cuts it once, down to `min_limit`. A delay hint also pauses the key for the hint, capped at `max_pause`.
-- **Any other outcome** (`transient`, reason `quota`, other errors, a stream closed early) only frees the place. A
-  `5xx` or overload answer is not busy: it reports the vendor's shared capacity, which your concurrency does not
-  change, and some vendors send them at a background rate while serving every call. Retrying them is the retry
-  policy's job, and `ResilientRetry`'s retry budget bounds it; see [Retries and timeouts](retries-and-timeouts.md).
+- **Admission.** An attempt proceeds immediately when its key is unpaused and active in-flight attempts are below
+  `floor(limit)`; additional attempts queue in FIFO order. If waiting would exceed `max_queue_wait`, admission fails
+  immediately with `rate_limited` (`limiter`) and sets `retry_after_seconds` to the remaining pause.
+- **Success (`2xx` head, no error).** After `floor(limit)` consecutive successes for a key, `limit` increments by `1`,
+  capped at `max_limit`.
+- **Rate limit (`rate_limited` with reason `rate`).** Cuts `limit` once per overload epoch (preventing burst responses
+  from compounding reductions), floored at `min_limit`. When a delay hint is present, the key pauses for the hint
+  duration capped at `max_pause`.
+- **Other outcomes (`transient`, `quota`, other errors, early stream closure).** Releases the concurrency slot without
+  adjusting `limit`. `5xx` and overload responses reflect shared vendor capacity independent of caller concurrency and
+  are handled by `ResilientRetry`'s retry budget; see [Retries and timeouts](retries-and-timeouts.md).
 
 ## AimdCore
 
-`AimdCore` is the same rules as a pure state machine on a clock you pass in milliseconds: `try_acquire`
-(admitted, queued or refused), `release`, `advance`, `withdraw` for a waiting attempt that gave up, and `snapshot` of
-a key. `AimdLimiter` drives it with the runtime's clock and timers. Use `AimdCore` to drive the rules another way,
-synchronously or shared across processes.
+`AimdCore` exposes the same AIMD state machine as a pure, caller-clocked structure driven by millisecond timestamps:
+`try_acquire` (admitted, queued, or refused), `release`, `advance`, `withdraw` (for cancelled waiters), and `snapshot`.
+`AimdLimiter` wraps `AimdCore` with runtime timers; use `AimdCore` directly for custom schedulers or cross-process
+coordination.
 
-## Writing your own limiter
+## Custom limiters
 
-Implement `acquire` and a permit with `release`. `safe_headers` carry `retry-after`, `retry-after-ms`,
-`x-ratelimit-*` and `anthropic-ratelimit-*` (remaining requests and tokens, reset times), and `usage` carries the
-tokens an answer used, so a limiter can keep a budget of requests or tokens per key or per host. When the
-limiter alone decides when to try again, pair it with `NoRetry`: every call then makes one attempt, and a `429`
-returns `rate_limited` at once with its reason and `retry_after_seconds`.
+Implement `acquire` and a `Permit` exposing `release`. `AttemptOutcome.safe_headers` provides `retry-after`,
+`retry-after-ms`, `x-ratelimit-*`, and `anthropic-ratelimit-*` headers, while `AttemptOutcome.usage` reports token
+counts, enabling request-rate or token-budget limiters per key or host. Pair a custom pacing limiter with `NoRetry`
+when the limiter controls retry timing exclusively; each call then executes one attempt and surfaces `429` immediately
+with its `reason` and `retry_after_seconds`.
 
 ## Example
 
-This script wraps an `AimdLimiter` in a limiter of its own that prints what each attempt reports, then reads the key's
-limit from the `AimdLimiter`.
+This Python example wraps `AimdLimiter` in a delegating limiter that logs each attempt outcome, then inspects the key's
+`AimdSnapshot`.
 
 ```python
 import asyncio
@@ -140,9 +138,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Running it against the local loopback test server (`tck/server`) with scenario
-`wire/openai-responses/retry-429-then-ok` (`429` with `Retry-After: 0`, then `200`) prints this output. The `429`
-came with a delay hint, so the key's limit was cut from `64` by `hinted_decrease_factor` to `32`.
+Observed output against `tck/server` with scenario `wire/openai-responses/retry-429-then-ok` (`429` with
+`Retry-After: 0`, then `200`). Because the `429` included a delay hint, the key's limit decreased from `64` to `32`
+(`hinted_decrease_factor = 0.5`):
 
 ```text
 acquire operation=dispatch model=gpt-6.2-sol

@@ -134,15 +134,22 @@ The code is the source. A README, a comment, an older page or a memory is a lead
 
 ## Voice
 
-Plain, professional English. Subject, verb, object. One idea a sentence, about 25 words at most, three sentences a
-paragraph. Headings say what is below them, in sentence case.
+Direct, concise engineering English for developers and AI assistants. One idea per sentence (about 25 words max), at
+most three sentences per paragraph. Headings are crisp, scannable noun phrases in sentence case (`Pre-flight
+validation`, `Pluggable retry policies`, `Local diffusion servers`, `Custom providers`, `Stream aggregation`).
 
-- The reader's word first; the library's word when needed, explained once and linked to the glossary.
-- Say what a thing does, not what it is "designed to" do. No adjective without a fact. No claim of speed or safety
-  without the mechanism or a measurement.
-- No devices that read as generated: a colon that reveals the point, "not X but Y", asides between dashes, stock
-  phrases ("seamless", "powerful", "robust", "leverage"), rhetorical questions, "simply" and "just".
-- A list of unlike things is a table. A list of steps is numbered. Lines are at most 120 characters, except a table row.
+- **Use standard engineering terms, never awkward circumlocutions.** Write for engineers who know HTTP, JSON, SDKs,
+  multimodal APIs and observability. Say `local servers` (not "a server of your own"), `image editing` (not "changes
+  images you have"), `text-to-speech` (not "reads a text aloud"), `custom providers` (not "a provider you write
+  yourself"), `pluggable` (not "you can replace"), `strict output validation` (not "you get what you asked for"),
+  `paused turns` (not "a paused answer"), `timeouts and size limits` (not "time and size").
+- **Introduce library-specific words cleanly.** Standard engineering terminology needs no euphemism; library-specific
+  terms (`profile`, `aggregator`, `preflight`, `TCK`, `cassette`) are explained once and linked to the glossary.
+- **Be concrete and factual.** Say what a thing does, not what it is "designed to" do. No empty adjectives or marketing
+  hype ("seamless", "powerful", "robust", "leverage", "enterprise-grade"), no rhetorical questions, no filler adverbs
+  ("simply", "just"), and no claims of speed or safety without the mechanism or a measurement.
+- **Formatting.** A list of unlike things is a table. A list of steps is numbered. Lines are at most 120 characters,
+  except a table row.
 
 ## Examples
 

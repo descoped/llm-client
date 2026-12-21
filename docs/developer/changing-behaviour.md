@@ -1,15 +1,14 @@
 ---
 title: Changing behaviour
 description: >-
-  The strict order for any behaviour change across the specification, conformance suite and every implementation.
+  Mandatory spec-first change order and verification gates across the specification, TCK, and all implementations.
 order: 5
 ---
 
 # Changing behaviour
 
 Every change to public behaviour, validation rules, or wire translation follows one fixed sequence across the
-repository. The implementations stay aligned because the contract and conformance fixtures change before any
-implementation code.
+repository. Updating the contract and conformance fixtures before implementation code keeps all five languages aligned.
 
 ```mermaid
 flowchart LR
@@ -20,7 +19,7 @@ flowchart LR
     check --> docs["docs/ & CHANGELOG.md"]
 ```
 
-## The mandatory change order
+## Mandatory change order
 
 1. Update [`spec/v0.1.md`](../../spec/v0.1.md) and any affected schema under `spec/schemas/`. See
    [Specification](specification.md) for the contract structure and schema layout.
@@ -32,21 +31,21 @@ flowchart LR
 5. Run `just check` from the repository root to verify schemas, `tck/server`, and every implementation together.
 6. Update `docs/`, affected READMEs, and [`CHANGELOG.md`](../../CHANGELOG.md) before opening a pull request.
 
-## Why Rust is the North Star
+## Rust as North Star
 
 The Rust crate (`rust/`) serves as the [North Star](../glossary.md#north-star) implementation. Implementing each
 change in Rust first settles exact enum variants, error mappings, and ownership boundaries before porting to the other
-languages. Rust enforces exhaustive `match` checks and explicit secret zeroing at compile time, which catches missing
+languages. Rust enforces exhaustive `match` checks and explicit secret zeroing at compile time, catching missing
 branches early.
 
 Conformance fixtures are never weakened or skipped to make one language pass. When an implementation disagrees with a
 vector or wire scenario, fix the implementation. A fixture changes only after the specification changes first, and every
 implementation moves to the new rule in the same pull request.
 
-## Verification gate before opening a pull request
+## Pre-PR verification gate
 
-Run `just check` before opening any pull request that changes the specification, TCK, or an implementation. It
-validates schemas, pure vectors, wire scenarios, and `tck/server`. It then runs every language suite and checks every
+Run `just check` before opening any pull request that modifies the specification, TCK, or an implementation. It
+validates schemas, pure vectors, wire scenarios, and `tck/server`, then runs every language suite and verifies every
 language's parity report against `tck/manifest.json`.
 
 | Target | Checks run |
@@ -62,10 +61,10 @@ language's parity report against `tck/manifest.json`.
 See [CI and releases](ci-and-releases.md) for the pull-request matrix, `--require-jsonschema` enforcement, and release
 gates.
 
-### Compile-checked README quickstart tests
+### README quickstart verification
 
-Every language includes a test file that verifies its `README.md` snippets against the public API. Each test runs
-inside `just check` and the language's `just tck-*` target, so README examples stay synchronized with the code.
+Every language includes a test file that verifies its `README.md` snippets against the public API. Each test runs inside
+`just check` and the language's `just tck-*` target so README examples stay synchronized with the code.
 
 | Language | Quickstart test file | What it verifies |
 | --- | --- | --- |
@@ -81,7 +80,7 @@ When a change touches `docs/` or `site/`, run `just site-build`. That target bui
 and runs `pnpm --dir site check-links` to verify every page link, heading anchor, and repository file link.
 `just site-build` is separate from `just check`.
 
-## Updating docs, names, changelog and READMEs
+## Documentation and changelog updates
 
 Every behaviour or topology change updates its documentation in the same pull request.
 

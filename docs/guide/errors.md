@@ -1,7 +1,6 @@
 ---
 title: Errors
-description: >-
-  The closed LlmProviderError vocabulary, related validation error sets, retriability and error hygiene rules.
+description: Closed LlmProviderError variants, auxiliary validation error types, retryability, and error hygiene.
 order: 17
 section: Reliability and security
 ---
@@ -22,36 +21,35 @@ All six languages expose the same `LlmProviderError` kinds and fields. `upstream
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
 | `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, or failed [preflight](../glossary.md#preflight) |
 | `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
-| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window, or a text to [embed](embeddings.md) is too long |
+| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window, or an [embedding](embeddings.md) input exceeds the token limit |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
-| `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` the retry policy did not retry, a rate limit inside a stream, or a limiter refusal |
+| `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, mid-stream rate limit, or limiter refusal |
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
-| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), a [transcript](transcription.md#you-get-what-you-asked-for) without what was asked for, an [image](images.md#refusals-and-answers-without-an-image) answer without an image, or strict `parse_json` failure |
+| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), [strict transcription output validation](transcription.md#strict-output-validation) failure, [empty image response](images.md#policy-refusals-and-empty-responses), or strict `parse_json` failure |
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 
-A `2xx` Chat Completions body (`openai_compatible`, `openrouter`) that holds an `error` object instead of a
-completion is never returned as a response: it gets the kind the same error would get in a stream chunk. OpenRouter
-sends such a body when the upstream provider fails after the headers went out; its `error.code` goes through
-OpenRouter's mapping, so `502` is `transient` and `402` is `configuration`. When the provider fails after part of the
-answer, OpenRouter puts the error on the choice beside the partial text: `dispatch` then fails with that error too. To
-keep the partial text, use a stream.
+A `2xx` Chat Completions response (`openai_compatible`, `openrouter`) containing an `error` object instead of a
+completion maps to the same typed error as a stream error chunk. OpenRouter emits this shape when an upstream provider
+fails after headers are sent; `error.code` follows OpenRouter's status mapping (`502` -> `transient`, `402` ->
+`configuration`). When an upstream failure occurs mid-generation, OpenRouter attaches the error to the choice alongside
+partial text, and `dispatch` fails with that error; use streaming to receive partial output.
 
-When the provider behind OpenRouter refuses a request, OpenRouter's message is only `Provider returned error`. The
-provider's own text follows it in the error: `Provider returned error: tool_choice: type "tool" and "any" are not
-supported for this model.`
+When an upstream provider behind OpenRouter rejects a request, OpenRouter's generic `Provider returned error` message is
+enriched with the upstream detail: `Provider returned error: tool_choice: type "tool" and "any" are not supported for
+this model.`
 
-`rate_limited.reason` is a closed `RateLimitReason`: `rate` (the vendor's rate limit; trying later can succeed),
-`quota` (the account's credit, spend or billing limit is reached; trying later does not help), or `limiter` (the
-caller's limiter refused to admit the attempt). `retry_after_seconds` is the attempt's delay hint rounded up to whole
-seconds, or a limiter's remaining pause.
+`rate_limited.reason` uses the closed `RateLimitReason` enum: `rate` (transient vendor rate limit; retryable after
+delay), `quota` (account credit, spend, or billing limit exhausted; non-retryable), or `limiter` (rejected by the
+caller's limiter). `retry_after_seconds` holds the delay hint rounded up to whole seconds, or the limiter's remaining
+pause.
 
-The egress retries a failed attempt only when the retry policy says so, and only before any `2xx` response head. The
-default `RateLimitRetry` retries `rate_limited` with reason `rate`; `ResilientRetry` also retries `transient` and
-`http`. No shipped policy retries `upstream_timeout`, and `cancelled`, `3xx` and preflight refusals never reach the
-policy; see [Retries and timeouts](retries-and-timeouts.md).
+Egress retries failed attempts only when permitted by the retry policy and only before a `2xx` response head arrives.
+The default `RateLimitRetry` retries `rate_limited` (`rate`); `ResilientRetry` also retries `transient` and `http`. No
+built-in policy retries `upstream_timeout`; `cancelled`, `3xx`, and preflight failures never reach the policy. See
+[Retries and timeouts](retries-and-timeouts.md).
 
 ## Related error sets
 
@@ -64,21 +62,21 @@ when invoked inside a provider call.
 | `ModelRouteError` | 3 (`not_in_catalog`, `no_configured_provider`, `ambiguous_provider`) | Catalog routing; see [Models and routing](models-and-routing.md) |
 | `AggregatorError` | 7 (`overlapping_tool_use_start`, `unstarted_tool_use_delta`, `unstarted_tool_use_signature`, `unstarted_tool_use_stop`, `invalid_tool_args`, `missing_finish_reason`, `unterminated_tool_use`) | Stream folding (maps to `parse`); see [Streaming](streaming.md) |
 | `CoercionError` | 2 (`no_tool_use_block`, `tool_name_mismatch`) | Tool-coercion extraction; see [Structured output](structured-output.md) |
-| `SseParseError` | 2 (`line_too_long` over 32 MiB, `event_too_large` over 32 MiB of one event's data) | Bounded SSE framing (maps to `parse`); see [Streaming](streaming.md) |
+| `SseParseError` | 2 (`line_too_long` over 32 MiB, `event_too_large` over 32 MiB per event) | Bounded SSE framing (maps to `parse`); see [Streaming](streaming.md) |
 | `DialectViolation` | `path`, `reason` | Strict schema validation (maps to `configuration` in preflight); see [Structured output](structured-output.md) |
 
 ## Error hygiene
 
-Error values never contain secret bytes from credentials or rejected headers; see [Secrets](secrets.md). Validation
-errors never echo a credential, a malformed `base_url` or one with `user:password@`, or an invalid profile identifier.
-`insecure_base_url` names the refused URL, and `unknown_field` the unknown field.
+Error values never expose credential bytes or rejected header values; see [Secrets](secrets.md). Validation errors omit
+credentials, malformed or userinfo-bearing `base_url` values, and invalid profile IDs. `insecure_base_url` includes the
+rejected URL, and `unknown_field` names the unexpected key.
 
-`http` transport errors strip the request URL so endpoint paths and `list_models` page tokens do not enter logs. In
-Python, `httpx.LocalProtocolError` maps to a fixed message so rejected header values cannot escape from the HTTP parser.
+`http` transport errors strip request URLs so endpoint paths and `list_models` pagination cursors do not leak into logs.
+In Python, `httpx.LocalProtocolError` maps to a fixed message so rejected header values cannot escape the HTTP parser.
 
-Diagnostic `detail` wording on vendor error events (such as an Anthropic `overloaded_error` mapped to `transient` with
-`status` `529`) is not pinned identically across languages. Match on the closed error `kind` and typed fields instead of
-parsing message strings.
+Diagnostic `detail` text on vendor error events (for example, Anthropic `overloaded_error` mapped to `transient` with
+status `529`) is not normalized verbatim across languages. Match on the closed error `kind` and typed fields rather than
+message text.
 
 ## Exhaustive matching across languages
 

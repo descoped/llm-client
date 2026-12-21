@@ -1,6 +1,6 @@
 ---
 title: Secrets
-description: How llm-client isolates, redacts, sanitizes and wipes credentials in memory across all six languages.
+description: Credential isolation, redaction, safe-header allowlisting, transport error sanitization, and memory wiping.
 order: 21
 section: Reliability and security
 ---
@@ -49,7 +49,7 @@ Every language's HTTP client disables automatic `3xx` redirects. Any redirect re
 `ProviderCredential` right after building a provider without affecting that provider. Closing or dropping the provider
 wipes its owned buffer.
 
-| Language | At-rest secret buffer | Wiping trigger | Post-close call behaviour |
+| Language | At-rest secret buffer | Wiping trigger | Post-close call behavior |
 | --- | --- | --- | --- |
 | Rust | `zeroize::Zeroizing<String>` (outbound headers marked sensitive) | Automatic on `Drop` | Prevented at compile time by ownership |
 | TypeScript | Private `Uint8Array` | `close()` or `[Symbol.dispose]()` | Fails closed with `configuration` |
@@ -73,11 +73,11 @@ Select `SecretStorage.SAFE_BUFFERS` per credential with `ProviderCredential.apiK
 `-Dio.descoped.llm.client.safeBuffers=true`. `LlmProviders.create` preserves the credential's `SecretStorage` backend on
 the provider's owned copy.
 
-On JDK 25+, grant native access with `--enable-native-access=io.descoped.safe` on the module path or
-`--enable-native-access=ALL-UNNAMED` on the classpath. On the module path the application must also resolve the optional
-module, with `requires io.descoped.safe;` in its own `module-info.java` or `--add-modules io.descoped.safe`: the
-library's `requires static io.descoped.safe` never resolves it. If `io.descoped.safe:safe-buffers` is missing, native
-access is denied, or guarded allocation fails, construction fails closed with `LlmProviderError.Configuration`. See
+On JDK 25+, grant native access via `--enable-native-access=io.descoped.safe` (module path) or
+`--enable-native-access=ALL-UNNAMED` (classpath). On the module path, the application must explicitly resolve the
+optional module via `requires io.descoped.safe;` in `module-info.java` or `--add-modules io.descoped.safe`, because the
+library's `requires static io.descoped.safe` does not resolve it automatically. Missing dependencies, denied native
+access, or guarded allocation failures fail closed with `LlmProviderError.Configuration`. See
 [Java and Kotlin](java.md) for setup details.
 
 ## Example
@@ -125,7 +125,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Running the script prints the following output.
+Observed output:
 
 ```text
 str=<redacted:api_key> repr=<redacted:api_key> auth_mode=api_key

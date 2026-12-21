@@ -1,17 +1,17 @@
 ---
 title: Models and routing
-description: Use one provider credential across many models, discover models live, route fail-closed and reconcile catalogs.
+description: Multi-model dispatch, live model discovery, fail-closed catalog routing, and catalog reconciliation.
 order: 12
 section: Core
 ---
 
 # Models and routing
 
-One configured provider can serve every model on its platform, while routing resolves a model ID or alias fail-closed
-to a single profile. Callers supply their own [catalog](../glossary.md#catalog) and can compare it with live models
-from `list_models`.
+A single configured provider serves every model accepted by its endpoint, while routing resolves a model ID or alias
+fail-closed to exactly one profile. Callers supply their own [catalog](../glossary.md#catalog) and can reconcile it
+against live model metadata from `list_models`.
 
-## One credential across many models
+## Multi-model dispatch
 
 Every `LlmRequest` carries an explicit `model`, so one `LlmProvider` dispatches any model accepted by its endpoint.
 Callers never repeat credentials or profiles per model. See [Providers and endpoints](providers.md) and
@@ -24,8 +24,8 @@ route `anthropic/...`, `openai/...`, and `google/...` models.
 
 ## Live model discovery
 
-`provider.list_models(cancel)` queries the platform's models endpoint and returns `ModelInfo` records: the `id` and what
-the platform publishes about the model. Gemini's leading `models/` is stripped from `id`.
+`provider.list_models(cancel)` queries the platform's models endpoint and returns `ModelInfo` records containing `id`
+and vendor-published metadata. Gemini's leading `models/` prefix is stripped from `id`.
 
 | Field | Anthropic | Gemini | OpenRouter | OpenAI and compatible |
 |---|---|---|---|---|
@@ -38,38 +38,37 @@ the platform publishes about the model. Gemini's leading `models/` is stripped f
 | `structured_outputs` | yes | — | yes | — |
 | `web_search`, `code_execution` | yes | — | — | — |
 
-A field the platform does not publish is absent (`None`), which is not the same as `false`: OpenAI's list says nothing
-about a model but its id, so nothing is known about its tools. llm-client never fills a field from the model's name.
+Unpublished fields are absent (`None`), which indicates unknown metadata rather than `false`: OpenAI's endpoint returns
+only model IDs, so capability fields remain `None`. `llm-client` never infers metadata from model names.
 
-`input_modalities` and `output_modalities` use the names `text`, `image`, `audio`, `video` and `document` (a PDF is a
-`document`). A platform's value outside these keeps its own name. `reasoning_efforts` lists the levels
-`LlmRequest.reasoning` can set on the model; `none` means its reasoning can be turned off.
+`input_modalities` and `output_modalities` normalize standard values to `text`, `image`, `audio`, `video`, and
+`document` (PDFs map to `document`); unrecognized vendor values pass through verbatim. `reasoning_efforts` lists the
+`LlmRequest.reasoning` levels supported by the model, with `none` indicating reasoning can be disabled.
 
-These facts describe the model and not your request, and llm-client refuses no call because of them. It sends text,
-[images and PDFs](requests.md#images-and-pdfs); audio and video input have no request type.
+`ModelInfo` metadata is informational only and never triggers client-side preflight rejections. For request inputs,
+`llm-client` supports text, [images, and PDFs](requests.md#images-and-pdfs); audio and video inputs have no completion
+block type.
 
-OpenRouter lists only models that give text. Its values are those of all hosts behind a model together, so the host that
-answers can still refuse one of them.
+OpenRouter lists only text-capable models. Its reported metadata aggregates capabilities across all upstream hosts
+serving a model, so an individual upstream host may still reject a specific feature.
 
-Anthropic (`GET /v1/models?limit=1000`) follows `has_more` and `last_id` via `after_id`. Gemini Developer API
-(`GET /v1beta/models?pageSize=1000`) follows `nextPageToken` via `pageToken`. Both cap pagination at
-`MAX_MODEL_LIST_PAGES` (20 pages) and fail with `LlmProviderError.parse` on a repeated cursor or an
-exceeded limit, and Anthropic also when `has_more` comes without a `last_id`.
+Anthropic (`GET /v1/models?limit=1000`) paginates via `has_more` and `last_id` (`after_id`). Gemini Developer API
+(`GET /v1beta/models?pageSize=1000`) paginates via `nextPageToken` (`pageToken`). Both cap pagination at
+`MAX_MODEL_LIST_PAGES` (20 pages) and fail with `LlmProviderError.parse` on a repeated cursor, exceeded page cap, or
+(for Anthropic) `has_more` without `last_id`.
 
-OpenAI, `openai_compatible` (including Azure), and OpenRouter read a single `data` list. Gemini Vertex (`gcp_adc`
-credentials) and `ReplayProvider` refuse `list_models` with `LlmProviderError.configuration` after checking
-cancellation.
+OpenAI, `openai_compatible` (including Azure), and OpenRouter return a single `data` array. Gemini Vertex (`gcp_adc`)
+and `ReplayProvider` reject `list_models` with `LlmProviderError.configuration` after checking cancellation.
 
 ## Caller-supplied catalog
 
-llm-client ships no built-in model catalog, because model IDs, limits, and retirements change outside library releases.
-Each `ModelSpec` holds `provider`, `id`, `aliases`, `display_name`, `context_window`, `max_output`, `capabilities`,
-and `supported_reasoning`.
+`llm-client` bundles no built-in model catalog because model IDs, limits, and deprecations change independently of
+library releases. Each `ModelSpec` holds `provider`, `id`, `aliases`, `display_name`, `context_window`, `max_output`,
+`capabilities`, and `supported_reasoning`.
 
 `ModelSpec.capabilities`, `ModelSpec.supported_reasoning`, `ProviderProfile.default_model`, and
-`ProviderProfile.default_reasoning` are stored without being read by routing or wire adapters today. Reading a
-`ModelSpec` from a map or JSON refuses values outside the closed sets. Application code inspects those fields directly
-when needed.
+`ProviderProfile.default_reasoning` are stored as caller metadata and are not read by routing or wire adapters.
+Deserializing a `ModelSpec` from a map or JSON rejects values outside the closed enums.
 
 ## Fail-closed routing
 
@@ -103,9 +102,9 @@ deployments with different active providers.
 - `not_in_catalog` (`model`): no `ModelSpec` matches `model` by `id` or `aliases`.
 - `no_configured_provider` (`model`, `providers`): catalog entries match, but zero configured profiles serve them.
 - `ambiguous_provider` (`model`, `profiles`): multiple profiles survive, or one profile matches multiple canonical IDs.
-  Two profiles that share an id still count as two, and `profiles` lists that id once.
+  Duplicate profiles sharing an `id` still count as distinct candidates, with `profiles` listing that `id` once.
 
-## Reconciling catalogs
+## Catalog reconciliation
 
 `reconcile_catalog(kind, catalog, listed)` is a pure function with no network calls. It compares `list_models()` output
 against catalog entries where `spec.provider == kind.catalog_provider()`, matching exact `id` values without aliases.
