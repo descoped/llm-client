@@ -231,15 +231,16 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Anthropic request: %v", err))
-	}
 	endpoint := p.endpointURL()
 	mcp := hasMCP(req)
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
+			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			bodyBytes, err := attemptBody(bodyMap, "Anthropic request")
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -275,15 +276,16 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Anthropic stream request: %v", err))
-	}
 	endpoint := p.endpointURL()
 	mcp := hasMCP(req)
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
+			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			bodyBytes, err := attemptBody(bodyMap, "Anthropic stream request")
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -491,7 +493,7 @@ func anthropicProviderTool(tool ProviderTool, body map[string]any) ([]any, error
 		// Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
 		return nil, NewCapabilityUnsupportedError(CapabilityFileSearch)
 	case MCPTool:
-		return anthropicMCPToolsets(t, body)
+		return anthropicMCPToolsets(t, body), nil
 	case ToolSearchTool:
 		// The BM25 variant takes a query in words, as OpenAI's search does (spec §7).
 		wire["type"], wire["name"] = "tool_search_tool_bm25_20251119", "tool_search_tool_bm25"
@@ -501,17 +503,13 @@ func anthropicProviderTool(tool ProviderTool, body map[string]any) ([]any, error
 }
 
 // anthropicMCPToolsets is one mcp_toolset per server, with the servers in the top-level mcp_servers.
-func anthropicMCPToolsets(tool MCPTool, body map[string]any) ([]any, error) {
+func anthropicMCPToolsets(tool MCPTool, body map[string]any) []any {
 	servers := make([]any, 0, len(tool.Servers))
 	toolsets := make([]any, 0, len(tool.Servers))
 	for _, server := range tool.Servers {
 		wire := map[string]any{"type": "url", "url": server.URL, "name": server.Name}
 		if server.Authorization != nil {
-			token, err := mcpToken(server.Authorization)
-			if err != nil {
-				return nil, err
-			}
-			wire["authorization_token"] = token
+			wire["authorization_token"] = mcpToken{credential: server.Authorization}
 		}
 		servers = append(servers, wire)
 		toolset := map[string]any{"type": "mcp_toolset", "mcp_server_name": server.Name}
@@ -536,7 +534,7 @@ func anthropicMCPToolsets(tool MCPTool, body map[string]any) ([]any, error) {
 		toolsets = append(toolsets, toolset)
 	}
 	body["mcp_servers"] = servers
-	return toolsets, nil
+	return toolsets
 }
 
 // hasMCP reports whether the request has MCP servers, which take a beta header on Anthropic and

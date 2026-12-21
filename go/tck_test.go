@@ -109,7 +109,7 @@ func parseTCKCredential(m map[string]any) (*ProviderCredential, error) {
 
 // setMCPAuthorization gives the request's MCP servers the credentials the scenario names
 // (mcp_authorization), which the JSON form of a request cannot hold. An entry with closed: true is
-// closed once set.
+// closed once set; one with close_after_ms is closed that long after the call starts, which is now.
 func setMCPAuthorization(req LlmRequest, auth any) error {
 	byName, _ := auth.(map[string]any)
 	for name, value := range byName {
@@ -126,6 +126,9 @@ func setMCPAuthorization(req LlmRequest, auth any) error {
 			if err := credential.Close(); err != nil {
 				return fmt.Errorf("mcp_authorization: %w", err)
 			}
+		}
+		if closeAfterMs, ok := jsonUint64(spec, "close_after_ms"); ok {
+			time.AfterFunc(time.Duration(closeAfterMs)*time.Millisecond, func() { _ = credential.Close() })
 		}
 		server.Authorization = credential
 	}

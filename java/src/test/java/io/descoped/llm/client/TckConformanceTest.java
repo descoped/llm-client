@@ -124,7 +124,8 @@ final class TckConformanceTest {
     /**
      * Gives the request's MCP servers the credentials the scenario names ({@code
      * mcp_authorization}), which the JSON form of a request cannot hold. An entry with {@code
-     * closed: true} is closed once set.
+     * closed: true} is closed once set; one with {@code close_after_ms} is closed that long after
+     * the call starts, which is now.
      */
     private static LlmRequest withMcpAuthorization(
             LlmRequest request,
@@ -149,6 +150,15 @@ final class TckConformanceTest {
                         if (entry.getBoolean("closed").orElse(false)) {
                             credential.close();
                         }
+                        entry.getLong("close_after_ms")
+                                .ifPresent(
+                                        delayMs ->
+                                                Thread.ofVirtual()
+                                                        .start(
+                                                                () -> {
+                                                                    pause(delayMs);
+                                                                    credential.close();
+                                                                }));
                         updated.add(server.withAuthorization(credential));
                     }
                 }

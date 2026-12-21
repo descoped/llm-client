@@ -216,14 +216,15 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Responses request: %v", err))
-	}
 	url := p.endpointURL()
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
+			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			bodyBytes, err := attemptBody(bodyMap, "Responses request")
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -259,14 +260,15 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Responses stream request: %v", err))
-	}
 	url := p.endpointURL()
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
+			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			bodyBytes, err := attemptBody(bodyMap, "Responses stream request")
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -422,7 +424,7 @@ func isResponsesProviderTool(itemType string) bool {
 
 // responsesMCPServers is one tools entry per MCP server. Naming the server is the caller's consent,
 // so OpenAI asks no approval (spec §7).
-func responsesMCPServers(tool MCPTool) ([]any, error) {
+func responsesMCPServers(tool MCPTool) []any {
 	entries := make([]any, 0, len(tool.Servers))
 	for _, server := range tool.Servers {
 		wire := map[string]any{
@@ -432,11 +434,7 @@ func responsesMCPServers(tool MCPTool) ([]any, error) {
 			"require_approval": "never",
 		}
 		if server.Authorization != nil {
-			token, err := mcpToken(server.Authorization)
-			if err != nil {
-				return nil, err
-			}
-			wire["authorization"] = token
+			wire["authorization"] = mcpToken{credential: server.Authorization}
 		}
 		if server.AllowedTools != nil {
 			wire["allowed_tools"] = server.AllowedTools
@@ -446,7 +444,7 @@ func responsesMCPServers(tool MCPTool) ([]any, error) {
 		}
 		entries = append(entries, wire)
 	}
-	return entries, nil
+	return entries
 }
 
 func responsesFileSearch(tool FileSearchTool) map[string]any {
@@ -685,11 +683,7 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				tools = append(tools, responsesFileSearch(tool))
 				include = append(include, "file_search_call.results")
 			case MCPTool:
-				servers, err := responsesMCPServers(tool)
-				if err != nil {
-					return nil, err
-				}
-				tools = append(tools, servers...)
+				tools = append(tools, responsesMCPServers(tool)...)
 			case ToolSearchTool:
 				tools = append(tools, map[string]any{"type": "tool_search"})
 			}

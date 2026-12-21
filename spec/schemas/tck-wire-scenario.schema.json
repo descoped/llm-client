@@ -90,7 +90,7 @@
           ]
         },
         "mcp_authorization": {
-          "description": "The authorization of the request's MCP servers by name, each an `api_key` or `oauth_bearer` credential in the form of `credential`; the runner sets it in code, as the JSON form of a request cannot hold it. `closed: true` makes the runner close the credential after setting it, before the call.",
+          "description": "The authorization of the request's MCP servers by name, each an `api_key` or `oauth_bearer` credential in the form of `credential`; the runner sets it in code, as the JSON form of a request cannot hold it. `closed: true` makes the runner close the credential after setting it, before the call; `close_after_ms` closes it this long after the call starts.",
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
@@ -108,10 +108,12 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["kind", "token"],
+                "not": { "required": ["closed", "close_after_ms"] },
                 "properties": {
                   "kind": { "const": "oauth_bearer" },
                   "token": { "type": "string" },
-                  "closed": { "const": true }
+                  "closed": { "const": true },
+                  "close_after_ms": { "type": "integer", "minimum": 1, "description": "Spec §8.2: closes the credential this long after the call starts, while the call runs." }
                 }
               }
             ]

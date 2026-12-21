@@ -155,14 +155,18 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        byte[] payload = AdapterSupport.jsonBody(buildBody(request, false));
         URI uri = endpointUri();
 
         String model = request.model();
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                () -> postRequest(uri, "application/json", payload),
+                // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
+                () ->
+                        postRequest(
+                                uri,
+                                "application/json",
+                                AdapterSupport.jsonBody(buildBody(request, false))),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -203,14 +207,15 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
         URI uri = endpointUri();
 
         HttpEgress.StreamHead head =
                 egress.stream(
                         cancel,
                         HttpEgress.CallSpec.dispatchStream(request.model()),
+                        // Built at each attempt: an MCP server's token is read then (spec §6.2.1).
                         () -> {
+                            byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
                             HttpRequest.Builder rb =
                                     HttpEgress.newRequestBuilder(uri)
                                             .header("content-type", "application/json")

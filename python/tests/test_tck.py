@@ -1316,7 +1316,8 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
 def _with_mcp_authorization(request: LlmRequest, auth: dict[str, Any] | None) -> LlmRequest:
     """The request with the credentials the scenario gives its MCP servers by name
     (``mcp_authorization``), which the JSON form of a request cannot hold. An entry with
-    ``closed: true`` is closed once set."""
+    ``closed: true`` is closed once set; one with ``close_after_ms`` is closed that long after
+    the call starts, which is now."""
     if not auth:
         return request
     unused = set(auth)
@@ -1325,10 +1326,15 @@ def _with_mcp_authorization(request: LlmRequest, auth: dict[str, Any] | None) ->
         if server.name not in auth:
             return server
         unused.discard(server.name)
-        entry = {k: v for k, v in auth[server.name].items() if k != "closed"}
+        entry = {
+            k: v for k, v in auth[server.name].items() if k not in ("closed", "close_after_ms")
+        }
         credential = credential_from_dict(entry)
         if auth[server.name].get("closed") is True:
             credential.close()
+        close_after_ms = auth[server.name].get("close_after_ms")
+        if close_after_ms is not None:
+            asyncio.get_running_loop().call_later(close_after_ms / 1000, credential.close)
         return dataclasses.replace(server, authorization=credential)
 
     tools = tuple(

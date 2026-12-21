@@ -168,7 +168,8 @@ function deepEqual(a: unknown, b: unknown): boolean {
 
 /**
  * The request with the credentials the scenario names for its MCP servers (`mcp_authorization`),
- * which the JSON form of a request cannot hold. An entry with `closed: true` is closed once set.
+ * which the JSON form of a request cannot hold. An entry with `closed: true` is closed once set;
+ * one with `close_after_ms` is closed that long after the call starts, which is now.
  */
 function withMcpAuthorization(request: LlmRequest, auth: unknown): LlmRequest {
   if (auth === undefined || auth === null) {
@@ -179,6 +180,10 @@ function withMcpAuthorization(request: LlmRequest, auth: unknown): LlmRequest {
       const credential = parseCredentialFixture(value);
       if (value["closed"] === true) {
         credential.close();
+      }
+      const closeAfterMs = value["close_after_ms"];
+      if (typeof closeAfterMs === "number") {
+        setTimeout(() => credential.close(), closeAfterMs);
       }
       return [name, credential];
     }),

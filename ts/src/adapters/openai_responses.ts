@@ -197,7 +197,8 @@ export class OpenAiResponsesProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = jsonBody(buildResponsesBody(request, false));
+    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+    const body = buildResponsesBody(request, false);
     const url = this.#endpointUrl();
 
     return this.#egress.unary(
@@ -210,7 +211,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
           authorization: this.#buildAuthHeader(),
           "content-type": "application/json",
         },
-        body,
+        body: jsonBody(body),
       }),
       (resp) => classifyResponsesError(resp, request.model),
       (raw) => {
@@ -236,7 +237,8 @@ export class OpenAiResponsesProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = jsonBody(buildResponsesBody(request, true));
+    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+    const body = buildResponsesBody(request, true);
     const url = this.#endpointUrl();
 
     const head = await this.#egress.stream(
@@ -250,7 +252,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
           "content-type": "application/json",
           accept: "text/event-stream",
         },
-        body,
+        body: jsonBody(body),
       }),
       (resp) => classifyResponsesError(resp, request.model),
     );

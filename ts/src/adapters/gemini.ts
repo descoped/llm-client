@@ -226,7 +226,8 @@ export class GeminiProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = jsonBody(buildGeminiBody(request));
+    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+    const body = buildGeminiBody(request);
     const url = this.#endpointUrl(request.model, false);
 
     return this.#egress.unary(
@@ -236,7 +237,7 @@ export class GeminiProvider implements LlmProvider {
         url,
         method: "POST",
         headers: this.#buildHeaders(false),
-        body,
+        body: jsonBody(body),
       }),
       (resp) => classifyGeminiError(resp, request.model),
       (raw) => {
@@ -262,7 +263,8 @@ export class GeminiProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = jsonBody(buildGeminiBody(request));
+    // Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+    const body = buildGeminiBody(request);
     const url = this.#endpointUrl(request.model, true);
 
     const head = await this.#egress.stream(
@@ -272,7 +274,7 @@ export class GeminiProvider implements LlmProvider {
         url,
         method: "POST",
         headers: this.#buildHeaders(true),
-        body,
+        body: jsonBody(body),
       }),
       (resp) => classifyGeminiError(resp, request.model),
     );
@@ -769,7 +771,7 @@ function wireMcpServer(server: McpServer): Record<string, unknown> {
     streamableHttpTransport: {
       url: server.url,
       ...(authorization !== undefined
-        ? { headers: { Authorization: `Bearer ${mcpToken(authorization)}` } }
+        ? { headers: { Authorization: mcpToken(authorization, "Bearer ") } }
         : {}),
     },
   };

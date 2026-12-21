@@ -252,17 +252,36 @@ export function setOptions(options: Record<string, unknown>): Record<string, unk
 }
 
 /**
- * The token of an MCP server's `authorization`, which pre-flight has checked is an open
- * `oauth_bearer` credential (spec §2.5, step 10).
+ * The place of an MCP server's token in a request body, `prefix` before it: it holds the
+ * credential, not the token. `jsonBody` reads the token when it encodes the body for an attempt,
+ * so a credential closed by then fails as `configuration` and nothing is sent (spec §2.4, §6.2.1).
  */
-export function mcpToken(credential: ProviderCredential): string {
-  const exposed = exposeCredential(credential);
-  if (exposed.kind !== "oauth_bearer") {
-    throw LlmClientError.configuration(
-      "an MCP server's authorization must be an oauth_bearer credential",
-    );
+export class McpToken {
+  readonly #credential: ProviderCredential;
+  readonly #prefix: string;
+
+  constructor(credential: ProviderCredential, prefix: string) {
+    this.#credential = credential;
+    this.#prefix = prefix;
   }
-  return exposed.token;
+
+  toJSON(): string {
+    const exposed = exposeCredential(this.#credential);
+    if (exposed.kind !== "oauth_bearer") {
+      throw LlmClientError.configuration(
+        "an MCP server's authorization must be an oauth_bearer credential",
+      );
+    }
+    return this.#prefix + exposed.token;
+  }
+}
+
+/**
+ * The place of an MCP server's token in a body, `prefix` before it; pre-flight has checked the
+ * `authorization` is an open `oauth_bearer` credential (spec §2.5, step 10).
+ */
+export function mcpToken(credential: ProviderCredential, prefix = ""): McpToken {
+  return new McpToken(credential, prefix);
 }
 
 /** A location as Anthropic, OpenAI and OpenRouter take it. */

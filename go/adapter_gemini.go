@@ -249,14 +249,15 @@ func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Gemini request: %v", err))
-	}
 	endpoint := p.endpointURL(req.Model, false)
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
+			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			bodyBytes, err := attemptBody(bodyMap, "Gemini request")
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -292,14 +293,15 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 	if err != nil {
 		return nil, err
 	}
-	bodyBytes, err := marshalJSONNoEscape(bodyMap)
-	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("marshal Gemini stream request: %v", err))
-	}
 	endpoint := p.endpointURL(req.Model, true)
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
+			// Encoded at each attempt: an MCP server's token is read then (spec §6.2.1).
+			bodyBytes, err := attemptBody(bodyMap, "Gemini stream request")
+			if err != nil {
+				return nil, err
+			}
 			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -719,11 +721,7 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 			}
 			tools = append(tools, map[string]any{"fileSearch": search})
 		case MCPTool:
-			servers, err := geminiMCPServers(tool)
-			if err != nil {
-				return nil, err
-			}
-			tools = append(tools, servers)
+			tools = append(tools, geminiMCPServers(tool))
 		case ToolSearchTool:
 			// Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
 			return nil, NewCapabilityUnsupportedError(CapabilityToolSearch)
@@ -801,20 +799,16 @@ func parseGeminiUsage(usageVal map[string]any) TokenUsage {
 }
 
 // geminiMCPServers is one tools entry with every MCP server, the token as a bearer header (spec §7).
-func geminiMCPServers(tool MCPTool) (map[string]any, error) {
+func geminiMCPServers(tool MCPTool) map[string]any {
 	servers := make([]any, 0, len(tool.Servers))
 	for _, server := range tool.Servers {
 		transport := map[string]any{"url": server.URL}
 		if server.Authorization != nil {
-			token, err := mcpToken(server.Authorization)
-			if err != nil {
-				return nil, err
-			}
-			transport["headers"] = map[string]any{"Authorization": "Bearer " + token}
+			transport["headers"] = map[string]any{"Authorization": mcpToken{credential: server.Authorization, prefix: "Bearer "}}
 		}
 		servers = append(servers, map[string]any{"name": server.Name, "streamableHttpTransport": transport})
 	}
-	return map[string]any{"mcpServers": servers}, nil
+	return map[string]any{"mcpServers": servers}
 }
 
 // isUntypedGeminiToolPart reports whether part is a toolCall or toolResponse without a toolType: a

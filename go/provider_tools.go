@@ -63,7 +63,8 @@ type MCPTool struct {
 // Authorization is a secret: formatting a server or a request that holds one shows
 // <redacted:oauth_bearer>, and it is never part of the JSON form, so the request_digest and a
 // cassette do not hold it and decoding refuses the key. The credential stays the caller's: the
-// provider reads it when it writes the request, so the caller closes it after the call.
+// provider reads it each time it writes the request, at every attempt, so the caller closes it after
+// the call; one closed before an attempt ends the call with configuration.
 type MCPServer struct {
 	// Name is the caller's name for the server, unique in the request.
 	Name string

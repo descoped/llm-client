@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -471,15 +472,37 @@ func citationsIn(obj map[string]any, key string, read func(map[string]any) (Cita
 	return found
 }
 
-// mcpToken is the token of an MCP server's authorization, which pre-flight has checked is an open
-// oauth_bearer credential.
-func mcpToken(credential *ProviderCredential) (string, error) {
-	token, ok := credential.exposeOAuthBearer()
+// mcpToken is the place of an MCP server's token in a request body, prefix before it: it holds the
+// credential, not the token. attemptBody reads the token when it encodes the body for an attempt, so
+// a credential closed by then fails as configuration and nothing is sent (spec §2.4, §6.2.1).
+// Pre-flight has checked the authorization is an open oauth_bearer credential.
+type mcpToken struct {
+	credential *ProviderCredential
+	prefix     string
+}
+
+// MarshalJSON writes prefix and the token as a JSON string.
+func (t mcpToken) MarshalJSON() ([]byte, error) {
+	token, ok := t.credential.exposeOAuthBearer()
 	if !ok {
-		return "", NewConfigurationError("an MCP server's authorization must be an oauth_bearer credential that is not closed")
+		return nil, NewConfigurationError("an MCP server's authorization must be an oauth_bearer credential that is not closed")
 	}
 	defer clear(token)
-	return string(token), nil
+	return marshalJSONNoEscape(t.prefix + string(token))
+}
+
+// attemptBody encodes the request body what for one attempt, reading each MCP server's token now: a
+// credential closed by then is the configuration error of its mcpToken, any other failure internal.
+func attemptBody(body map[string]any, what string) ([]byte, error) {
+	encoded, err := marshalJSONNoEscape(body)
+	if err != nil {
+		var providerErr *LlmProviderError
+		if errors.As(err, &providerErr) {
+			return nil, providerErr
+		}
+		return nil, NewInternalError(fmt.Sprintf("marshal %s: %v", what, err))
+	}
+	return encoded, nil
 }
 
 // setToolOptions adds the options of a web tool that are set to wire, as Anthropic and OpenRouter name
