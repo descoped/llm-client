@@ -319,6 +319,8 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Java:** `ProviderProfile` validation no longer takes time quadratic in the length of a deployment with a long
+  inner run of White_Space.
 - **TypeScript:** `ProviderProfile` validation no longer takes time quadratic in the length of a deployment with a long
   run of whitespace or a base URL with a long run of `/`.
 - **TypeScript:** a `Limiter` whose `acquire` throws an `LlmClientError` synchronously ends the call with that error, as

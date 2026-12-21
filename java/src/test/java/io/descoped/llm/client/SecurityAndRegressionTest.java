@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.cassette.LlmCassette;
@@ -1032,6 +1033,16 @@ final class SecurityAndRegressionTest {
         for (String deployment : accepted) {
             assertEquals(Optional.of(deployment), azureProfile(deployment).deployment());
         }
+    }
+
+    @Test
+    void azureDeploymentWithALongInnerWhiteSpaceRunIsValidatedInLinearTime() {
+        // A regex anchored at the end once retried from every position of an inner run: quadratic,
+        // seconds on this length. One pass from each end takes milliseconds.
+        String deployment = "a" + " ".repeat(100_000) + "a";
+        assertTimeout(
+                Duration.ofSeconds(1),
+                () -> assertEquals(Optional.of(deployment), azureProfile(deployment).deployment()));
     }
 
     private static ProviderProfile azureProfile(String deployment) {
