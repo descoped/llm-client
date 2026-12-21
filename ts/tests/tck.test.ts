@@ -1111,6 +1111,7 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
     if (c.must_not_contain !== undefined) {
       const shown = inspect(req, { depth: null });
       const forms: Array<[string, string]> = [
+        // The object itself, not requestToJson: a toJSON that let the token through shows here.
         ["JSON", JSON.stringify(req)],
         ["canonical JSON", canon],
         ["util.inspect", shown],
@@ -1126,6 +1127,11 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
       if (!shown.includes("<redacted:oauth_bearer>")) {
         console.error(`FAIL ${c.id}: util.inspect shows no <redacted:oauth_bearer>: ${shown}`);
         ok = false;
+      }
+    }
+    for (const tool of req.provider_tools ?? []) {
+      if (tool.kind === "mcp") {
+        tool.servers.forEach((server) => server.authorization?.close());
       }
     }
     if (ok) {

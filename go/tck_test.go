@@ -132,6 +132,19 @@ func setMCPAuthorization(req LlmRequest, auth any) error {
 	return nil
 }
 
+// closeMCPAuthorization closes the credentials setMCPAuthorization gave the request's MCP servers.
+func closeMCPAuthorization(req LlmRequest) {
+	for _, tool := range req.ProviderTools {
+		if mcp, ok := tool.(MCPTool); ok {
+			for _, server := range mcp.Servers {
+				if server.Authorization != nil {
+					_ = server.Authorization.Close()
+				}
+			}
+		}
+	}
+}
+
 // findMCPServer is the request's MCP server of that name, nil when there is none.
 func findMCPServer(req LlmRequest, name string) *MCPServer {
 	for _, tool := range req.ProviderTools {
@@ -769,6 +782,7 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 				}
 			}
 		}
+		closeMCPAuthorization(req)
 		if ok {
 			*passed = append(*passed, id)
 		} else {

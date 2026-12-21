@@ -885,6 +885,11 @@ def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[st
                 if "<redacted:oauth_bearer>" not in forms[form]:
                     print(f"FAIL {cid}: {form} shows no <redacted:oauth_bearer>: {forms[form]}")
                     ok = False
+        for tool in req.provider_tools:
+            if isinstance(tool, Mcp):
+                for server in tool.servers:
+                    if server.authorization is not None:
+                        server.authorization.close()
         if ok:
             passed.append(cid)
         else:
