@@ -8,6 +8,7 @@ import { countedTokens } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
 import { IMAGE_TYPE, isBlank, type ImageGenerator } from "../provider.js";
 import {
+  defined,
   parseImageRequest,
   parseWireJson,
   type FinishReason,
@@ -15,12 +16,12 @@ import {
   type ImageRequest,
   type ImageResponse,
   type JsonValue,
+  type MediaSource,
 } from "../types.js";
 import {
   asNonEmptyString,
   asRecord,
   decodeUtf8Lossy,
-  defined,
   entries,
   finishedGeminiCandidate,
   geminiTokenCounts,
@@ -105,7 +106,7 @@ function preflight(
   }
   // A caller without types may pass anything.
   const request = parseImageRequest(unchecked);
-  const { model, prompt, images = [], size, count, seed, output_format } = request;
+  const { model, prompt, images = [], size, count, seed } = request;
   if (isBlank(model)) {
     throw LlmClientError.configuration("request.model must not be empty");
   }
@@ -128,39 +129,52 @@ function preflight(
       `request.seed must be from 0 to ${Number.MAX_SAFE_INTEGER}`,
     );
   }
-  for (const field of missingFields(connection.kind)) {
+  checkProviderFields(connection.kind, request);
+  for (const image of images) {
+    checkImage(connection.kind, image);
+  }
+  return request;
+}
+
+/** Every field the provider's table refuses: one it has no field for, and webp on Gemini. */
+function checkProviderFields(kind: ProviderKind, request: ImageRequest): void {
+  for (const field of missingFields(kind)) {
     if (request[field] !== undefined) {
       throw LlmClientError.configuration(`this provider has no field for request.${field}`);
     }
   }
-  if (connection.kind === "gemini" && output_format === "webp") {
+  if (kind === "gemini" && request.output_format === "webp") {
     throw LlmClientError.configuration("gemini makes no webp");
   }
-  for (const image of images) {
-    switch (image.kind) {
-      case "url":
-        if (connection.kind === "openai_compatible") {
-          throw byUrl();
-        }
-        if (isBlank(image.url)) {
-          throw LlmClientError.configuration("the url of an image must not be empty");
-        }
-        break;
-      case "base64":
-        if (!IMAGE_TYPE.test(image.media_type)) {
-          throw LlmClientError.configuration(
-            "an image must have an image media type, such as image/png",
-          );
-        }
-        if (strictBase64(image.data) === undefined) {
-          throw LlmClientError.configuration("the data of an image must be base64 and not empty");
-        }
-        break;
-      default:
-        assertNever(image, "unhandled MediaSource");
-    }
+}
+
+/**
+ * An image to change: base64 data of an image type, or a URL that is not blank where the provider
+ * takes one.
+ */
+function checkImage(kind: ProviderKind, image: MediaSource): void {
+  switch (image.kind) {
+    case "url":
+      if (kind === "openai_compatible") {
+        throw byUrl();
+      }
+      if (isBlank(image.url)) {
+        throw LlmClientError.configuration("the url of an image must not be empty");
+      }
+      break;
+    case "base64":
+      if (!IMAGE_TYPE.test(image.media_type)) {
+        throw LlmClientError.configuration(
+          "an image must have an image media type, such as image/png",
+        );
+      }
+      if (strictBase64(image.data) === undefined) {
+        throw LlmClientError.configuration("the data of an image must be base64 and not empty");
+      }
+      break;
+    default:
+      assertNever(image, "unhandled MediaSource");
   }
-  return request;
 }
 
 function byUrl(): LlmClientError {

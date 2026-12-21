@@ -125,7 +125,7 @@ export class SseParser {
     // Copy so caller buffer mutation cannot corrupt buffered bytes.
     this.#lineChunks.push(slice.slice());
     this.#lineLen += slice.length;
-    this.#lastByte = slice[slice.length - 1]!;
+    this.#lastByte = slice.at(-1)!;
   }
 
   #takeLine(): string {
@@ -151,7 +151,7 @@ export class SseParser {
     let combined: Uint8Array;
     if (this.#lineChunks.length === 1) {
       const only = this.#lineChunks[0]!;
-      combined = stripCr ? only.subarray(0, only.length - 1) : only;
+      combined = stripCr ? only.subarray(0, -1) : only;
     } else {
       combined = new Uint8Array(effectiveLen);
       let offset = 0;

@@ -399,40 +399,41 @@ export class AimdCore {
   /** Frees `id`'s place and applies its outcome, then `advance(nowMs)`. An id not admitted is ignored. */
   release(id: number, outcome: AttemptOutcome, nowMs: number): Step {
     const admitted = this.#admitted.get(id);
-    if (admitted !== undefined) {
-      this.#admitted.delete(id);
-      const state = admitted.state;
-      state.inFlight = Math.max(0, state.inFlight - 1);
-      const answer = classify(outcome);
-      switch (answer) {
-        case "good":
-          state.good += 1;
-          if (state.good >= Math.floor(state.limit)) {
-            state.limit = Math.min(state.limit + 1, this.#params.maxLimit);
-            state.good = 0;
-          }
-          break;
-        case "busy": {
-          const hint = outcome.retry_after_ms;
-          if (admitted.epoch === state.epoch) {
-            const factor =
-              hint !== undefined ? this.#params.hintedDecreaseFactor : this.#params.decreaseFactor;
-            state.limit = Math.max(state.limit * factor, this.#params.minLimit);
-            state.good = 0;
-            state.epoch += 1;
-          }
-          if (hint !== undefined) {
-            const until = nowMs + Math.min(hint, this.#params.maxPauseMs);
-            state.pausedUntilMs =
-              state.pausedUntilMs === undefined ? until : Math.max(state.pausedUntilMs, until);
-          }
-          break;
+    if (admitted === undefined) {
+      return this.advance(nowMs);
+    }
+    this.#admitted.delete(id);
+    const state = admitted.state;
+    state.inFlight = Math.max(0, state.inFlight - 1);
+    const answer = classify(outcome);
+    switch (answer) {
+      case "good":
+        state.good += 1;
+        if (state.good >= Math.floor(state.limit)) {
+          state.limit = Math.min(state.limit + 1, this.#params.maxLimit);
+          state.good = 0;
         }
-        case "neutral":
-          break;
-        default:
-          assertNever(answer, "unhandled Answer");
+        break;
+      case "busy": {
+        const hint = outcome.retry_after_ms;
+        if (admitted.epoch === state.epoch) {
+          const factor =
+            hint !== undefined ? this.#params.hintedDecreaseFactor : this.#params.decreaseFactor;
+          state.limit = Math.max(state.limit * factor, this.#params.minLimit);
+          state.good = 0;
+          state.epoch += 1;
+        }
+        if (hint !== undefined) {
+          const until = nowMs + Math.min(hint, this.#params.maxPauseMs);
+          state.pausedUntilMs =
+            state.pausedUntilMs === undefined ? until : Math.max(state.pausedUntilMs, until);
+        }
+        break;
       }
+      case "neutral":
+        break;
+      default:
+        assertNever(answer, "unhandled Answer");
     }
     return this.advance(nowMs);
   }

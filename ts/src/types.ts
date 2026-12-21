@@ -758,6 +758,11 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The entry for an object literal, or nothing when there is no value. */
+export function defined<K extends string, V>(key: K, value: V | undefined): { readonly [P in K]?: V } {
+  return (value === undefined ? {} : { [key]: value }) as { readonly [P in K]?: V };
+}
+
 function assertObject(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainObject(value)) {
     throw LlmClientError.configuration(`${label} must be a JSON object`);
@@ -859,6 +864,16 @@ function optionalArray(
     throw LlmClientError.configuration(`${label}.${field} must be an array`);
   }
   return v;
+}
+
+/** A field that may be absent or `null`, parsed when it is given. */
+function optionalField<T>(
+  obj: Record<string, unknown>,
+  field: string,
+  parse: (value: unknown) => T,
+): T | undefined {
+  const v = obj[field];
+  return v === undefined || v === null ? undefined : parse(v);
 }
 
 function isJsonValue(value: unknown): value is JsonValue {
@@ -1227,9 +1242,9 @@ export function parseProviderTool(value: unknown): ProviderTool {
     const allowed_domains = parseStrings(obj, "allowed_domains", label);
     const blocked_domains = parseStrings(obj, "blocked_domains", label);
     return {
-      ...(max_uses !== undefined ? { max_uses } : {}),
-      ...(allowed_domains !== undefined ? { allowed_domains } : {}),
-      ...(blocked_domains !== undefined ? { blocked_domains } : {}),
+      ...defined("max_uses", max_uses),
+      ...defined("allowed_domains", allowed_domains),
+      ...defined("blocked_domains", blocked_domains),
     };
   };
   switch (kind) {
@@ -1247,16 +1262,12 @@ export function parseProviderTool(value: unknown): ProviderTool {
     case "web_fetch": {
       rejectUnknownKeys(obj, WEB_FETCH_KEYS, label);
       const max_content_tokens = optionalNonNegInt(obj, "max_content_tokens", label);
-      return {
-        kind,
-        ...common(),
-        ...(max_content_tokens !== undefined ? { max_content_tokens } : {}),
-      };
+      return { kind, ...common(), ...defined("max_content_tokens", max_content_tokens) };
     }
     case "code_execution": {
       rejectUnknownKeys(obj, CODE_EXECUTION_KEYS, label);
       const container = optionalString(obj, "container", label);
-      return { kind, ...(container !== undefined ? { container } : {}) };
+      return { kind, ...defined("container", container) };
     }
     case "file_search": {
       rejectUnknownKeys(obj, FILE_SEARCH_KEYS, label);
@@ -1269,8 +1280,8 @@ export function parseProviderTool(value: unknown): ProviderTool {
       return {
         kind,
         stores,
-        ...(max_results !== undefined ? { max_results } : {}),
-        ...(filter !== undefined ? { filter } : {}),
+        ...defined("max_results", max_results),
+        ...defined("filter", filter),
       };
     }
     case "mcp": {
@@ -1386,47 +1397,22 @@ export function parseLlmRequest(value: unknown): LlmRequest {
   const messages = rawMessages.map(parseMessage);
   const max_tokens = requireNonNegInt(obj, "max_tokens", "LlmRequest");
 
-  let tools: readonly ToolDefinition[] = [];
-  if (obj["tools"] !== undefined && obj["tools"] !== null) {
-    if (!Array.isArray(obj["tools"])) {
-      throw LlmClientError.configuration("LlmRequest.tools must be an array");
-    }
-    tools = obj["tools"].map(parseToolDefinition);
-  }
-
+  const tools: readonly ToolDefinition[] = (optionalArray(obj, "tools", "LlmRequest") ?? []).map(
+    parseToolDefinition,
+  );
   const provider_tools = (optionalArray(obj, "provider_tools", "LlmRequest") ?? []).map(
     parseProviderTool,
   );
-
-  let computer_use: ComputerUse | undefined;
-  if (obj["computer_use"] !== undefined && obj["computer_use"] !== null) {
-    computer_use = parseComputerUse(obj["computer_use"]);
-  }
-
-  let tool_choice: ToolChoice | undefined;
-  if (obj["tool_choice"] !== undefined && obj["tool_choice"] !== null) {
-    tool_choice = parseToolChoice(obj["tool_choice"]);
-  }
-
-  let response_format: ResponseFormat = { kind: "auto" };
-  if (obj["response_format"] !== undefined && obj["response_format"] !== null) {
-    response_format = parseResponseFormat(obj["response_format"]);
-  }
-
-  let sampling: Sampling = {};
-  if (obj["sampling"] !== undefined && obj["sampling"] !== null) {
-    sampling = parseSampling(obj["sampling"]);
-  }
-
-  let reasoning: ReasoningEffort | undefined;
-  if (obj["reasoning"] !== undefined && obj["reasoning"] !== null) {
-    reasoning = parseReasoningEffort(obj["reasoning"]);
-  }
-
-  let prompt_caching = false;
-  if (obj["prompt_caching"] !== undefined && obj["prompt_caching"] !== null) {
-    prompt_caching = requireBoolean(obj, "prompt_caching", "LlmRequest");
-  }
+  const computer_use = optionalField(obj, "computer_use", parseComputerUse);
+  const tool_choice = optionalField(obj, "tool_choice", parseToolChoice);
+  const response_format: ResponseFormat =
+    optionalField(obj, "response_format", parseResponseFormat) ?? { kind: "auto" };
+  const sampling: Sampling = optionalField(obj, "sampling", parseSampling) ?? {};
+  const reasoning = optionalField(obj, "reasoning", parseReasoningEffort);
+  const prompt_caching =
+    optionalField(obj, "prompt_caching", () =>
+      requireBoolean(obj, "prompt_caching", "LlmRequest"),
+    ) ?? false;
 
   return {
     model,
@@ -1434,11 +1420,11 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     max_tokens,
     tools,
     ...(provider_tools.length > 0 ? { provider_tools } : {}),
-    ...(computer_use !== undefined ? { computer_use } : {}),
-    ...(tool_choice !== undefined ? { tool_choice } : {}),
+    ...defined("computer_use", computer_use),
+    ...defined("tool_choice", tool_choice),
     response_format,
     sampling,
-    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...defined("reasoning", reasoning),
     ...(prompt_caching ? { prompt_caching } : {}),
     ...providerOptions(obj, "LlmRequest"),
   };
