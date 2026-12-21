@@ -39,8 +39,10 @@ public enum ProviderKind {
      */
     public String catalogProvider() {
         return switch (this) {
-            case OPENAI_COMPATIBLE -> OPENAI.wireValue;
-            case OPENAI, GEMINI, ANTHROPIC, OPENROUTER -> wireValue;
+            case OPENAI, OPENAI_COMPATIBLE -> "openai";
+            case GEMINI -> "gemini";
+            case ANTHROPIC -> "anthropic";
+            case OPENROUTER -> "openrouter";
         };
     }
 

@@ -102,15 +102,15 @@ public sealed interface ProviderTool
         if (this instanceof WebTool web) {
             Integer uses = web.maxUses();
             if (uses != null) {
-                b.put(WebSearch.MAX_USES, uses.longValue());
+                b.put(SharedKeys.MAX_USES, uses.longValue());
             }
             List<String> allowed = web.allowedDomains();
             if (allowed != null) {
-                b.put(WebSearch.ALLOWED_DOMAINS, JsonValue.fromJava(allowed));
+                b.put(SharedKeys.ALLOWED_DOMAINS, JsonValue.fromJava(allowed));
             }
             List<String> blocked = web.blockedDomains();
             if (blocked != null) {
-                b.put(WebSearch.BLOCKED_DOMAINS, JsonValue.fromJava(blocked));
+                b.put(SharedKeys.BLOCKED_DOMAINS, JsonValue.fromJava(blocked));
             }
         }
         switch (this) {
@@ -167,15 +167,15 @@ public sealed interface ProviderTool
                                 "ProviderTool.web_search",
                                 Set.of(
                                         "kind",
-                                        WebSearch.MAX_USES,
-                                        WebSearch.ALLOWED_DOMAINS,
-                                        WebSearch.BLOCKED_DOMAINS,
+                                        SharedKeys.MAX_USES,
+                                        SharedKeys.ALLOWED_DOMAINS,
+                                        SharedKeys.BLOCKED_DOMAINS,
                                         "user_location"));
                 JsonValue location = fields.object().get("user_location");
                 yield new WebSearch(
-                        fields.optionalInt(WebSearch.MAX_USES),
-                        fields.optionalStrings(WebSearch.ALLOWED_DOMAINS),
-                        fields.optionalStrings(WebSearch.BLOCKED_DOMAINS),
+                        fields.optionalInt(SharedKeys.MAX_USES),
+                        fields.optionalStrings(SharedKeys.ALLOWED_DOMAINS),
+                        fields.optionalStrings(SharedKeys.BLOCKED_DOMAINS),
                         location == null || location.isNull()
                                 ? null
                                 : UserLocation.fromJson(location));
@@ -187,14 +187,14 @@ public sealed interface ProviderTool
                                 "ProviderTool.web_fetch",
                                 Set.of(
                                         "kind",
-                                        WebSearch.MAX_USES,
-                                        WebSearch.ALLOWED_DOMAINS,
-                                        WebSearch.BLOCKED_DOMAINS,
+                                        SharedKeys.MAX_USES,
+                                        SharedKeys.ALLOWED_DOMAINS,
+                                        SharedKeys.BLOCKED_DOMAINS,
                                         "max_content_tokens"));
                 yield new WebFetch(
-                        fields.optionalInt(WebSearch.MAX_USES),
-                        fields.optionalStrings(WebSearch.ALLOWED_DOMAINS),
-                        fields.optionalStrings(WebSearch.BLOCKED_DOMAINS),
+                        fields.optionalInt(SharedKeys.MAX_USES),
+                        fields.optionalStrings(SharedKeys.ALLOWED_DOMAINS),
+                        fields.optionalStrings(SharedKeys.BLOCKED_DOMAINS),
                         fields.optionalInt("max_content_tokens"));
             }
             case "code_execution" ->
@@ -285,11 +285,6 @@ public sealed interface ProviderTool
             @Nullable List<String> blockedDomains,
             @Nullable UserLocation userLocation)
             implements WebTool {
-        // The keys of the limits of every WebTool, a web fetch's too.
-        private static final String MAX_USES = "max_uses";
-        private static final String ALLOWED_DOMAINS = "allowed_domains";
-        private static final String BLOCKED_DOMAINS = "blocked_domains";
-
         /** Compact constructor copying the lists defensively. */
         public WebSearch {
             allowedDomains = allowedDomains == null ? null : List.copyOf(allowedDomains);

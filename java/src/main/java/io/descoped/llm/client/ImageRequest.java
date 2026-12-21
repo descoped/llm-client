@@ -266,8 +266,7 @@ public record ImageRequest(
         return new ImageRequest(
                 fields.string(MODEL),
                 fields.string(PROMPT),
-                Objects.requireNonNullElse(
-                        fields.optionalList(IMAGES, MediaSource::fromJson), List.of()),
+                fields.listOrEmpty(IMAGES, MediaSource::fromJson),
                 size == null ? null : ImageSize.fromJson(size),
                 fields.optionalString("aspect_ratio"),
                 fields.optionalString("resolution"),
@@ -276,8 +275,7 @@ public record ImageRequest(
                 oneOf(fields.optionalString("output_format"), ImageFormat::fromWireValue),
                 fields.optionalInt("count"),
                 fields.optionalCount("seed", (1L << 53) - 1),
-                Objects.requireNonNullElse(
-                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
+                fields.objectOrEmpty("provider_options"));
     }
 
     private static <T> @Nullable T oneOf(@Nullable String raw, Function<String, T> read) {

@@ -644,14 +644,17 @@ public final class AnthropicProvider implements LlmProvider {
             body.put("tool_choice", wireToolChoice(request.toolChoice()));
         }
         putReasoningAndFormat(body, request);
-        if (request.sampling().temperature() != null) {
-            body.put("temperature", request.sampling().temperature());
+        Double temperature = request.sampling().temperature();
+        if (temperature != null) {
+            body.put("temperature", temperature);
         }
-        if (request.sampling().topP() != null) {
-            body.put("top_p", request.sampling().topP());
+        Double topP = request.sampling().topP();
+        if (topP != null) {
+            body.put("top_p", topP);
         }
-        if (request.sampling().topK() != null) {
-            body.put("top_k", request.sampling().topK().longValue());
+        Integer topK = request.sampling().topK();
+        if (topK != null) {
+            body.put("top_k", topK.longValue());
         }
         return ProviderOptions.addTo(body.build(), request.providerOptions());
     }

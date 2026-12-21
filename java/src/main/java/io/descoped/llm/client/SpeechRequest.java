@@ -177,7 +177,6 @@ public record SpeechRequest(
                 fields.optionalString("voice"),
                 fields.optionalString("instructions"),
                 fields.optionalNumber("speed"),
-                Objects.requireNonNullElse(
-                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
+                fields.objectOrEmpty("provider_options"));
     }
 }

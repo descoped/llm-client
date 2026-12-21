@@ -87,6 +87,24 @@ record JsonFields(JsonValue.JsonObject object, String context) {
                 value -> value.asString().orElseThrow(() -> mustBe(key, "an array of strings")));
     }
 
+    /** The list {@code key}; empty when it is absent or null, where absent and empty mean one. */
+    <T> List<T> listOrEmpty(String key, Function<JsonValue, T> read) {
+        List<T> values = optionalList(key, read);
+        return values == null ? List.of() : values;
+    }
+
+    /** The strings {@code key}; empty when it is absent or null. */
+    List<String> stringsOrEmpty(String key) {
+        List<String> values = optionalStrings(key);
+        return values == null ? List.of() : values;
+    }
+
+    /** The object {@code key}; empty when it is absent or null. */
+    JsonValue.JsonObject objectOrEmpty(String key) {
+        JsonValue.JsonObject value = optionalObject(key);
+        return value == null ? JsonValue.JsonObject.EMPTY : value;
+    }
+
     List<String> strings(String key) {
         List<String> values = optionalStrings(key);
         if (values == null) {

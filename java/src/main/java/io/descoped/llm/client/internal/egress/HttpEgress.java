@@ -904,6 +904,7 @@ public final class HttpEgress implements AutoCloseable {
                                         bounded.cancel();
                                     } catch (InterruptedException _) {
                                         // The admission ended first.
+                                        Thread.currentThread().interrupt();
                                     }
                                 });
         try (var _ = cancel.onCancel(bounded::cancel)) {
@@ -1240,15 +1241,15 @@ public final class HttpEgress implements AutoCloseable {
                 buf.get(copy, pos, len);
                 pos += len;
             }
-            queue.offer(new RawItem.Data(copy));
+            queue.add(new RawItem.Data(copy));
         }
 
         void onError(Throwable throwable) {
-            queue.offer(new RawItem.Error(throwable));
+            queue.add(new RawItem.Error(throwable));
         }
 
         void onComplete() {
-            queue.offer(RawItem.EOF);
+            queue.add(RawItem.EOF);
         }
 
         void requestOne() {
@@ -1265,7 +1266,7 @@ public final class HttpEgress implements AutoCloseable {
                 if (sub != null) {
                     sub.cancel();
                 }
-                queue.offer(RawItem.CANCELLED);
+                queue.add(RawItem.CANCELLED);
             }
         }
 

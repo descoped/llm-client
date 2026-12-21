@@ -106,7 +106,6 @@ public record EmbeddingRequest(
                 fields.strings(INPUTS),
                 fields.optionalInt("dimensions"),
                 fields.optionalString("input_type"),
-                Objects.requireNonNullElse(
-                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
+                fields.objectOrEmpty("provider_options"));
     }
 }

@@ -199,8 +199,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         if (request.instructions() != null) {
             body.put("instructions", request.instructions());
         }
-        if (request.speed() != null) {
-            body.put("speed", request.speed());
+        Double speed = request.speed();
+        if (speed != null) {
+            body.put("speed", speed);
         }
         if (preferences != null) {
             body.put("provider", preferences);

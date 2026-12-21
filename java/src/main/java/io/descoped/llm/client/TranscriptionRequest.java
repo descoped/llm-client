@@ -191,12 +191,11 @@ public record TranscriptionRequest(
         return new TranscriptionRequest(
                 fields.string(MODEL),
                 MediaSource.fromJson(fields.object(AUDIO)),
-                Objects.requireNonNullElse(fields.optionalStrings(LANGUAGES), List.of()),
-                Objects.requireNonNullElse(fields.optionalStrings(VOCABULARY), List.of()),
+                fields.stringsOrEmpty(LANGUAGES),
+                fields.stringsOrEmpty(VOCABULARY),
                 fields.optionalString("prompt"),
                 Boolean.TRUE.equals(fields.optionalBoolean("word_timestamps")),
                 Boolean.TRUE.equals(fields.optionalBoolean("speakers")),
-                Objects.requireNonNullElse(
-                        fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
+                fields.objectOrEmpty("provider_options"));
     }
 }

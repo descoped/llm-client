@@ -167,13 +167,13 @@ public sealed interface ContentBlock
             case Image(var source) ->
                     JsonValue.objectBuilder()
                             .put("kind", "image")
-                            .put(Image.SOURCE, source.toJson())
+                            .put(SharedKeys.SOURCE, source.toJson())
                             .build();
             case Document(var source, var filename) -> {
                 var b =
                         JsonValue.objectBuilder()
                                 .put("kind", "document")
-                                .put(Image.SOURCE, source.toJson());
+                                .put(SharedKeys.SOURCE, source.toJson());
                 if (filename != null) {
                     b.put(Document.FILENAME, filename);
                 }
@@ -273,19 +273,17 @@ public sealed interface ContentBlock
                                                         .toException());
                 yield new Text(
                         text,
-                        Objects.requireNonNullElse(
-                                new JsonFields(obj, "ContentBlock.text")
-                                        .optionalList("citations", Citation::fromJson),
-                                List.of()));
+                        new JsonFields(obj, "ContentBlock.text")
+                                .listOrEmpty("citations", Citation::fromJson));
             }
             case "image" -> {
-                rejectUnknownFields(obj, Set.of("kind", Image.SOURCE), "ContentBlock.image");
+                rejectUnknownFields(obj, Set.of("kind", SharedKeys.SOURCE), "ContentBlock.image");
                 yield new Image(mediaSource(obj, "ContentBlock.image"));
             }
             case "document" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", Image.SOURCE, Document.FILENAME),
+                        Set.of("kind", SharedKeys.SOURCE, Document.FILENAME),
                         "ContentBlock.document");
                 yield new Document(
                         mediaSource(obj, "ContentBlock.document"),
@@ -366,9 +364,7 @@ public sealed interface ContentBlock
                         toolUseId,
                         output,
                         isError,
-                        Objects.requireNonNullElse(
-                                fields.optionalList("media", ContentBlock::mediaFromJson),
-                                List.of()),
+                        fields.listOrEmpty("media", ContentBlock::mediaFromJson),
                         fields.optionalObject("data"));
             }
             case "thinking" -> {
@@ -424,7 +420,7 @@ public sealed interface ContentBlock
     }
 
     private static MediaSource mediaSource(JsonValue.JsonObject obj, String ctx) {
-        JsonValue source = obj.get(Image.SOURCE);
+        JsonValue source = obj.get(SharedKeys.SOURCE);
         if (source == null) {
             throw new LlmProviderError.Configuration(ctx + " missing 'source'").toException();
         }
@@ -483,12 +479,9 @@ public sealed interface ContentBlock
      * @param source where the image comes from
      */
     record Image(MediaSource source) implements Media {
-        // The key of a media block's source, an image's or a document's.
-        private static final String SOURCE = "source";
-
         /** Compact constructor checking non-null source. */
         public Image {
-            Objects.requireNonNull(source, Image.SOURCE);
+            Objects.requireNonNull(source, SharedKeys.SOURCE);
         }
     }
 
@@ -504,7 +497,7 @@ public sealed interface ContentBlock
 
         /** Compact constructor checking non-null source. */
         public Document {
-            Objects.requireNonNull(source, Image.SOURCE);
+            Objects.requireNonNull(source, SharedKeys.SOURCE);
         }
     }
 

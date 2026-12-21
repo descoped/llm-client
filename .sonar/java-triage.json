@@ -1,45 +1,10 @@
 [
   {
-    "key": "AaKWJk1a9kD6lmq-FlDd",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/ComputerUse.java",
-    "resolution": "falsepositive",
-    "reason": "Fixed in the code: the excluded actions now go through Objects.requireNonNullElse(..., List.of()), which never returns null; Sonar treats its result as nullable."
-  },
-  {
-    "key": "AaKWJk1A9kD6lmq-FlCo",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/ContentBlock.java",
-    "resolution": "falsepositive",
-    "reason": "Fixed in the code: the citations now go through Objects.requireNonNullElse(..., List.of()), which never returns null; Sonar treats its result as nullable."
-  },
-  {
-    "key": "AaKWJk1A9kD6lmq-FlCp",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/ContentBlock.java",
-    "resolution": "falsepositive",
-    "reason": "Fixed in the code: the media now go through Objects.requireNonNullElse(..., List.of()), which never returns null; Sonar treats its result as nullable."
-  },
-  {
-    "key": "AaKWJk1V9kD6lmq-FlDU",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/EmbeddingRequest.java",
-    "resolution": "falsepositive",
-    "reason": "The argument is Objects.requireNonNullElse(..., JsonObject.EMPTY), which never returns null; Sonar treats its result as nullable."
-  },
-  {
     "key": "AaKWJk1p9kD6lmq-FlDy",
     "rule": "java:S2093",
     "file": "java/src/main/java/io/descoped/llm/client/HeapSecretBox.java",
     "resolution": "falsepositive",
     "reason": "The HeapSecretBox built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
-  },
-  {
-    "key": "AaKWJk039kD6lmq-FlCR",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/ImageRequest.java",
-    "resolution": "falsepositive",
-    "reason": "The argument is Objects.requireNonNullElse(..., default), which never returns null; Sonar treats its result as nullable."
   },
   {
     "key": "AaKWJk0h9kD6lmq-FlBv",
@@ -54,13 +19,6 @@
     "file": "java/src/main/java/io/descoped/llm/client/LlmProviders.java",
     "resolution": "falsepositive",
     "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed through geminiVertex(String) with null)."
-  },
-  {
-    "key": "AaKWJk069kD6lmq-FlCV",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/LlmRequest.java",
-    "resolution": "falsepositive",
-    "reason": "Fixed in the code: tools, response format, sampling and provider tools now go through Objects.requireNonNullElse(..., default), which never returns null; Sonar treats its result as nullable."
   },
   {
     "key": "AaKWJk1k9kD6lmq-FlDs",
@@ -196,20 +154,6 @@
     "reason": "Double-checked lazy initialisation: the field is assigned once under the class lock and volatile publishes it; a holder class could not retry after a failed load."
   },
   {
-    "key": "AaKWJk1X9kD6lmq-FlDX",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/SpeechRequest.java",
-    "resolution": "falsepositive",
-    "reason": "The argument is Objects.requireNonNullElse(..., default), which never returns null; Sonar treats its result as nullable."
-  },
-  {
-    "key": "AaKWJk089kD6lmq-FlCj",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/TranscriptionRequest.java",
-    "resolution": "falsepositive",
-    "reason": "The argument is Objects.requireNonNullElse(..., default), which never returns null; Sonar treats its result as nullable."
-  },
-  {
     "key": "AaKWJk0v9kD6lmq-FlCB",
     "rule": "java:S1192",
     "file": "java/src/main/java/io/descoped/llm/client/cassette/ReplayProvider.java",
@@ -280,20 +224,6 @@
     "reason": "\"message\" is two different fields, neither used 3 times: the message object of a message_start event (translateEvent) and the text of an error object (streamError, classifyError)."
   },
   {
-    "key": "AaKWJkzS9kD6lmq-Fk_3",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "Sampling is a record, so the topP accessor returns its final field: the value passed to put is the one the enclosing != null check just tested, never null."
-  },
-  {
-    "key": "AaKWJkzS9kD6lmq-Fk_4",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "Sampling is a record, so the temperature accessor returns its final field: the value passed to put is the one the enclosing != null check just tested, never null."
-  },
-  {
     "key": "AaKWJkzS9kD6lmq-Fk_5",
     "rule": "java:S4449",
     "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
@@ -320,13 +250,6 @@
     "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/GeminiProvider.java",
     "resolution": "falsepositive",
     "reason": "\"error\" is two different fields, neither used 3 times: the error key of a functionResponse's response (functionResponse) and Gemini's error object in a stream event or error body (GeminiStreamTranslator.translate, classifyError)."
-  },
-  {
-    "key": "AaKWJkzK9kD6lmq-Fk_y",
-    "rule": "java:S4449",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/HttpSpeechGenerator.java",
-    "resolution": "falsepositive",
-    "reason": "speed is a record accessor checked != null on the line before; the accessor returns the final field, so put never receives null."
   },
   {
     "key": "AaKWJkza9kD6lmq-FlAY",
@@ -392,13 +315,6 @@
     "reason": "Each \"cancel\" names the parameter of its own method in Objects.requireNonNull; they are five different parameters of five methods."
   },
   {
-    "key": "AaKWJkz19kD6lmq-FlA_",
-    "rule": "java:S2142",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
-    "resolution": "falsepositive",
-    "reason": "The catch is the top of the timer thread's run: the interrupt is its stop signal, and the thread ends right after, so there is no caller to re-interrupt."
-  },
-  {
     "key": "AaKWJkz19kD6lmq-FlA4",
     "rule": "java:S2583",
     "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
@@ -417,7 +333,7 @@
     "rule": "java:S3077",
     "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
     "resolution": "falsepositive",
-    "reason": "The Flow.Subscription is written once in onSubscribe and only read afterwards; volatile publishes it, and the JDK subscription is thread-safe by its contract."
+    "reason": "The Flow.Subscription field is written once, in onSubscribe; volatile publishes it to the threads that read it."
   },
   {
     "key": "AaKWJkz19kD6lmq-FlA6",
@@ -432,34 +348,6 @@
     "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
     "resolution": "falsepositive",
     "reason": "RawItem.Data is a private queue item that is only destructured to read its bytes; it is never compared, hashed or printed."
-  },
-  {
-    "key": "AaKWJkz19kD6lmq-FlBL",
-    "rule": "java:S899",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
-    "resolution": "falsepositive",
-    "reason": "The queue is an unbounded LinkedBlockingQueue, so offer always returns true."
-  },
-  {
-    "key": "AaKWJkz19kD6lmq-FlBM",
-    "rule": "java:S899",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
-    "resolution": "falsepositive",
-    "reason": "The queue is an unbounded LinkedBlockingQueue, so offer always returns true."
-  },
-  {
-    "key": "AaKWJkz19kD6lmq-FlBN",
-    "rule": "java:S899",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
-    "resolution": "falsepositive",
-    "reason": "The queue is an unbounded LinkedBlockingQueue, so offer always returns true."
-  },
-  {
-    "key": "AaKWJkz19kD6lmq-FlBO",
-    "rule": "java:S899",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/egress/HttpEgress.java",
-    "resolution": "falsepositive",
-    "reason": "The queue is an unbounded LinkedBlockingQueue, so offer always returns true."
   },
   {
     "key": "AaKWJkzr9kD6lmq-FlA1",

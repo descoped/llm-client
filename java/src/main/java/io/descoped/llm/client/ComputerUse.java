@@ -62,8 +62,7 @@ public record ComputerUse(ComputerEnvironment environment, List<String> excluded
         try {
             return new ComputerUse(
                     ComputerEnvironment.fromWireValue(fields.string(ENVIRONMENT)),
-                    Objects.requireNonNullElse(
-                            fields.optionalStrings(EXCLUDED_ACTIONS), List.of()));
+                    fields.stringsOrEmpty(EXCLUDED_ACTIONS));
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Configuration(ex.getMessage()).toException();
         }

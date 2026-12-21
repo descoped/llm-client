@@ -67,8 +67,7 @@ public sealed interface StreamingChunk
                 rejectUnknown(obj, Set.of("kind"), kind);
                 yield TEXT_STOP;
             }
-            case CitationChunk.CITATION -> {
-                // The kind and its one field have the same name.
+            case "citation" -> {
                 rejectUnknown(obj, Set.of("kind", CitationChunk.CITATION), kind);
                 yield new CitationChunk(
                         Citation.fromJson(reqObject(obj, CitationChunk.CITATION, kind)));

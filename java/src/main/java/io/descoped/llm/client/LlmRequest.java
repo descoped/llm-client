@@ -205,12 +205,14 @@ public record LlmRequest(
                     .toException();
         }
 
-        List<ToolDefinition> tools = optional(obj, TOOLS, LlmRequest::toolsFromJson);
+        List<ToolDefinition> tools = optional(obj, TOOLS, LlmRequest::toolsFromJson, List.of());
         ToolChoice toolChoice = optional(obj, TOOL_CHOICE, ToolChoice::fromJson);
-        ResponseFormat responseFormat = optional(obj, RESPONSE_FORMAT, ResponseFormat::fromJson);
-        Sampling sampling = optional(obj, SAMPLING, Sampling::fromJson);
+        ResponseFormat responseFormat =
+                optional(obj, RESPONSE_FORMAT, ResponseFormat::fromJson, ResponseFormat.AUTO);
+        Sampling sampling = optional(obj, SAMPLING, Sampling::fromJson, Sampling.EMPTY);
         ReasoningEffort reasoning = optional(obj, REASONING, LlmRequest::reasoningFromJson);
-        Boolean promptCaching = optional(obj, PROMPT_CACHING, LlmRequest::promptCachingFromJson);
+        boolean promptCaching =
+                optional(obj, PROMPT_CACHING, LlmRequest::promptCachingFromJson, Boolean.FALSE);
         ComputerUse computerUse = optional(obj, COMPUTER_USE, ComputerUse::fromJson);
 
         JsonFields fields = new JsonFields(obj, "LlmRequest");
@@ -218,17 +220,15 @@ public record LlmRequest(
                 model,
                 messages,
                 (int) maxTokensLong,
-                Objects.requireNonNullElse(tools, List.of()),
+                tools,
                 toolChoice,
-                Objects.requireNonNullElse(responseFormat, ResponseFormat.AUTO),
-                Objects.requireNonNullElse(sampling, Sampling.EMPTY),
+                responseFormat,
+                sampling,
                 reasoning,
-                Boolean.TRUE.equals(promptCaching),
-                Objects.requireNonNullElse(
-                        fields.optionalList(PROVIDER_TOOLS, ProviderTool::fromJson), List.of()),
+                promptCaching,
+                fields.listOrEmpty(PROVIDER_TOOLS, ProviderTool::fromJson),
                 computerUse,
-                Objects.requireNonNullElse(
-                        fields.optionalObject(PROVIDER_OPTIONS), JsonValue.JsonObject.EMPTY));
+                fields.objectOrEmpty(PROVIDER_OPTIONS));
     }
 
     /** The value of the optional field {@code key}, or {@code null} when it is absent or null. */
@@ -236,6 +236,13 @@ public record LlmRequest(
             JsonValue.JsonObject obj, String key, Function<JsonValue, T> read) {
         JsonValue value = obj.get(key);
         return value == null || value.isNull() ? null : read.apply(value);
+    }
+
+    /** The value of the optional field {@code key}; {@code fallback} when it is absent or null. */
+    private static <T> T optional(
+            JsonValue.JsonObject obj, String key, Function<JsonValue, T> read, T fallback) {
+        JsonValue value = obj.get(key);
+        return value == null || value.isNull() ? fallback : read.apply(value);
     }
 
     private static List<ToolDefinition> toolsFromJson(JsonValue value) {
