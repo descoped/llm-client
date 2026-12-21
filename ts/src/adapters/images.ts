@@ -6,7 +6,7 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { countedTokens } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
-import { IMAGE_TYPE, isBlank, type ImageGenerator } from "../provider.js";
+import { IMAGE_TYPE, isBlank, refuseCancelledOrClosed, type ImageGenerator } from "../provider.js";
 import {
   defined,
   parseImageRequest,
@@ -98,12 +98,7 @@ function preflight(
   unchecked: ImageRequest,
   signal: AbortSignal | undefined,
 ): ImageRequest {
-  if (signal?.aborted) {
-    throw LlmClientError.cancelled();
-  }
-  if (connection.isClosed()) {
-    throw LlmClientError.configuration("provider has been closed");
-  }
+  refuseCancelledOrClosed(signal, connection.isClosed());
   // A caller without types may pass anything.
   const request = parseImageRequest(unchecked);
   const { model, prompt, images = [], size, count, seed } = request;

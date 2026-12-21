@@ -12,6 +12,7 @@ import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   OPENAI_COMPUTER_CALL,
   preflightCheck,
+  refuseCancelledOrClosed,
   resolveClientOptions,
   toolsetsById,
   type ChunkStream,
@@ -40,7 +41,6 @@ import {
   type TokenUsage,
   type ToolChoice,
   parseJson,
-  parseWireJson,
   type MediaBlock,
 } from "../types.js";
 import {
@@ -54,6 +54,7 @@ import {
   jsonBody,
   jsonInString,
   nonNegIntField,
+  parseVendorJson,
   parseOpenAiError,
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
@@ -191,12 +192,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, false, signal);
     const body = buildResponsesBody(request, false);
 
@@ -215,14 +211,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
       }),
       (resp) => classifyResponsesError(resp, request.model),
       (raw) => {
-        let val: unknown;
-        try {
-          val = parseWireJson(decodeUtf8Lossy(raw));
-        } catch (err) {
-          throw LlmClientError.parse(
-            `invalid Responses JSON: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
+        const val = parseVendorJson(decodeUtf8Lossy(raw), "Responses");
         return parseResponsesBody(val, request.model);
       },
       (response) => response.usage,
@@ -230,12 +219,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, true, signal);
     const body = buildResponsesBody(request, true);
 
@@ -262,12 +246,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     return this.#egress.unary(
       signal,
       CallSpec.listModels(),
@@ -989,14 +968,7 @@ class ResponsesStreamTranslator {
     if (data.length === 0 || data === "[DONE]") {
       return [];
     }
-    let val: unknown;
-    try {
-      val = parseWireJson(data);
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Responses SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const val = parseVendorJson(data, "Responses SSE");
     const root = asRecord(val);
     if (root === undefined) {
       return [];

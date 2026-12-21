@@ -300,6 +300,19 @@ export function isBlank(text: string): boolean {
 }
 
 /**
+ * The first two pre-flight guards, in their order (`spec/v0.1.md` §2.5, §1.6): a call already cancelled fails as
+ * `cancelled`, then a call on a closed provider fails as `configuration`.
+ */
+export function refuseCancelledOrClosed(signal: AbortSignal | undefined, closed: boolean): void {
+  if (signal?.aborted) {
+    throw LlmClientError.cancelled();
+  }
+  if (closed) {
+    throw LlmClientError.configuration("provider has been closed");
+  }
+}
+
+/**
  * Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).
  */
 export function preflightCheck(

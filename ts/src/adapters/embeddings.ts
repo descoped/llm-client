@@ -6,7 +6,7 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { callUsage } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
-import { isBlank, type Embedder } from "../provider.js";
+import { isBlank, refuseCancelledOrClosed, type Embedder } from "../provider.js";
 import {
   parseEmbeddingRequest,
   parseWireJson,
@@ -19,6 +19,7 @@ import {
   asRecord,
   asString,
   decodeUtf8Lossy,
+  jsonAnswer,
   jsonBody,
   nonNegIntField,
 } from "./shared.js";
@@ -74,12 +75,7 @@ function preflight(
   unchecked: EmbeddingRequest,
   signal: AbortSignal | undefined,
 ): EmbeddingRequest {
-  if (signal?.aborted) {
-    throw LlmClientError.cancelled();
-  }
-  if (connection.isClosed()) {
-    throw LlmClientError.configuration("provider has been closed");
-  }
+  refuseCancelledOrClosed(signal, connection.isClosed());
   // A caller without types may pass anything.
   const request = parseEmbeddingRequest(unchecked);
   if (isBlank(request.model)) {
@@ -192,28 +188,11 @@ export function geminiEmbeddingBody(request: EmbeddingRequest): Record<string, u
   };
 }
 
-/** The answer's JSON object. */
-export function embeddingAnswer(raw: Uint8Array): Record<string, unknown> {
-  let val: unknown;
-  try {
-    val = parseWireJson(decodeUtf8Lossy(raw));
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid embeddings JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("the embeddings answer is not a JSON object");
-  }
-  return root;
-}
-
 export function parseGeminiEmbeddings(
   raw: Uint8Array,
   request: EmbeddingRequest,
 ): EmbeddingResponse {
-  const root = embeddingAnswer(raw);
+  const root = jsonAnswer(raw, "embeddings");
   return {
     embeddings: vectorsInOrder(root["embeddings"], "values", request),
     ...embeddingUsage(asRecord(root["usageMetadata"]), "promptTokenCount"),

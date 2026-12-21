@@ -6,7 +6,7 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { countedTokens } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
-import { isBlank, type Transcriber } from "../provider.js";
+import { isBlank, refuseCancelledOrClosed, type Transcriber } from "../provider.js";
 import {
   defined,
   parseTranscriptionRequest,
@@ -113,12 +113,7 @@ function preflight(
   request: TranscriptionRequest,
   signal: AbortSignal | undefined,
 ): Audio {
-  if (signal?.aborted) {
-    throw LlmClientError.cancelled();
-  }
-  if (connection.isClosed()) {
-    throw LlmClientError.configuration("provider has been closed");
-  }
+  refuseCancelledOrClosed(signal, connection.isClosed());
   // A caller without types may pass anything.
   const { model, audio, languages = [], vocabulary = [], prompt, speakers } = parseTranscriptionRequest(request);
   if (isBlank(model)) {

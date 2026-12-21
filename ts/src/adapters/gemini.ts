@@ -14,6 +14,7 @@ import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   MAX_MODEL_LIST_PAGES,
   preflightCheck,
+  refuseCancelledOrClosed,
   resolveClientOptions,
   type ChunkStream,
   type ClientOptions,
@@ -54,13 +55,14 @@ import {
   asRecord,
   asString,
   decodeUtf8Lossy,
-  decodeUtf8Strict,
   encodePathSegment,
   encodeQueryValue,
   extractSingleSystemText,
   jsonBody,
   jsonInString,
   nonNegIntField,
+  modelsPageJson,
+  parseVendorJson,
   publishedFacts,
   sumTokenCounts,
   citation,
@@ -224,12 +226,7 @@ export class GeminiProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, false, signal);
     const body = buildGeminiBody(request);
 
@@ -245,14 +242,7 @@ export class GeminiProvider implements LlmProvider {
       }),
       (resp) => classifyGeminiError(resp, request.model),
       (raw) => {
-        let val: unknown;
-        try {
-          val = parseWireJson(decodeUtf8Lossy(raw));
-        } catch (err) {
-          throw LlmClientError.parse(
-            `invalid Gemini JSON: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
+        const val = parseVendorJson(decodeUtf8Lossy(raw), "Gemini");
         return parseGeminiBody(val, request.model);
       },
       (response) => response.usage,
@@ -260,12 +250,7 @@ export class GeminiProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     preflightCheck(this, request, true, signal);
     const body = buildGeminiBody(request);
 
@@ -288,12 +273,7 @@ export class GeminiProvider implements LlmProvider {
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
-    if (signal?.aborted) {
-      throw LlmClientError.cancelled();
-    }
-    if (this.#closed) {
-      throw LlmClientError.configuration("provider has been closed");
-    }
+    refuseCancelledOrClosed(signal, this.#closed);
     if (this.#credential.kind === "gcp_adc") {
       throw LlmClientError.configuration(
         "listModels is not supported for Gemini Vertex (gcp_adc)",
@@ -349,15 +329,7 @@ export class GeminiProvider implements LlmProvider {
         headers: this.#buildAuthHeaders(),
       }),
       (resp) => classifyGeminiError(resp, ""),
-      (raw): unknown => {
-        try {
-          return parseWireJson(decodeUtf8Strict(raw));
-        } catch (err) {
-          throw LlmClientError.parse(
-            `invalid Gemini models JSON: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      },
+      (raw) => modelsPageJson(raw, "Gemini models"),
       () => undefined,
     );
     return asRecord(val);
@@ -1172,14 +1144,7 @@ class GeminiStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    let val: unknown;
-    try {
-      val = parseWireJson(data);
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const val = parseVendorJson(data, "Gemini SSE");
     const root = asRecord(val);
     if (root === undefined) {
       return [];
