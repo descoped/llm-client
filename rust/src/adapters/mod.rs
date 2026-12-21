@@ -761,7 +761,8 @@ pub(crate) fn parse_openai_error(
     model: &str,
 ) -> Result<LlmProviderError, String> {
     let raw = String::from_utf8_lossy(body);
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+    // A body that is not a JSON object has no error message to match (spec §7).
+    let Ok(serde_json::Value::Object(val)) = serde_json::from_str(&raw) else {
         return Err(raw.into_owned());
     };
     let err_obj = val.get("error").and_then(serde_json::Value::as_object);
