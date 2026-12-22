@@ -110,6 +110,107 @@
       }
     },
     {
+      "id": "wire/openai-responses/unary-refusal",
+      "description": "A refusal part is the text of the answer, and the finish reason is filtered: safety although the status is completed",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "m",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "refusal",
+                      "refusal": "I'm sorry, I can't help with that."
+                    }
+                  ],
+                  "status": "completed"
+                }
+              ],
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I'm sorry, I can't help with that."
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "safety"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/usage-beyond-2-53-unreported",
       "description": "A Responses usage count above 2^53 - 1 is unreported; 2^53 - 1 itself is reported",
       "mode": "unary",
@@ -457,6 +558,262 @@
             "usage": { "input_tokens": 20, "output_tokens": 14, "cached_tokens": 0 }
           }
         }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-two-text-parts",
+      "description": "Two output_text parts of one message are two text blocks, as in dispatch",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"in_progress\", \"output\": [], \"usage\": null}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\": \"response.output_text.delta\", \"item_id\": \"m\", \"output_index\": 0, \"content_index\": 0, \"delta\": \"First.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\": \"response.output_text.delta\", \"item_id\": \"m\", \"output_index\": 0, \"content_index\": 1, \"delta\": \"Second.\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"completed\", \"output\": [], \"usage\": {\"input_tokens\": 12, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 0}, \"output_tokens_details\": {\"reasoning_tokens\": 0}, \"total_tokens\": 21}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "First."
+            },
+            {
+              "kind": "text",
+              "text": "Second."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "First."
+          },
+          {
+            "kind": "text_stop"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Second."
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-refusal",
+      "description": "The same refusal as a stream of response.refusal.delta events",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"in_progress\", \"output\": [], \"usage\": null}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\": \"response.output_item.added\", \"output_index\": 0, \"item\": {\"type\": \"message\", \"id\": \"m\", \"role\": \"assistant\", \"content\": [], \"status\": \"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\": \"response.content_part.added\", \"output_index\": 0, \"content_index\": 0, \"part\": {\"type\": \"refusal\", \"refusal\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: response.refusal.delta\ndata: {\"type\": \"response.refusal.delta\", \"item_id\": \"m\", \"output_index\": 0, \"content_index\": 0, \"delta\": \"I'm sorry, \"}\n\n"
+              },
+              {
+                "data": "event: response.refusal.delta\ndata: {\"type\": \"response.refusal.delta\", \"item_id\": \"m\", \"output_index\": 0, \"content_index\": 0, \"delta\": \"I can't help with that.\"}\n\n"
+              },
+              {
+                "data": "event: response.refusal.done\ndata: {\"type\": \"response.refusal.done\", \"item_id\": \"m\", \"output_index\": 0, \"content_index\": 0, \"refusal\": \"I'm sorry, I can't help with that.\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"completed\", \"output\": [], \"usage\": {\"input_tokens\": 12, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 0}, \"output_tokens_details\": {\"reasoning_tokens\": 0}, \"total_tokens\": 21}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I'm sorry, I can't help with that."
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "safety"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "I'm sorry, "
+          },
+          {
+            "kind": "text_delta",
+            "text": "I can't help with that."
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "finish_reason": {
+              "kind": "filtered",
+              "reason": {
+                "kind": "safety"
+              }
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
       }
     },
     {
@@ -3384,6 +3741,211 @@
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 20, "output_tokens": 4, "cached_tokens": 0 },
           "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/reasoning-and-search-replayed-in-place",
+      "description": "A reasoning text goes back as a summary part, and a search keeps its place between the texts around it",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Newest Rust?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "I need to search.",
+                "encrypted": "gAAAAABo"
+              },
+              {
+                "kind": "text",
+                "text": "I will look."
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "openai",
+                "data": {
+                  "id": "ws_1",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": {
+                    "type": "search",
+                    "query": "latest stable Rust"
+                  }
+                }
+              },
+              {
+                "kind": "text",
+                "text": "It is 1.100.1."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Newest Rust?"
+                    }
+                  ]
+                },
+                {
+                  "type": "reasoning",
+                  "summary": [
+                    {
+                      "type": "summary_text",
+                      "text": "I need to search."
+                    }
+                  ],
+                  "encrypted_content": "gAAAAABo"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "I will look."
+                    }
+                  ]
+                },
+                {
+                  "id": "ws_1",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": {
+                    "type": "search",
+                    "query": "latest stable Rust"
+                  }
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "It is 1.100.1."
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Thanks"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 64,
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "m",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Bye.",
+                      "annotations": []
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Bye."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
         }
       }
     },
@@ -6836,6 +7398,64 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-two-system-messages",
+      "description": "A second system message has no place in this request: internal, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/request-tool-strict-off",
       "description": "A tool whose caller turned strict off is sent that way although its schema is strict-conformant",
       "mode": "unary",
@@ -10158,6 +10778,151 @@
           },
           "model_id": "gpt-6-luna"
         }
+      }
+    },
+    {
+      "id": "wire/openai-responses/computer-use-cut-off-stream",
+      "description": "The same answer as a stream: the item that is incomplete at its response.output_item.done is left out",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 64,
+              "store": false,
+              "stream": true,
+              "tools": [
+                {
+                  "type": "computer"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"in_progress\", \"output\": [], \"usage\": null}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\": \"response.output_text.delta\", \"item_id\": \"m\", \"output_index\": 0, \"content_index\": 0, \"delta\": \"I will click it.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\": \"response.output_item.added\", \"output_index\": 1, \"item\": {\"id\": \"cu_1\", \"type\": \"computer_call\", \"status\": \"in_progress\", \"call_id\": \"call_1\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\": \"response.output_item.done\", \"output_index\": 1, \"item\": {\"id\": \"cu_1\", \"type\": \"computer_call\", \"status\": \"incomplete\", \"call_id\": \"call_1\"}}\n\n"
+              },
+              {
+                "data": "event: response.incomplete\ndata: {\"type\": \"response.incomplete\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"incomplete\", \"output\": [], \"usage\": {\"input_tokens\": 12, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 0}, \"output_tokens_details\": {\"reasoning_tokens\": 0}, \"total_tokens\": 21}, \"incomplete_details\": {\"reason\": \"max_output_tokens\"}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I will click it."
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "I will click it."
+          },
+          {
+            "id": "call_1",
+            "kind": "tool_use_start",
+            "name": "computer",
+            "toolset": "computer_call"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "finish_reason": {
+              "kind": "max_tokens"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
       }
     },
     {

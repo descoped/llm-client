@@ -496,6 +496,87 @@
       }
     },
     {
+      "id": "wire/gemini/err-tool-result-unknown-id",
+      "description": "functionResponse.name comes from the tool_use with the same id; without one there is no name to send: internal, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_9",
+                "output": "4",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "city"
+              ],
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        }
+      }
+    },
+    {
       "id": "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
       "description": "Gemini ?alt=sse preserves empty-text signed thought and promotes tool call finish_reason to tool_use",
       "mode": "stream",
@@ -696,6 +777,81 @@
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
           "usage": { "input_tokens": 7, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/prompt-blocked-unary",
+      "description": "No candidate and promptFeedback.blockReason PROHIBITED_CONTENT: filtered with the same name as the finish reason",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "promptFeedback": {
+                "blockReason": "PROHIBITED_CONTENT"
+              },
+              "usageMetadata": {
+                "promptTokenCount": 12,
+                "totalTokenCount": 12
+              },
+              "modelVersion": "gemini-3.8-flash"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "prohibited_content"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -1015,6 +1171,245 @@
           "content": [{ "kind": "text", "text": "Sunny, no news." }],
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 40, "output_tokens": 5, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/replay-keeps-ids-that-are-not-minted-by-gemini",
+      "description": "A call id minted for another provider ends in a UUID too, and one written by the caller may start with gemini: without a UUID: both are sent",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Two cities.",
+                "signature": "CiQBsig=="
+              },
+              {
+                "kind": "tool_use",
+                "id": "chat-call:3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "gemini:get_weather:2",
+                "name": "get_weather",
+                "input": {
+                  "city": "Bergen"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "chat-call:3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+                "output": "4",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "gemini:get_weather:2",
+                "output": "7",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "city"
+              ],
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "Two cities.",
+                      "thought": true,
+                      "thoughtSignature": "CiQBsig=="
+                    },
+                    {
+                      "functionCall": {
+                        "id": "chat-call:3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+                        "name": "get_weather",
+                        "args": {
+                          "city": "Oslo"
+                        }
+                      }
+                    },
+                    {
+                      "functionCall": {
+                        "id": "gemini:get_weather:2",
+                        "name": "get_weather",
+                        "args": {
+                          "city": "Bergen"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "chat-call:3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+                        "name": "get_weather",
+                        "response": {
+                          "name": "get_weather",
+                          "content": "4"
+                        }
+                      }
+                    },
+                    {
+                      "functionResponse": {
+                        "id": "gemini:get_weather:2",
+                        "name": "get_weather",
+                        "response": {
+                          "name": "get_weather",
+                          "content": "7"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 64
+              },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get the weather in a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "city"
+                        ],
+                        "properties": {
+                          "city": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Bergen."
+                      }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Bergen."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -4027,6 +4422,333 @@
       }
     },
     {
+      "id": "wire/gemini/reasoning-high",
+      "description": "reasoning high is thinkingLevel HIGH with the thoughts included",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "high"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 64,
+                "thinkingConfig": {
+                  "includeThoughts": true,
+                  "thinkingLevel": "HIGH"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Hi."
+                      }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/reasoning-medium",
+      "description": "reasoning medium is thinkingLevel MEDIUM with the thoughts included",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "medium"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 64,
+                "thinkingConfig": {
+                  "includeThoughts": true,
+                  "thinkingLevel": "MEDIUM"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Hi."
+                      }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/reasoning-minimal",
+      "description": "reasoning minimal is thinkingLevel MINIMAL with the thoughts included",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "minimal"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 64,
+                "thinkingConfig": {
+                  "includeThoughts": true,
+                  "thinkingLevel": "MINIMAL"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Hi."
+                      }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
       "id": "wire/gemini/reasoning-max",
       "description": "The level max is sent as MAX",
       "mode": "unary",
@@ -4253,6 +4975,64 @@
           "finish_reason": { "kind": "tool_use" },
           "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-two-system-messages",
+      "description": "A second system message has no place in this request: internal, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
         }
       }
     },
@@ -4674,6 +5454,123 @@
       }
     },
     {
+      "id": "wire/gemini/streaming-finish-reason-max-tokens",
+      "description": "finishReason MAX_TOKENS on a stream maps to max_tokens",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            },
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck-secret",
+              "content-type": "application/json",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"Once \"}]}, \"index\": 0}], \"modelVersion\": \"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"upon\"}]}, \"index\": 0, \"finishReason\": \"MAX_TOKENS\"}], \"modelVersion\": \"gemini-3.8-flash\", \"usageMetadata\": {\"promptTokenCount\": 12, \"candidatesTokenCount\": 9, \"totalTokenCount\": 21}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Once upon"
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Once "
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "upon"
+          },
+          {
+            "finish_reason": {
+              "kind": "max_tokens"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/gemini/finish-reason-continuation",
       "description": "finishReason CONTINUATION, an answer cut off at the limit of one request, maps to max_tokens",
       "mode": "unary",
@@ -4750,6 +5647,211 @@
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "recitation" } },
           "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/streaming-finish-reason-safety",
+      "description": "A candidate stopped by SAFETY on a stream: the text before it is kept, and the finish is filtered: safety",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"First, \"}]}, \"index\": 0}], \"modelVersion\": \"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\": [{\"finishReason\": \"SAFETY\", \"index\": 0}], \"usageMetadata\": {\"promptTokenCount\": 12, \"candidatesTokenCount\": 9, \"totalTokenCount\": 21}, \"modelVersion\": \"gemini-3.8-flash\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "First, "
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "safety"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "First, "
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "finish_reason": {
+              "kind": "filtered",
+              "reason": {
+                "kind": "safety"
+              }
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/gemini/finish-reason-safety",
+      "description": "finishReason SAFETY maps to filtered: safety, and the text before it is kept",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "First, "
+                      }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "SAFETY"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "First, "
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "safety"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -5565,6 +6667,513 @@
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 20, "output_tokens": 25, "cached_tokens": 0 },
           "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/web-search-text-in-two-blocks-stream",
+      "description": "Places count bytes of all text together, and the citations are on the last block: a place in an earlier block is left out, also on a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Newest Go?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"I will run it.\"}]}, \"index\": 0}], \"modelVersion\": \"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"executableCode\": {\"language\": \"PYTHON\", \"code\": \"print(2)\"}}, {\"codeExecutionResult\": {\"outcome\": \"OUTCOME_OK\", \"output\": \"2\\n\"}}]}, \"index\": 0}], \"modelVersion\": \"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"Go 1.26 is out.\"}]}, \"index\": 0}], \"modelVersion\": \"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": []}, \"index\": 0, \"finishReason\": \"STOP\", \"groundingMetadata\": {\"webSearchQueries\": [\"latest Go\"], \"groundingChunks\": [{\"web\": {\"uri\": \"https://example.com/r1\", \"title\": \"go.dev\"}}], \"groundingSupports\": [{\"segment\": {\"endIndex\": 14, \"text\": \"I will run it.\"}, \"groundingChunkIndices\": [0]}, {\"segment\": {\"startIndex\": 14, \"endIndex\": 21, \"text\": \"Go 1.26\"}, \"groundingChunkIndices\": [0]}]}}], \"modelVersion\": \"gemini-3.8-flash\", \"usageMetadata\": {\"promptTokenCount\": 12, \"candidatesTokenCount\": 9, \"totalTokenCount\": 21}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I will run it."
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "executableCode": {
+                  "language": "PYTHON",
+                  "code": "print(2)"
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "codeExecutionResult": {
+                  "outcome": "OUTCOME_OK",
+                  "output": "2\n"
+                }
+              }
+            },
+            {
+              "kind": "text",
+              "text": "Go 1.26 is out.",
+              "citations": [
+                {
+                  "url": "https://example.com/r1",
+                  "title": "go.dev"
+                },
+                {
+                  "url": "https://example.com/r1",
+                  "title": "go.dev",
+                  "start": 0,
+                  "end": 7
+                }
+              ]
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "groundingMetadata": {
+                  "webSearchQueries": [
+                    "latest Go"
+                  ],
+                  "groundingChunks": [
+                    {
+                      "web": {
+                        "uri": "https://example.com/r1",
+                        "title": "go.dev"
+                      }
+                    }
+                  ],
+                  "groundingSupports": [
+                    {
+                      "segment": {
+                        "endIndex": 14,
+                        "text": "I will run it."
+                      },
+                      "groundingChunkIndices": [
+                        0
+                      ]
+                    },
+                    {
+                      "segment": {
+                        "startIndex": 14,
+                        "endIndex": 21,
+                        "text": "Go 1.26"
+                      },
+                      "groundingChunkIndices": [
+                        0
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "I will run it."
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "data": {
+              "executableCode": {
+                "code": "print(2)",
+                "language": "PYTHON"
+              }
+            },
+            "kind": "provider_tool",
+            "provider": "gemini"
+          },
+          {
+            "data": {
+              "codeExecutionResult": {
+                "outcome": "OUTCOME_OK",
+                "output": "2\n"
+              }
+            },
+            "kind": "provider_tool",
+            "provider": "gemini"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Go 1.26 is out."
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "citation": {
+              "title": "go.dev",
+              "url": "https://example.com/r1"
+            },
+            "kind": "citation"
+          },
+          {
+            "citation": {
+              "end": 7,
+              "start": 0,
+              "title": "go.dev",
+              "url": "https://example.com/r1"
+            },
+            "kind": "citation"
+          },
+          {
+            "data": {
+              "groundingMetadata": {
+                "groundingChunks": [
+                  {
+                    "web": {
+                      "title": "go.dev",
+                      "uri": "https://example.com/r1"
+                    }
+                  }
+                ],
+                "groundingSupports": [
+                  {
+                    "groundingChunkIndices": [
+                      0
+                    ],
+                    "segment": {
+                      "endIndex": 14,
+                      "text": "I will run it."
+                    }
+                  },
+                  {
+                    "groundingChunkIndices": [
+                      0
+                    ],
+                    "segment": {
+                      "endIndex": 21,
+                      "startIndex": 14,
+                      "text": "Go 1.26"
+                    }
+                  }
+                ],
+                "webSearchQueries": [
+                  "latest Go"
+                ]
+              }
+            },
+            "kind": "provider_tool",
+            "provider": "gemini"
+          },
+          {
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/gemini/web-search-text-in-two-blocks-unary",
+      "description": "Places count bytes of all text together, and the citations are on the last block: a place in an earlier block is left out",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Newest Go?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "I will run it."
+                      },
+                      {
+                        "executableCode": {
+                          "language": "PYTHON",
+                          "code": "print(2)"
+                        }
+                      },
+                      {
+                        "codeExecutionResult": {
+                          "outcome": "OUTCOME_OK",
+                          "output": "2\n"
+                        }
+                      },
+                      {
+                        "text": "Go 1.26 is out."
+                      }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP",
+                  "groundingMetadata": {
+                    "webSearchQueries": [
+                      "latest Go"
+                    ],
+                    "groundingChunks": [
+                      {
+                        "web": {
+                          "uri": "https://example.com/r1",
+                          "title": "go.dev"
+                        }
+                      }
+                    ],
+                    "groundingSupports": [
+                      {
+                        "segment": {
+                          "endIndex": 14,
+                          "text": "I will run it."
+                        },
+                        "groundingChunkIndices": [
+                          0
+                        ]
+                      },
+                      {
+                        "segment": {
+                          "startIndex": 14,
+                          "endIndex": 21,
+                          "text": "Go 1.26"
+                        },
+                        "groundingChunkIndices": [
+                          0
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 21
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I will run it."
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "executableCode": {
+                  "language": "PYTHON",
+                  "code": "print(2)"
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "codeExecutionResult": {
+                  "outcome": "OUTCOME_OK",
+                  "output": "2\n"
+                }
+              }
+            },
+            {
+              "kind": "text",
+              "text": "Go 1.26 is out.",
+              "citations": [
+                {
+                  "url": "https://example.com/r1",
+                  "title": "go.dev"
+                },
+                {
+                  "url": "https://example.com/r1",
+                  "title": "go.dev",
+                  "start": 0,
+                  "end": 7
+                }
+              ]
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "groundingMetadata": {
+                  "webSearchQueries": [
+                    "latest Go"
+                  ],
+                  "groundingChunks": [
+                    {
+                      "web": {
+                        "uri": "https://example.com/r1",
+                        "title": "go.dev"
+                      }
+                    }
+                  ],
+                  "groundingSupports": [
+                    {
+                      "segment": {
+                        "endIndex": 14,
+                        "text": "I will run it."
+                      },
+                      "groundingChunkIndices": [
+                        0
+                      ]
+                    },
+                    {
+                      "segment": {
+                        "startIndex": 14,
+                        "endIndex": 21,
+                        "text": "Go 1.26"
+                      },
+                      "groundingChunkIndices": [
+                        0
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
         }
       }
     },

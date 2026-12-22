@@ -109,6 +109,49 @@
       }
     },
     {
+      "id": "wire/list-models/err-compat-data-null",
+      "description": "Older releases of Ollama list data: null when no model is installed; a data that is no array is parse, never an empty list",
+      "mode": "list_models",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-compat"
+            },
+            "forbidden_headers": [
+              "content-type"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": null
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/list-models/azure-models",
       "description": "Azure openai_compatible calls GET /openai/models?api-version=... with api-key header and no Authorization",
       "mode": "list_models",
@@ -868,6 +911,94 @@
                 }
               ],
               "nextPageToken": "loop-tok"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-anthropic-repeated-last-id",
+      "description": "A last_id seen before in the call would page for ever: parse, after the second page",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "forbidden_headers": [
+              "content-type"
+            ],
+            "query": {
+              "limit": "1000"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "type": "model",
+                  "id": "claude-haiku-5-5",
+                  "display_name": "Claude Haiku 5.5"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude-haiku-5-5"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "forbidden_headers": [
+              "content-type"
+            ],
+            "query": {
+              "limit": "1000",
+              "after_id": "claude-haiku-5-5"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "type": "model",
+                  "id": "claude-haiku-5-5",
+                  "display_name": "Claude Haiku 5.5"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude-haiku-5-5"
             }
           }
         }
