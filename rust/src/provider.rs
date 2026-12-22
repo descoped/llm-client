@@ -260,6 +260,19 @@ pub(crate) fn is_image_type(media_type: &str) -> bool {
     })
 }
 
+/// Refuses an image's data whose media type is not an image type (`spec/v0.1.md` §2.5, step 9): the rule every
+/// image keeps, in a chat and in the state of a decision.
+pub(crate) fn check_image_source(source: &MediaSource) -> Result<(), LlmProviderError> {
+    match source {
+        MediaSource::Base64 { media_type, .. } if !is_image_type(media_type) => {
+            Err(LlmProviderError::configuration(
+                "an image must have an image media type, such as image/png",
+            ))
+        }
+        MediaSource::Base64 { .. } | MediaSource::Url { .. } => Ok(()),
+    }
+}
+
 /// Pre-flight step 4 (`spec/v0.1.md` §2.5): every tool has a name of its own, and each kind of
 /// provider tool is given once.
 fn check_tool_definitions(request: &LlmRequest) -> Result<(), LlmProviderError> {
@@ -816,13 +829,7 @@ fn check_media(
                 ));
             }
         }
-        MediaSource::Base64 { media_type, .. } => {
-            if !is_image_type(media_type) {
-                return Err(LlmProviderError::configuration(
-                    "an image must have an image media type, such as image/png",
-                ));
-            }
-        }
+        MediaSource::Base64 { .. } => check_image_source(source)?,
         MediaSource::Url { .. } => {
             if document && kind == ProviderKind::OpenaiCompatible {
                 return Err(LlmProviderError::configuration(

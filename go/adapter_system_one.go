@@ -227,16 +227,17 @@ func parseSystemOneModels(raw []byte) ([]ModelInfo, error) {
 // systemOneDecider is what SystemOneProvider.Decider gives out: its calls go through the provider's connection.
 type systemOneDecider struct{ p *SystemOneProvider }
 
-// Capabilities is every question type, with definitions, JSON states and refusals.
+// Capabilities is every question type, with definitions, JSON states and refusals, and no states of parts.
 func (systemOneDecider) Capabilities() DecisionCapabilities { return systemOneCapabilities() }
 
 // systemOneCapabilities is what the protocol can send: every question type, definitions of yes and no, a JSON
-// state and a refusal.
+// state and a refusal, and no state made of parts.
 func systemOneCapabilities() DecisionCapabilities {
 	return DecisionCapabilities{
 		QuestionTypes:    NewQuestionTypeSet(AllQuestionTypes()...),
 		YesNoDefinitions: true,
 		StateJSON:        true,
+		StateParts:       false,
 		Refusal:          true,
 	}
 }
@@ -328,13 +329,16 @@ func systemOneBody(req DecisionRequest, provider any) ([]byte, error) {
 	return attemptBody(body, "System One request")
 }
 
-// wireState is the state as the wire takes it: the text, or the JSON value.
+// wireState is the state as the wire takes it: the text, or the JSON value. A state of parts was refused with the
+// capabilities.
 func wireState(state DecisionState) (any, error) {
 	switch s := state.(type) {
 	case TextState:
 		return s.Text, nil
 	case JSONState:
-		return plainState(s)
+		return plainStateValue(s.Value)
+	case PartsState:
+		return nil, NewInternalError("a state of parts passed the pre-flight of a wire that has no form for it")
 	}
 	return nil, NewInternalError(fmt.Sprintf("unreachable decision state %T", state))
 }

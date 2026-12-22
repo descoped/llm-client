@@ -118,22 +118,58 @@ also has `model`, the model the provider names when it names one, and `usage`: `
 the provider reports no `input_tokens`. `upstream_route` is set by `openrouter` only: the settled cost and the receipt,
 read as in [a chat response](responses.md#routing-metadata).
 
-`DecisionRequest` takes `model`, `state`, `questions`, and optional `provider_options` (see
-[Provider options](requests.md#provider-options)). The state is `text` or `json`; a `json` state is an object or an
-array and is sent as JSON.
+`DecisionRequest` takes `model`, `state`, `questions`, and optional `provider_options` (see [Provider
+options](requests.md#provider-options)).
+
+## State
+
+| State kind | Fields | Meaning |
+|---|---|---|
+| `text` | `text` | A text |
+| `json` | `value` | A JSON object or array, sent as JSON |
+| `parts` | `parts`: a list of `text`, `json`, and `image` parts, in any order | Texts, JSON values, and images together; `openai` only |
+
+An image part has a `MediaSource`, base64 data or an address, as [an image in a chat](requests.md#images-and-pdfs) has.
+An image alone is a `parts` state with one part. This request asks `openai` about a photo and the order it belongs to:
+
+```python
+import base64
+from pathlib import Path
+
+from descoped_llm_client import (
+    Base64Source,
+    DecisionRequest,
+    ImagePart,
+    JsonPart,
+    PartsState,
+    YesNoQuestion,
+)
+
+photo = base64.b64encode(Path("parcel.png").read_bytes()).decode()
+request = DecisionRequest(
+    model="gpt-6-luna",
+    state=PartsState([
+        ImagePart(Base64Source("image/png", photo)),
+        JsonPart({"ordered": "a red square"}),
+    ]),
+    questions=[YesNoQuestion("matches", "The picture shows what was ordered.")],
+)
+```
 
 ## Capabilities
 
 `decider.capabilities()` returns `DecisionCapabilities`, which the provider kind decides, never a model name. Every
-decider has all three question types, and every flag is set but `yes_no_definitions` on `openai`. A model may still not
-take a kind of question. The provider then says so in its answer: `refused` for that question, or an error for the call,
-which on OpenRouter is a `400` that reads as `status`. A model without decisions is a `404` from OpenAI, also `status`.
+decider has all three question types, and every flag is set, except `yes_no_definitions` on `openai` and `state_parts`
+on `system_one` and `openrouter`. A model may still not take a kind of question. The provider then says so in its
+answer: `refused` for that question, or an error for the call, which on OpenRouter is a `400` that reads as `status`. A
+model without decisions is a `404` from OpenAI, also `status`.
 
 | Field | Meaning |
 |---|---|
 | `question_types` | The question kinds the wire has a form for |
 | `yes_no_definitions` | Whether a `yes_no` question can carry `true_means` and `false_means`; `false` on `openai` |
 | `state_json` | Whether a `json` state is sent as JSON; `false` means as its JSON text |
+| `state_parts` | Whether a `parts` state can be sent; `true` on `openai` only |
 | `refusal` | Whether the wire can answer a question with a refusal |
 
 OpenAI has no field for what a yes and a no mean, so `decide` refuses a question that carries them. Put the meaning in
@@ -149,7 +185,10 @@ OpenAI has no field for what a yes and a no mean, so `decide` refuses a question
 - blank `instructions`, `true_means`, `false_means`, option `name`, option `description`, or level;
 - fewer than 2 or more than 255 options, or a repeated option name; fewer than 2 or more than 10 levels;
 - a question kind, or `yes_no` definitions, that the capabilities lack;
-- on `openai`, a `json` state that is an array holding anything but objects;
+- a `parts` state with no parts, or with a part that breaks the rule for its kind: a blank text, a JSON value refused as
+  a state, or base64 data whose media type is not an image type;
+- a `parts` state, on a decider without `state_parts`;
+- on `openai`, a `json` state or part that is an array holding anything but objects;
 - an unknown key in the request, its state, a question, or an option.
 
 The limits of a model, such as its context or the options it takes, are not checked: the provider refuses what it does
@@ -166,6 +205,7 @@ read from its JSON form.
 | A probability or `confidence` outside `0` to `1`, a `choice` that is no option, or a `score` outside the levels | `parse` |
 | `probabilities` without exactly one entry per option or level, or not adding up to `1` within `1e-6` | `parse` |
 | An answer body nested more than 64 levels deep | `parse` |
+| An image OpenAI cannot read or fetch (`400`) | `status` |
 | HTTP `429` | `rate_limited` (`rate`) |
 | HTTP `402` from OpenRouter | `configuration` |
 | HTTP `403` from OpenRouter for moderation | `filtered` |

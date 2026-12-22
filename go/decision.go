@@ -87,8 +87,8 @@ func (r *DecisionRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DecisionState is what the questions are about: a closed sum type (TextState, JSONState) sealed by an unexported
-// marker method.
+// DecisionState is what the questions are about: a closed sum type (TextState, JSONState, PartsState) sealed by an
+// unexported marker method.
 type DecisionState interface {
 	isDecisionState()
 	DecisionStateKind() string
@@ -124,8 +124,76 @@ func (s JSONState) MarshalJSON() ([]byte, error) {
 	}{Kind: "json", Value: s.Value})
 }
 
-// UnmarshalDecisionState strictly decodes a tagged DecisionState JSON object; numbers of a JSON state keep their
-// digits.
+// PartsState is the state as texts, JSON values and images together, in the order given; an image alone is one
+// part. Refused where DecisionCapabilities.StateParts is false.
+type PartsState struct {
+	Parts []StatePart
+}
+
+func (PartsState) isDecisionState()          { /* seals the DecisionState union */ }
+func (PartsState) DecisionStateKind() string { return "parts" }
+
+func (s PartsState) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind  string      `json:"kind"`
+		Parts []StatePart `json:"parts"`
+	}{Kind: "parts", Parts: s.Parts})
+}
+
+// StatePart is one part of a PartsState: a closed sum type (TextPart, JSONPart, ImagePart) sealed by an unexported
+// marker method.
+type StatePart interface {
+	isStatePart()
+	StatePartKind() string
+}
+
+// TextPart is a text in a PartsState.
+type TextPart struct {
+	Text string
+}
+
+func (TextPart) isStatePart()          { /* seals the StatePart union */ }
+func (TextPart) StatePartKind() string { return "text" }
+
+func (p TextPart) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	}{Kind: "text", Text: p.Text})
+}
+
+// JSONPart is a JSON object or array in a PartsState: Value is any value encoding/json writes as one.
+type JSONPart struct {
+	Value any
+}
+
+func (JSONPart) isStatePart()          { /* seals the StatePart union */ }
+func (JSONPart) StatePartKind() string { return "json" }
+
+func (p JSONPart) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind  string `json:"kind"`
+		Value any    `json:"value"`
+	}{Kind: "json", Value: p.Value})
+}
+
+// ImagePart is an image in a PartsState, as its bytes or by its address.
+type ImagePart struct {
+	Source MediaSource
+}
+
+func (ImagePart) isStatePart()          { /* seals the StatePart union */ }
+func (ImagePart) StatePartKind() string { return "image" }
+
+func (p ImagePart) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind   string      `json:"kind"`
+		Source MediaSource `json:"source"`
+	}{Kind: "image", Source: p.Source})
+}
+
+// UnmarshalDecisionState strictly decodes a tagged DecisionState JSON object, its parts too; numbers of a JSON
+// value keep their digits.
 func UnmarshalDecisionState(data []byte) (DecisionState, error) {
 	kind, raw, err := decodeTaggedObject(data)
 	if err != nil {
@@ -133,34 +201,104 @@ func UnmarshalDecisionState(data []byte) (DecisionState, error) {
 	}
 	switch kind {
 	case "text":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
-			return nil, err
-		}
-		textRaw, ok := raw["text"]
-		if !ok {
-			return nil, fmt.Errorf("text state missing required field \"text\"")
-		}
-		text, err := decodeExactString(textRaw)
+		text, err := unmarshalStateText(raw, "text state")
 		if err != nil {
 			return nil, err
 		}
 		return TextState{Text: text}, nil
 	case "json":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "value")); err != nil {
-			return nil, err
-		}
-		valueRaw, ok := raw["value"]
-		if !ok {
-			return nil, fmt.Errorf("json state missing required field \"value\"")
-		}
-		value, err := decodeAnyPreserveNumbers(valueRaw)
+		value, err := unmarshalStateValue(raw, "json state")
 		if err != nil {
 			return nil, err
 		}
 		return JSONState{Value: value}, nil
+	case "parts":
+		return unmarshalPartsState(raw)
 	default:
 		return nil, fmt.Errorf("unknown decision state kind %q", kind)
 	}
+}
+
+func unmarshalPartsState(raw map[string]json.RawMessage) (DecisionState, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "parts")); err != nil {
+		return nil, err
+	}
+	items, err := decodeOptional[[]json.RawMessage](raw, "parts")
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return nil, fmt.Errorf("parts state missing required field \"parts\"")
+	}
+	parts := make([]StatePart, 0, len(*items))
+	for _, item := range *items {
+		part, err := unmarshalStatePart(item)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, part)
+	}
+	return PartsState{Parts: parts}, nil
+}
+
+func unmarshalStatePart(data []byte) (StatePart, error) {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
+		return nil, err
+	}
+	switch kind {
+	case "text":
+		text, err := unmarshalStateText(raw, "text part")
+		if err != nil {
+			return nil, err
+		}
+		return TextPart{Text: text}, nil
+	case "json":
+		value, err := unmarshalStateValue(raw, "json part")
+		if err != nil {
+			return nil, err
+		}
+		return JSONPart{Value: value}, nil
+	case "image":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "source")); err != nil {
+			return nil, err
+		}
+		sourceRaw, ok := raw["source"]
+		if !ok {
+			return nil, fmt.Errorf("image part missing required field \"source\"")
+		}
+		source, err := UnmarshalMediaSource(sourceRaw)
+		if err != nil {
+			return nil, err
+		}
+		return ImagePart{Source: source}, nil
+	default:
+		return nil, fmt.Errorf("unknown state part kind %q", kind)
+	}
+}
+
+// unmarshalStateText decodes the fields of a text state or a text part; what names it in the error.
+func unmarshalStateText(raw map[string]json.RawMessage, what string) (string, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
+		return "", err
+	}
+	textRaw, ok := raw["text"]
+	if !ok {
+		return "", fmt.Errorf("%s missing required field \"text\"", what)
+	}
+	return decodeExactString(textRaw)
+}
+
+// unmarshalStateValue decodes the fields of a JSON state or a JSON part; what names it in the error.
+func unmarshalStateValue(raw map[string]json.RawMessage, what string) (any, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "value")); err != nil {
+		return nil, err
+	}
+	valueRaw, ok := raw["value"]
+	if !ok {
+		return nil, fmt.Errorf("%s missing required field \"value\"", what)
+	}
+	return decodeAnyPreserveNumbers(valueRaw)
 }
 
 // QuestionType is the closed vocabulary of the kinds of Question.
@@ -423,12 +561,14 @@ type DecisionCapabilities struct {
 	YesNoDefinitions bool `json:"yes_no_definitions"`
 	// StateJSON is whether a JSON state is sent as JSON; false means as its JSON text.
 	StateJSON bool `json:"state_json"`
+	// StateParts is whether the wire has a form for a state of parts; false means such a state is refused.
+	StateParts bool `json:"state_parts"`
 	// Refusal is whether the wire can answer a question with a refusal.
 	Refusal bool `json:"refusal"`
 }
 
 func (c *DecisionCapabilities) UnmarshalJSON(data []byte) error {
-	names := []string{"question_types", "yes_no_definitions", "state_json", "refusal"}
+	names := []string{"question_types", "yes_no_definitions", "state_json", "state_parts", "refusal"}
 	raw, err := decodeStrictObject(data, allowedKeys(names...))
 	if err != nil {
 		return err
@@ -445,6 +585,7 @@ func (c *DecisionCapabilities) UnmarshalJSON(data []byte) error {
 	for name, flag := range map[string]*bool{
 		"yes_no_definitions": &out.YesNoDefinitions,
 		"state_json":         &out.StateJSON,
+		"state_parts":        &out.StateParts,
 		"refusal":            &out.Refusal,
 	} {
 		if isJSONNull(raw[name]) {
@@ -619,8 +760,9 @@ func (a RefusedAnswer) MarshalJSON() ([]byte, error) {
 }
 
 // CheckDecisionRequest runs the rules of a decision request, steps 1 to 4 of its pre-flight (spec §7.6): a break,
-// or a question capabilities cannot send, is configuration. Go only: a nil or pointer State or Question, and a
-// JSON state that encoding/json cannot write, are refused in the step that reads them.
+// or a question or a state capabilities cannot send, is configuration. Go only: a nil or pointer State, StatePart,
+// MediaSource or Question, and JSON in a state that encoding/json cannot write, are refused in the step that reads
+// them.
 func CheckDecisionRequest(req DecisionRequest, capabilities DecisionCapabilities) error {
 	if isBlank(req.Model) {
 		return NewConfigurationError("request.model must not be empty")
@@ -652,52 +794,98 @@ func CheckDecisionRequest(req DecisionRequest, capabilities DecisionCapabilities
 			return NewConfigurationError("this decider has no definitions for a yes/no question")
 		}
 	}
+	if _, ok := req.State.(PartsState); ok && !capabilities.StateParts {
+		return NewConfigurationError("this decider has no state made of parts")
+	}
 	return nil
 }
 
-// checkDecisionState refuses a blank text state, and a JSON state that is not an object or an array, holds a
-// number that is not finite, or is nested more than MaxStateDepth levels deep.
+// checkDecisionState runs the rules of a state, whatever the decider can send.
 func checkDecisionState(state DecisionState) error {
 	if state == nil || isPointerVariant(state) {
-		return NewConfigurationError("request.state must be a TextState or JSONState value, not nil or a pointer")
+		return NewConfigurationError("request.state must be a DecisionState value, not nil or a pointer")
 	}
 	switch s := state.(type) {
 	case TextState:
-		if isBlank(s.Text) {
-			return NewConfigurationError("a text state must not be empty")
-		}
-		return nil
+		return checkStateText(s.Text, "a text state")
 	case JSONState:
-		value, err := plainState(s)
-		if err != nil {
-			return err
+		return checkStateValue(s.Value, "a JSON state")
+	case PartsState:
+		if len(s.Parts) == 0 {
+			return NewConfigurationError("a state of parts must have at least one part")
 		}
-		switch value.(type) {
-		case map[string]any, []any:
-		default:
-			return NewConfigurationError("a JSON state must be an object or an array")
-		}
-		if depthExceeds(value, MaxStateDepth) {
-			return NewConfigurationError(fmt.Sprintf(
-				"a JSON state must not be nested more than %d levels deep", MaxStateDepth))
+		for _, part := range s.Parts {
+			if err := checkStatePart(part); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
 	return NewConfigurationError(fmt.Sprintf("unknown decision state %T", state))
 }
 
-// plainState is the value of a JSON state as plain JSON (maps, slices, json.Number, strings, booleans and nil):
-// what encoding/json writes of it, read back with its numbers kept. A value it cannot write, such as NaN, and a
-// number no double holds are refused.
-func plainState(state JSONState) (any, error) {
-	value, err := asPlainJSON(state.Value)
+func checkStatePart(part StatePart) error {
+	if part == nil || isPointerVariant(part) {
+		return NewConfigurationError("the parts of a state must be StatePart values, not nil or pointers")
+	}
+	switch p := part.(type) {
+	case TextPart:
+		return checkStateText(p.Text, "a text part of the state")
+	case JSONPart:
+		return checkStateValue(p.Value, "a JSON part of the state")
+	case ImagePart:
+		if err := checkSourceValue(p.Source); err != nil {
+			return err
+		}
+		switch source := p.Source.(type) {
+		case Base64Source:
+			return checkImageType(source.MediaType)
+		case URLSource:
+			return nil
+		}
+		return NewConfigurationError(fmt.Sprintf("unknown media source %T", p.Source))
+	}
+	return NewConfigurationError(fmt.Sprintf("unknown state part %T", part))
+}
+
+// checkStateText refuses a blank text; what names it in the error.
+func checkStateText(text, what string) error {
+	if isBlank(text) {
+		return NewConfigurationError(what + " must not be empty")
+	}
+	return nil
+}
+
+// checkStateValue refuses a JSON value that is not an object or an array, holds a number that is not finite, or is
+// nested more than MaxStateDepth levels deep; what names it in the error.
+func checkStateValue(value any, what string) error {
+	plain, err := plainStateValue(value)
+	if err != nil {
+		return err
+	}
+	switch plain.(type) {
+	case map[string]any, []any:
+	default:
+		return NewConfigurationError(what + " must be an object or an array")
+	}
+	if depthExceeds(plain, MaxStateDepth) {
+		return NewConfigurationError(fmt.Sprintf("%s must not be nested more than %d levels deep", what, MaxStateDepth))
+	}
+	return nil
+}
+
+// plainStateValue is the value of a JSON state or a JSON part as plain JSON (maps, slices, json.Number, strings,
+// booleans and nil): what encoding/json writes of it, read back with its numbers kept. A value it cannot write, such
+// as NaN, and a number no double holds are refused.
+func plainStateValue(value any) (any, error) {
+	plain, err := asPlainJSON(value)
 	if err == nil {
-		err = checkFiniteNumbers(value)
+		err = checkFiniteNumbers(plain)
 	}
 	if err != nil {
-		return nil, NewConfigurationError("a JSON state must hold only JSON values with finite numbers")
+		return nil, NewConfigurationError("JSON in a state must hold only JSON values with finite numbers")
 	}
-	return value, nil
+	return plain, nil
 }
 
 // checkQuestion runs the rules of one question, on its own.

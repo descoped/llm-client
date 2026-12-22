@@ -10,6 +10,7 @@ import io.descoped.llm.client.DecisionState;
 import io.descoped.llm.client.DecisionUsage;
 import io.descoped.llm.client.Question;
 import io.descoped.llm.client.QuestionType;
+import io.descoped.llm.client.StatePart;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
@@ -38,23 +39,38 @@ final class OpenAiDecisions {
     private static final String OVER_CONTEXT_PHRASE = "decision input exceeds the token limit";
 
     /**
-     * Every question type, JSON state and refusals; no definitions of yes and no, for which
-     * OpenAI's {@code predicate} has no field.
+     * Every question type, JSON state, a state of parts and refusals; no definitions of yes and no,
+     * for which OpenAI's {@code predicate} has no field.
      */
     static final DecisionCapabilities CAPABILITIES =
-            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), false, true, true);
+            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), false, true, true, true);
 
     private OpenAiDecisions() {}
 
     /**
      * Step 5 of the pre-flight: OpenAI takes JSON as an object or an array of objects, so an array
-     * that holds anything else is refused.
+     * that holds anything else is refused, as the whole state or as a part of it.
      */
     static void checkState(DecisionRequest request) {
-        if (request.state() instanceof DecisionState.Json(JsonValue.JsonArray(var elements))
+        switch (request.state()) {
+            case DecisionState.Text _ -> {}
+            case DecisionState.Json(var value) -> checkJson(value);
+            case DecisionState.Parts(var parts) -> {
+                for (StatePart part : parts) {
+                    switch (part) {
+                        case StatePart.Json(var value) -> checkJson(value);
+                        case StatePart.Text _, StatePart.Image _ -> {}
+                    }
+                }
+            }
+        }
+    }
+
+    private static void checkJson(JsonValue value) {
+        if (value instanceof JsonValue.JsonArray(var elements)
                 && !elements.stream().allMatch(JsonValue.JsonObject.class::isInstance)) {
             throw new LlmProviderError.Configuration(
-                            "openai takes a JSON state as an object or an array of objects")
+                            "openai takes JSON in a state as an object or an array of objects")
                     .toException();
         }
     }
@@ -65,17 +81,9 @@ final class OpenAiDecisions {
                 switch (request.state()) {
                     case DecisionState.Text(var text) -> JsonValue.of(text);
                     case DecisionState.Json(var value) ->
-                            JsonValue.array(
-                                    JsonValue.objectBuilder()
-                                            .put("role", "user")
-                                            .put(
-                                                    "content",
-                                                    JsonValue.array(
-                                                            JsonValue.objectBuilder()
-                                                                    .put("type", "input_json")
-                                                                    .put("data", value)
-                                                                    .build()))
-                                            .build());
+                            userMessage(JsonValue.array(jsonPart(value)));
+                    case DecisionState.Parts(var parts) ->
+                            userMessage(list(parts, OpenAiDecisions::wirePart));
                 };
         JsonValue.JsonObject body =
                 JsonValue.objectBuilder()
@@ -86,6 +94,29 @@ final class OpenAiDecisions {
                                 list(request.questions(), OpenAiDecisions::wireQuestion))
                         .build();
         return ProviderOptions.addTo(body, request.providerOptions());
+    }
+
+    /** The {@code input} of one user message with {@code content} as its parts. */
+    private static JsonValue.JsonArray userMessage(JsonValue.JsonArray content) {
+        return JsonValue.array(
+                JsonValue.objectBuilder().put("role", "user").put("content", content).build());
+    }
+
+    private static JsonValue.JsonObject wirePart(StatePart part) {
+        return switch (part) {
+            case StatePart.Text(var text) ->
+                    JsonValue.objectBuilder().put("type", "input_text").put("text", text).build();
+            case StatePart.Json(var value) -> jsonPart(value);
+            case StatePart.Image(var source) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "input_image")
+                            .put("image_url", AdapterSupport.mediaUrl(source))
+                            .build();
+        };
+    }
+
+    private static JsonValue.JsonObject jsonPart(JsonValue value) {
+        return JsonValue.objectBuilder().put("type", "input_json").put("data", value).build();
     }
 
     private static JsonValue.JsonObject wireQuestion(Question question) {

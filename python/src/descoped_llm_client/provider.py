@@ -69,6 +69,7 @@ from descoped_llm_client.types import (
     UserLocation,
     WebFetch,
     WebSearch,
+    _check_image_source,
 )
 
 DEFAULT_CONNECT_TIMEOUT: float = 30.0
@@ -858,9 +859,6 @@ def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | W
             assert_never(kind)
 
 
-_IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
-
-
 def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bool) -> None:
     """Refuse media a tool result cannot carry to a provider of this kind (§2.5, step 9)."""
     if not isinstance(block, (ImageBlock, DocumentBlock)):
@@ -917,13 +915,11 @@ def _check_media(
     document = isinstance(block, DocumentBlock)
     match block.source:
         case Base64Source(media_type=media_type):
-            if document and media_type != "application/pdf":
+            if not document:
+                _check_image_source(block.source)
+            elif media_type != "application/pdf":
                 raise LlmProviderError.configuration(
                     "a document must have the media type application/pdf"
-                )
-            if not document and _IMAGE_MEDIA_TYPE.fullmatch(media_type) is None:
-                raise LlmProviderError.configuration(
-                    "an image must have an image media type, such as image/png"
                 )
         case UrlSource():
             if document and kind is ProviderKind.OPENAI_COMPATIBLE:

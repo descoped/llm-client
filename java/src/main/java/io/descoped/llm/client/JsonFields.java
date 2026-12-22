@@ -29,6 +29,15 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         return object.getString(key).orElseThrow(() -> mustBe(key, "a string"));
     }
 
+    /** The value {@code key} of any JSON type, which must be present. */
+    JsonValue value(String key) {
+        JsonValue value = object.get(key);
+        if (value == null) {
+            throw refused(context + "." + key + " is required");
+        }
+        return value;
+    }
+
     @Nullable String optionalString(String key) {
         return optional(key, JsonValue::asString, "a string");
     }

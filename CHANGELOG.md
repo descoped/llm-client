@@ -41,6 +41,14 @@ All notable changes to `descoped/llm-client` are documented here.
   but objects. The answers are matched by name, OpenAI's refusal of one question is `refused` beside the others'
   answers, and the usage fields no count names stay in the usage's `vendor`. OpenAI's `400` "Decision input exceeds
   the token limit." is `context_exceeded`, and a model without decisions is its `404`, a `status` error.
+- **Images in the state of a decision:** a `DecisionState` can be `parts`, a list of `StatePart`s: `text`, `json` and
+  `image` (a `MediaSource`, base64 data or an address), in any order; an image alone is one part
+  ([the specification](spec/v0.1.md#76-decider-contract)). An `openai` decider sends them as the parts of one user
+  message. The new `DecisionCapabilities.state_parts` says whether a decider takes such a state: it is `true` on
+  `openai` and `false` on `system_one` and `openrouter`, which refuse one before the call. Also refused before the
+  call are a state without parts, a blank text part, a JSON part that breaks a rule of a JSON state, and base64 data
+  whose media type is not an image type. An image OpenAI cannot read or fetch is its `400`, a `status` error with its
+  message.
 
 ### Changed
 

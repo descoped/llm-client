@@ -12,6 +12,7 @@ from dataclasses import replace
 import pytest
 
 from descoped_llm_client import (
+    Base64Source,
     ChoiceAnswer,
     ChoiceOption,
     ChoiceProbability,
@@ -21,12 +22,15 @@ from descoped_llm_client import (
     DecisionResponse,
     DecisionUsage,
     GcpAdcCredential,
+    ImagePart,
+    JsonPart,
     JsonState,
     LlmCassette,
     LlmProviderError,
     LlmRequest,
     Message,
     OauthBearerCredential,
+    PartsState,
     ProviderAuthMode,
     ProviderKind,
     ProviderProfile,
@@ -36,9 +40,12 @@ from descoped_llm_client import (
     RefusedAnswer,
     ReplayProvider,
     ScoreQuestion,
+    StatePart,
+    TextPart,
     TextState,
     TokenUsage,
     UpstreamRoute,
+    UrlSource,
     YesNoAnswer,
     YesNoQuestion,
     azure_openai,
@@ -71,6 +78,7 @@ ALL = DecisionCapabilities(
     question_types=frozenset(QuestionType),
     yes_no_definitions=True,
     state_json=True,
+    state_parts=True,
     refusal=True,
 )
 
@@ -115,7 +123,11 @@ def test_the_body_keeps_the_order_of_questions_and_options() -> None:
 
 def test_structure_is_checked_before_capabilities() -> None:
     none = DecisionCapabilities(
-        question_types=frozenset(), yes_no_definitions=True, state_json=True, refusal=True
+        question_types=frozenset(),
+        yes_no_definitions=True,
+        state_json=True,
+        state_parts=True,
+        refusal=True,
     )
     assert "question id" in _refused(_request(YesNoQuestion(id="a b", instructions="x")), none)
     yes_no = _request(YesNoQuestion(id="ab", instructions="x"))
@@ -124,6 +136,7 @@ def test_structure_is_checked_before_capabilities() -> None:
         question_types=frozenset(QuestionType),
         yes_no_definitions=False,
         state_json=True,
+        state_parts=True,
         refusal=True,
     )
     defined = _request(YesNoQuestion(id="a", instructions="x", false_means="no"))
@@ -156,6 +169,53 @@ def test_mistyped_parts_are_refused_before_the_network() -> None:
     assert "levels" in _refused(_request(ScoreQuestion(id="a", instructions="x", levels="ab")))
     assert "questions" in _refused(
         DecisionRequest(model="m", state=TextState("s"), questions=("a",))  # ty: ignore[invalid-argument-type]
+    )
+
+
+def _parts(*parts: StatePart) -> DecisionRequest:
+    return DecisionRequest(
+        model="m", state=PartsState(parts), questions=(YesNoQuestion(id="a", instructions="x"),)
+    )
+
+
+def test_mistyped_parts_of_a_state_are_refused() -> None:
+    assert "NaN" in _refused(_parts(JsonPart({"a": math.nan})))
+    assert "only StateParts" in _refused(_parts("text"))  # ty: ignore[invalid-argument-type]
+    assert "Base64Source" in _refused(_parts(ImagePart("a.png")))  # ty: ignore[invalid-argument-type]
+    assert "must be texts" in _refused(
+        _parts(ImagePart(Base64Source("image/png", b"x")))  # ty: ignore[invalid-argument-type]
+    )
+    assert "url" in _refused(_parts(ImagePart(UrlSource(None))))  # ty: ignore[invalid-argument-type]
+    assert "list of parts" in _refused(replace(_parts(), state=PartsState("text")))  # ty: ignore[invalid-argument-type]
+    check_decision_request(replace(_parts(), state=PartsState([TextPart("x")])), ALL)
+
+
+def test_a_state_of_parts_is_checked_before_it_is_refused_as_not_offered() -> None:
+    none = replace(ALL, state_parts=False)
+    assert "at least one part" in _refused(_parts(), none)
+    assert "no state made of parts" in _refused(_parts(TextPart("x")), none)
+
+
+def test_a_state_of_parts_decodes_from_its_json_form() -> None:
+    request = DecisionRequest.from_dict(
+        {
+            "model": "m",
+            "state": {
+                "kind": "parts",
+                "parts": [
+                    {"kind": "text", "text": "a"},
+                    {"kind": "json", "value": {"b": 1}},
+                    {
+                        "kind": "image",
+                        "source": {"kind": "base64", "media_type": "image/png", "data": "AA=="},
+                    },
+                ],
+            },
+            "questions": [],
+        }
+    )
+    assert request.state == PartsState(
+        (TextPart("a"), JsonPart({"b": 1}), ImagePart(Base64Source("image/png", "AA==")))
     )
 
 
@@ -325,7 +385,7 @@ async def test_the_factory_gives_a_decider_and_nothing_else() -> None:
         assert local.auth_mode() is ProviderAuthMode.UNSPECIFIED
         decider = local.decider()
         assert decider is not None
-        assert decider.capabilities() == ALL
+        assert decider.capabilities() == replace(ALL, state_parts=False)
         assert local.chat() is None
         assert local.embedder() is None
         assert local.transcriber() is None
@@ -389,7 +449,7 @@ async def test_openrouter_and_openai_give_out_a_decider_beside_their_chat() -> N
     async with openrouter("sk-or-canary") as routed:
         decider = routed.decider()
         assert decider is not None
-        assert decider.capabilities() == ALL
+        assert decider.capabilities() == replace(ALL, state_parts=False)
         assert routed.chat() is not None
     async with openai("sk-canary") as direct:
         decider = direct.decider()

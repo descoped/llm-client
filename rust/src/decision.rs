@@ -3,7 +3,8 @@
 
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::types::{TokenUsage, UpstreamRoute, null_as_default};
+use crate::provider::check_image_source;
+use crate::types::{MediaSource, TokenUsage, UpstreamRoute, null_as_default};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashSet};
@@ -64,6 +65,11 @@ pub enum DecisionState {
     Json {
         value: Value,
     },
+    /// Texts, JSON values and images together, in the order given; an image alone is one part. Refused where
+    /// [`DecisionCapabilities::state_parts`] is `false`.
+    Parts {
+        parts: Vec<StatePart>,
+    },
 }
 
 impl DecisionState {
@@ -73,6 +79,43 @@ impl DecisionState {
 
     pub fn json(value: Value) -> Self {
         Self::Json { value }
+    }
+
+    pub fn parts(parts: impl IntoIterator<Item = StatePart>) -> Self {
+        Self::Parts {
+            parts: parts.into_iter().collect(),
+        }
+    }
+}
+
+/// One part of a [`DecisionState::Parts`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StatePart {
+    Text {
+        text: String,
+    },
+    /// A JSON object or array.
+    Json {
+        value: Value,
+    },
+    /// An image, as its bytes or by its address.
+    Image {
+        source: MediaSource,
+    },
+}
+
+impl StatePart {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+
+    pub fn json(value: Value) -> Self {
+        Self::Json { value }
+    }
+
+    pub fn image(source: MediaSource) -> Self {
+        Self::Image { source }
     }
 }
 
@@ -228,6 +271,8 @@ pub struct DecisionCapabilities {
     pub yes_no_definitions: bool,
     /// Whether a JSON state is sent as JSON; `false` means as its JSON text.
     pub state_json: bool,
+    /// Whether the wire has a form for a state of parts; `false` means such a state is refused.
+    pub state_parts: bool,
     /// Whether the wire can answer a question with a refusal.
     pub refusal: bool,
 }
@@ -361,7 +406,7 @@ pub struct ChoiceProbability {
 }
 
 /// The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.1.md` §7.6): a break, or a
-/// question the `capabilities` cannot send, is `configuration`.
+/// question or a state the `capabilities` cannot send, is `configuration`.
 pub fn check_decision_request(
     request: &DecisionRequest,
     capabilities: &DecisionCapabilities,
@@ -370,23 +415,7 @@ pub fn check_decision_request(
     if is_blank(&request.model) {
         return refuse("request.model must not be empty".into());
     }
-    match &request.state {
-        DecisionState::Text { text } if is_blank(text) => {
-            return refuse("a text state must not be empty".into());
-        }
-        DecisionState::Text { .. } => {}
-        // A serde_json `Value` cannot hold NaN or an infinity, so every number in it is finite.
-        DecisionState::Json { value } => {
-            if !value.is_object() && !value.is_array() {
-                return refuse("a JSON state must be an object or an array".into());
-            }
-            if depth_exceeds(value, MAX_STATE_DEPTH) {
-                return refuse(format!(
-                    "a JSON state must not be nested more than {MAX_STATE_DEPTH} levels deep"
-                ));
-            }
-        }
-    }
+    check_state(&request.state)?;
     if request.questions.is_empty() {
         return refuse("request.questions must not be empty".into());
     }
@@ -412,6 +441,59 @@ pub fn check_decision_request(
         {
             return refuse("this decider has no definitions for a yes/no question".into());
         }
+    }
+    match &request.state {
+        DecisionState::Parts { .. } if !capabilities.state_parts => {
+            refuse("this decider has no state made of parts".into())
+        }
+        DecisionState::Parts { .. } | DecisionState::Text { .. } | DecisionState::Json { .. } => {
+            Ok(())
+        }
+    }
+}
+
+/// The rules of a state, whatever the decider can send.
+fn check_state(state: &DecisionState) -> Result<(), LlmProviderError> {
+    match state {
+        DecisionState::Text { text } => check_state_text(text, "a text state"),
+        DecisionState::Json { value } => check_state_json(value, "a JSON state"),
+        DecisionState::Parts { parts } => {
+            if parts.is_empty() {
+                return Err(LlmProviderError::configuration(
+                    "a state of parts must have at least one part",
+                ));
+            }
+            parts.iter().try_for_each(|part| match part {
+                StatePart::Text { text } => check_state_text(text, "a text part of the state"),
+                StatePart::Json { value } => check_state_json(value, "a JSON part of the state"),
+                StatePart::Image { source } => check_image_source(source),
+            })
+        }
+    }
+}
+
+/// `what` names the text in the error.
+fn check_state_text(text: &str, what: &str) -> Result<(), LlmProviderError> {
+    if is_blank(text) {
+        return Err(LlmProviderError::configuration(format!(
+            "{what} must not be empty"
+        )));
+    }
+    Ok(())
+}
+
+/// `what` names the value in the error. A serde_json `Value` cannot hold NaN or an infinity, so every number in
+/// it is finite.
+fn check_state_json(value: &Value, what: &str) -> Result<(), LlmProviderError> {
+    if !value.is_object() && !value.is_array() {
+        return Err(LlmProviderError::configuration(format!(
+            "{what} must be an object or an array"
+        )));
+    }
+    if depth_exceeds(value, MAX_STATE_DEPTH) {
+        return Err(LlmProviderError::configuration(format!(
+            "{what} must not be nested more than {MAX_STATE_DEPTH} levels deep"
+        )));
     }
     Ok(())
 }
@@ -540,6 +622,7 @@ mod tests {
             question_types: QuestionType::ALL.into_iter().collect(),
             yes_no_definitions: true,
             state_json: true,
+            state_parts: true,
             refusal: true,
         }
     }
@@ -581,6 +664,44 @@ mod tests {
             })
         );
         assert!(check_decision_request(&request, &all()).is_ok());
+    }
+
+    #[test]
+    fn a_state_of_parts_has_its_json_form() {
+        let state = DecisionState::parts([
+            StatePart::text("a"),
+            StatePart::json(json!({"b": 1})),
+            StatePart::image(MediaSource::base64("image/png", "iVBORw0KGgo=")),
+        ]);
+        let form = json!({"kind": "parts", "parts": [
+            {"kind": "text", "text": "a"},
+            {"kind": "json", "value": {"b": 1}},
+            {"kind": "image",
+             "source": {"kind": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}
+        ]});
+        assert_eq!(serde_json::to_value(&state).unwrap(), form);
+        assert_eq!(
+            serde_json::from_value::<DecisionState>(form).unwrap(),
+            state
+        );
+    }
+
+    #[test]
+    fn a_state_of_parts_is_checked_before_it_is_refused_as_not_offered() {
+        let none = DecisionCapabilities {
+            state_parts: false,
+            ..all()
+        };
+        let refusal = |state: DecisionState| {
+            let request = DecisionRequest::new("m", state, vec![Question::yes_no("a", "x")]);
+            check_decision_request(&request, &none)
+                .unwrap_err()
+                .to_string()
+        };
+        let err = refusal(DecisionState::parts([]));
+        assert!(err.contains("at least one part"), "{err}");
+        let err = refusal(DecisionState::parts([StatePart::text("x")]));
+        assert!(err.contains("no state made of parts"), "{err}");
     }
 
     #[test]

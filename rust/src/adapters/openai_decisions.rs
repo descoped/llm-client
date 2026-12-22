@@ -2,11 +2,12 @@
 //! out the decider; this module writes its body and reads its answer, with System One's readers for the body, the
 //! usage and the numbers.
 
+use crate::adapters::media_url;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::system_one::{adds_up_to_one, probability, read_body, read_usage, take};
 use crate::decision::{
     Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
-    DecisionState, Question, QuestionType,
+    DecisionState, Question, QuestionType, StatePart,
 };
 use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
@@ -16,27 +17,37 @@ use std::collections::HashMap;
 /// OpenAI's message for a state longer than the model reads, lowercased: a `400` with no code.
 const OVER_CONTEXT_PHRASE: &str = "decision input exceeds the token limit";
 
-/// What OpenAI's route can send: every question type, a JSON state and a refusal, and no definitions of yes and
-/// no, for which its `predicate` has no field.
+/// What OpenAI's route can send: every question type, a JSON state, a state made of parts and a refusal, and no
+/// definitions of yes and no, for which its `predicate` has no field.
 pub(crate) fn capabilities() -> DecisionCapabilities {
     DecisionCapabilities {
         question_types: QuestionType::ALL.into_iter().collect(),
         yes_no_definitions: false,
         state_json: true,
+        state_parts: true,
         refusal: true,
     }
 }
 
 /// Step 5 of the pre-flight: OpenAI takes JSON as an object or an array of objects, so a JSON array that holds
-/// anything else is refused.
+/// anything else is refused, as the whole state or as a part of it.
 pub(crate) fn check_state(request: &DecisionRequest) -> Result<(), LlmProviderError> {
     match &request.state {
-        DecisionState::Json {
-            value: Value::Array(items),
-        } if !items.iter().all(Value::is_object) => Err(LlmProviderError::configuration(
-            "openai takes a JSON state as an object or an array of objects",
+        DecisionState::Text { .. } => Ok(()),
+        DecisionState::Json { value } => check_json(value),
+        DecisionState::Parts { parts } => parts.iter().try_for_each(|part| match part {
+            StatePart::Json { value } => check_json(value),
+            StatePart::Text { .. } | StatePart::Image { .. } => Ok(()),
+        }),
+    }
+}
+
+fn check_json(value: &Value) -> Result<(), LlmProviderError> {
+    match value.as_array() {
+        Some(items) if !items.iter().all(Value::is_object) => Err(LlmProviderError::configuration(
+            "openai takes JSON in a state as an object or an array of objects",
         )),
-        DecisionState::Json { .. } | DecisionState::Text { .. } => Ok(()),
+        Some(_) | None => Ok(()),
     }
 }
 
@@ -44,16 +55,33 @@ pub(crate) fn check_state(request: &DecisionRequest) -> Result<(), LlmProviderEr
 pub(crate) fn request_body(request: &DecisionRequest) -> Result<Value, LlmProviderError> {
     let input = match &request.state {
         DecisionState::Text { text } => json!(text),
-        DecisionState::Json { value } => json!([{
-            "role": "user",
-            "content": [{ "type": "input_json", "data": value }],
-        }]),
+        DecisionState::Json { value } => user_message(vec![json_part(value)]),
+        DecisionState::Parts { parts } => user_message(parts.iter().map(wire_part).collect()),
     };
     let questions: Vec<Value> = request.questions.iter().map(wire_question).collect();
     with_options(
         json!({ "model": request.model, "input": input, "questions": questions }),
         &request.provider_options,
     )
+}
+
+/// The `input` of one user message with `content` as its parts.
+fn user_message(content: Vec<Value>) -> Value {
+    json!([{ "role": "user", "content": content }])
+}
+
+fn wire_part(part: &StatePart) -> Value {
+    match part {
+        StatePart::Text { text } => json!({ "type": "input_text", "text": text }),
+        StatePart::Json { value } => json_part(value),
+        StatePart::Image { source } => {
+            json!({ "type": "input_image", "image_url": media_url(source) })
+        }
+    }
+}
+
+fn json_part(value: &Value) -> Value {
+    json!({ "type": "input_json", "data": value })
 }
 
 fn wire_question(question: &Question) -> Value {

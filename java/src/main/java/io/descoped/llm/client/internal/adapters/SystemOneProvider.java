@@ -71,11 +71,11 @@ public final class SystemOneProvider implements Provider {
                     "prompt tokens exceed max_num_batched_tokens");
 
     /**
-     * Every question type, definitions, JSON state and refusals: the wire has a form for each. The
-     * {@code openrouter} decider has the same.
+     * Every question type, definitions, JSON state and refusals: the wire has a form for each, and
+     * none for a state of parts. The {@code openrouter} decider has the same.
      */
     static final DecisionCapabilities CAPABILITIES =
-            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, true);
+            new DecisionCapabilities(EnumSet.allOf(QuestionType.class), true, true, false, true);
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
@@ -218,6 +218,10 @@ public final class SystemOneProvider implements Provider {
                 switch (request.state()) {
                     case DecisionState.Text(var text) -> JsonValue.of(text);
                     case DecisionState.Json(var value) -> value;
+                    case DecisionState.Parts _ ->
+                            throw new LlmProviderError.Internal(
+                                            "a state of parts passed the pre-flight of a wire that has no form for it")
+                                    .toException();
                 };
         JsonValue.JsonObject.Builder body =
                 JsonValue.objectBuilder()
