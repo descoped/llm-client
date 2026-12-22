@@ -127,10 +127,10 @@ impl StreamAggregator {
                         Value::Object(map) => map,
                         // A tool without arguments (spec §4.2).
                         Value::Null => serde_json::Map::new(),
-                        other => {
-                            return Err(AggregatorError::InvalidToolArgs(format!(
-                                "tool input must be a JSON object, got {other}"
-                            )));
+                        Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+                            return Err(AggregatorError::InvalidToolArgs(
+                                "tool input must be a JSON object".into(),
+                            ));
                         }
                     }
                 };

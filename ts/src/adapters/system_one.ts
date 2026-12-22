@@ -448,7 +448,7 @@ function structureFault(text: string): string | undefined {
             return undefined;
           }
           if (keys.has(key)) {
-            return `the key ${JSON.stringify(key)} is given twice`;
+            return "an object holds a key twice";
           }
           keys.add(key);
           expectKey = false;

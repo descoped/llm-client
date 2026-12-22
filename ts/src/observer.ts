@@ -571,7 +571,10 @@ function observedStream<C>(
           try {
             const result = await it.next();
             if (result.done === true) {
-              settle("ok", undefined);
+              // The end a read finds because the stream is being closed is not the answer's.
+              if (!closed) {
+                settle("ok", undefined);
+              }
             } else {
               const chunk = result.value;
               if (firstOutputMs === undefined && reading.isOutput(chunk)) {

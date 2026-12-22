@@ -689,10 +689,8 @@ impl<'de> Visitor<'de> for UniqueKeys {
         let mut keys = HashSet::new();
         while let Some(key) = access.next_key::<String>()? {
             access.next_value_seed(self)?;
-            if let Some(twice) = keys.replace(key) {
-                return Err(A::Error::custom(format!(
-                    "the key {twice:?} is given twice"
-                )));
+            if !keys.insert(key) {
+                return Err(A::Error::custom("an object holds a key twice"));
             }
         }
         Ok(())

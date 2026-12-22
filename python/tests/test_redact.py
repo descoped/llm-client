@@ -5,6 +5,7 @@ the parts it does not reach."""
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
@@ -30,13 +31,22 @@ from descoped_llm_client import (
     RetryDecisionStop,
     SpeechFormat,
     SpeechRequest,
+    StreamAggregator,
+    ToolUseDeltaChunk,
+    ToolUseStartChunk,
+    ToolUseStopChunk,
     anthropic,
     openai_compatible,
 )
 from descoped_llm_client._redact import Secrets
 from descoped_llm_client.adapters.openai_chat import OpenAiChatProvider
 from descoped_llm_client.egress import ResponseStream
-from descoped_llm_client.error import ParseErrorDetail, StatusErrorDetail, TransientErrorDetail
+from descoped_llm_client.error import (
+    AggregatorError,
+    ParseErrorDetail,
+    StatusErrorDetail,
+    TransientErrorDetail,
+)
 
 # The type of the conftest fixture of that name.
 FrameLocalsHolding = Callable[[BaseException, str, str], list[tuple[str, str]]]
@@ -128,6 +138,16 @@ def test_the_longer_secret_first_and_never_searches_a_replacement() -> None:
         == LlmProviderError.http("<redacted:oauth_bearer>, <redacted:api_key>; café \ud800").detail
     )
     assert repr(secrets) == "<redacted>"
+
+
+def test_a_secret_that_is_not_there_is_not_searched_again_for_each_one_that_is() -> None:
+    secrets = Secrets([ApiKeyCredential(KEY), OauthBearerCredential(TOKEN)])
+    text = f"{KEY} " * 200_000
+    started = time.monotonic()
+    cleaned = secrets.clean(LlmProviderError.parse(text))
+    # Searched again each time it takes over ten seconds.
+    assert time.monotonic() - started < 3
+    assert cleaned.detail == ParseErrorDetail("<redacted:api_key> " * 200_000)
 
 
 @pytest.mark.parametrize(
@@ -303,3 +323,18 @@ async def test_a_2xx_answer_that_a_speech_stream_refuses(
     assert seen.released == [info.value]
     _assert_unchained(info.value)
     assert frame_locals_holding(info.value, KEY, __file__) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [f'"{KEY}"', f'["{KEY}"]', KEY, f'{{"a":{KEY}}}', f'{{"a":"{KEY}', f"{{}}{KEY}", "4511"],
+)
+def test_an_error_about_tool_arguments_quotes_none_of_them(args: str) -> None:
+    # The aggregator knows no secret (spec §4.2).
+    aggregator = StreamAggregator()
+    aggregator.push(ToolUseStartChunk(id="t", name="f"))
+    aggregator.push(ToolUseDeltaChunk(args))
+    with pytest.raises(AggregatorError) as info:
+        aggregator.push(ToolUseStopChunk())
+    for piece in ("loc", "key-", "451"):
+        assert piece not in f"{info.value} {info.value!r}"

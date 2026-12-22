@@ -340,3 +340,29 @@ func TestAnAnswerThatIsNotJSONLeavesNoPieceOfTheKey(t *testing.T) {
 	twice := `{"` + redactTestKey + `":1,"` + redactTestKey + `":2}`
 	check("decision", twice, readers["decision"]([]byte(twice)))
 }
+
+// The aggregator knows no secret, so its error quotes nothing of the arguments (spec §4.2).
+func TestAnErrorAboutToolArgumentsQuotesNoneOfThem(t *testing.T) {
+	for _, args := range []string{
+		`"` + redactTestKey + `"`, `["` + redactTestKey + `"]`, redactTestKey, `{"a":` + redactTestKey + `}`,
+		`{"a":"` + redactTestKey, `{}` + redactTestKey, "4717",
+	} {
+		aggregator := NewStreamAggregator()
+		for _, chunk := range []StreamingChunk{
+			ToolUseStartChunk{ID: "t", Name: "f"}, ToolUseDeltaChunk{PartialArgs: args},
+		} {
+			if err := aggregator.Push(chunk); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := aggregator.Push(ToolUseStopChunk{})
+		if err == nil {
+			t.Fatalf("took %s", args)
+		}
+		for _, piece := range []string{"vend", "key-", "17"} {
+			if strings.Contains(err.Error(), piece) {
+				t.Errorf("%s is quoted: %v", args, err)
+			}
+		}
+	}
+}

@@ -12,10 +12,13 @@ import {
   NoRetry,
   openaiCompatible,
   ProviderCredential,
+  responseParseJson,
+  StreamAggregator,
   userMessage,
   type AttemptOutcome,
   type LlmProviderError,
   type LlmRequest,
+  type LlmResponse,
   type RetryContext,
 } from "../src/index.js";
 import { Secrets } from "../src/redact.js";
@@ -214,5 +217,39 @@ describe("a credential the vendor repeats", () => {
       expect(err.kind).toBe("parse");
       expect(shown(err)).not.toContain(KEY.slice(0, 8));
     });
+  });
+});
+
+describe("text of the model that is not JSON", () => {
+  // What reads these knows no secret, so its error quotes nothing of the text (spec §4.2).
+  const texts = [`"${KEY}"`, `["${KEY}"]`, KEY, `{"a":${KEY}}`, `{"a":"${KEY}`, `{}${KEY}`, "0451"];
+  const expectNoPiece = (read: () => unknown): void => {
+    let message = "";
+    try {
+      read();
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).not.toBe("");
+    for (const piece of ["loc", "key-", "0451"]) {
+      expect(message).not.toContain(piece);
+    }
+  };
+
+  it.each(texts)("is not quoted by the error about tool arguments: %s", (args) => {
+    const aggregator = new StreamAggregator();
+    aggregator.push({ kind: "tool_use_start", id: "t", name: "f" });
+    aggregator.push({ kind: "tool_use_delta", partial_args: args });
+    expectNoPiece(() => aggregator.push({ kind: "tool_use_stop" }));
+  });
+
+  it.each(texts.slice(2))("is not quoted by the error about a JSON answer: %s", (text) => {
+    expectNoPiece(() =>
+      responseParseJson({
+        content: [{ kind: "text", text }],
+        model: "m",
+        finish_reason: { kind: "stop" },
+      } as unknown as LlmResponse),
+    );
   });
 });

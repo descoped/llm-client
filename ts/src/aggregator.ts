@@ -3,6 +3,7 @@ import { assertNever } from "./exhaustive.js";
 import {
   citedText,
   isPlainObject,
+  jsonProblem,
   parseJson,
   defined,
   type Citation,
@@ -45,10 +46,7 @@ function toolInput(args: string): JsonObject {
   try {
     parsed = parseJson(args);
   } catch (err) {
-    throw new StreamAggregatorError({
-      kind: "invalid_tool_args",
-      detail: err instanceof Error ? err.message : String(err),
-    });
+    throw new StreamAggregatorError({ kind: "invalid_tool_args", detail: jsonProblem(err) });
   }
   parsed ??= {};
   if (!isPlainObject(parsed)) {

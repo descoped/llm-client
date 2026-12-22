@@ -104,6 +104,10 @@ All notable changes to `descoped/llm-client` are documented here.
   `cancelled`.
 - **TypeScript and Java:** the error of a text that is not JSON no longer quotes a piece of the text, which could be a
   part of a key. Java gives the line and the column.
+- **Rust, TypeScript and Java:** the error about streamed tool arguments that are not a JSON object no longer quotes
+  them. It is made outside the call that knows the key, so a key a server put there reached the caller's logs. Nor does
+  TypeScript's `responseParseJson` quote the text it could not read, or the error about a decision answer that holds a
+  key twice name that key in Rust, TypeScript and Python.
 - **Python:** `connect_timeout` bounds opening the connection only, as in the other languages. It also cut off the
   sending of a large request on a slow line.
 - **Python:** a `CancellationToken` that calls in several event loops share wakes all of them. Only the loop that waited
@@ -115,6 +119,8 @@ All notable changes to `descoped/llm-client` are documented here.
   ends that wait as `cancelled`. In Go the stream seemed to have ended, so a cut-off answer looked complete; Python
   raised `RuntimeError` from `aclose()`, TypeScript waited for the next bytes, and Java gave `http`. A Go stream gives
   no chunk any more once it is closed.
+- **Python, TypeScript and Java:** a stream that is read while it is being closed is reported to the observer as
+  `abandoned`. A read that found the end because of the close reported the call as `ok`.
 - **Go:** text that is not well-formed Unicode is refused as `configuration` in a `json.RawMessage` and in
   `OpenRouterProviderPreferences` too. A request read from JSON with the escape of a lone surrogate is refused; it was
   read, and sent, with U+FFFD in its place.

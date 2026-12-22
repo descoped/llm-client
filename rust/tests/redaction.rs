@@ -4,7 +4,7 @@
 use descoped_llm_client::{
     AttemptOutcome, CallInfo, CancellationToken, ClientOptions, Limiter, LlmProviderError,
     LlmRequest, McpServer, Message, Permit, ProviderCredential, ProviderKind, ProviderProfile,
-    ProviderProfileParams, ProviderTool, create_provider,
+    ProviderProfileParams, ProviderTool, StreamAggregator, StreamingChunk, create_provider,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -110,4 +110,42 @@ async fn neither_the_key_nor_an_mcp_token_reaches_the_error_or_the_limiter() {
         .map(|o| o.error.clone())
         .collect();
     assert_eq!(released, [Some(error)]);
+}
+
+/// The aggregator knows no secret, so its error quotes nothing of the arguments (spec §4.2).
+#[test]
+fn an_error_about_tool_arguments_quotes_none_of_them() {
+    for args in [
+        format!("\"{KEY}\""),
+        format!("[\"{KEY}\"]"),
+        KEY.to_owned(),
+        format!("{{\"a\":{KEY}}}"),
+        format!("{{\"a\":\"{KEY}"),
+        format!("{{}}{KEY}"),
+        "4711".to_owned(),
+    ] {
+        let mut aggregator = StreamAggregator::new();
+        for chunk in [
+            StreamingChunk::ToolUseStart {
+                id: "t".into(),
+                name: "f".into(),
+                toolset: None,
+                namespace: None,
+            },
+            StreamingChunk::ToolUseDelta {
+                partial_args: args.clone(),
+            },
+        ] {
+            aggregator
+                .push(chunk)
+                .expect("the arguments are read at the end");
+        }
+        let error = aggregator
+            .push(StreamingChunk::ToolUseStop)
+            .expect_err("the arguments are not a JSON object")
+            .to_string();
+        for piece in ["gate", "key-", "4711"] {
+            assert!(!error.contains(piece), "{args}: {error}");
+        }
+    }
 }

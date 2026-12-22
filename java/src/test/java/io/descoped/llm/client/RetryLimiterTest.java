@@ -41,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -157,6 +158,69 @@ final class RetryLimiterTest {
                         assertInstanceOf(LlmProviderException.class, ex.getCause());
                 assertEquals("cancelled", failure.error().kind());
                 assertTrue(stream.next().isEmpty());
+                assertEquals(List.of(CallOutcome.ABANDONED), outcomes);
+            }
+            served.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void aReadThatStartsWhileTheStreamClosesLeavesTheCallAbandoned() throws Exception {
+        List<CallOutcome> outcomes = new CopyOnWriteArrayList<>();
+        LlmObserver observer =
+                new LlmObserver() {
+                    @Override
+                    public void onCallEnd(CallEndEvent event) {
+                        outcomes.add(event.outcome());
+                    }
+                };
+        CountDownLatch closing = new CountDownLatch(1);
+        CountDownLatch read = new CountDownLatch(1);
+        // Holds the close open until the other thread has read.
+        Limiter limiter =
+                (info, cancel) ->
+                        outcome -> {
+                            closing.countDown();
+                            try {
+                                read.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException _) {
+                                Thread.currentThread().interrupt();
+                            }
+                        };
+        String head =
+                """
+                HTTP/1.1 200 OK\r
+                content-type: text/event-stream\r
+                connection: close\r
+                \r
+                data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}
+
+                """;
+        try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getLoopbackAddress());
+                ExecutorService threads = Executors.newCachedThreadPool()) {
+            Future<?> served =
+                    threads.submit(
+                            () -> {
+                                try (Socket socket = listener.accept()) {
+                                    readRequest(socket.getInputStream());
+                                    socket.getOutputStream().write(head.getBytes(StandardCharsets.UTF_8));
+                                    return socket.getInputStream().read();
+                                }
+                            });
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl("http://127.0.0.1:" + listener.getLocalPort())
+                                    .build());
+            LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+            ClientOptions options = ClientOptions.builder().observer(observer).limiter(limiter).build();
+            try (Provider provider = LlmProviders.create(profile, null, options)) {
+                ChunkStream stream = provider.chat().orElseThrow().dispatchStream(request);
+                Future<?> closed = threads.submit(stream::close);
+                assertTrue(closing.await(5, TimeUnit.SECONDS));
+                assertTrue(stream.next().isEmpty());
+                read.countDown();
+                closed.get(5, TimeUnit.SECONDS);
                 assertEquals(List.of(CallOutcome.ABANDONED), outcomes);
             }
             served.get(5, TimeUnit.SECONDS);

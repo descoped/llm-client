@@ -21,7 +21,12 @@ async def test_loopback_http_request_bypasses_environment_proxy(
         writer.close()
 
     async def on_server(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        seen.append((await reader.readuntil(b"\r\n\r\n")).split(b"\r\n")[0])
+        head = (await reader.readuntil(b"\r\n\r\n")).split(b"\r\n")
+        seen.append(head[0])
+        for line in head:
+            name, _, value = line.partition(b":")
+            if name.lower() == b"content-length":
+                await reader.readexactly(int(value))
         writer.write(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n")
         await writer.drain()
         writer.close()
