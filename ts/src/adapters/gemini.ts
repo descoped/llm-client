@@ -982,7 +982,7 @@ function parseGeminiUsage(usageVal: unknown): TokenUsage {
 
 /** The finish reason of a prompt Gemini blocked, from `promptFeedback.blockReason`. */
 function promptBlockReason(root: Record<string, unknown>): FinishReason | undefined {
-  const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
+  const blockReason = asNonEmptyString(asRecord(root["promptFeedback"])?.["blockReason"]);
   return blockReason !== undefined ? mapGeminiFinishReason(blockReason) : undefined;
 }
 
@@ -1087,9 +1087,13 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
 
   const cand = firstCandidate(root);
   if (cand === undefined) {
+    const blocked = promptBlockReason(root);
+    if (blocked === undefined) {
+      throw noAnswer("Gemini", "candidate or blockReason");
+    }
     return {
       content: [],
-      finish_reason: promptBlockReason(root) ?? { kind: "end_turn" },
+      finish_reason: blocked,
       usage,
       model_id: modelId,
     };
@@ -1112,7 +1116,11 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
     content.push(providerToolBlock("gemini", metadata));
   }
 
-  let finishReason = mapGeminiFinishReason(asString(cand["finishReason"]));
+  const rawFinishReason = asNonEmptyString(cand["finishReason"]);
+  if (rawFinishReason === undefined) {
+    throw noAnswer("Gemini", "finishReason");
+  }
+  let finishReason = mapGeminiFinishReason(rawFinishReason);
   const sawToolCall = content.some((block) => block.kind === "tool_use");
   if (sawToolCall && finishReason.kind === "end_turn") {
     finishReason = { kind: "tool_use" };
@@ -1200,7 +1208,7 @@ class GeminiStreamTranslator {
       chunks.push(...part);
     }
     this.#grounding.add(cand);
-    const fr = asString(cand["finishReason"]);
+    const fr = asNonEmptyString(cand["finishReason"]);
     if (fr === undefined) {
       return undefined;
     }

@@ -944,6 +944,13 @@ function checkCutCall(finishReason: FinishReason): void {
   }
 }
 
+/** Refuses a response that has not ended, such as a queued or a cancelled one; one without a status has (spec §7). */
+function checkEnded(status: string | undefined): void {
+  if (status && status !== "completed" && status !== "incomplete") {
+    throw LlmClientError.parse(`the Responses answer is not final: its status is ${status}`);
+  }
+}
+
 function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
   const respStatus = asString(root["status"]);
   if (respStatus === "failed") {
@@ -953,6 +960,7 @@ function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string
   if (error !== undefined) {
     throw classifyErrorObject(error, fallbackModel);
   }
+  checkEnded(respStatus);
 
   const output = new ResponsesOutput();
   const outputs = root["output"];
@@ -1283,6 +1291,7 @@ class ResponsesStreamTranslator {
     if (status === "failed" || eventName === "response.failed") {
       throw failedResponseError(resp, this.#model);
     }
+    checkEnded(status);
     this.#modelId(resp, chunks);
     const incomplete = status === "incomplete" || eventName === "response.incomplete";
     this.#openItems.clear();

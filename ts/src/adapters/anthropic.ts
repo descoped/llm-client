@@ -819,11 +819,10 @@ const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
 const SERVER_CALL_BLOCKS: ReadonlySet<unknown> = new Set(["server_tool_use", "mcp_tool_use"]);
 
 function mapAnthropicStopReason(
-  stopReason: string | undefined,
+  stopReason: string,
   stopDetails: unknown,
 ): FinishReason {
   switch (stopReason) {
-    case undefined:
     case "end_turn":
       return { kind: "end_turn" };
     case "max_tokens":
@@ -937,10 +936,11 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
     }
   }
 
-  const finishReason = mapAnthropicStopReason(
-    asString(root["stop_reason"]),
-    root["stop_details"],
-  );
+  const stopReason = asNonEmptyString(root["stop_reason"]);
+  if (stopReason === undefined) {
+    throw noAnswer("Anthropic", "stop_reason");
+  }
+  const finishReason = mapAnthropicStopReason(stopReason, root["stop_details"]);
   // A call cut off by the token limit: a stream never closes its block (spec §7).
   const last = content.at(-1);
   if (
@@ -1172,7 +1172,7 @@ class AnthropicStreamTranslator {
     if (container !== undefined) {
       chunks.push(providerToolBlock("anthropic", { container }));
     }
-    const stopReason = asString(delta?.["stop_reason"]);
+    const stopReason = asNonEmptyString(delta?.["stop_reason"]);
     const stopDetails = delta?.["stop_details"];
     const finishReason =
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;

@@ -1025,9 +1025,12 @@ public final class GeminiProvider implements Provider {
         if (candOpt.isEmpty()) {
             FinishReason fr =
                     obj.getObject("promptFeedback")
-                            .flatMap(p -> p.getString("blockReason"))
+                            .flatMap(p -> AdapterSupport.nonEmpty(p, "blockReason"))
                             .map(GeminiProvider::mapFinishReason)
-                            .orElse(FinishReason.END_TURN);
+                            .orElseThrow(
+                                    () ->
+                                            AdapterSupport.noAnswer(
+                                                    "Gemini", "candidate or blockReason"));
             return new LlmResponse(List.of(), fr, usage, modelId, null);
         }
 
@@ -1049,7 +1052,9 @@ public final class GeminiProvider implements Provider {
                                         new ContentBlock.ProviderTool(ProviderKind.GEMINI, data)));
 
         FinishReason finishReason =
-                mapFinishReason(cand.getString("finishReason").orElse(null));
+                AdapterSupport.nonEmpty(cand, "finishReason")
+                        .map(GeminiProvider::mapFinishReason)
+                        .orElseThrow(() -> AdapterSupport.noAnswer("Gemini", "finishReason"));
         boolean sawToolCall = content.stream().anyMatch(ContentBlock.ToolUse.class::isInstance);
         if (sawToolCall && finishReason instanceof FinishReason.EndTurn) {
             finishReason = FinishReason.TOOL_USE;
@@ -1197,7 +1202,7 @@ public final class GeminiProvider implements Provider {
                     candOpt.isPresent()
                             ? translateCandidate(candOpt.get(), chunks)
                             : val.getObject("promptFeedback")
-                                    .flatMap(p -> p.getString("blockReason"))
+                                    .flatMap(p -> AdapterSupport.nonEmpty(p, "blockReason"))
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
 
@@ -1227,7 +1232,7 @@ public final class GeminiProvider implements Provider {
                 chunks.addAll(part);
             }
             grounding.add(cand);
-            Optional<String> frOpt = cand.getString("finishReason");
+            Optional<String> frOpt = AdapterSupport.nonEmpty(cand, "finishReason");
             if (frOpt.isEmpty()) {
                 return null;
             }

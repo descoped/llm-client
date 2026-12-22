@@ -877,10 +877,8 @@ public final class AnthropicProvider implements Provider {
 
     private static FinishReason mapStopReason(
             String stopReason, Optional<JsonValue.JsonObject> stopDetails) {
-        if (stopReason == null || "end_turn".equals(stopReason)) {
-            return FinishReason.END_TURN;
-        }
         return switch (stopReason) {
+            case "end_turn" -> FinishReason.END_TURN;
             case "max_tokens", "model_context_window_exceeded" -> FinishReason.MAX_TOKENS;
             case "stop_sequence" -> FinishReason.STOP_SEQUENCE;
             case TOOL_USE -> FinishReason.TOOL_USE;
@@ -917,7 +915,10 @@ public final class AnthropicProvider implements Provider {
 
         FinishReason finishReason =
                 mapStopReason(
-                        obj.getString("stop_reason").orElse(null), obj.getObject("stop_details"));
+                        AdapterSupport.nonEmpty(obj, "stop_reason")
+                                .orElseThrow(
+                                        () -> AdapterSupport.noAnswer("Anthropic", "stop_reason")),
+                        obj.getObject("stop_details"));
         // A call cut off by the token limit: a stream never closes its block (spec §7).
         if (finishReason instanceof FinishReason.MaxTokens
                 && !content.isEmpty()
@@ -1193,7 +1194,7 @@ public final class AnthropicProvider implements Provider {
                                     chunks.add(
                                             new StreamingChunk.ProviderTool(
                                                     ProviderKind.ANTHROPIC, container)));
-            Optional<String> stopReason = deltaOpt.flatMap(d -> d.getString("stop_reason"));
+            Optional<String> stopReason = deltaOpt.flatMap(d -> AdapterSupport.nonEmpty(d, "stop_reason"));
             Optional<JsonValue.JsonObject> stopDetails =
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);

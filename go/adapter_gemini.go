@@ -936,7 +936,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	if cand == nil {
 		fr := geminiBlockReason(val)
 		if fr == nil {
-			fr = FinishReasonEndTurn{}
+			return nil, noAnswer("Gemini", "candidate or blockReason")
 		}
 		return &LlmResponse{
 			Content:      []ContentBlock{},
@@ -970,8 +970,11 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 		content = append(content, ProviderToolBlock{Provider: ProviderKindGemini, Data: data})
 	}
 
-	frRaw, hasFR := jsonString(cand, "finishReason")
-	finishReason := mapGeminiFinishReason(frRaw, hasFR)
+	frRaw := nonEmptyString(cand, "finishReason")
+	if frRaw == nil {
+		return nil, noAnswer("Gemini", "finishReason")
+	}
+	finishReason := mapGeminiFinishReason(*frRaw, true)
 	if _, isEndTurn := finishReason.(FinishReasonEndTurn); isEndTurn && sawToolCall {
 		finishReason = FinishReasonToolUse{}
 	}

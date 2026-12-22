@@ -891,11 +891,10 @@ func isAnthropicProviderTool(blockType string) bool {
 	return false
 }
 
-func mapAnthropicStopReason(stopReason string, hasReason bool, stopDetails map[string]any) FinishReason {
-	if !hasReason || stopReason == "end_turn" {
-		return FinishReasonEndTurn{}
-	}
+func mapAnthropicStopReason(stopReason string, stopDetails map[string]any) FinishReason {
 	switch stopReason {
+	case "end_turn":
+		return FinishReasonEndTurn{}
 	case "max_tokens", "model_context_window_exceeded":
 		return FinishReasonMaxTokens{}
 	case "stop_sequence":
@@ -951,9 +950,12 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 		}
 	}
 
-	stopReason, hasSR := jsonString(val, "stop_reason")
+	stopReason := nonEmptyString(val, "stop_reason")
+	if stopReason == nil {
+		return nil, noAnswer("Anthropic", "stop_reason")
+	}
 	stopDetails, _ := jsonMap(val, "stop_details")
-	finishReason := mapAnthropicStopReason(stopReason, hasSR, stopDetails)
+	finishReason := mapAnthropicStopReason(*stopReason, stopDetails)
 
 	if _, cut := finishReason.(FinishReasonMaxTokens); cut {
 		content = withoutAnthropicCutOffCall(content)
@@ -1290,7 +1292,7 @@ func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []Streaming
 	var finishReason FinishReason
 	if sr, ok := jsonString(delta, "stop_reason"); ok && sr != "" {
 		stopDetails, _ := jsonMap(delta, "stop_details")
-		finishReason = mapAnthropicStopReason(sr, true, stopDetails)
+		finishReason = mapAnthropicStopReason(sr, stopDetails)
 	}
 	var usage *TokenUsage
 	uMap, stated := jsonMap(val, "usage")

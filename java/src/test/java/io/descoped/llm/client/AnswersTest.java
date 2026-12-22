@@ -83,8 +83,8 @@ class AnswersTest {
                 new Case("an error object in a body", "openai", false, "{\"error\":{\"code\":\"server_error\",\"message\":\"busy\"}}", "transient 500 server_error: busy"),
                 new Case("an empty list of choices", "openai_compatible", false, "{\"choices\":[]}", "ok end_turn 0/0 []"),
                 new Case("an empty output", "openai", false, "{\"output\":[]}", "ok end_turn 0/0 []"),
-                new Case("an empty content", "anthropic", false, "{\"content\":[]}", "ok end_turn 0/0 []"),
-                new Case("a prompt feedback without candidates", "gemini", false, "{\"promptFeedback\":{}}", "ok end_turn 0/0 []"),
+                new Case("an empty content", "anthropic", false, "{\"content\":[],\"stop_reason\":\"end_turn\"}", "ok end_turn 0/0 []"),
+                new Case("a prompt feedback without candidates", "gemini", false, "{\"promptFeedback\":{}}", "parse"),
                 new Case("a null usageMetadata after a count", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2}}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":null}", "ok end_turn 5/2 [text]"),
                 new Case("a message_delta with null usage", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":null}\n{\"type\":\"message_stop\"}", "ok end_turn 7/1 []"),
                 new Case("a message_delta with no usage", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n{\"type\":\"message_stop\"}", "ok end_turn 7/1 []"),
@@ -155,7 +155,45 @@ class AnswersTest {
                 new Case("a refusal item, in a stream", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"refusal\",\"refusal\":\"No.\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok filtered 0/0 [text]"),
                 new Case("reasoning and text that come only in their items", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"T\"}],\"encrypted_content\":\"e\"}}\n{\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"},{\"type\":\"output_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [thinking, text, text]"),
                 new Case("text that came in deltas is not sent again", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"},{\"type\":\"output_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"},{\"type\":\"output_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [text]"),
-                new Case("text and thinking at the start of their blocks", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"t\",\"signature\":\"s\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n{\"type\":\"message_stop\"}", "ok end_turn 7/2 [thinking, text]"));
+                new Case("text and thinking at the start of their blocks", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"t\",\"signature\":\"s\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n{\"type\":\"message_stop\"}", "ok end_turn 7/2 [thinking, text]"),
+                new Case("no finishReason", "gemini", false, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}]}", "parse"),
+                new Case("no finishReason, in a stream", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}]}", "parse"),
+                new Case("no stop_reason", "anthropic", false, "{\"content\":[]}", "parse"),
+                new Case("no stop_reason, in a stream", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":2}}\n{\"type\":\"message_stop\"}", "parse"),
+                new Case("no finish_reason", "openai_compatible", false, "{\"choices\":[{\"message\":{\"content\":\"a\"}}]}", "ok end_turn 0/0 [text]"),
+                new Case("no finish_reason, in a stream", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n[DONE]", "ok end_turn 0/0 [text]"),
+                new Case("a null finishReason", "gemini", false, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]},\"finishReason\":null}]}", "parse"),
+                new Case("a null finishReason, in a stream", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]},\"finishReason\":null}]}", "parse"),
+                new Case("a null stop_reason", "anthropic", false, "{\"content\":[],\"stop_reason\":null}", "parse"),
+                new Case("a null stop_reason, in a stream", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":null},\"usage\":{\"output_tokens\":2}}\n{\"type\":\"message_stop\"}", "parse"),
+                new Case("a null finish_reason", "openai_compatible", false, "{\"choices\":[{\"message\":{\"content\":\"a\"},\"finish_reason\":null}]}", "ok end_turn 0/0 [text]"),
+                new Case("a null finish_reason, in a stream", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n[DONE]", "ok end_turn 0/0 [text]"),
+                new Case("an empty finishReason", "gemini", false, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]},\"finishReason\":\"\"}]}", "parse"),
+                new Case("an empty finishReason, in a stream", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]},\"finishReason\":\"\"}]}", "parse"),
+                new Case("an empty stop_reason", "anthropic", false, "{\"content\":[],\"stop_reason\":\"\"}", "parse"),
+                new Case("an empty stop_reason, in a stream", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"\"},\"usage\":{\"output_tokens\":2}}\n{\"type\":\"message_stop\"}", "parse"),
+                new Case("an empty finish_reason", "openai_compatible", false, "{\"choices\":[{\"message\":{\"content\":\"a\"},\"finish_reason\":\"\"}]}", "ok end_turn 0/0 [text]"),
+                new Case("an empty finish_reason, in a stream", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"content\":\"a\"},\"finish_reason\":\"\"}]}\n[DONE]", "ok end_turn 0/0 [text]"),
+                new Case("no candidate and no blockReason", "gemini", false, "{\"promptFeedback\":{},\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":3}}", "parse"),
+                new Case("no candidate and no blockReason, in a stream", "gemini", true, "{\"promptFeedback\":{},\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":3}}", "parse"),
+                new Case("no candidate and an empty blockReason", "gemini", false, "{\"promptFeedback\":{\"blockReason\":\"\"},\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":3}}", "parse"),
+                new Case("no candidate and an empty blockReason, in a stream", "gemini", true, "{\"promptFeedback\":{\"blockReason\":\"\"},\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":3}}", "parse"),
+                new Case("a response whose status is None", "openai", false, "{\"status\":null,\"output\":[]}", "ok end_turn 0/0 []"),
+                new Case("a response whose status is None, in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":null,\"output\":[]}}", "ok end_turn 0/0 []"),
+                new Case("a response whose status is ", "openai", false, "{\"status\":\"\",\"output\":[]}", "ok end_turn 0/0 []"),
+                new Case("a response whose status is , in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":\"\",\"output\":[]}}", "ok end_turn 0/0 []"),
+                new Case("a response whose status is completed", "openai", false, "{\"status\":\"completed\",\"output\":[]}", "ok end_turn 0/0 []"),
+                new Case("a response whose status is completed, in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}", "ok end_turn 0/0 []"),
+                new Case("a response whose status is incomplete", "openai", false, "{\"status\":\"incomplete\",\"output\":[]}", "ok max_tokens 0/0 []"),
+                new Case("a response whose status is incomplete, in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":\"incomplete\",\"output\":[]}}", "ok max_tokens 0/0 []"),
+                new Case("a response whose status is queued", "openai", false, "{\"status\":\"queued\",\"output\":[]}", "parse"),
+                new Case("a response whose status is queued, in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":\"queued\",\"output\":[]}}", "parse"),
+                new Case("a response whose status is in_progress", "openai", false, "{\"status\":\"in_progress\",\"output\":[]}", "parse"),
+                new Case("a response whose status is in_progress, in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":\"in_progress\",\"output\":[]}}", "parse"),
+                new Case("a response whose status is cancelled", "openai", false, "{\"status\":\"cancelled\",\"output\":[]}", "parse"),
+                new Case("a response whose status is cancelled, in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":\"cancelled\",\"output\":[]}}", "parse"),
+                new Case("a response whose status is other", "openai", false, "{\"status\":\"other\",\"output\":[]}", "parse"),
+                new Case("a response whose status is other, in a stream", "openai", true, "{\"type\":\"response.completed\",\"response\":{\"status\":\"other\",\"output\":[]}}", "parse"));
     }
 
     @ParameterizedTest
@@ -222,6 +260,7 @@ class AnswersTest {
                 switch (response.finishReason()) {
                     case FinishReason.EndTurn _ -> "end_turn";
                     case FinishReason.ToolUse _ -> "tool_use";
+                    case FinishReason.MaxTokens _ -> "max_tokens";
                     case FinishReason.Filtered _ -> "filtered";
                     default -> response.finishReason().toString();
                 };

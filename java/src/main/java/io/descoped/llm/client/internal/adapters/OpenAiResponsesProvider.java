@@ -861,6 +861,18 @@ public final class OpenAiResponsesProvider implements Provider {
                 .orElseGet(() -> "openai-call:" + UUID.randomUUID());
     }
 
+    /**
+     * Refuses a response that has not ended, such as a queued or a cancelled one; one without a
+     * status has (spec §7).
+     */
+    private static void checkEnded(String status) {
+        if (!status.isEmpty() && !"completed".equals(status) && !"incomplete".equals(status)) {
+            throw new LlmProviderError.Parse(
+                            "the Responses answer is not final: its status is " + status)
+                    .toException();
+        }
+    }
+
     /** Adds a message item's text and refusal parts, and tells whether it has a refusal. */
     private static boolean addMessage(JsonValue.JsonObject item, List<ContentBlock> content) {
         boolean refused = false;
@@ -927,6 +939,7 @@ public final class OpenAiResponsesProvider implements Provider {
         if (error.isPresent()) {
             throw classifyErrorObject(error.get(), fallbackModel).toException();
         }
+        checkEnded(status);
         boolean isIncomplete = "incomplete".equals(status);
 
         List<JsonValue> outputs =
@@ -1198,6 +1211,7 @@ public final class OpenAiResponsesProvider implements Provider {
                     if ("failed".equals(status) || "response.failed".equals(eventName)) {
                         throw failedResponseError(resp, requestedModel).toException();
                     }
+                    checkEnded(status);
                     resp.getString("model")
                             .filter(m -> !m.isEmpty())
                             .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));

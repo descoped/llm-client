@@ -763,8 +763,8 @@ def _container_data(obj: Any) -> dict[str, Any] | None:
     return {"container": container} if isinstance(container, dict) else None
 
 
-def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishReason:
-    if stop_reason is None or stop_reason == "end_turn":
+def _map_anthropic_stop_reason(stop_reason: str, stop_details: Any) -> FinishReason:
+    if stop_reason == "end_turn":
         return FinishReasonEndTurn()
     if stop_reason in ("max_tokens", "model_context_window_exceeded"):
         return FinishReasonMaxTokens()
@@ -776,9 +776,7 @@ def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishRea
         return FinishReasonPaused()
     if stop_reason == "refusal":
         return FinishReasonFiltered(reason=_refusal_category(stop_details))
-    if isinstance(stop_reason, str):
-        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
-    return FinishReasonEndTurn()
+    return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
 
 
 def _refusal_category(stop_details: Any) -> SafetyCategory:
@@ -805,7 +803,10 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     parsed = (_content_block(b) for b in entries(val.get("content")))
     content = [block for block in parsed if block is not None]
 
-    finish_reason = _map_anthropic_stop_reason(val.get("stop_reason"), val.get("stop_details"))
+    stop_reason = non_empty_str(val.get("stop_reason"))
+    if stop_reason is None:
+        raise no_answer("Anthropic", "stop_reason")
+    finish_reason = _map_anthropic_stop_reason(stop_reason, val.get("stop_details"))
     # A call cut off by the token limit: a stream never closes its block (spec §7).
     if isinstance(finish_reason, FinishReasonMaxTokens) and content and _is_call(content[-1]):
         content.pop()
@@ -1039,11 +1040,11 @@ class _AnthropicStreamTranslator:
         """The end of the answer: why it stopped, the counts so far and the container that ran
         code."""
         delta = val.get("delta")
-        stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
+        stop_reason = non_empty_str(delta.get("stop_reason")) if isinstance(delta, dict) else None
         stop_details = delta.get("stop_details") if isinstance(delta, dict) else None
         finish_reason = (
             _map_anthropic_stop_reason(stop_reason, stop_details)
-            if isinstance(stop_reason, str)
+            if stop_reason is not None
             else None
         )
         usage_val = val.get("usage")

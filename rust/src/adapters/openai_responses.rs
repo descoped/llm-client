@@ -929,6 +929,17 @@ fn function_call_start(item: &Value) -> StreamingChunk {
     }
 }
 
+/// Refuses a response that has not ended, such as a queued or a cancelled one; one without a status
+/// has (spec §7).
+fn check_ended(response: &Value) -> Result<(), LlmProviderError> {
+    match response.get("status").and_then(Value::as_str) {
+        None | Some("" | "completed" | "incomplete" | "failed") => Ok(()),
+        Some(status) => Err(LlmProviderError::parse(format!(
+            "the Responses answer is not final: its status is {status}"
+        ))),
+    }
+}
+
 /// The finish reason of a whole answer, unary or streamed (spec §7): a refusal is filtered, an
 /// incomplete answer gives its reason, and a call ends it as a tool use.
 fn answer_finish(
@@ -971,6 +982,7 @@ fn parse_responses_body(
     if let Some(error) = val.get("error").filter(|e| e.is_object()) {
         return Err(classify_error_object(error, fallback_model));
     }
+    check_ended(val)?;
     let is_incomplete = response_status == Some("incomplete");
 
     for item in val
@@ -1407,6 +1419,7 @@ impl ResponsesStreamTranslator {
         if status == "failed" || event_name == "response.failed" {
             return Err(failed_response_error(resp, &self.model));
         }
+        check_ended(resp)?;
         if let Some(m) = resp.get("model").and_then(Value::as_str)
             && !m.is_empty()
         {

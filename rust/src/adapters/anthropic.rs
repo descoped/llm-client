@@ -872,17 +872,14 @@ fn container_data(obj: Option<&Value>) -> Option<Map<String, Value>> {
     Some(Map::from_iter([("container".into(), container.clone())]))
 }
 
-fn map_anthropic_stop_reason(
-    stop_reason: Option<&str>,
-    stop_details: Option<&Value>,
-) -> FinishReason {
+fn map_anthropic_stop_reason(stop_reason: &str, stop_details: Option<&Value>) -> FinishReason {
     match stop_reason {
-        None | Some("end_turn") => FinishReason::EndTurn,
-        Some("max_tokens" | "model_context_window_exceeded") => FinishReason::MaxTokens,
-        Some("stop_sequence") => FinishReason::StopSequence,
-        Some("tool_use") => FinishReason::ToolUse,
-        Some("pause_turn") => FinishReason::Paused,
-        Some("refusal") => {
+        "end_turn" => FinishReason::EndTurn,
+        "max_tokens" | "model_context_window_exceeded" => FinishReason::MaxTokens,
+        "stop_sequence" => FinishReason::StopSequence,
+        "tool_use" => FinishReason::ToolUse,
+        "pause_turn" => FinishReason::Paused,
+        "refusal" => {
             let category = match stop_details
                 .and_then(|d| d.get("category"))
                 .and_then(Value::as_str)
@@ -898,7 +895,7 @@ fn map_anthropic_stop_reason(
             };
             FinishReason::Filtered { reason: category }
         }
-        Some(other) => FinishReason::Filtered {
+        other => FinishReason::Filtered {
             reason: SafetyCategory::Other {
                 reason: other.to_string(),
             },
@@ -1005,10 +1002,9 @@ fn parse_anthropic_body(
         }
     }
 
-    let finish_reason = map_anthropic_stop_reason(
-        val.get("stop_reason").and_then(Value::as_str),
-        val.get("stop_details"),
-    );
+    let stop_reason =
+        non_empty(val, "stop_reason").ok_or_else(|| no_answer("Anthropic", "stop_reason"))?;
+    let finish_reason = map_anthropic_stop_reason(&stop_reason, val.get("stop_details"));
     // A call cut off by the token limit: a stream never closes its block (spec §7).
     if finish_reason == FinishReason::MaxTokens
         && match content.last() {
@@ -1266,12 +1262,10 @@ impl AnthropicStreamTranslator {
                         data,
                     });
                 }
-                let stop_reason = delta
-                    .and_then(|d| d.get("stop_reason"))
-                    .and_then(Value::as_str);
+                let stop_reason = delta.and_then(|d| non_empty(d, "stop_reason"));
                 let stop_details = delta.and_then(|d| d.get("stop_details"));
                 let finish_reason =
-                    stop_reason.map(|sr| map_anthropic_stop_reason(Some(sr), stop_details));
+                    stop_reason.map(|sr| map_anthropic_stop_reason(&sr, stop_details));
                 let stated = val.get("usage").filter(|u| u.is_object());
                 self.add_usage(stated);
                 // Without a new count those of `message_start` stand (spec §7).

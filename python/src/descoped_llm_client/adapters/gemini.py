@@ -996,15 +996,10 @@ def _candidate_parts(cand: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [p for p in parts if isinstance(p, dict)]
 
 
-def _block_reason(val: Mapping[str, Any]) -> Any:
-    """Why Gemini refused the prompt, when it gives no candidate."""
-    pf = val.get("promptFeedback")
-    return pf.get("blockReason") if isinstance(pf, dict) else None
-
-
 def _refused_prompt_finish(val: Mapping[str, Any]) -> FinishReason | None:
-    """In a stream, the end of a call whose prompt Gemini refused; None when it names no reason."""
-    block_reason = non_empty_str(_block_reason(val))
+    """The end of a call whose prompt Gemini refused; None when it names no reason."""
+    pf = val.get("promptFeedback")
+    block_reason = non_empty_str(pf.get("blockReason")) if isinstance(pf, dict) else None
     return None if block_reason is None else _map_gemini_finish_reason(block_reason)
 
 
@@ -1029,15 +1024,12 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
 
     cand = _first_candidate(val)
     if cand is None:
-        block_reason = _block_reason(val)
-        finish_reason = (
-            _map_gemini_finish_reason(block_reason)
-            if isinstance(block_reason, str)
-            else FinishReasonEndTurn()
-        )
+        blocked = _refused_prompt_finish(val)
+        if blocked is None:
+            raise no_answer("Gemini", "candidate or blockReason")
         return LlmResponse(
             content=(),
-            finish_reason=finish_reason,
+            finish_reason=blocked,
             usage=usage,
             model_id=model_id,
             upstream_route=None,
@@ -1056,7 +1048,10 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     if metadata is not None:
         content.append(ProviderToolBlock(provider=ProviderKind.GEMINI, data=metadata))
 
-    finish_reason = _map_gemini_finish_reason(cand.get("finishReason"))
+    raw_fr = non_empty_str(cand.get("finishReason"))
+    if raw_fr is None:
+        raise no_answer("Gemini", "finishReason")
+    finish_reason = _map_gemini_finish_reason(raw_fr)
     saw_tool_call = any(isinstance(block, ToolUseBlock) for block in content)
     if saw_tool_call and isinstance(finish_reason, FinishReasonEndTurn):
         finish_reason = FinishReasonToolUse()
@@ -1154,8 +1149,8 @@ class _GeminiStreamTranslator:
                     self._signatures += 1
                 chunks.extend(part)
             self._grounding.add(cand)
-            raw_fr = cand.get("finishReason")
-            if isinstance(raw_fr, str):
+            raw_fr = non_empty_str(cand.get("finishReason"))
+            if raw_fr is not None:
                 chunks.extend(self._source_chunks())
                 finish_reason = _map_gemini_finish_reason(raw_fr)
         else:

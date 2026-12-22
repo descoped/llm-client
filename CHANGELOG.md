@@ -151,6 +151,11 @@ All notable changes to `descoped/llm-client` are documented here.
     input, and the rest was lost.
   - What an Anthropic stream already has at a block's start, a text, a thinking or a tool's input, is kept. An `input`
     there that is not an object is `parse`.
+  - An Anthropic answer without a `stop_reason`, a Gemini one without a `finishReason`, and a Gemini one with neither a
+    candidate nor a `blockReason` is `parse` in `dispatch` too, also when the field is empty. They were `end_turn`: both
+    vendors leave the field out only of an answer that is not finished.
+  - A Responses answer whose status is `queued`, `in_progress`, `cancelled` or unknown is `parse`. It was an empty or
+    partial answer that ended as `end_turn`, also with `background: true` in the provider options.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

@@ -1133,6 +1133,12 @@ impl Grounding {
     }
 }
 
+/// Why Gemini blocked a prompt that it gave no candidate for, when it says so.
+fn block_reason(val: &Value) -> Option<FinishReason> {
+    let reason = non_empty(val.get("promptFeedback")?, "blockReason")?;
+    Some(map_gemini_finish_reason(Some(&reason)))
+}
+
 fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, LlmProviderError> {
     if let Some(err) = val.get("error").and_then(Value::as_object) {
         return Err(stream_error(err, fallback_model));
@@ -1150,14 +1156,8 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
         return Err(no_answer("Gemini", "candidates"));
     }
     let Some(cand) = candidates.and_then(|c| c.first()) else {
-        let finish_reason = match val
-            .get("promptFeedback")
-            .and_then(|p| p.get("blockReason"))
-            .and_then(Value::as_str)
-        {
-            Some(reason) => map_gemini_finish_reason(Some(reason)),
-            None => FinishReason::EndTurn,
-        };
+        let finish_reason =
+            block_reason(val).ok_or_else(|| no_answer("Gemini", "candidate or blockReason"))?;
         return Ok(LlmResponse {
             content: Vec::new(),
             finish_reason,
@@ -1267,8 +1267,9 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
         });
     }
 
-    let mut finish_reason =
-        map_gemini_finish_reason(cand.get("finishReason").and_then(Value::as_str));
+    let finish =
+        non_empty(cand, "finishReason").ok_or_else(|| no_answer("Gemini", "finishReason"))?;
+    let mut finish_reason = map_gemini_finish_reason(Some(&finish));
     if saw_tool_call && matches!(finish_reason, FinishReason::EndTurn) {
         finish_reason = FinishReason::ToolUse;
     }
@@ -1411,8 +1412,8 @@ impl GeminiStreamTranslator {
                 }
             }
             self.grounding.add(cand);
-            if let Some(fr) = cand.get("finishReason").and_then(Value::as_str) {
-                finish_reason = Some(map_gemini_finish_reason(Some(fr)));
+            if let Some(fr) = non_empty(cand, "finishReason") {
+                finish_reason = Some(map_gemini_finish_reason(Some(&fr)));
                 let citations = self.grounding.citations();
                 chunks.extend(
                     citations
@@ -1427,12 +1428,8 @@ impl GeminiStreamTranslator {
                     });
                 }
             }
-        } else if let Some(reason) = val
-            .get("promptFeedback")
-            .and_then(|p| p.get("blockReason"))
-            .and_then(Value::as_str)
-        {
-            finish_reason = Some(map_gemini_finish_reason(Some(reason)));
+        } else {
+            finish_reason = block_reason(&val);
         }
 
         let usage = val

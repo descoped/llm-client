@@ -960,6 +960,13 @@ class _ResponseOutput:
         )
 
 
+def _check_ended(status: Any) -> None:
+    """Refuse a response that has not ended, such as a queued or a cancelled one; one without a
+    status has (spec §7)."""
+    if non_empty_str(status) is not None and status not in ("completed", "incomplete"):
+        raise LlmProviderError.parse(f"the Responses answer is not final: its status is {status}")
+
+
 def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     status = val.get("status")
     if status == "failed":
@@ -967,6 +974,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     error = val.get("error")
     if isinstance(error, dict):
         raise _classify_error_object(error, fallback_model)
+    _check_ended(status)
     if not isinstance(val.get("output"), list):
         raise no_answer("Responses", "output")
     output = _ResponseOutput()
@@ -1242,6 +1250,7 @@ class _ResponsesStreamTranslator:
         status = resp.get("status")
         if status == "failed" or event_name == _RESPONSE_FAILED:
             raise _failed_response_error(resp, self._model)
+        _check_ended(status)
         model = non_empty_str(resp.get("model"))
         if model is not None:
             chunks.append(ModelIdChunk(model=model))

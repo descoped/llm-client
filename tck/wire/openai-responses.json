@@ -918,6 +918,44 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-unary-queued",
+      "description": "With `background: true` OpenAI answers at once with a response that is still queued: it is no answer",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "provider_options": { "background": true }
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "created_at": 1766400000,
+              "status": "queued",
+              "background": true,
+              "error": null,
+              "incomplete_details": null,
+              "model": "gpt-6-luna",
+              "output": [],
+              "usage": null
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
       "id": "wire/openai-responses/streaming-adjacent-reasoning-items",
       "description": "The same items on a stream: thinking_stop keeps the blocks apart",
       "mode": "stream",

@@ -802,6 +802,16 @@ func parseResponsesUsage(usageVal map[string]any) TokenUsage {
 	}
 }
 
+// checkResponseEnded refuses a response that has not ended, such as a queued or a cancelled one; one without
+// a status has (spec §7).
+func checkResponseEnded(status string) error {
+	switch status {
+	case "", "completed", "incomplete":
+		return nil
+	}
+	return NewParseError("the Responses answer is not final: its status is " + status)
+}
+
 func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
 	statusStr, _ := jsonString(val, "status")
 	if statusStr == "failed" {
@@ -810,6 +820,9 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 
 	if errObj, ok := jsonMap(val, "error"); ok {
 		return nil, classifyErrorObject(errObj, fallbackModel)
+	}
+	if err := checkResponseEnded(statusStr); err != nil {
+		return nil, err
 	}
 
 	output := responsesOutput{content: []ContentBlock{}}
@@ -1404,6 +1417,9 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	status, _ := jsonString(resp, "status")
 	if status == "failed" || eventName == eventResponseFailed {
 		return nil, failedResponseError(resp, t.model)
+	}
+	if err := checkResponseEnded(status); err != nil {
+		return nil, err
 	}
 	chunks := responsesModelChunks(resp)
 	incomplete := status == "incomplete" || eventName == "response.incomplete"
