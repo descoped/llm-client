@@ -53,6 +53,7 @@ import {
   nonNegIntField,
   parseVendorJson,
   requireWellFormedJson,
+  vendorText,
 } from "./shared.js";
 import { withOptions } from "./provider_options.js";
 
@@ -72,9 +73,6 @@ const CONTEXT_EXCEEDED_PHRASES = [
   "the prompt is longer than the context length",
   "prompt tokens exceed max_num_batched_tokens",
 ] as const;
-
-/** A JSON body is read as UTF-8 as it is: a byte order mark is not JSON (RFC 8259 §8.1). */
-const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export class SystemOneProvider implements Provider {
   readonly #profile: ProviderProfile;
@@ -393,14 +391,7 @@ function readAnswers(request: DecisionRequest, answers: unknown): Answer[] {
  * is nested no more than `MAX_STATE_DEPTH` levels deep (`spec/v0.1.md` §7.6).
  */
 function readUniqueKeys(raw: Uint8Array): unknown {
-  let text: string;
-  try {
-    text = strictDecoder.decode(raw);
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid decision JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  const text = vendorText(raw, "decision");
   // The scan comes first, so that JSON.parse never descends into a body nested deeper than the bound.
   const fault = structureFault(text);
   if (fault !== undefined) {

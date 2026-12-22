@@ -442,6 +442,10 @@ fn is_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
+/// The longest label and host name DNS carries (RFC 1035 section 2.3.4).
+const MAX_LABEL: usize = 63;
+const MAX_NAME: usize = 253;
+
 /// Whether `host` is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3): labels of
 /// letters, digits, `-` and `_`, with no `-` at either end, and one trailing dot allowed. A host
 /// whose last label is a number, in decimal or as `0x` hex, can only be an IPv4 address.
@@ -455,15 +459,16 @@ fn is_host(host: &str) -> bool {
     if name.rsplit('.').next().is_some_and(is_number) {
         return host.parse::<Ipv4Addr>().is_ok();
     }
-    name.split('.').all(|label| {
-        !label.is_empty()
-            && is_ascii_or_punycode(label)
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    })
+    name.len() <= MAX_NAME
+        && name.split('.').all(|label| {
+            (1..=MAX_LABEL).contains(&label.len())
+                && is_ascii_or_punycode(label)
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
 }
 
 /// Whether URL parsers read a host's last label as a number, and the host as an IPv4 address

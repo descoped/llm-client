@@ -63,16 +63,25 @@ _NUMBER_RE = re.compile(r"[0-9]+|0[xX][0-9A-Fa-f]*")
 _PATH_RE = re.compile(r"(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9A-Fa-f]{2})*")
 
 
+#: The longest label and host name DNS carries (RFC 1035 section 2.3.4).
+_MAX_LABEL = 63
+_MAX_NAME = 253
+
+
 def _is_host(host: str) -> bool:
     """Whether ``host`` is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3):
     labels of letters, digits, ``-`` and ``_``, with no ``-`` at either end, and one trailing dot
     allowed."""
     if host.startswith("["):
         return _is_address(IPv6Address, host[1:-1])
-    labels = host.removesuffix(".").split(".")
+    name = host.removesuffix(".")
+    labels = name.split(".")
     if _NUMBER_RE.fullmatch(labels[-1]):
         return _is_address(IPv4Address, host)
-    return all(_LABEL_RE.fullmatch(label) and _is_ascii_or_punycode(label) for label in labels)
+    return len(name) <= _MAX_NAME and all(
+        len(label) <= _MAX_LABEL and _LABEL_RE.fullmatch(label) and _is_ascii_or_punycode(label)
+        for label in labels
+    )
 
 
 def _is_ascii_or_punycode(label: str) -> bool:

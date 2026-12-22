@@ -603,6 +603,12 @@ func isLoopbackHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
+// The longest label and host name DNS carries (RFC 1035 section 2.3.4).
+const (
+	maxHostLabel = 63
+	maxHostName  = 253
+)
+
 // isURLHost reports whether host is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3): labels of
 // letters, digits, - and _, with no - at either end, and one trailing dot allowed.
 func isURLHost(host string) bool {
@@ -615,7 +621,9 @@ func isURLHost(host string) bool {
 		addr, err := netip.ParseAddr(host)
 		return err == nil && addr.Is4()
 	}
-	return !slices.ContainsFunc(labels, func(label string) bool { return !urlLabel.MatchString(label) || !isASCIIOrPunycode(label) })
+	return len(strings.TrimSuffix(host, ".")) <= maxHostName && !slices.ContainsFunc(labels, func(label string) bool {
+		return len(label) > maxHostLabel || !urlLabel.MatchString(label) || !isASCIIOrPunycode(label)
+	})
 }
 
 func isValidIdentifier(s string) bool {

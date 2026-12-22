@@ -168,6 +168,10 @@ function isLoopbackHost(host: string): boolean {
   return host.toLowerCase() === "localhost" || host === "127.0.0.1" || host === "[::1]";
 }
 
+/** The longest label and host name DNS carries (RFC 1035 section 2.3.4). */
+const MAX_LABEL = 63;
+const MAX_NAME = 253;
+
 /**
  * Whether `host` is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3): labels of
  * letters, digits, `-` and `_`, with no `-` at either end, and one trailing dot allowed. A host whose
@@ -178,13 +182,21 @@ function isHost(host: string): boolean {
   if (host.startsWith("[")) {
     return isIPv6(host.slice(1, -1));
   }
-  const labels = (host.endsWith(".") ? host.slice(0, -1) : host).split(".");
+  const name = host.endsWith(".") ? host.slice(0, -1) : host;
+  const labels = name.split(".");
   if (/^(?:\d+|0[xX][\da-fA-F]*)$/.test(labels.at(-1)!)) {
     return isIPv4(host);
   }
-  return labels.every(
-    (label) =>
-      /^[\w-]+$/.test(label) && !label.startsWith("-") && !label.endsWith("-") && isAsciiOrPunycode(label),
+  return (
+    name.length <= MAX_NAME &&
+    labels.every(
+      (label) =>
+        label.length <= MAX_LABEL &&
+        /^[\w-]+$/.test(label) &&
+        !label.startsWith("-") &&
+        !label.endsWith("-") &&
+        isAsciiOrPunycode(label),
+    )
   );
 }
 

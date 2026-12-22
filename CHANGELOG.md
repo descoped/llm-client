@@ -71,6 +71,14 @@ All notable changes to `descoped/llm-client` are documented here.
     longer names the provider.
   - Go's `ChatOnly`, embedded by a provider of your own, is now `NoCalls`, which has none of the call interfaces; the
     provider defines the ones it has. Java's one-argument `dispatch` and `dispatchStream` overloads are on `Chat`.
+- **All five languages:** `context_exceeded` has no `limit_tokens` and `requested_tokens` any more: no provider's error
+  filled them. In Go, `NewContextExceededError` takes the model only, and in Java `ContextExceeded` has one component.
+- **All five languages:** a `base_url` is judged as written, by the same rules everywhere ([the
+  specification](spec/v0.1.md#23-providerprofile-and-profileerror)). Port 0, a host that looks like an IPv4 address
+  and is none (`1.2.3.999`), an empty label (`gw..example`), a label that starts or ends with `-`, a character no host
+  name has, an `xn--` label that is not the Punycode of a name (`xn--a`), and a path with a broken percent escape or a
+  character that must be percent-encoded are `invalid_base_url`. Each was accepted in some languages and refused in
+  others. A label longer than 63 characters or a name longer than 253 is refused too.
 
 ### Fixed
 
@@ -124,18 +132,11 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** `max_tokens`, `top_k`, `max_uses`, `max_content_tokens` and `max_results` have one upper
   bound, 2147483647, and a larger value is `configuration`, read from JSON or set in code. Each language had its own
   bound or none.
-- **All five languages:** a `base_url` is judged as written, by the same rules everywhere ([the
-  specification](spec/v0.1.md#23-providerprofile-and-profileerror)). Port 0, a host that looks like an IPv4 address
-  and is none (`1.2.3.999`), an empty label (`gw..example`), a label that starts or ends with `-`, a character no host
-  name has, an `xn--` label that is not the Punycode of a name (`xn--a`), and a path with a broken percent escape or a
-  character that must be percent-encoded are `invalid_base_url`. Each was accepted in some languages and refused in
-  others.
 - **Go and Java:** bytes in a stream that are not UTF-8 are replaced as the WHATWG decoder replaces them, as in the
   other languages: Go wrote one U+FFFD for a whole run of them, and Java one for an encoded surrogate instead of three.
-- **All five languages:** `context_exceeded` has no `limit_tokens` and `requested_tokens` any more: no provider's error
-  filled them. In Go, `NewContextExceededError` takes the model only, and in Java `ContextExceeded` has one component.
-- **Go:** a request or a cassette whose JSON form is refused is an `LlmProviderError` of kind `configuration`, as in
-  TypeScript, Python and Java. It was a plain error.
+- **Go:** a request or a cassette whose JSON holds an unknown key or a wrong value is an `LlmProviderError` of kind
+  `configuration`, as in TypeScript, Python and Java. It was a plain error. Text that is no JSON is still refused by
+  `encoding/json` itself, with its own error.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

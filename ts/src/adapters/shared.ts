@@ -153,13 +153,16 @@ export function sumTokenCounts(...counts: number[]): number {
  * `parse`, as text that is not JSON does (spec §7, "Encoding of vendor JSON"). `what` names the answer.
  */
 export function parseVendorBody(raw: Uint8Array, what: string): unknown {
-  let text: string;
+  return parseVendorJson(vendorText(raw, what), what);
+}
+
+/** The text of the body of a `2xx` answer; bytes that are not UTF-8 fail as `parse`. */
+export function vendorText(raw: Uint8Array, what: string): string {
   try {
-    text = strictDecoder.decode(raw);
+    return strictDecoder.decode(raw);
   } catch (err) {
     throw invalidJson(what, err);
   }
-  return parseVendorJson(text, what);
 }
 
 /**

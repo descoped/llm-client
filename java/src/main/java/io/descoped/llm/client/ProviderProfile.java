@@ -452,6 +452,11 @@ public final class ProviderProfile {
 
     private static final Pattern PORT = Pattern.compile("0*[1-9][0-9]{0,4}");
 
+    /** The longest label and host name DNS carries (RFC 1035 section 2.3.4). */
+    private static final int MAX_LABEL = 63;
+
+    private static final int MAX_NAME = 253;
+
     private static final Pattern LABEL =
             Pattern.compile("[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?");
 
@@ -582,11 +587,13 @@ public final class ProviderProfile {
         if (NUMBER.matcher(labels.getLast()).matches()) {
             return IPV4.matcher(host).matches();
         }
-        return labels.stream()
-                .allMatch(
-                        label ->
-                                LABEL.matcher(label).matches()
-                                        && Punycode.isAsciiOrPunycode(label));
+        return name.length() <= MAX_NAME
+                && labels.stream()
+                        .allMatch(
+                                label ->
+                                        label.length() <= MAX_LABEL
+                                                && LABEL.matcher(label).matches()
+                                                && Punycode.isAsciiOrPunycode(label));
     }
 
     private static boolean isValidIdentifier(String s) {
