@@ -82,7 +82,9 @@ a pending publisher. So, once per new package, before its first release:
   --access public`). Then, in the package's settings on npmjs.com, add the trusted publisher: repository
   `descoped/llm-client`, the package's workflow (for example `publish-otel-ts.yml`), environment `npm`, and under
   Allowed actions `npm publish`: npm allows only `npm stage publish` unless it is chosen, and the workflow publishes
-  directly.
+  directly. A new trusted publisher expires unless a publish through it succeeds within 2 days, so add it right before
+  a release that publishes the package. The first publish through it makes it permanent. An expired one cannot be
+  renewed: delete it and add a new one.
 - **PyPI:** before the release, add a pending publisher on pypi.org (Your account, Publishing): the project name (for
   example `descoped-llm-client-otel`), owner `descoped`, repository `llm-client`, the package's workflow (for example
   `publish-otel-python.yml`), environment `pypi`. The workflow's first upload creates the project.
@@ -119,6 +121,8 @@ publishing.
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
     whose public key with subkey and verified user ID is on `keys.openpgp.org`), `CENTRAL_TOKEN_USER`,
     `CENTRAL_TOKEN_PASSWORD` for `release.yml`.
+- On npmjs.com, the trusted publisher of each npm package the release publishes is not marked `Expired`. npm checks it
+  only when a version is uploaded, so no dry run shows it.
 - `publish-rust.yml`, `publish-ts.yml`, `publish-python.yml` and their OpenTelemetry counterparts read no registry
   token: they publish through OIDC trusted publishing for crates.io (environment `crates-io`), npm (environment `npm`,
   with `--provenance --access public`) and PyPI (environment `pypi`). A package's first version needs the steps in
@@ -273,6 +277,6 @@ gh workflow run ci.yml --ref main
   the target commit).
 - **An OpenTelemetry package stops because its client is not on the registry:** publish the client first
   (`publish-rust.yml`, `publish-go.yml`), then rerun.
-- **The first publish of a new package fails with a trusted-publishing error:** the package has no trusted publisher
-  yet, or on npm one that does not allow `npm publish` (a `404` on the upload, after the provenance is signed); see
+- **A publish fails with a trusted-publishing error:** the package has no trusted publisher yet, or on npm one that has
+  expired or does not allow `npm publish` (a `404` on the upload, after the provenance is signed); see
   [First release of a new package](#first-release-of-a-new-package).
