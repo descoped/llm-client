@@ -21,7 +21,7 @@ import {
   type RetryWait,
 } from "./observer.js";
 import type { ProviderKind, ProviderProfile } from "./profile.js";
-import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
+import { providerClosed, type ChunkStream, type ResolvedClientOptions } from "./provider.js";
 import { Secrets } from "./redact.js";
 import type { RetryContext } from "./retry.js";
 import { compareCodeUnits } from "./routing.js";
@@ -286,24 +286,40 @@ export function captureSafeHeaders(headers: ResponseHeaders): Record<string, str
   return safe;
 }
 
-function sleepCancellable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(LlmClientError.cancelled());
-  }
-  if (ms <= 0) {
-    return Promise.resolve();
-  }
+/** Waits `ms`; ends at once as `cancelled` when `signal` aborts and as `configuration` when `closed` does. */
+function sleepCancellable(ms: number, signal: AbortSignal | undefined, closed: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const onAbort = (): void => {
+    const settle = (done: () => void): void => {
       clearTimeout(timer);
-      reject(LlmClientError.cancelled());
+      unwatch();
+      done();
     };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, Math.min(ms, MAX_TIMER_MS));
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => settle(resolve), Math.min(Math.max(ms, 0), MAX_TIMER_MS));
+    const unwatch = onEnded(signal, closed, (error) => settle(() => reject(error)));
   });
+}
+
+/** The error of a wait the caller or the provider has ended: a cancellation wins over the close. */
+function endedError(signal: AbortSignal | undefined, closed: AbortSignal): LlmClientError | undefined {
+  if (signal?.aborted === true) {
+    return LlmClientError.cancelled();
+  }
+  return closed.aborted ? providerClosed() : undefined;
+}
+
+/** Calls `ended` when the caller cancels or the provider closes; the returned function stops watching. */
+function onEnded(
+  signal: AbortSignal | undefined,
+  closed: AbortSignal,
+  ended: (error: LlmClientError) => void,
+): () => void {
+  const onAbort = (): void => ended(endedError(signal, closed)!);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  closed.addEventListener("abort", onAbort, { once: true });
+  return () => {
+    signal?.removeEventListener("abort", onAbort);
+    closed.removeEventListener("abort", onAbort);
+  };
 }
 
 function concatUint8Arrays(chunks: readonly Uint8Array[], totalLength: number): Uint8Array {
@@ -867,19 +883,17 @@ function isPermit(value: unknown): value is Permit {
 }
 
 /**
- * Asks `limiter` to admit an attempt. The limiter's signal aborts when the call is cancelled or a
- * unary call's deadline passes; a cancellation wins at once even if the limiter ignores it, and a
+ * Asks `limiter` to admit an attempt. The limiter's signal aborts when the call is cancelled, the provider
+ * is `closed` or a unary call's deadline passes; the wait ends at once even if the limiter ignores it, and a
  * place granted after the call gave up is released as cancelled.
  */
 function acquirePermit(
   limiter: Limiter,
   info: CallInfo,
   signal: AbortSignal | undefined,
+  closed: AbortSignal,
   bounds: Bounds,
 ): Promise<Permit> {
-  if (signal?.aborted === true) {
-    return Promise.reject(LlmClientError.cancelled());
-  }
   const controller = new AbortController();
   return new Promise<Permit>((resolve, reject) => {
     let settled = false;
@@ -892,7 +906,7 @@ function acquirePermit(
       if (timer !== undefined) {
         clearTimeout(timer);
       }
-      signal?.removeEventListener("abort", onAbort);
+      unwatch();
       return true;
     };
     const giveUp = (error: LlmClientError): void => {
@@ -901,8 +915,7 @@ function acquirePermit(
         reject(error);
       }
     };
-    const onAbort = (): void => giveUp(LlmClientError.cancelled());
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const unwatch = onEnded(signal, closed, giveUp);
     if (bounds.deadlineMs !== undefined) {
       const remaining = Math.max(0, bounds.deadlineMs - performance.now());
       timer = setTimeout(
@@ -945,6 +958,7 @@ export class HttpEgress {
   readonly #provider: string;
   readonly #kind: ProviderKind;
   readonly #credential: () => ProviderCredential | undefined;
+  readonly #closing = new AbortController();
 
   /**
    * An egress for a provider's profile: the retry policy and the limiter are told its id and kind. `credential`
@@ -965,6 +979,11 @@ export class HttpEgress {
     this.#provider = profile.id;
     this.#kind = profile.kind;
     this.#credential = credential;
+  }
+
+  /** Sends nothing from now on: a call that waits to send ends as `configuration`, one already sent runs on (spec §1.7). */
+  close(): void {
+    this.#closing.abort();
   }
 
   /** The call's own copies of every secret it sends. */
@@ -1118,8 +1137,9 @@ export class HttpEgress {
     classify: ClassifyError,
   ): Promise<AcceptedHead> {
     for (let attempt = 1; ; attempt++) {
-      if (signal?.aborted) {
-        throw LlmClientError.cancelled();
+      const ended = endedError(signal, this.#closing.signal);
+      if (ended !== undefined) {
+        throw ended;
       }
       const { permit, queuedMs } = await this.#admit(signal, call, bounds);
       let stepTimeoutMs: number;
@@ -1267,7 +1287,7 @@ export class HttpEgress {
     }
     const info = this.#callInfo(call);
     const startedMs = performance.now();
-    const permit = await acquirePermit(limiter, info, signal, bounds);
+    const permit = await acquirePermit(limiter, info, signal, this.#closing.signal, bounds);
     return { permit: new PermitGuard(permit), queuedMs: performance.now() - startedMs };
   }
 
@@ -1313,24 +1333,26 @@ export class HttpEgress {
   }
 
   /**
-   * Sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline ends at the
-   * deadline as `upstream_timeout`.
+   * Sleeps a retry's delay; a cancellation or the provider's close ends it at once. A wait that would outlast
+   * a unary call's deadline ends at the deadline as `upstream_timeout`.
    */
   async #wait(signal: AbortSignal | undefined, bounds: Bounds, delayMs: number): Promise<void> {
+    const closed = this.#closing.signal;
+    const ended = endedError(signal, closed);
+    if (ended !== undefined) {
+      throw ended;
+    }
     if (delayMs === 0) {
       return;
     }
     if (bounds.deadlineMs !== undefined) {
-      if (signal?.aborted) {
-        throw LlmClientError.cancelled();
-      }
       const remaining = this.#remaining(bounds);
       if (delayMs >= remaining) {
-        await sleepCancellable(remaining, signal);
+        await sleepCancellable(remaining, signal, closed);
         throw LlmClientError.upstreamTimeout(bounds.phase);
       }
     }
-    await sleepCancellable(delayMs, signal);
+    await sleepCancellable(delayMs, signal, closed);
   }
 
   /**

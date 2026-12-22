@@ -8884,6 +8884,232 @@
           }
         ]
       }
+    },
+    {
+      "id": "wire/openai-chat/err-closed-while-reading-error-that-repeats-the-key",
+      "description": "A provider closed in the middle of an error that repeats the key: its own copy is wiped, and the call still keeps the key out of its error",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "stream_chunks": [
+              {
+                "data": "{\"error\":{\"message\":\"Authentic"
+              },
+              {
+                "delay_ms": 900,
+                "data": "ation Error, received key sk-compat\",\"type\":\"auth_error\",\"param\":null,\"code\":\"401\"}}"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "401: Authentication Error, received key <redacted:api_key>"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "compat-stream",
+              "provider_kind": "openai_compatible",
+              "model": "gpt-6-luna"
+            }
+          },
+          {
+            "release": {
+              "http_status": 401,
+              "error": {
+                "kind": "status",
+                "status": 401
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 401
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "compat-stream",
+            "provider_kind": "openai_compatible",
+            "model": "gpt-6-luna",
+            "outcome": "error",
+            "error_kind": "status",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key",
+      "description": "An error event that repeats the key after the provider was closed is redacted too",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": ": connected\n\n"
+              },
+              {
+                "delay_ms": 900,
+                "data": "data: {\"error\": {\"message\": \"upstream refused key sk-compat\", \"code\": 401}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          }
+        ],
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "upstream refused key <redacted:api_key>"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "compat-stream",
+              "provider_kind": "openai_compatible",
+              "model": "gpt-6-luna"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "status",
+                "status": 401
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "compat-stream",
+            "provider_kind": "openai_compatible",
+            "model": "gpt-6-luna",
+            "outcome": "error",
+            "error_kind": "status",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
     }
   ]
 }

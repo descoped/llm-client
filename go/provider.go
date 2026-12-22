@@ -173,7 +173,10 @@ type chunkReader[C any] struct {
 	closeOnce sync.Once
 	closeFn   func()
 	kind      chunkKind[C]
-	watch     *streamWatch // set only by an observed provider
+	// settle is told what the consumer read last, before it gets it: the error, or nil for the end. Nil for a caller's
+	// own sequence.
+	settle func(error)
+	watch  *streamWatch // set only by an observed provider
 }
 
 func newChunkReader[C any](ctx context.Context, ch <-chan chunkItem[C], closeFn func(), kind chunkKind[C]) *chunkReader[C] {
@@ -258,6 +261,15 @@ func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
 	if s.done || s.closed.Load() {
 		return chunkItem[C]{}, false
 	}
+	item, ok := s.take()
+	if s.done && s.settle != nil {
+		s.settle(item.err)
+	}
+	return item, ok
+}
+
+// take is receive for a stream that has not ended; it sets done at what ends it.
+func (s *chunkReader[C]) take() (chunkItem[C], bool) {
 	cancelled := chunkItem[C]{err: NewCancelledError()}
 	if s.ctx.Err() != nil {
 		s.done = true

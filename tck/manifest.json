@@ -1137,6 +1137,7 @@
         "wire/embeddings/err-empty-input-type",
         "wire/embeddings/err-already-cancelled",
         "wire/embeddings/err-closed",
+        "wire/embeddings/closed-while-waiting-for-response",
         "wire/embeddings/compat-provider-options",
         "wire/embeddings/gemini-provider-options",
         "wire/embeddings/err-provider-options-gemini",
@@ -1272,6 +1273,8 @@
         "wire/list-models/err-gemini-vertex-configuration",
         "wire/list-models/err-already-cancelled",
         "wire/list-models/err-closed-provider",
+        "wire/list-models/err-closed-while-reading-first-page",
+        "wire/list-models/err-closed-between-pages",
         "wire/list-models/err-anthropic-missing-last-id",
         "wire/list-models/err-gemini-repeated-page-token",
         "wire/list-models/err-anthropic-repeated-last-id",
@@ -1392,7 +1395,9 @@
         "wire/openai-chat/err-401-repeats-the-key",
         "wire/openai-chat/err-500-repeats-the-key",
         "wire/openai-chat/err-stream-401-repeats-the-key",
-        "wire/openai-chat/err-stream-error-event-repeats-the-key"
+        "wire/openai-chat/err-stream-error-event-repeats-the-key",
+        "wire/openai-chat/err-closed-while-reading-error-that-repeats-the-key",
+        "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key"
       ]
     },
     {
@@ -1484,6 +1489,8 @@
         "wire/openai-responses/scripted-invalid-decision-is-internal",
         "wire/openai-responses/recording-limiter-stream-drained",
         "wire/openai-responses/recording-limiter-stream-abandoned",
+        "wire/openai-responses/recording-limiter-stream-abandoned-after-answer-arrived",
+        "wire/openai-responses/recording-limiter-stream-abandoned-before-error-read",
         "wire/openai-responses/err-stream-error-event-server-error",
         "wire/openai-responses/err-stream-error-event-overloaded",
         "wire/openai-responses/err-stream-error-event-api-error-type",
@@ -1494,6 +1501,26 @@
         "wire/openai-responses/err-stream-error-event-insufficient-quota",
         "wire/openai-responses/err-redirect-307-stream-not-followed",
         "wire/openai-responses/err-closed-while-waiting-for-admission",
+        "wire/openai-responses/closed-while-waiting-for-response",
+        "wire/openai-responses/closed-twice-while-waiting-for-response",
+        "wire/openai-responses/closed-while-reading-body",
+        "wire/openai-responses/err-closed-while-reading-error-body",
+        "wire/openai-responses/err-closed-before-retryable-status",
+        "wire/openai-responses/err-closed-before-retryable-transport-error",
+        "wire/openai-responses/err-closed-while-waiting-for-retry",
+        "wire/openai-responses/err-closed-while-waiting-in-limiter",
+        "wire/openai-responses/err-stream-closed-provider-while-waiting-in-limiter",
+        "wire/openai-responses/stream-closed-provider-while-waiting-for-head",
+        "wire/openai-responses/stream-closed-provider-while-waiting-for-chunk",
+        "wire/openai-responses/stream-closed-provider-before-first-read",
+        "wire/openai-responses/stream-closed-provider-while-consumer-pauses",
+        "wire/openai-responses/err-stream-closed-provider-then-idle",
+        "wire/openai-responses/stream-closed-provider-then-abandoned",
+        "wire/openai-responses/err-cancelled-after-provider-closed",
+        "wire/openai-responses/err-cancelled-before-provider-closed",
+        "wire/openai-responses/err-stream-cancelled-after-provider-closed",
+        "wire/openai-responses/err-cancel-while-waiting-in-limiter",
+        "wire/openai-responses/err-cancel-stream-before-first-read",
         "wire/openai-responses/reasoning-max",
         "wire/openai-responses/request-required-tool",
         "wire/openai-responses/err-two-system-messages",
@@ -1823,6 +1850,8 @@
         "wire/speech/err-stream-compat-not-audio-slow",
         "wire/speech/err-stream-gemini-error-event",
         "wire/speech/err-stream-closed",
+        "wire/speech/stream-closed-provider-while-waiting-for-audio",
+        "wire/speech/err-stream-closed-provider-while-reading-refused-body",
         "wire/speech/err-gemini-body-not-utf8",
         "wire/speech/err-gemini-lone-surrogate",
         "wire/speech/err-stream-gemini-lone-surrogate"
@@ -2023,47 +2052,72 @@
     {
       "case": "vectors/cassette/replay-closed-configuration",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/embeddings/err-closed",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/decisions/err-closed",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/openai-responses/err-closed-while-waiting-for-admission",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/openai-responses/err-closed-before-retryable-status",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/openai-responses/err-closed-before-retryable-transport-error",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/openai-responses/err-closed-while-waiting-for-retry",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/openai-responses/err-closed-while-waiting-in-limiter",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/openai-responses/err-stream-closed-provider-while-waiting-in-limiter",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/preflight/err-closed-provider",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/transcription/err-closed",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/images/err-closed",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/speech/err-closed",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/speech/err-stream-closed",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/preflight/err-mcp-authorization-closed",
@@ -2103,17 +2157,22 @@
     {
       "case": "wire/preflight/err-closed-provider-stream",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
       "case": "wire/list-models/err-closed-provider",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
     {
-      "case": "wire/preflight/order-cancelled-before-closed",
+      "case": "wire/list-models/err-closed-while-reading-first-page",
       "languages": ["rust"],
-      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/list-models/err-closed-between-pages",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     }
   ]
 }

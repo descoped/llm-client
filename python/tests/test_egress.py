@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import gc
 import gzip
 import json
 import socket
@@ -30,13 +31,23 @@ from descoped_llm_client import (
     LlmProviderError,
     LlmRequest,
     Message,
+    OpenAiChatProvider,
     Provider,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
     RecordingProvider,
     ToolDefinition,
     openai_compatible,
     request_digest,
 )
-from descoped_llm_client.egress import PermitGuard, ResponseStream, StreamHead, cancel_or
+from descoped_llm_client.egress import (
+    HttpEgress,
+    PermitGuard,
+    ResponseStream,
+    StreamHead,
+    cancel_or,
+)
 from descoped_llm_client.observed import ObservedStream
 
 ANSWER = json.dumps(
@@ -137,6 +148,11 @@ def _chat(provider: Provider) -> Chat:
     chat = provider.chat()
     assert chat is not None
     return chat
+
+
+def _client_of(provider: Provider) -> httpx.AsyncClient:
+    assert isinstance(provider, OpenAiChatProvider)
+    return provider._egress._client
 
 
 async def _stream(provider: Provider) -> ResponseStream:
@@ -366,7 +382,10 @@ async def test_a_read_that_gets_a_chunk_after_the_close_ends_the_decoder_too() -
         finally:
             ended = True
 
-    stream = ResponseStream(StreamHead(httpx.Response(200), PermitGuard(None)), chunks())
+    profile = ProviderProfile.create(ProviderProfileParams(id="p", kind=ProviderKind.OPENAI))
+    egress = HttpEgress(ClientOptions(), profile, None)
+    head = StreamHead(httpx.Response(200), PermitGuard(None), egress._enter(None))
+    stream = ResponseStream(head, chunks())
     reader = asyncio.ensure_future(anext(stream))
     await asyncio.sleep(0)
     await stream.aclose()
@@ -375,6 +394,7 @@ async def test_a_read_that_gets_a_chunk_after_the_close_ends_the_decoder_too() -
         await reader
     assert info.value.kind == "cancelled"
     assert ended
+    await egress.aclose()
 
 
 async def test_a_recorder_digests_the_request_as_it_was_when_the_call_began() -> None:
@@ -432,3 +452,85 @@ async def test_a_read_that_starts_while_the_stream_closes_leaves_the_call_abando
             _, read = await asyncio.gather(stream.aclose(), anext(stream), return_exceptions=True)
     assert isinstance(read, StopAsyncIteration)
     assert observer.ended == [CallOutcome.ABANDONED]
+
+
+@contextmanager
+def _open_streams() -> Generator[tuple[str, threading.Semaphore]]:
+    """A server of streams that send one chunk and stay open; the semaphore counts the
+    connections the client has closed."""
+    gone = threading.Semaphore(0)
+
+    def handle(conn: socket.socket) -> None:
+        try:
+            _open_stream(conn)
+        finally:
+            gone.release()
+
+    with _server(handle) as url:
+        yield url, gone
+
+
+async def _is_gone(gone: threading.Semaphore) -> bool:
+    return await asyncio.to_thread(gone.acquire, timeout=5)
+
+
+@pytest.mark.parametrize("other_loop", [False, True])
+async def test_the_client_closes_when_the_last_call_of_a_closed_provider_ends(
+    other_loop: bool,
+) -> None:
+    with _open_streams() as (url, gone):
+        provider = openai_compatible(url)
+        first, second = await _stream(provider), await _stream(provider)
+        client = _client_of(provider)
+        if other_loop:
+            await asyncio.to_thread(asyncio.run, provider.aclose())
+        else:
+            await provider.aclose()
+        await provider.aclose()
+        assert (await anext(first)).kind == "model_id"
+        await first.aclose()
+        assert await _is_gone(gone)
+        assert not client.is_closed
+        assert (await anext(second)).kind == "model_id"
+        await second.aclose()
+        assert client.is_closed
+        assert await _is_gone(gone)
+
+
+async def test_a_call_cancelled_natively_after_the_close_closes_the_client() -> None:
+    asked = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    gone = threading.Semaphore(0)
+
+    def handle(conn: socket.socket) -> None:
+        if _read_request(conn):
+            loop.call_soon_threadsafe(asked.set)
+            while conn.recv(1024):
+                pass
+            gone.release()
+
+    with _server(handle) as url:
+        provider = openai_compatible(url)
+        client = _client_of(provider)
+        call = asyncio.create_task(_chat(provider).dispatch(REQUEST))
+        await asked.wait()
+        await provider.aclose()
+        assert not client.is_closed
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert client.is_closed
+        assert await _is_gone(gone)
+
+
+async def test_a_forgotten_stream_of_a_closed_provider_closes_the_client() -> None:
+    with _open_streams() as (url, gone):
+        provider = openai_compatible(url)
+        stream = await _stream(provider)
+        client = _client_of(provider)
+        await provider.aclose()
+        assert not client.is_closed
+        del stream
+        gc.collect()
+        assert await _is_gone(gone)
+        assert client.is_closed

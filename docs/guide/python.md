@@ -35,10 +35,11 @@ See [Providers](providers.md), [Credentials](credentials.md), [Secrets](secrets.
 Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, and `system_one`) take `base_url` and
 `options` as keyword arguments. `openai_compatible` takes `base_url` first and `azure_openai` takes `endpoint` first;
 both take `options` as a keyword argument. Close every provider with `async with` or `await provider.aclose()`. Closing
-releases the `httpx.AsyncClient` pool, wipes the provider's owned secret `bytearray`, and causes later calls to raise
-`LlmProviderError` (`kind == "configuration"`). A provider and its streams belong to the event loop of its first call,
-so create one provider in each `asyncio.run`: a call from another loop raises `LlmProviderError`
-(`kind == "configuration"`), while `aclose()` works from any loop.
+wipes the provider's owned secret `bytearray`, causes later calls to raise `LlmProviderError` (`kind ==
+"configuration"`), and lets calls already sent finish; the `httpx.AsyncClient` closes with the last of them ([Closing a
+provider](providers.md#closing-a-provider)). A provider and its streams belong to the event loop of its first call, so
+create one provider in each `asyncio.run`: a call from another loop raises `LlmProviderError` (`kind ==
+"configuration"`), while `aclose()` works from any loop.
 
 For profile-driven construction, pass a `ProviderProfile` and a `ProviderCredential` (`ApiKeyCredential`,
 `OauthBearerCredential`, or `GcpAdcCredential`) to `create_provider`. Wrap credentials in `with` or call `cred.close()`

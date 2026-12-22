@@ -104,12 +104,23 @@ async def _drain_and_discard(
             await on_discard(result)
 
 
-async def _drain_cancel_task(cancel_task: asyncio.Task[None]) -> None:
-    if not cancel_task.done():
-        cancel_task.cancel()
-    # asyncio.wait never raises cancel_task's own cancellation, but a cancel aimed at the caller
+async def _drain_token_tasks(token_tasks: list[asyncio.Task[None]]) -> None:
+    for task in token_tasks:
+        task.cancel()
+    # asyncio.wait never raises a task's own cancellation, but a cancel aimed at the caller
     # while it waits here still propagates (suppressing CancelledError would swallow it).
-    await asyncio.wait((cancel_task,))
+    await asyncio.wait(token_tasks)
+
+
+def _ended(
+    cancel: CancellationToken | None, closing: CancellationToken | None
+) -> LlmProviderError | None:
+    """Why a wait ends: the caller cancelled, which wins, or the provider is closed."""
+    if cancel is not None and cancel.is_cancelled:
+        return LlmProviderError.cancelled()
+    if closing is not None and closing.is_cancelled:
+        return LlmProviderError.configuration(_PROVIDER_CLOSED)
+    return None
 
 
 async def cancel_or(
@@ -117,8 +128,11 @@ async def cancel_or(
     coro: Coroutine[Any, Any, T],
     *,
     on_discard: Callable[[T], Awaitable[None]] | None = None,
+    closing: CancellationToken | None = None,
 ) -> T:
-    """Biased cancellation race: cooperative CancellationToken wins same-poll ties.
+    """Biased cancellation race: cooperative CancellationToken wins same-poll ties. A wait before
+    a request is sent also races ``closing``, the close of its provider, which ends it as
+    ``configuration``.
 
     Cooperative cancellation via ``CancellationToken`` raises ``LlmProviderError.cancelled()``.
     Native ``asyncio.CancelledError`` cancels and drains in-flight work, invokes ``on_discard``
@@ -126,30 +140,30 @@ async def cancel_or(
     verbatim so ``asyncio.timeout``, ``asyncio.wait_for``, and ``asyncio.TaskGroup`` operate
     per Python 3.11+ structured concurrency rules (spec/v0.3.md §1.7).
     """
-    if cancel is not None and cancel.is_cancelled:
+    ended = _ended(cancel, closing)
+    if ended is not None:
         coro.close()
-        raise LlmProviderError.cancelled()
+        raise ended
 
-    if cancel is None:
+    tokens = [token for token in (cancel, closing) if token is not None]
+    if not tokens:
         return await coro
 
     work_task: asyncio.Task[T] = asyncio.create_task(coro)
-    cancel_task: asyncio.Task[None] = asyncio.create_task(cancel.wait())
+    token_tasks: list[asyncio.Task[None]] = [asyncio.create_task(t.wait()) for t in tokens]
     try:
-        done, _pending = await asyncio.wait(
-            {work_task, cancel_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if cancel.is_cancelled or cancel_task in done:
+        await asyncio.wait({work_task, *token_tasks}, return_when=asyncio.FIRST_COMPLETED)
+        ended = _ended(cancel, closing)
+        if ended is not None:
             await _drain_and_discard(work_task, on_discard)
-            await _drain_cancel_task(cancel_task)
-            raise LlmProviderError.cancelled()
+            await _drain_token_tasks(token_tasks)
+            raise ended
 
-        await _drain_cancel_task(cancel_task)
+        await _drain_token_tasks(token_tasks)
         return work_task.result()
     except asyncio.CancelledError:
         await _drain_and_discard(work_task, on_discard)
-        await _drain_cancel_task(cancel_task)
+        await _drain_token_tasks(token_tasks)
         raise
 
 
@@ -393,14 +407,20 @@ async def _close_on(
     if loop is None or loop is asyncio.get_running_loop():
         await close()
     elif loop.is_running():
-        closing = close()
-        try:
-            asyncio.run_coroutine_threadsafe(closing, loop)
-        except RuntimeError:  # it was closed just now
-            closing.close()
+        _hand_over(loop, close)
     else:
         with contextlib.suppress(Exception):
             await close()
+
+
+def _hand_over(
+    loop: asyncio.AbstractEventLoop, close: Callable[[], Coroutine[Any, Any, None]]
+) -> None:
+    closing = close()
+    try:
+        asyncio.run_coroutine_threadsafe(closing, loop)
+    except RuntimeError:  # it was closed just now
+        closing.close()
 
 
 def _mcp_credentials(tool: ProviderTool) -> list[ProviderCredential]:
@@ -595,13 +615,38 @@ class _Exchange:
     retry_after_ms: int | None = None
 
 
+class RunningCall:
+    """A call or stream that has begun: the provider's HTTP client stays open until it ends. One
+    that is garbage collected first has ended too."""
+
+    __slots__ = ("_egress", "_ended")
+
+    def __init__(self, egress: HttpEgress) -> None:
+        self._egress = egress
+        self._ended = False
+
+    async def end(self) -> None:
+        """Ends the call, once; the last one of a closed provider closes its client."""
+        if not self._ended:
+            self._ended = True
+            if self._egress._leave():
+                await self._egress._close_client()
+
+    def __del__(self) -> None:
+        if not self._ended:
+            self._ended = True
+            if self._egress._leave():
+                self._egress._close_client_later()
+
+
 @dataclass(frozen=True, slots=True)
 class StreamHead:
-    """A streaming response whose `2xx` head arrived, with the permit its stream releases and the
-    secrets it wipes."""
+    """A streaming response whose `2xx` head arrived, with the call its stream ends, the permit it
+    releases and the secrets it wipes."""
 
     response: httpx.Response
     permit: PermitGuard
+    call: RunningCall
     secrets: Secrets = field(default_factory=Secrets)
 
     @property
@@ -629,6 +674,7 @@ class ResponseStream(AsyncIterator[C], Generic[C]):
         self._gen = gen
         self._permit = head.permit
         self._secrets = head.secrets
+        self._call = head.call
         self._loop = asyncio.get_running_loop()
         self._closed = False
         self._reading = False
@@ -675,7 +721,10 @@ class ResponseStream(AsyncIterator[C], Generic[C]):
             if not self._reading:
                 await self._gen.aclose()
         finally:
-            await self._resp.aclose()
+            try:
+                await self._resp.aclose()
+            finally:
+                await self._call.end()
 
     async def __aenter__(self) -> Self:
         return self
@@ -802,28 +851,63 @@ class HttpEgress:
             mounts={"http://": None},
             limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
         )
-        self._closed = False
+        #: Cancelled by the provider's close: nothing is sent from then on (spec §1.7).
+        self._closing = CancellationToken()
         # The event loop of the first call, which the client's connections belong to.
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._loop_lock = threading.Lock()
+        #: How many calls and streams have begun and not ended.
+        self._running = 0
+        # Reentrant: a garbage collection inside it may end an abandoned stream.
+        self._lock = threading.RLock()
+        self._closing_client: asyncio.Task[None] | None = None
 
     @property
     def options(self) -> ClientOptions:
         return self._options
 
     async def aclose(self) -> None:
-        self._closed = True
-        await _close_on(self._loop, self._client.aclose)
+        """Sends nothing from now on: a call that waits to send ends as `configuration`, and one
+        already sent runs on. The client closes now, or when the last of those ends."""
+        self._closing.cancel()
+        with self._lock:
+            idle = self._running == 0
+        if idle:
+            await self._close_client()
 
-    def _refuse_other_loop(self) -> None:
-        """Refuses a call from an event loop other than the first call's: the pooled connections
-        would fail in it with an error of asyncio's own."""
+    def _enter(self, cancel: CancellationToken | None) -> RunningCall:
+        """Begins a call, on the event loop of the first one: the pooled connections would fail in
+        another with an error of asyncio's own."""
         loop = asyncio.get_running_loop()
-        with self._loop_lock:
+        with self._lock:
+            ended = _ended(cancel, self._closing)
+            if ended is not None:
+                raise ended
             if self._loop is None:
                 self._loop = loop
             if self._loop is not loop:
                 raise _other_loop()
+            self._running += 1
+        return RunningCall(self)
+
+    def _leave(self) -> bool:
+        """A call ended: whether it was the last one of a closed provider."""
+        with self._lock:
+            self._running -= 1
+            return self._running == 0 and self._closing.is_cancelled
+
+    async def _close_client(self) -> None:
+        await _close_on(self._loop, self._close_client_here)
+
+    async def _close_client_here(self) -> None:
+        # In a task of its own, so that the native cancellation of the call that ended last does
+        # not leave connections open.
+        self._closing_client = asyncio.create_task(self._client.aclose())
+        await asyncio.shield(self._closing_client)
+
+    def _close_client_later(self) -> None:
+        """As `_close_client`, for the garbage collector, which may run in any thread."""
+        if self._loop is not None and self._loop.is_running():
+            _hand_over(self._loop, self._client.aclose)
 
     def _secrets(self, call: CallSpec) -> Secrets:
         """The call's own copies of every secret it sends."""
@@ -860,6 +944,7 @@ class HttpEgress:
         the header, None when there is none."""
         deadline = asyncio.get_running_loop().time() + self._options.unary_deadline
         phase = UpstreamTimeoutPhase.REQUEST_DEADLINE
+        running = self._enter(cancel)
         secrets = self._secrets(call)
         try:
             resp, permit = await self._attempts(
@@ -879,6 +964,7 @@ class HttpEgress:
             raise error  # outside the handler, so the error as the vendor wrote it is not chained
         finally:
             secrets.wipe()
+            await running.end()
 
     async def _read_answer(
         self,
@@ -928,6 +1014,7 @@ class HttpEgress:
         """Runs a streaming request through the attempt loop (spec §6.2.1), each attempt bounded
         by `awaiting_response`, until a 2xx head arrives."""
         phase = UpstreamTimeoutPhase.AWAITING_RESPONSE
+        running = self._enter(cancel)
         secrets = self._secrets(call)
         try:
             resp, permit = await self._attempts(
@@ -935,8 +1022,9 @@ class HttpEgress:
             )
         except BaseException:
             secrets.wipe()
+            await running.end()
             raise
-        return StreamHead(resp, permit, secrets)
+        return StreamHead(resp, permit, running, secrets)
 
     def _build(
         self,
@@ -948,7 +1036,7 @@ class HttpEgress:
         sends nothing. A build that fails releases the permit with its error."""
         url_error: str | None = None
         try:
-            if self._closed:
+            if self._closing.is_cancelled:
                 raise LlmProviderError.configuration(_PROVIDER_CLOSED)
             return build_request(self._client)
         except (httpx.InvalidURL, UnicodeError) as exc:
@@ -980,12 +1068,12 @@ class HttpEgress:
 
         ``deadline`` (loop time) bounds a unary call as a whole, waits and admissions included;
         a stream's attempts are bounded by `awaiting_response` each."""
-        self._refuse_other_loop()
         attempt = 0
         while True:
             attempt += 1
-            if cancel is not None and cancel.is_cancelled:
-                raise LlmProviderError.cancelled()
+            ended = _ended(cancel, self._closing)
+            if ended is not None:
+                raise ended
             permit, queued = await self._admit(cancel, call, deadline, phase)
             step_timeout = self._attempt_timeout(permit, deadline, phase)
             req = self._build(permit, build_request)
@@ -1160,6 +1248,7 @@ class HttpEgress:
             cancel,
             self._acquire(limiter, info, cancel, deadline, phase),
             on_discard=_discard_permit,
+            closing=self._closing,
         )
         return PermitGuard(permit), time.monotonic() - started
 
@@ -1243,21 +1332,22 @@ class HttpEgress:
         phase: UpstreamTimeoutPhase,
         delay_ms: int,
     ) -> None:
-        """Sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline
-        ends at the deadline as `upstream_timeout`."""
+        """Sleeps a retry's delay; a cancellation or the provider's close ends it at once. A wait
+        that would outlast a unary call's deadline ends at the deadline as `upstream_timeout`."""
         if delay_ms == 0:
             return
         delay = delay_ms / 1000
+        ended = _ended(cancel, self._closing)
+        if ended is not None:
+            raise ended
         if deadline is not None:
-            if cancel is not None and cancel.is_cancelled:
-                raise LlmProviderError.cancelled()
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0.0:
                 raise LlmProviderError.upstream_timeout(phase)
             if delay >= remaining:
-                await cancel_or(cancel, asyncio.sleep(remaining))
+                await cancel_or(cancel, asyncio.sleep(remaining), closing=self._closing)
                 raise LlmProviderError.upstream_timeout(phase)
-        await cancel_or(cancel, asyncio.sleep(delay))
+        await cancel_or(cancel, asyncio.sleep(delay), closing=self._closing)
 
     async def _send_once(
         self,
@@ -1368,6 +1458,7 @@ class HttpEgress:
             raise
         finally:
             secrets.wipe()
+            await head.call.end()
         permit.release(error)
         raise error
 

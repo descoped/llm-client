@@ -1342,6 +1342,20 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// How many of the scenarios that state a wait run side by side.
+const WAITING_SCENARIOS_AT_ONCE: usize = 8;
+
+/// Whether a scenario states a wait: a delay of the server, a cancellation, a close, a limit that passes.
+fn states_a_wait(node: &Value) -> bool {
+    match node {
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            key.ends_with("_ms") && value.as_u64().is_some_and(|ms| ms > 0) || states_a_wait(value)
+        }),
+        Value::Array(items) => items.iter().any(states_a_wait),
+        _ => false,
+    }
+}
+
 async fn run_wire_suites(
     root: &Path,
     server_url: &str,
@@ -1357,29 +1371,56 @@ async fn run_wire_suites(
         .collect();
     wire_files.sort();
 
+    let mut results = Vec::new();
+    let mut waiting = Vec::new();
     for wf in wire_files {
         let doc = load_json(&wf);
         for sc in doc["scenarios"].as_array().unwrap() {
             let id = sc["id"].as_str().unwrap().to_string();
-            // Rust has no close (spec §2.5): a running call borrows its provider, and ownership
-            // makes a later call a compile error; the request owns an MCP server's credential, so
-            // a closed one cannot be set, nor one closed while the call runs.
+            // Rust has no close (spec §1.7): the runner drops the provider instead, which refuses
+            // nothing. The request owns an MCP server's credential, so a closed one cannot be set,
+            // nor one closed while the call runs.
             let closes_mcp_authorization =
                 sc["mcp_authorization"].as_object().is_some_and(|auth| {
                     auth.values()
                         .any(|cred| cred["closed"] == true || !cred["close_after_ms"].is_null())
                 });
-            if !sc["client_options"]["close_after_ms"].is_null() || closes_mcp_authorization {
+            let refused_by_the_close = !sc["client_options"]["close_after_ms"].is_null()
+                && sc["expected"]["error"]["message"] == "provider has been closed";
+            if refused_by_the_close || closes_mcp_authorization {
                 not_applicable.push(id);
                 continue;
             }
-            let result = execute_wire_scenario(&http, server_url, sc).await;
-            match result {
-                Ok(()) => passed.push(id),
-                Err(msg) => {
-                    eprintln!("FAIL {id}: {msg}");
-                    failed.push(id);
-                }
+            if states_a_wait(sc) {
+                waiting.push((id, sc.clone()));
+            } else {
+                let result = execute_wire_scenario(&http, server_url, sc).await;
+                results.push((id, result));
+            }
+        }
+    }
+    // The ones that wait run last, beside each other alone: a large body next to them would hold up
+    // their timers.
+    let places = Arc::new(tokio::sync::Semaphore::new(WAITING_SCENARIOS_AT_ONCE));
+    let mut runs = Vec::new();
+    for (id, sc) in waiting {
+        let (places, http) = (Arc::clone(&places), http.clone());
+        let server_url = server_url.to_string();
+        let run = tokio::spawn(async move {
+            let _place = places.acquire_owned().await.unwrap();
+            execute_wire_scenario(&http, &server_url, &sc).await
+        });
+        runs.push((id, run));
+    }
+    for (id, run) in runs {
+        results.push((id, run.await.unwrap_or_else(|e| Err(e.to_string()))));
+    }
+    for (id, result) in results {
+        match result {
+            Ok(()) => passed.push(id),
+            Err(msg) => {
+                eprintln!("FAIL {id}: {msg}");
+                failed.push(id);
             }
         }
     }
@@ -1459,9 +1500,10 @@ impl RetryPolicy for ScriptedPolicy {
     }
 }
 
-/// A limiter that admits every attempt at once and records each acquire and release (spec §8.2).
+/// A limiter that admits every attempt, after `wait`, and records each acquire and release (spec §8.2).
 #[derive(Debug, Default)]
 struct RecordingLimiter {
+    wait: Duration,
     events: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -1474,7 +1516,7 @@ impl Limiter for RecordingLimiter {
     async fn acquire(
         &self,
         info: &CallInfo,
-        _cancel: &CancellationToken,
+        cancel: &CancellationToken,
     ) -> Result<Box<dyn Permit>, LlmProviderError> {
         let mut call = json!({
             "operation": info.operation,
@@ -1485,6 +1527,12 @@ impl Limiter for RecordingLimiter {
             call["model"] = json!(model);
         }
         self.events.lock().unwrap().push(json!({ "acquire": call }));
+        if !self.wait.is_zero() {
+            tokio::select! {
+                () = cancel.cancelled() => return Err(LlmProviderError::Cancelled),
+                () = tokio::time::sleep(self.wait) => {}
+            }
+        }
         Ok(Box::new(RecordingPermit {
             events: Arc::clone(&self.events),
         }))
@@ -1677,7 +1725,10 @@ impl ScenarioClient {
     fn set_limiter(&mut self, limiter: &Value) -> Result<(), String> {
         let limiter: Arc<dyn Limiter> = match limiter["kind"].as_str().unwrap() {
             "recording" => {
-                let recording = Arc::new(RecordingLimiter::default());
+                let recording = Arc::new(RecordingLimiter {
+                    wait: Duration::from_millis(limiter["wait_ms"].as_u64().unwrap_or(0)),
+                    ..Default::default()
+                });
                 self.limiter_events = Some(Arc::clone(&recording.events));
                 recording
             }
@@ -1990,13 +2041,20 @@ async fn within<T>(
 }
 
 /// Reads a chat stream as the case says, into `received`: `abandon_after_chunks` drops it after
-/// that many chunks, and `pause_after_first_chunk_ms` stops pulling for that long after the
-/// first. Returns the call's outcome and whether the stream was abandoned.
+/// that many chunks, `pause_before_first_chunk_ms` holds it that long before its first read, and
+/// `pause_after_first_chunk_ms` stops pulling for that long after the first. Returns the call's
+/// outcome and whether the stream was abandoned.
 async fn read_chat_stream(
     sc: &Value,
     mut stream: ChunkStream,
     received: &mut Vec<StreamingChunk>,
 ) -> Result<(Result<LlmResponse, LlmProviderError>, bool), String> {
+    if let Some(ms) = sc
+        .get("pause_before_first_chunk_ms")
+        .and_then(Value::as_u64)
+    {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
     if let Some(n) = sc.get("abandon_after_chunks").and_then(Value::as_u64) {
         for _ in 0..n {
             match stream.next().await {
@@ -2026,11 +2084,24 @@ async fn read_chat_stream(
     Ok((outcome, false))
 }
 
+/// `client_options.close_after_ms`: drops the runner's provider that long from now. Without it the
+/// provider is handed back, for the caller to hold while the call runs.
+fn drop_provider_later(provider: Arc<dyn Provider>, sc: &Value) -> Option<Arc<dyn Provider>> {
+    let Some(ms) = sc["client_options"]["close_after_ms"].as_u64() else {
+        return Some(provider);
+    };
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        drop(provider);
+    });
+    None
+}
+
 /// A `unary` or `stream` case: the call, the chunks the caller received, and the outcome, with the
 /// response when the case gives one (`expected.response` is optional: a case may pin only the
 /// outcome and its events).
 async fn run_call(
-    provider: &dyn Provider,
+    provider: Arc<dyn Provider>,
     sc: &Value,
     mode: &str,
     cancel: &CancellationToken,
@@ -2039,6 +2110,7 @@ async fn run_call(
     let Some(chat) = expected_part(provider.chat(), exp, "chat")? else {
         return Ok(());
     };
+    let _provider = drop_provider_later(provider, sc);
     let mut request: LlmRequest = scenario_request(sc, "LlmRequest")?;
     set_mcp_authorization(&mut request, sc.get("mcp_authorization"))?;
     let drop_after = sc
@@ -2053,7 +2125,11 @@ async fn run_call(
         ),
         "stream" => match within(drop_after, chat.dispatch_stream(request, cancel)).await {
             Err(e) => (Err(e), false),
-            Ok(stream) => read_chat_stream(sc, stream, &mut received).await?,
+            Ok(stream) => {
+                // A stream needs neither the chat nor the provider it came from.
+                drop(chat);
+                read_chat_stream(sc, stream, &mut received).await?
+            }
         },
         other => return Err(format!("unknown mode {other}")),
     };
@@ -2090,13 +2166,14 @@ fn join_audio(received: Vec<SpeechChunk>) -> Vec<SpeechChunk> {
 /// A `generate_speech_stream` case: the audio, dropped after `abandon_after_chunks` pieces when
 /// the case says so, and the outcome.
 async fn run_speech_stream(
-    provider: &dyn Provider,
+    provider: Arc<dyn Provider>,
     sc: &Value,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     let generator = provider
         .speech_generator()
         .ok_or_else(|| "no speech generator".to_string())?;
+    let _provider = drop_provider_later(provider, sc);
     let request: SpeechRequest = scenario_request(sc, "SpeechRequest")?;
     let abandon_after = sc.get("abandon_after_chunks").and_then(Value::as_u64);
     let mut received: Vec<SpeechChunk> = Vec::new();
@@ -2124,7 +2201,7 @@ async fn run_speech_stream(
 /// The scenario's call and its outcome. A part of the provider that the case expects absent, and is,
 /// makes no call; what the scenario left behind is checked all the same.
 async fn run_mode(
-    provider: &dyn Provider,
+    provider: Arc<dyn Provider>,
     sc: &Value,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
@@ -2134,6 +2211,7 @@ async fn run_mode(
             let Some(embedder) = expected_part(provider.embedder(), exp, "embedder")? else {
                 return Ok(());
             };
+            let _provider = drop_provider_later(provider, sc);
             let request = scenario_request(sc, "EmbeddingRequest")?;
             let outcome = embedder.embed(request, cancel).await;
             check_outcome(outcome, exp, |r| {
@@ -2145,6 +2223,7 @@ async fn run_mode(
             else {
                 return Ok(());
             };
+            let _provider = drop_provider_later(provider, sc);
             let request = scenario_request(sc, "TranscriptionRequest")?;
             let outcome = transcriber.transcribe(request, cancel).await;
             check_outcome(outcome, exp, |r| {
@@ -2156,6 +2235,7 @@ async fn run_mode(
             else {
                 return Ok(());
             };
+            let _provider = drop_provider_later(provider, sc);
             let request = scenario_request(sc, "ImageRequest")?;
             let outcome = generator.generate_image(request, cancel).await;
             check_outcome(outcome, exp, |r| check_response(&r, exp, "image_response"))?;
@@ -2165,6 +2245,7 @@ async fn run_mode(
             else {
                 return Ok(());
             };
+            let _provider = drop_provider_later(provider, sc);
             let request = scenario_request(sc, "SpeechRequest")?;
             let outcome = generator.generate_speech(request, cancel).await;
             check_outcome(outcome, exp, |r| check_response(&r, exp, "speech_response"))?;
@@ -2174,6 +2255,7 @@ async fn run_mode(
             let Some(decider) = expected_part(provider.decider(), exp, "decider")? else {
                 return Ok(());
             };
+            let _provider = drop_provider_later(provider, sc);
             let request = scenario_request(sc, "DecisionRequest")?;
             let outcome = decider.decide(request, cancel).await;
             check_outcome(outcome, exp, |r: DecisionResponse| {
@@ -2218,7 +2300,6 @@ async fn execute_wire_scenario(
         .and_then(Value::as_str);
     let provider = create_provider(profile, credential, client.options)
         .map_err(|e| format!("create_provider failed: {e}"))?;
-    let provider = provider.as_ref();
     let cancel = scenario_cancel(client.cancel_after_ms);
 
     run_mode(provider, sc, &cancel).await?;
@@ -2352,8 +2433,14 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
                 ));
             }
         }
+        LlmProviderError::Configuration { message, .. } => {
+            if let Some(m) = exp_err.get("message").and_then(Value::as_str)
+                && message != m
+            {
+                return Err(format!("message mismatch: got {message:?}, exp {m:?}"));
+            }
+        }
         LlmProviderError::Cancelled
-        | LlmProviderError::Configuration { .. }
         | LlmProviderError::Parse { .. }
         | LlmProviderError::Http { .. }
         | LlmProviderError::Internal { .. } => {}

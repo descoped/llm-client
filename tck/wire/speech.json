@@ -2125,7 +2125,7 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration"
+          "kind": "configuration", "message": "provider has been closed"
         }
       }
     },
@@ -4149,7 +4149,189 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration"
+          "kind": "configuration", "message": "provider has been closed"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/stream-closed-provider-while-waiting-for-audio",
+      "description": "A provider closed while its speech stream waits for more audio: the stream gives the rest and its end chunk",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "audio/pcm;rate=24000;encoding=signed-int;bits=16"
+            },
+            "stream_chunks": [
+              {
+                "data_base64": "EAABAPP/"
+              },
+              {
+                "delay_ms": 900,
+                "data_base64": "7f02/hoA"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "speech_chunks": [
+          {
+            "type": "audio",
+            "data": "EAABAPP/7f02/hoA",
+            "media_type": "audio/pcm;rate=24000;encoding=signed-int;bits=16"
+          },
+          {
+            "type": "end"
+          }
+        ],
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "generate_speech_stream",
+              "provider": "local-speech",
+              "provider_kind": "openai_compatible",
+              "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "generate_speech_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "generate_speech_stream",
+            "provider": "local-speech",
+            "provider_kind": "openai_compatible",
+            "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": true,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-stream-closed-provider-while-reading-refused-body",
+      "description": "A provider closed while a speech stream's call reads a 2xx answer that is an error: the call ends with that error",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "stream_chunks": [
+              {
+                "data": "{\"error\":{\"code\":500,\"message\""
+              },
+              {
+                "delay_ms": 900,
+                "data": ":\"model is loading\",\"type\":\"server_error\"}}"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "server_error: model is loading"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "generate_speech_stream",
+              "provider": "local-speech",
+              "provider_kind": "openai_compatible",
+              "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "transient",
+                "status": 500
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "generate_speech_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "generate_speech_stream",
+            "provider": "local-speech",
+            "provider_kind": "openai_compatible",
+            "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+            "outcome": "error",
+            "error_kind": "transient",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
         }
       }
     },

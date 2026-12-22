@@ -14,10 +14,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1439,6 +1441,12 @@ func wireRequestTexts(t *testing.T, path string) []json.RawMessage {
 	return texts
 }
 
+// waitingScenariosAtOnce is how many of the scenarios that state a wait run side by side.
+const waitingScenariosAtOnce = 8
+
+// statedWait is a wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes.
+var statedWait = regexp.MustCompile(`_ms":[1-9]`)
+
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
 	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
 	if err != nil {
@@ -1453,6 +1461,7 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 	slices.Sort(files)
 
 	httpClient := &http.Client{Timeout: 30 * time.Second}
+	var all []map[string]any
 	for _, wf := range files {
 		doc := loadJSONFile(t, wf)
 		scenarios, _ := jsonSlice(doc, "scenarios")
@@ -1462,9 +1471,36 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 			if requests[i] != nil {
 				sc["request"] = requests[i]
 			}
-			id, _ := jsonString(sc, "id")
-			recordTCKCase(t, id, executeWireScenario(httpClient, serverURL, sc), passed, failed)
+			all = append(all, sc)
 		}
+	}
+	errs := make([]error, len(all))
+	var waiting []int
+	for i, sc := range all {
+		text, err := json.Marshal(sc)
+		if err != nil {
+			t.Fatalf("scenario %v: %v", sc["id"], err)
+		}
+		if statedWait.Match(text) {
+			waiting = append(waiting, i)
+			continue
+		}
+		errs[i] = executeWireScenario(httpClient, serverURL, sc)
+	}
+	// The ones that wait run last, beside each other alone: a large body next to them would hold up their timers.
+	places := make(chan struct{}, waitingScenariosAtOnce)
+	var running sync.WaitGroup
+	for _, i := range waiting {
+		places <- struct{}{}
+		running.Go(func() {
+			defer func() { <-places }()
+			errs[i] = executeWireScenario(httpClient, serverURL, all[i])
+		})
+	}
+	running.Wait()
+	for i, sc := range all {
+		id, _ := jsonString(sc, "id")
+		recordTCKCase(t, id, errs[i], passed, failed)
 	}
 }
 
@@ -1542,7 +1578,15 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	decider, hasDecider := provider.Decider()
 	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
 	if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
-		afterTCKMillis(closeAfterMs, func() { _ = provider.(interface{ Close() error }).Close() })
+		times, stated := jsonUint64(co, "close_times")
+		if !stated {
+			times = 1
+		}
+		afterTCKMillis(closeAfterMs, func() {
+			for range times {
+				_ = provider.(interface{ Close() error }).Close()
+			}
+		})
 	}
 	// drop_after_ms: Go's native task cancellation is its context.
 	if dropAfterMs, ok := jsonUint64(sc, "drop_after_ms"); ok {
@@ -1980,12 +2024,16 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode 
 
 // streamWireLlm makes a dispatch_stream call. With abandon_after_chunks it reads that many chunks and
 // closes the stream (a stream that ends sooner fails the scenario); otherwise it collects the stream, the
-// consumer pausing pause_after_first_chunk_ms after the first chunk.
+// consumer pausing pause_after_first_chunk_ms after the first chunk. pause_before_first_chunk_ms is a pause before
+// the first read of either.
 func streamWireLlm(ctx context.Context, chat Chat, req LlmRequest, sc map[string]any, result *wireLlmCallResult) error {
 	stream, err := chat.DispatchStream(ctx, req)
 	if err != nil {
 		result.err = err
 		return nil
+	}
+	if ms, ok := jsonUint64(sc, "pause_before_first_chunk_ms"); ok {
+		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}
 	if n, ok := jsonUint64(sc, "abandon_after_chunks"); ok {
 		for i := uint64(0); i < n; i++ {
@@ -2302,7 +2350,9 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 		if stated != (pe.RetryAfterSeconds != nil) || stated && *pe.RetryAfterSeconds != wantSec {
 			return fmt.Errorf("retry_after_seconds mismatch: got %v, stated %v: %d", pe.RetryAfterSeconds, stated, wantSec)
 		}
-	case ErrKindCancelled, ErrKindConfiguration, ErrKindParse, ErrKindHTTP, ErrKindInternal:
+	case ErrKindConfiguration:
+		return sameExpectedErrorString(expErr, "message", pe.Message)
+	case ErrKindCancelled, ErrKindParse, ErrKindHTTP, ErrKindInternal:
 		// The kind is all a case states of these.
 	}
 	return nil

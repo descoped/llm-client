@@ -312,9 +312,8 @@ class RepeatedSecretTest {
                 opened = provider.chat().orElseThrow().dispatchStream(ping());
                 assertInstanceOf(StreamingChunk.ModelId.class, opened.next().orElseThrow());
                 opened.next().orElseThrow();
-                // The error waits to be read when the provider closes, which ends its connections.
-                vendor.sendError();
             }
+            vendor.sendError();
             try (ChunkStream stream = opened) {
                 LlmProviderException ex = drain(stream);
                 assertCleaned(ex, "refused <redacted:api_key>");

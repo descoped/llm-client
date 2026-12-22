@@ -512,7 +512,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	defer cancelReq()
 
 	translator := &chatStreamTranslator{model: "test-model"}
-	head := &streamHead{resp: resp, cancelReq: cancelReq, secrets: newSentSecrets(nil)}
+	head := &streamHead{resp: resp, cancelReq: cancelReq, secrets: newSentSecrets(nil), end: func() {}}
 	stream := egress.spawnSSEStream(callerCtx, head, nil, translator.translate)
 
 	done := make(chan error, 1)

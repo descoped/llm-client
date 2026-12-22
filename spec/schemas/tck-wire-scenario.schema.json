@@ -138,9 +138,15 @@
           "minimum": 0,
           "description": "Streaming only: after the first chunk, the runner stops pulling the stream for this many milliseconds, as a slow consumer does (spec §1.7, §6.1)."
         },
+        "pause_before_first_chunk_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Mode `stream` only: the runner has the open stream for this many milliseconds before it reads from it (spec §1.7)."
+        },
         "client_options": {
           "type": "object",
           "additionalProperties": false,
+          "dependentRequired": { "close_times": ["close_after_ms"] },
           "properties": {
             "unary_deadline_ms": { "type": "integer", "minimum": 1 },
             "awaiting_response_ms": { "type": "integer", "minimum": 1 },
@@ -149,6 +155,7 @@
             "limiter": { "$ref": "#/$defs/LimiterOption" },
             "cancel_after_ms": { "type": "integer", "minimum": 0 },
             "close_after_ms": { "type": "integer", "minimum": 0, "description": "Spec §8.2: closes the provider this long after the call starts; 0 closes it before the call." },
+            "close_times": { "type": "integer", "minimum": 2, "description": "Spec §8.2: how many times in a row close_after_ms closes the provider; once when left out." },
             "openrouter_referer": { "type": "string" },
             "openrouter_title": { "type": "string" },
             "openrouter_provider_preferences": { "type": "object" }
@@ -229,7 +236,7 @@
             },
             "error": {
               "type": "object",
-              "description": "Spec §8.2: the error's kind and the fields a runner compares, each one required for its kind except `retry_after_seconds`; any other key, or one the kind does not have, is refused so it cannot pass unchecked.",
+              "description": "Spec §8.2: the error's kind and the fields a runner compares, each one required for its kind except `retry_after_seconds` and the `message` of a `configuration` error; any other key, or one the kind does not have, is refused so it cannot pass unchecked.",
               "additionalProperties": false,
               "required": ["kind"],
               "properties": {
@@ -246,7 +253,7 @@
               "dependentSchemas": {
                 "status": { "properties": { "kind": { "enum": ["transient", "status"] } } },
                 "detail": { "properties": { "kind": { "const": "transient" } } },
-                "message": { "properties": { "kind": { "const": "status" } } },
+                "message": { "properties": { "kind": { "enum": ["status", "configuration"] } } },
                 "reason": { "properties": { "kind": { "enum": ["rate_limited", "filtered"] } } },
                 "retry_after_seconds": { "properties": { "kind": { "const": "rate_limited" } } },
                 "phase": { "properties": { "kind": { "const": "upstream_timeout" } } },
@@ -686,12 +693,12 @@
           "type": "object",
           "additionalProperties": false,
           "if": { "required": ["break_connection"], "properties": { "break_connection": { "const": "before_head" } } },
-          "then": { "maxProperties": 1 },
+          "then": { "propertyNames": { "enum": ["break_connection", "delay_headers_ms"] } },
           "else": { "required": ["status"] },
           "properties": {
             "break_connection": {
               "enum": ["before_head", "in_body"],
-              "description": "Spec \u00a78.2: the server closes the connection after it has read the request, without an answer, or before the last byte of the body or the last chunk of a stream"
+              "description": "Spec \u00a78.2: the server closes the connection after it has read the request, without an answer (after `delay_headers_ms`, when stated), or before the last byte of the body or the last chunk of a stream"
             },
             "status": { "type": "integer", "minimum": 100, "maximum": 599 },
             "delay_headers_ms": { "type": "integer", "minimum": 0 },
@@ -932,6 +939,11 @@
           "properties": {
             "kind": {
               "const": "recording"
+            },
+            "wait_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "How long each acquire waits before it admits the attempt; 0 when left out."
             }
           }
         }

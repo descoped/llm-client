@@ -2646,7 +2646,126 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration"
+          "kind": "configuration", "message": "provider has been closed"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/closed-while-waiting-for-response",
+      "description": "A provider closed while an embed call waits for its answer: the call gets it",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 900,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                },
+                {
+                  "object": "embedding",
+                  "index": 1,
+                  "embedding": "AAAAPgAAgD8="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 2,
+                "total_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "embedding_response": {
+          "embeddings": [
+            [
+              0.5,
+              -0.25
+            ],
+            [
+              0.125,
+              1.0
+            ]
+          ],
+          "model": "text-embedding-3-small",
+          "usage": {
+            "input_tokens": 2
+          }
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "embed",
+              "provider": "openai-embed",
+              "provider_kind": "openai",
+              "model": "text-embedding-3-small"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "embed",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "embed",
+            "provider": "openai-embed",
+            "provider_kind": "openai",
+            "model": "text-embedding-3-small",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": false,
+            "usage": {
+              "input_tokens": 2,
+              "output_tokens": 0,
+              "cached_tokens": 0
+            }
+          }
         }
       }
     },

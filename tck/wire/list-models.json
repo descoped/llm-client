@@ -971,7 +971,190 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration"
+          "kind": "configuration", "message": "provider has been closed"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-closed-while-reading-first-page",
+      "description": "A provider closed while the first of two pages is on its way: that page is read, the second is never asked for, and the first is not returned",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-models",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-sonnet-4-6",
+                  "display_name": "Claude Sonnet 4.6"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude-sonnet-4-6"
+            },
+            "delay_headers_ms": 900
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "list_models",
+              "provider": "anthropic-models",
+              "provider_kind": "anthropic"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "list_models",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "list_models",
+            "provider": "anthropic-models",
+            "provider_kind": "anthropic",
+            "outcome": "error",
+            "error_kind": "configuration",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-closed-between-pages",
+      "description": "A provider closed after one page, while the next waits in the limiter, ends the call as configuration at once",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-models",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording",
+          "wait_ms": 600
+        },
+        "close_after_ms": 900
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-sonnet-4-6",
+                  "display_name": "Claude Sonnet 4.6"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude-sonnet-4-6"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "list_models",
+              "provider": "anthropic-models",
+              "provider_kind": "anthropic"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": false
+            }
+          },
+          {
+            "acquire": {
+              "operation": "list_models",
+              "provider": "anthropic-models",
+              "provider_kind": "anthropic"
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "list_models",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "list_models",
+            "provider": "anthropic-models",
+            "provider_kind": "anthropic",
+            "outcome": "error",
+            "error_kind": "configuration",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
         }
       }
     },

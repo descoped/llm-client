@@ -80,7 +80,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -1734,6 +1738,12 @@ final class TckConformanceTest {
         }
     }
 
+    /** How many of the scenarios that state a wait run side by side. */
+    private static final int WAITING_SCENARIOS_AT_ONCE = 8;
+
+    /** A wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes. */
+    private static final Pattern STATED_WAIT = Pattern.compile("_ms\":[1-9]");
+
     private static void runWireSuites(
             Path root,
             HttpClient controlHttp,
@@ -1748,18 +1758,43 @@ final class TckConformanceTest {
                             .sorted(Comparator.comparing(Path::toString))
                             .toList();
         }
+        Map<String, JsonValue.JsonObject> scenarios = new LinkedHashMap<>();
         for (Path wf : wireFiles) {
-            JsonValue.JsonObject doc = loadJsonObject(wf);
-            for (JsonValue scVal : doc.getArray("scenarios").orElseThrow().elements()) {
-                JsonValue.JsonObject sc = scVal.asObject().orElseThrow();
-                String id = sc.getString("id").orElseThrow();
-                try {
-                    executeWireScenario(controlHttp, serverUrl, sc);
-                    passed.add(id);
-                } catch (Throwable ex) {
-                    System.err.println("FAIL " + id + ": " + ex.getMessage());
-                    failed.add(id);
-                }
+            for (JsonValue sc : loadJsonObject(wf).getArray("scenarios").orElseThrow().elements()) {
+                JsonValue.JsonObject scenario = sc.asObject().orElseThrow();
+                scenarios.put(scenario.getString("id").orElseThrow(), scenario);
+            }
+        }
+        Map<String, Throwable> errors = new ConcurrentHashMap<>();
+        BiConsumer<String, JsonValue.JsonObject> run =
+                (id, sc) -> {
+                    try {
+                        executeWireScenario(controlHttp, serverUrl, sc);
+                    } catch (Throwable ex) {
+                        errors.put(id, ex);
+                    }
+                };
+        Map<String, JsonValue.JsonObject> waiting = new LinkedHashMap<>();
+        scenarios.forEach(
+                (id, sc) -> {
+                    if (STATED_WAIT.matcher(JsonCodec.stringify(sc)).find()) {
+                        waiting.put(id, sc);
+                    } else {
+                        run.accept(id, sc);
+                    }
+                });
+        // The ones that wait run last, beside each other alone: a large body next to them would hold
+        // up their timers.
+        try (ExecutorService threads = Executors.newFixedThreadPool(WAITING_SCENARIOS_AT_ONCE)) {
+            waiting.forEach((id, sc) -> threads.execute(() -> run.accept(id, sc)));
+        }
+        for (String id : scenarios.keySet()) {
+            Throwable error = errors.get(id);
+            if (error == null) {
+                passed.add(id);
+            } else {
+                System.err.println("FAIL " + id + ": " + error.getMessage());
+                failed.add(id);
             }
         }
     }
@@ -1938,7 +1973,10 @@ final class TckConformanceTest {
                 String limiterKind = limiter.get().getString("kind").orElseThrow();
                 switch (limiterKind) {
                     case "recording" -> {
-                        recording = new RecordingLimiter();
+                        recording =
+                                new RecordingLimiter(
+                                        Duration.ofMillis(
+                                                limiter.get().getLong("wait_ms").orElse(0L)));
                         optsBuilder.limiter(recording);
                     }
                     case "aimd" -> optsBuilder.limiter(new AimdLimiter(aimdParamsFrom(limiter.get())));
@@ -1956,6 +1994,8 @@ final class TckConformanceTest {
 
         Long closeAfterMs =
                 sc.getObject("client_options").flatMap(o -> o.getLong("close_after_ms")).orElse(null);
+        long closeTimes =
+                sc.getObject("client_options").flatMap(o -> o.getLong("close_times")).orElse(1L);
         CancellationToken cancel = CancellationToken.create();
         Thread cancelThread = null;
         if (cancelAfterMs != null) {
@@ -2005,7 +2045,7 @@ final class TckConformanceTest {
             try (ProviderCredential _ = credential;
                     Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
-                closeAfter(provider, closeAfterMs);
+                closeAfter(provider, closeAfterMs, closeTimes);
                 actualModels = provider.listModels(cancel);
             } catch (LlmProviderException ex) {
                 actualErr = ex.error();
@@ -2108,7 +2148,7 @@ final class TckConformanceTest {
                 }
                 // An absent part makes no call; what the scenario left is checked all the same.
                 if (embedder.isPresent()) {
-                    closeAfter(provider, closeAfterMs);
+                    closeAfter(provider, closeAfterMs, closeTimes);
                     embedded =
                             embedder.get()
                                     .embed(EmbeddingRequest.fromJson(sc.get("request")), cancel);
@@ -2165,7 +2205,7 @@ final class TckConformanceTest {
                 }
                 // An absent part makes no call; what the scenario left is checked all the same.
                 if (transcriber.isPresent()) {
-                    closeAfter(provider, closeAfterMs);
+                    closeAfter(provider, closeAfterMs, closeTimes);
                     transcript =
                             transcriber.get()
                                     .transcribe(TranscriptionRequest.fromJson(sc.get("request")), cancel);
@@ -2222,7 +2262,7 @@ final class TckConformanceTest {
                 }
                 // An absent part makes no call; what the scenario left is checked all the same.
                 if (generator.isPresent()) {
-                    closeAfter(provider, closeAfterMs);
+                    closeAfter(provider, closeAfterMs, closeTimes);
                     drawn =
                             generator.get()
                                     .generateImage(ImageRequest.fromJson(sc.get("request")), cancel);
@@ -2276,7 +2316,7 @@ final class TckConformanceTest {
                 SpeechGenerator generator =
                         provider.speechGenerator()
                                 .orElseThrow(() -> new AssertionError("no speech generator"));
-                closeAfter(provider, closeAfterMs);
+                closeAfter(provider, closeAfterMs, closeTimes);
                 try (SpeechStream stream =
                         generator.generateSpeechStream(
                                 SpeechRequest.fromJson(sc.get("request")), cancel)) {
@@ -2341,7 +2381,7 @@ final class TckConformanceTest {
                 }
                 // An absent part makes no call; what the scenario left is checked all the same.
                 if (generator.isPresent()) {
-                    closeAfter(provider, closeAfterMs);
+                    closeAfter(provider, closeAfterMs, closeTimes);
                     spoken =
                             generator.get()
                                     .generateSpeech(SpeechRequest.fromJson(sc.get("request")), cancel);
@@ -2398,7 +2438,7 @@ final class TckConformanceTest {
                 }
                 // An absent part makes no call; what the scenario left is checked all the same.
                 if (decider.isPresent()) {
-                    closeAfter(provider, closeAfterMs);
+                    closeAfter(provider, closeAfterMs, closeTimes);
                     decided = decider.get().decide(DecisionRequest.fromJson(sc.get("request")), cancel);
                 }
             } catch (LlmProviderException ex) {
@@ -2478,7 +2518,7 @@ final class TckConformanceTest {
                 throw new AssertionError("chat: " + maybeChat);
             }
             if (maybeChat.isPresent()) {
-                closeAfter(provider, closeAfterMs);
+                closeAfter(provider, closeAfterMs, closeTimes);
             }
             Chat chat = maybeChat.orElse(null);
             if (chat == null) {
@@ -2487,6 +2527,8 @@ final class TckConformanceTest {
                 actualResp = chat.dispatch(request, cancel);
             } else if ("stream".equals(mode) && abandonAfterChunks != null) {
                 try (ChunkStream stream = chat.dispatchStream(request, cancel)) {
+                    sc.getLong("pause_before_first_chunk_ms")
+                            .ifPresent(TckConformanceTest::pause);
                     for (long i = 0; i < abandonAfterChunks; i++) {
                         received.add(
                                 stream.next()
@@ -2500,15 +2542,16 @@ final class TckConformanceTest {
             } else if ("stream".equals(mode)) {
                 // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
                 Long pauseMs = sc.getLong("pause_after_first_chunk_ms").orElse(null);
+                ChunkStream stream = chat.dispatchStream(request, cancel);
+                sc.getLong("pause_before_first_chunk_ms").ifPresent(TckConformanceTest::pause);
                 actualResp =
-                        chat.dispatchStream(request, cancel)
-                                .collect(
-                                        chunk -> {
-                                            received.add(chunk);
-                                            if (received.size() == 1 && pauseMs != null) {
-                                                pause(pauseMs);
-                                            }
-                                        });
+                        stream.collect(
+                                chunk -> {
+                                    received.add(chunk);
+                                    if (received.size() == 1 && pauseMs != null) {
+                                        pause(pauseMs);
+                                    }
+                                });
             } else {
                 throw new IllegalStateException("Unknown mode: " + mode);
             }
@@ -2615,9 +2658,14 @@ final class TckConformanceTest {
         }
     }
 
-    /** A limiter that admits every attempt at once and records each acquire and release (spec section 8.2). */
+    /** Admits every attempt, after a wait when it has one, and records each acquire and release (spec section 8.2). */
     private static final class RecordingLimiter implements Limiter {
         final List<JsonValue> events = new CopyOnWriteArrayList<>();
+        private final Duration wait;
+
+        RecordingLimiter(Duration wait) {
+            this.wait = wait;
+        }
 
         @Override
         public Permit acquire(CallInfo info, CancellationToken cancel) {
@@ -2631,6 +2679,7 @@ final class TckConformanceTest {
                                             info.providerKind(),
                                             info.model()))
                             .build());
+            cancel.sleepCancellable(wait);
             return outcome -> {
                 JsonValue.JsonObject.Builder release =
                         JsonValue.objectBuilder().put("usage", outcome.usage() != null);
@@ -2975,20 +3024,26 @@ final class TckConformanceTest {
         return map;
     }
 
-    /** {@code close_after_ms}: closes the provider that long after the call starts; 0 closes it now. */
-    private static void closeAfter(Provider provider, Long delayMs) {
+    /** {@code close_after_ms}: closes the provider, {@code times} in a row, that long from now. */
+    private static void closeAfter(Provider provider, Long delayMs, long times) {
         if (delayMs == null) {
             return;
         }
+        Runnable close =
+                () -> {
+                    for (long i = 0; i < times; i++) {
+                        provider.close();
+                    }
+                };
         if (delayMs == 0L) {
-            provider.close();
+            close.run();
             return;
         }
         Thread.ofVirtual()
                 .start(
                         () -> {
                             pause(delayMs);
-                            provider.close();
+                            close.run();
                         });
     }
 
@@ -3092,6 +3147,13 @@ final class TckConformanceTest {
                             "message mismatch: got " + message + ", exp " + m.get());
                 }
             }
+            case LlmProviderError.Configuration(var message) -> {
+                Optional<String> m = expErr.getString("message");
+                if (m.isPresent() && !m.get().equals(message)) {
+                    throw new AssertionError(
+                            "message mismatch: got " + message + ", exp " + m.get());
+                }
+            }
             case LlmProviderError.UpstreamTimeout(var phase) -> {
                 Optional<String> p = expErr.getString("phase");
                 if (p.isPresent() && !phase.wireValue().equals(p.get())) {
@@ -3111,7 +3173,6 @@ final class TckConformanceTest {
                 }
             }
             case LlmProviderError.Cancelled _,
-                    LlmProviderError.Configuration _,
                     LlmProviderError.Parse _,
                     LlmProviderError.Http _,
                     LlmProviderError.Internal _ -> {}
