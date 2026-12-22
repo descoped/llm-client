@@ -46,7 +46,7 @@ inspected, and serialized without exposing keys.
 | Type | Responsibility | Contains secrets |
 |---|---|---|
 | `ProviderKind` | Selects the native wire adapter (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`, `system_one`) | No |
-| `ProviderProfile` | Immutable endpoint settings (`id`, `kind`, `base_url`, optional Azure fields, `reasoning_field`, `serves`, defaults) | No |
+| `ProviderProfile` | Immutable endpoint settings (`id`, `kind`, `base_url`, optional Azure fields, `reasoning_field`, `serves`) | No |
 | `ProviderCredential` | Authentication material (`api_key`, `oauth_bearer`, `gcp_adc`), passed explicitly at provider construction | Yes |
 | `ProviderAuthMode` | Secret-free projection (`unspecified`, `api_key`, `oauth_bearer`, `gcp_adc`) for status and health output | No |
 

@@ -37,6 +37,7 @@ alike.
 - **Transcription.** Speech-to-text with word timestamps and speaker diarization where supported.
 - **Image generation and editing.** Generates and edits images via hosted APIs or local diffusion servers.
 - **Text-to-speech.** Unary and streaming speech synthesis as WAV, raw PCM or MP3.
+- **Decisions.** Calibrated probabilities for yes/no, choice and score questions about a state, from decision models.
 - **Typed responses and verbatim replay.** Structured text, reasoning, tool calls, normalized token usage and finish
   reasons, preserving opaque reasoning signatures and hosted tool state across turns.
 - **Pre-flight validation and secret safety.** Unknown fields, incompatible credentials, duplicate tool names,
@@ -54,6 +55,7 @@ alike.
 | `anthropic` | Anthropic Messages |
 | `gemini` | Gemini Developer API and Vertex AI |
 | `openrouter` | OpenRouter Chat Completions |
+| `system_one` | The System One decision protocol, as TypeSafe and local servers speak it; decisions only |
 
 ## Getting started
 
