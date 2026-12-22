@@ -183,6 +183,8 @@ const CASES: [name: string, kind: ProviderKind, stream: boolean, body: string, e
   ["a response whose status is cancelled, in a stream", "openai", true, `{"type":"response.completed","response":{"status":"cancelled","output":[]}}`, "parse"],
   ["a response whose status is other", "openai", false, `{"status":"other","output":[]}`, "parse"],
   ["a response whose status is other, in a stream", "openai", true, `{"type":"response.completed","response":{"status":"other","output":[]}}`, "parse"],
+  ["a refusal beside content and a call", "openai_compatible", false, `{"choices":[{"message":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]},"finish_reason":"stop"}]}`, "ok filtered 0/0 [text, text, tool_use c]"],
+  ["a refusal beside content and a call, in a stream", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"refusal\":\"No.\",\"content\":\"a\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"},\"index\":0}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]", "ok filtered 0/0 [text, text, tool_use c]"],
 ];
 
 function describeError(err: unknown): string {

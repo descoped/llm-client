@@ -956,6 +956,20 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         '{"type":"response.completed","response":{"status":"other","output":[]}}',
         "parse",
     ),
+    (
+        "a refusal beside content and a call",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]},"finish_reason":"stop"}]}',
+        "ok filtered 0/0 [text, text, tool_use c]",
+    ),
+    (
+        "a refusal beside content and a call, in a stream",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]}}]}\n{"choices":[{"delta":{},"finish_reason":"stop"}]}\n[DONE]',
+        "ok filtered 0/0 [text, text, tool_use c]",
+    ),
 ]
 
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")

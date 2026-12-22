@@ -151,6 +151,8 @@ All notable changes to `descoped/llm-client` are documented here.
     input, and the rest was lost.
   - What an Anthropic stream already has at a block's start, a text, a thinking or a tool's input, is kept. An `input`
     there that is not an object is `parse`.
+  - A Chat Completions refusal no longer hides the content and the tool calls that come with it: `dispatch` left them
+    out, and a stream joined refusal and content into one text.
   - An Anthropic answer without a `stop_reason`, a Gemini one without a `finishReason`, and a Gemini one with neither a
     candidate nor a `blockReason` is `parse` in `dispatch` too, also when the field is empty. They were `end_turn`: both
     vendors leave the field out only of an answer that is not finished.

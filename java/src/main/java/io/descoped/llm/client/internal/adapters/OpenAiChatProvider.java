@@ -1243,67 +1243,66 @@ public final class OpenAiChatProvider implements Provider {
                 if (!refusal.isEmpty()) {
                     sawRefusal = true;
                     content.add(ContentBlock.text(refusal));
-                } else {
-                    String text = msg.getString("content").orElse("");
-                    if (!text.isEmpty()) {
-                        content.add(new ContentBlock.Text(text, annotationCitations(msg)));
-                    }
-                    Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
-                    if (tcsOpt.isPresent()) {
-                        List<JsonValue> tcs = tcsOpt.get().elements();
-                        for (int i = 0; i < tcs.size(); i++) {
-                            Optional<JsonValue.JsonObject> tcOpt = tcs.get(i).asObject();
-                            if (tcOpt.isEmpty()) {
+                }
+                String text = msg.getString("content").orElse("");
+                if (!text.isEmpty()) {
+                    content.add(new ContentBlock.Text(text, annotationCitations(msg)));
+                }
+                Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
+                if (tcsOpt.isPresent()) {
+                    List<JsonValue> tcs = tcsOpt.get().elements();
+                    for (int i = 0; i < tcs.size(); i++) {
+                        Optional<JsonValue.JsonObject> tcOpt = tcs.get(i).asObject();
+                        if (tcOpt.isEmpty()) {
+                            continue;
+                        }
+                        // Only the last call can be cut off (spec §7).
+                        boolean cutOff = isCutOff && i == tcs.size() - 1;
+                        JsonValue.JsonObject tc = tcOpt.get();
+                        String id =
+                                AdapterSupport.nonEmpty(tc, "id")
+                                        .orElseGet(OpenAiChatProvider::mintedCallId);
+                        Optional<JsonValue.JsonObject> func = tc.getObject("function");
+                        String name = func.flatMap(f -> f.getString("name")).orElse("");
+                        String argsStr =
+                                AdapterSupport.toolArguments(
+                                        func.map(f -> f.get("arguments")).orElse(null));
+                        if (name.isEmpty()) {
+                            if (argsStr.isEmpty()) {
                                 continue;
                             }
-                            // Only the last call can be cut off (spec §7).
-                            boolean cutOff = isCutOff && i == tcs.size() - 1;
-                            JsonValue.JsonObject tc = tcOpt.get();
-                            String id =
-                                    AdapterSupport.nonEmpty(tc, "id")
-                                            .orElseGet(OpenAiChatProvider::mintedCallId);
-                            Optional<JsonValue.JsonObject> func = tc.getObject("function");
-                            String name = func.flatMap(f -> f.getString("name")).orElse("");
-                            String argsStr =
-                                    AdapterSupport.toolArguments(
-                                            func.map(f -> f.get("arguments")).orElse(null));
-                            if (name.isEmpty()) {
-                                if (argsStr.isEmpty()) {
+                            throw AdapterSupport.noOpenCall();
+                        }
+                        JsonValue.JsonObject input;
+                        if (argsStr.isEmpty() && !cutOff) {
+                            input = JsonValue.emptyObject();
+                        } else {
+                            JsonValue parsed;
+                            try {
+                                parsed = JsonCodec.parse(argsStr);
+                            } catch (IllegalArgumentException ex) {
+                                if (cutOff) {
                                     continue;
                                 }
-                                throw AdapterSupport.noOpenCall();
+                                throw new LlmProviderError.Parse(
+                                                "Chat Completions tool arguments must be a JSON object")
+                                        .toException();
                             }
-                            JsonValue.JsonObject input;
-                            if (argsStr.isEmpty() && !cutOff) {
-                                input = JsonValue.emptyObject();
-                            } else {
-                                JsonValue parsed;
-                                try {
-                                    parsed = JsonCodec.parse(argsStr);
-                                } catch (IllegalArgumentException ex) {
-                                    if (cutOff) {
-                                        continue;
-                                    }
-                                    throw new LlmProviderError.Parse(
-                                                    "Chat Completions tool arguments must be a JSON object")
-                                            .toException();
-                                }
-                                if (parsed.isNull() && !cutOff) { // no arguments (spec §7)
-                                    parsed = JsonValue.emptyObject();
-                                }
-                                if (!(parsed instanceof JsonValue.JsonObject m)) {
-                                    if (cutOff) {
-                                        continue;
-                                    }
-                                    throw new LlmProviderError.Parse(
-                                                    "Chat Completions tool arguments must be a JSON object")
-                                            .toException();
-                                }
-                                input = m;
+                            if (parsed.isNull() && !cutOff) { // no arguments (spec §7)
+                                parsed = JsonValue.emptyObject();
                             }
-                            sawToolCall = true;
-                            content.add(new ContentBlock.ToolUse(id, name, input, null));
+                            if (!(parsed instanceof JsonValue.JsonObject m)) {
+                                if (cutOff) {
+                                    continue;
+                                }
+                                throw new LlmProviderError.Parse(
+                                                "Chat Completions tool arguments must be a JSON object")
+                                        .toException();
+                            }
+                            input = m;
                         }
+                        sawToolCall = true;
+                        content.add(new ContentBlock.ToolUse(id, name, input, null));
                     }
                 }
                 if (isOpenRouter) {
@@ -1523,6 +1522,13 @@ public final class OpenAiChatProvider implements Provider {
         private final Map<Long, String> earlyIds = new HashMap<>();
         private boolean sawRefusal;
         private boolean finishEmitted;
+        private final StreamBlocks<ChatText> blocks = new StreamBlocks<>();
+
+        /** The two texts of a message, a block each. */
+        private enum ChatText {
+            REFUSAL,
+            CONTENT
+        }
 
         ChatStreamTranslator(boolean isOpenRouter, String requestedModel) {
             this.isOpenRouter = isOpenRouter;
@@ -1598,11 +1604,11 @@ public final class OpenAiChatProvider implements Provider {
                             .ifPresent(
                                     r -> {
                                         sawRefusal = true;
-                                        chunks.add(new StreamingChunk.TextDelta(r));
+                                        blocks.push(chunks, ChatText.REFUSAL, r);
                                     });
                     delta.getString("content")
                             .filter(t -> !t.isEmpty())
-                            .ifPresent(t -> chunks.add(new StreamingChunk.TextDelta(t)));
+                            .ifPresent(t -> blocks.push(chunks, ChatText.CONTENT, t));
                     for (Citation citation : annotationCitations(delta)) {
                         chunks.add(new StreamingChunk.CitationChunk(citation));
                     }
@@ -1654,6 +1660,7 @@ public final class OpenAiChatProvider implements Provider {
                             }
                         }
                     }
+                    blocks.after(chunks, 0L);
                 }
 
                 Optional<String> frOpt =

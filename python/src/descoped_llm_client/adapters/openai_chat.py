@@ -15,6 +15,7 @@ from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     NO_ERROR_MESSAGE,
+    StreamBlocks,
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
@@ -152,7 +153,6 @@ from descoped_llm_client.types import (
     SafetyCategorySafety,
     StreamingChunk,
     TextBlock,
-    TextDeltaChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
@@ -1310,8 +1310,8 @@ def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> 
 def _message_content(
     msg: dict[str, Any], *, is_cut_off: bool, is_openrouter: bool
 ) -> list[ContentBlock]:
-    """The blocks of an answer's message: its reasoning, then its refusal, or else its text and
-    its tool calls."""
+    """The blocks of an answer's message: its reasoning, its refusal, its text and its tool
+    calls."""
     content: list[ContentBlock] = []
     reasoning = _reasoning_text(msg)
     if reasoning is not None:
@@ -1319,11 +1319,10 @@ def _message_content(
     refusal = _refusal(msg)
     if refusal is not None:
         content.append(TextBlock(text=refusal))
-    else:
-        text = msg.get("content")
-        if isinstance(text, str) and text:
-            content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
-        content.extend(_tool_calls(msg.get("tool_calls"), is_cut_off=is_cut_off))
+    text = msg.get("content")
+    if isinstance(text, str) and text:
+        content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
+    content.extend(_tool_calls(msg.get("tool_calls"), is_cut_off=is_cut_off))
     if is_openrouter:
         _add_reasoning_details(content, msg)
     return content
@@ -1511,6 +1510,8 @@ class _ChatStreamTranslator:
         self._saw_refusal: bool = False
         self._finish_emitted: bool = False
         self._reasoning_details = _ReasoningDetails()
+        # The refusal and the content of the message are a text block each.
+        self._blocks = StreamBlocks()
 
     def _take_reasoning_details(self) -> list[StreamingChunk]:
         """The collected ``reasoning_details``, sent once the answer's last block has ended."""
@@ -1585,16 +1586,17 @@ class _ChatStreamTranslator:
         refusal = _refusal(delta)
         if refusal is not None:
             self._saw_refusal = True
-            chunks.append(TextDeltaChunk(text=refusal))
+            self._blocks.push(chunks, "refusal", refusal)
         text = delta.get("content")
         if isinstance(text, str) and text:
-            chunks.append(TextDeltaChunk(text=text))
+            self._blocks.push(chunks, "content", text)
         chunks.extend(CitationChunk(citation=c) for c in _annotation_citations(delta))
         tcs = delta.get("tool_calls")
         if isinstance(tcs, list):
             for tc in tcs:
                 if isinstance(tc, dict):
                     chunks.extend(self._tool_call_delta(tc))
+        self._blocks.after(chunks, 0)
         return chunks
 
     def _tool_call_delta(self, tc: dict[str, Any]) -> list[StreamingChunk]:

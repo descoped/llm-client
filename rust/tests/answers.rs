@@ -1085,6 +1085,20 @@ const CASES: &[(&str, &str, bool, &str, &str)] = &[
         r#"{"type":"response.completed","response":{"status":"other","output":[]}}"#,
         "parse",
     ),
+    (
+        "a refusal beside content and a call",
+        "openai_compatible",
+        false,
+        r#"{"choices":[{"message":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]},"finish_reason":"stop"}]}"#,
+        "ok filtered 0/0 [text, text, tool_use c]",
+    ),
+    (
+        "a refusal beside content and a call, in a stream",
+        "openai_compatible",
+        true,
+        "{\"choices\":[{\"delta\":{\"refusal\":\"No.\",\"content\":\"a\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"},\"index\":0}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]",
+        "ok filtered 0/0 [text, text, tool_use c]",
+    ),
 ];
 
 /// Answers one request with `200` and the body; returns the base URL.

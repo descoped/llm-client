@@ -1130,6 +1130,8 @@
         "wire/openai-chat/err-200-error-body-overloaded-transient",
         "wire/openai-chat/err-200-error-body-status-field-ignored",
         "wire/openai-chat/err-200-body-without-choices",
+        "wire/openai-chat/unary-refusal-beside-content",
+        "wire/openai-chat/streaming-refusal-beside-content",
         "wire/openai-chat/err-stream-error-chunk-insufficient-quota",
         "wire/openai-chat/err-stream-rate-limit-exceeded",
         "wire/openai-chat/err-stream-vllm-internal-server-error",

@@ -88,6 +88,7 @@ import {
   jsonAnswer,
   noOpenCall,
   toolArguments,
+  StreamBlocks,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import {
@@ -1298,13 +1299,12 @@ function chatMessageContent(
   const refusal = asNonEmptyString(msg["refusal"]);
   if (refusal !== undefined) {
     content.push({ kind: "text", text: refusal });
-  } else {
-    const text = asNonEmptyString(msg["content"]);
-    if (text !== undefined) {
-      content.push(citedText(text, annotationCitations(msg)));
-    }
-    content.push(...chatToolCalls(msg["tool_calls"], rawFinishReason));
   }
+  const text = asNonEmptyString(msg["content"]);
+  if (text !== undefined) {
+    content.push(citedText(text, annotationCitations(msg)));
+  }
+  content.push(...chatToolCalls(msg["tool_calls"], rawFinishReason));
   if (isOpenRouter) {
     addReasoningDetails(content, msg);
   }
@@ -1528,6 +1528,8 @@ class ChatStreamTranslator {
   #sawRefusal = false;
   #finishEmitted = false;
   readonly #reasoningDetails = new StreamedReasoningDetails();
+  /** The refusal and the content of the message, a text block each. */
+  readonly #blocks = new StreamBlocks();
 
   constructor(isOpenRouter: boolean, model: string) {
     this.#isOpenRouter = isOpenRouter;
@@ -1620,11 +1622,11 @@ class ChatStreamTranslator {
     const refusal = asNonEmptyString(delta["refusal"]);
     if (refusal !== undefined) {
       this.#sawRefusal = true;
-      chunks.push({ kind: "text_delta", text: refusal });
+      this.#blocks.push(chunks, "refusal", refusal);
     }
     const text = asNonEmptyString(delta["content"]);
     if (text !== undefined) {
-      chunks.push({ kind: "text_delta", text });
+      this.#blocks.push(chunks, "content", text);
     }
     for (const found of annotationCitations(delta)) {
       chunks.push({ kind: "citation", citation: found });
@@ -1638,6 +1640,7 @@ class ChatStreamTranslator {
         }
       }
     }
+    this.#blocks.after(chunks, 0);
   }
 
   /**

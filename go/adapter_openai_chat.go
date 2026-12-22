@@ -1342,20 +1342,19 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 	if refusal, ok := jsonString(msg, "refusal"); ok && refusal != "" {
 		refused = true
 		content = append(content, TextBlock{Text: refusal})
-	} else {
-		if text, ok := jsonString(msg, "content"); ok && text != "" {
-			content = append(content, TextBlock{
-				Text:      text,
-				Citations: citationsIn(msg, "annotations", parseChatAnnotation),
-			})
-		}
-		calls, err := parseChatToolCalls(msg, frRaw)
-		if err != nil {
-			return nil, false, false, err
-		}
-		called = len(calls) > 0
-		content = append(content, calls...)
 	}
+	if text, ok := jsonString(msg, "content"); ok && text != "" {
+		content = append(content, TextBlock{
+			Text:      text,
+			Citations: citationsIn(msg, "annotations", parseChatAnnotation),
+		})
+	}
+	calls, err := parseChatToolCalls(msg, frRaw)
+	if err != nil {
+		return nil, false, false, err
+	}
+	called = len(calls) > 0
+	content = append(content, calls...)
 	if isOpenRouter {
 		details := reasoningDetails{items: reasoningDetailItems(msg)}
 		encrypted, ok, err := details.take()
@@ -1506,6 +1505,8 @@ type chatStreamTranslator struct {
 	sawRefusal       bool
 	finishEmitted    bool
 	reasoningDetails reasoningDetails
+	// blocks keeps apart the refusal (0) and the content (1) of the message.
+	blocks streamBlocks
 }
 
 // appendReasoningDetails appends the collected reasoning_details, once the answer's last block has
@@ -1614,10 +1615,10 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	}
 	if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
 		t.sawRefusal = true
-		chunks = append(chunks, TextDeltaChunk{Text: refusal})
+		chunks = t.blocks.push(chunks, textBlockKey{0}, refusal)
 	}
 	if text, ok := jsonString(delta, "content"); ok && text != "" {
-		chunks = append(chunks, TextDeltaChunk{Text: text})
+		chunks = t.blocks.push(chunks, textBlockKey{1}, text)
 	}
 	for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
 		chunks = append(chunks, CitationChunk{Citation: citation})
@@ -1631,7 +1632,7 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 			}
 		}
 	}
-	return chunks, nil
+	return t.blocks.after(chunks, 0), nil
 }
 
 // translateToolCallDelta translates one tool call of a delta: a name with a new index or id starts a
