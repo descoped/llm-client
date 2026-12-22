@@ -388,10 +388,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## 0.2.0 - 2026-12-21
 
-Published: Rust, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry
+Published: Rust, TypeScript, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry
 
-Not yet on their registries: TypeScript, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry. Each waits
-for its registry's publishing setup.
+Not yet on their registries: Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry. Each waits for its
+registry's publishing setup.
 
 A minor release of the clients, and the first release of their OpenTelemetry packages. The same contract runs in
 every language, held to the shared test suite.
