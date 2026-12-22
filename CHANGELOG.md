@@ -201,8 +201,8 @@ Breaking changes, by language. The entries below give the details.
     `tool_use` and `structured_outputs`. Anthropic and OpenRouter publish them, each a different part; Gemini publishes
     limits, and OpenAI only the id.
   - Anthropic's `context_window` and `max_output` and OpenRouter's `max_output` are filled in.
-  - An absent field means the provider does not publish it, never that the model lacks it, and no call is refused
-    because of a published fact.
+  - An absent field means the provider does not publish it, never that the model lacks it, and no call is refused because
+    of a published fact.
   - Java's `ModelInfo` has a new canonical constructor, and `new ModelInfo(id)` for an entry with only an id.
 - **All five languages:** one line of a stream may be 32 MiB (`MAX_SSE_LINE_BYTES`) instead of 1 MiB, the same as one
   event. Vendors send a whole event as one line, so a file or an image over about 750 kB from Gemini ended
@@ -220,9 +220,9 @@ Breaking changes, by language. The entries below give the details.
   entry): only a `429` rate limit is retried, at most 6 times, waiting the vendor's delay hint (`retry-after-ms`, else
   `Retry-After`), else backoff from 0.5 s to 8 s.
   Callers that set none of the four fields need no change.
-- **All five languages:** a rate limit whose delay hint is longer than `max_retry_after` (60 s) ends the call at once,
-  as `rate_limited` with the hint in `retry_after_seconds`. Until now the retry was sent after 60 s, earlier than the
-  vendor allows, so it spent a minute and an attempt on the same refusal. Raise `max_retry_after` to wait longer.
+- **All five languages:** a rate limit whose delay hint is longer than `max_retry_after` (60 s) ends the call at once, as
+  `rate_limited` with the hint in `retry_after_seconds`. Until now the retry was sent after 60 s, earlier than the vendor
+  allows, so it spent a minute and an attempt on the same refusal. Raise `max_retry_after` to wait longer.
   `ResilientRetry` does the same for a `5xx` with such a hint, which ends the call as `transient`.
 - **All five languages:** the backoff without a delay hint uses equal jitter: each wait falls in the upper half of its
   cap (`250`..`500` ms for the first retry with the defaults), so callers that hit a limit together stop retrying in
@@ -275,12 +275,11 @@ Breaking changes, by language. The entries below give the details.
   `SpeechGenerator` (`speech_generator()`), which reads a text aloud with the provider's own credential, limiter, retry
   policy, timeouts and observer. `openai` gives none: every model of OpenAI's speech endpoint is deprecated, and the one
   named in their place works only over a live session.
-  - A request names the format, `wav`, `pcm` or `mp3`, and may set the voice, instructions on how to speak, the speed
-    and `provider_options`. Gemini has no field for the speed, so it is refused there as `configuration` before the
-    network.
+  - A request names the format, `wav`, `pcm` or `mp3`, and may set the voice, instructions on how to speak, the speed and
+    `provider_options`. Gemini has no field for the speed, so it is refused there as `configuration` before the network.
   - The answer holds the audio and its media type as the provider states it, with the sample rate of `pcm`. An answer
-    without a type, or `application/octet-stream`, gets the type of the format asked for (RFC 9110). An answer of
-    another type, without audio, or cut off at Gemini's output limit fails as `parse`.
+    without a type, or `application/octet-stream`, gets the type of the format asked for (RFC 9110). An answer of another
+    type, without audio, or cut off at Gemini's output limit fails as `parse`.
   - The observer reports the call with the operation `generate_speech`, and the OpenTelemetry packages name it
     `speech_generation` (`generate_content` on Gemini) and count its tokens.
   - The live runner checks a sentence read aloud on `gemini`, `openrouter` and a server of your own
@@ -291,33 +290,32 @@ Breaking changes, by language. The entries below give the details.
     arrives; on Gemini each part of its event stream. Gemini cannot stream `wav`, because its pieces do not join into
     one file, so that is refused as `configuration` before the network. The observer reports the stream as
     `generate_speech_stream`, with the time to the first audio.
-- **All five languages:** `provider_options` on every request (`LlmRequest`, `EmbeddingRequest`,
-  `TranscriptionRequest`, `ImageRequest`, `SpeechRequest`): settings of the provider, or of your own server, that the
-  request has no field for, by the provider's own names. `min_p` and `grammar` for a local server, `service_tier` for
-  OpenAI or the steps of a diffusion model no longer wait for a new version of the library.
+- **All five languages:** `provider_options` on every request (`LlmRequest`, `EmbeddingRequest`, `TranscriptionRequest`,
+  `ImageRequest`, `SpeechRequest`): settings of the provider, or of your own server, that the request has no field for, by the provider's
+  own names. `min_p` and `grammar` for a local server, `service_tier` for OpenAI or the steps of a diffusion model no
+  longer wait for a new version of the library.
   - An option adds to the request and never replaces what the library wrote. A key that the request already sets is
     refused as `configuration` before the network, and so is `stream`.
   - In a call that uploads a file, each key is one more part of the form.
   - The request digest, and so a cassette, includes the options. A request without them keeps its digest.
   - Java's `LlmRequest`, `EmbeddingRequest`, `TranscriptionRequest` and `ImageRequest` have one more component in their
     canonical constructors.
-- **All five languages:** images. A provider gives out an `ImageGenerator` (`image_generator()`), which makes images
-  from a text, or from a text and other images, with the provider's own credential, limiter, retry policy, timeouts
-  and observer. The same providers have one as have an `Embedder`.
+- **All five languages:** images. A provider gives out an `ImageGenerator` (`image_generator()`), which makes images from
+  a text, or from a text and other images, with the provider's own credential, limiter, retry policy, timeouts and
+  observer. The same providers have one as have an `Embedder`.
   - A request can set the size in pixels, or the shape and the size class, the quality, the background, the file format
     and the number of images. What a provider has no field for is refused as `configuration`, before the network.
   - The answer holds the bytes of each image and its media type. An answer without an image fails as `parse`, and a
     prompt the provider refuses as `filtered`.
   - Images to change go to every provider that makes images. On `openai_compatible`, Azure included, they are files in
-    a form, the way image servers such as vLLM-Omni and stable-diffusion.cpp take them; an image by URL is refused
-    there.
+    a form, the way image servers such as vLLM-Omni and stable-diffusion.cpp take them; an image by URL is refused there.
   - `seed` asks for the same image again. `openrouter` and `openai_compatible` take it, and what it does is up to the
     server. `openai` has no such field and Gemini does not repeat an image, so both refuse it.
   - The observer reports the call with the operation `generate_image`, and the OpenTelemetry packages count its tokens.
   - In Go, a provider of your own needs the method `ImageGenerator`, which the struct `ChatOnly` has.
-- **All five languages:** speech to text. A provider gives out a `Transcriber` (`transcriber()`), which turns a
-  recording into text with the provider's own credential, limiter, retry policy, timeouts and observer. The same
-  providers have one as have an `Embedder`.
+- **All five languages:** speech to text. A provider gives out a `Transcriber` (`transcriber()`), which turns a recording
+  into text with the provider's own credential, limiter, retry policy, timeouts and observer. The same providers have
+  one as have an `Embedder`.
   - A request can name the languages spoken and words to expect, describe the recording, and ask for the time of every
     word and for who says what. What a provider has no field for is refused as `configuration`, before the network.
   - An answer without the word times or speakers that were asked for, a transcript cut off at the output limit, and the
@@ -343,11 +341,11 @@ Breaking changes, by language. The entries below give the details.
 - **Live tests:** `openai`, `gemini` and `openrouter` embed three texts, compare them, and refuse one that is too long.
 - **Live tests:** a server of your own (`compat`) is also checked for embeddings and for speech to text, each when you
   name a model for it. The guide says what Ollama, `llama-server` and LM Studio can do beside chat.
-- **All five languages:** an optional OpenTelemetry package in `otel/` that reports every call as a span and as
-  metrics: duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and
-  the wait for a limiter. It is an observer in a package of its own, so the client gets no new dependency. Prompts,
-  answers and headers are never reported. `otel/grafana` holds a Grafana dashboard for their metrics: calls, errors,
-  duration, tokens, rate limits, retries and waiting time, by application, provider and model.
+- **All five languages:** an optional OpenTelemetry package in `otel/` that reports every call as a span and as metrics:
+  duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and the wait for a
+  limiter. It is an observer in a package of its own, so the client gets no new dependency. Prompts, answers and headers
+  are never reported. `otel/grafana` holds a Grafana dashboard for their metrics: calls, errors, duration, tokens, rate
+  limits, retries and waiting time, by application, provider and model.
 - **Releases:** the OpenTelemetry packages are published like the clients, with the same version and tag:
   `descoped-llm-client-otel` on crates.io and PyPI, `@descoped/llm-client-otel` on npm,
   `io.descoped.llm:llm-client-otel` on Maven Central, and `github.com/descoped/llm-client/otel/go` by the tag
@@ -393,8 +391,7 @@ Breaking changes, by language. The entries below give the details.
     files are still there. Gemini names none.
   - `file_search` takes the stores to search, a limit on results, and a filter in the provider's own form: a JSON object
     on `openai`, a string on `gemini`.
-  - A citation can name a file instead of a page, so `url` is optional, and `file_id`, `container_id` and `page` are
-    new.
+  - A citation can name a file instead of a page, so `url` is optional, and `file_id`, `container_id` and `page` are new.
   - `code_execution` in `list_models` says which Anthropic models can run code, and `ProviderCapability` has the two new
     values.
   - OpenAI counts the calls of all its tools together, so `max_uses` beside a second provider tool is refused there.
@@ -419,11 +416,11 @@ Breaking changes, by language. The entries below give the details.
 - **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` search the web and send the answer back for a second
   turn, and all but `openai` fetch a page. All but `openrouter` run code, and `anthropic` and `openai` go
   on in the same container.
-- **All five languages:** a tool result can hold images and PDFs, such as a screenshot: `tool_result` has the new
-  field `media`, a list of `image` and `document` blocks sent after the text. `openai` and `gemini` take both,
-  `anthropic` takes both unless the result is an error, and `openrouter` takes images. Anything else is refused as
-  `configuration` before the call: OpenAI's Chat Completions API, for one, accepts an image there but does not show it
-  to the model. The live tests of the four vendors let a tool give a picture.
+- **All five languages:** a tool result can hold images and PDFs, such as a screenshot: `tool_result` has the new field
+  `media`, a list of `image` and `document` blocks sent after the text. `openai` and `gemini` take both, `anthropic` takes
+  both unless the result is an error, and `openrouter` takes images. Anything else is refused as `configuration` before
+  the call: OpenAI's Chat Completions API, for one, accepts an image there but does not show it to the model. The live
+  tests of the four vendors let a tool give a picture.
   - **Breaking in Rust and Java:** code that builds or matches a tool result field by field gets one more field
     (`media`). `ContentBlock::tool_result` and the three-argument `new ContentBlock.ToolResult(...)` work as before.
 - **All five languages:** images and PDFs as input. A user message takes the new content blocks `image` and `document`
@@ -604,18 +601,18 @@ Breaking changes, by language. The entries below give the details.
   encoded to bytes. Text that is not [well-formed](spec/v0.1.md#common-request-and-sampling-rules), such as a lone
   surrogate or bytes that are not UTF-8, now gives the same error on every operation and in every language: a limiter
   that refuses the attempt answers first with `rate_limited` (`limiter`), and an admitted attempt fails as
-  `configuration`, sends nothing and releases its permit with that error. Until now TypeScript, Java and Go encoded
-  the body of `openai_compatible` and `openrouter` chat, `embed`, `generate_image`, `transcribe`, `generate_speech`
-  and `generate_speech_stream` before admission, and Python that of images, speech and speech to text; Go checked the
-  text of every operation in pre-flight; and a model name in a Gemini URL, or an Azure deployment or API version,
-  failed before admission everywhere. The pre-flight checks stay before the first attempt, a multipart body keeps one
+  `configuration`, sends nothing and releases its permit with that error. Until now TypeScript, Java and Go encoded the
+  body of `openai_compatible` and `openrouter` chat, `embed`, `generate_image`, `transcribe`, `generate_speech` and
+  `generate_speech_stream` before admission, and Python that of images, speech and speech to text; Go checked the text
+  of every operation in pre-flight; and a model name in a Gemini URL, or an Azure deployment or API version, failed
+  before admission everywhere. The pre-flight checks stay before the first attempt, a multipart body keeps one
   boundary for all attempts of a call, and the bytes on the wire are the same. In Java, `dispatch` and
   `dispatch_stream` of `openai`, `anthropic` and `gemini` put their body together before the first attempt again, so
-  `provider_options` that cannot be merged are refused pre-flight there too, before the limiter is asked; each attempt
-  writes only the token of each MCP server into the place the body keeps for it. TypeScript now writes a lone
-  surrogate in JSON inside a string as it is, as Python and Java do, so the encoding of the body refuses it, and tool
-  arguments read from a vendor's answer no longer fail as `configuration` on one. Rust is not affected: a Rust
-  `String` cannot hold such text.
+  `provider_options` that cannot be merged are refused pre-flight there too, before the limiter is asked; each
+  attempt writes only the token of each MCP server into the place the body keeps for it. TypeScript now writes a lone surrogate in JSON inside
+  a string as it is, as Python and Java do, so the encoding of the body refuses it, and tool arguments read from a
+  vendor's answer no longer fail as `configuration` on one. Rust is not affected: a Rust `String` cannot hold such
+  text.
 - **TypeScript, Java and Go:** an MCP server's `authorization` is read at every attempt of a call, as the
   [spec](spec/v0.1.md#24-conversation-request-and-response-types) says. A credential the caller closes during the call,
   such as while it waits to retry a `429`, ends the call as `configuration`, and that attempt is not sent. Until now
@@ -641,8 +638,8 @@ Breaking changes, by language. The entries below give the details.
   `unterminated_tool_use`.
 - **All five languages:** a prompt that is too long for a model served by vLLM fails as `context_exceeded`. It was
   reported as `status`, because vLLM gives every refused request the same error type.
-- **Rust and Python:** a request read from JSON may hold `null` for any optional field, which counts as absent, as in
-  the other languages. Rust refused it for lists, `response_format`, `sampling` and `prompt_caching`, and Python for
+- **Rust and Python:** a request read from JSON may hold `null` for any optional field, which counts as absent, as in the
+  other languages. Rust refused it for lists, `response_format`, `sampling` and `prompt_caching`, and Python for
   `prompt_caching`.
 - **All five languages:** `dispatch` on `anthropic` leaves out a tool call that `max_tokens` cut off, as a stream
   already did. Anthropic sends such a call with the fields it had finished and no sign that the others are missing, so
