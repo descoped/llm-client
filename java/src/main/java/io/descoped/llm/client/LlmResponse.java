@@ -151,15 +151,23 @@ public record LlmResponse(
         StringBuilder out = new StringBuilder();
         boolean afterTool = false;
         for (ContentBlock block : content) {
-            if (block instanceof ContentBlock.ProviderTool) {
-                afterTool = true;
-            } else if (block instanceof ContentBlock.Text(var text, _, var phase)
-                    && !"commentary".equals(phase)) {
-                if (afterTool) {
-                    out.setLength(0);
-                    afterTool = false;
+            switch (block) {
+                case ContentBlock.Text(var text, _, var phase) -> {
+                    if (!"commentary".equals(phase)) {
+                        if (afterTool) {
+                            out.setLength(0);
+                            afterTool = false;
+                        }
+                        out.append(text);
+                    }
                 }
-                out.append(text);
+                case ContentBlock.ProviderTool _ -> afterTool = true;
+                case ContentBlock.Image _,
+                        ContentBlock.Document _,
+                        ContentBlock.ToolUse _,
+                        ContentBlock.ToolResult _,
+                        ContentBlock.Thinking _,
+                        ContentBlock.RedactedThinking _ -> {}
             }
         }
         return out.toString();

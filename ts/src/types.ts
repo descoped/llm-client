@@ -700,11 +700,25 @@ function finalText(resp: LlmResponse): string {
   let out = "";
   let afterTool = false;
   for (const block of resp.content) {
-    if (block.kind === "provider_tool") {
-      afterTool = true;
-    } else if (block.kind === "text" && block.phase !== "commentary") {
-      out = afterTool ? block.text : out + block.text;
-      afterTool = false;
+    switch (block.kind) {
+      case "text":
+        if (block.phase !== "commentary") {
+          out = afterTool ? block.text : out + block.text;
+          afterTool = false;
+        }
+        break;
+      case "provider_tool":
+        afterTool = true;
+        break;
+      case "image":
+      case "document":
+      case "tool_use":
+      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+        break;
+      default:
+        assertNever(block, "unhandled ContentBlock");
     }
   }
   return out;

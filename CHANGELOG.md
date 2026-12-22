@@ -64,7 +64,9 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** a `text` block and a `text_delta` chunk have an optional `phase`, which is what OpenAI says
   the text is: `commentary`, a remark on the way to the answer, or `final_answer`
   ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). It goes back to OpenAI with the message, as
-  OpenAI asks. It was dropped, and a model that does not get it back can stop early.
+  OpenAI asks. It was dropped, and a model that does not get it back can stop early. A Rust pattern or literal of
+  `ContentBlock::Text` and `StreamingChunk::TextDelta` has the new field, and the Java records `ContentBlock.Text` and
+  `StreamingChunk.TextDelta` have one more component.
 
 ### Changed
 

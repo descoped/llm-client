@@ -2167,13 +2167,27 @@ class LlmResponse:
         parts: list[str] = []
         after_tool = False
         for block in self.content:
-            if isinstance(block, ProviderToolBlock):
-                after_tool = True
-            elif isinstance(block, TextBlock) and block.phase != "commentary":
-                if after_tool:
-                    parts.clear()
-                    after_tool = False
-                parts.append(block.text)
+            match block:
+                case TextBlock(phase="commentary"):
+                    pass
+                case TextBlock(text=text):
+                    if after_tool:
+                        parts.clear()
+                        after_tool = False
+                    parts.append(text)
+                case ProviderToolBlock():
+                    after_tool = True
+                case (
+                    ImageBlock()
+                    | DocumentBlock()
+                    | ToolUseBlock()
+                    | ToolResultBlock()
+                    | ThinkingBlock()
+                    | RedactedThinkingBlock()
+                ):
+                    pass
+                case _:
+                    assert_never(block)
         return "".join(parts)
 
     def parse_json(self) -> Any:
