@@ -194,3 +194,12 @@ it("records the digest of the request as it was when the call began", async () =
     server.closeAllConnections();
   }
 });
+
+it("names the refused key of provider_options, never its value (spec §7)", async () => {
+  using provider = openaiCompatible("http://127.0.0.1:1");
+  const provider_options = { messages: [{ content: "s3cret" }] };
+  const request = createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16, provider_options });
+  const error: unknown = await provider.chat!.dispatch(request).catch((err: unknown) => err);
+  expect(error).toMatchObject({ error: { kind: "configuration", message: expect.stringContaining("messages") } });
+  expect(String(error)).not.toContain("s3cret");
+});

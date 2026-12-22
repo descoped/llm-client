@@ -74,3 +74,22 @@ func TestEveryFormHasARandomBoundary(t *testing.T) {
 		t.Fatalf("boundaries %q", boundaries)
 	}
 }
+
+// A refused key of ProviderOptions is named, never its value (spec §7).
+func TestRefusedProviderOptionIsNamedWithoutItsValue(t *testing.T) {
+	provider, err := OpenAICompatible("http://127.0.0.1:1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	request := pingRequest()
+	request.ProviderOptions = map[string]any{"messages": []any{map[string]any{"content": "s3cret"}}}
+	_, err = chatOf(t, provider).Dispatch(t.Context(), request)
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("got %v, want configuration", err)
+	}
+	if text := err.Error(); !strings.Contains(text, "messages") || strings.Contains(text, "s3cret") {
+		t.Fatalf("the refusal says %q", text)
+	}
+}

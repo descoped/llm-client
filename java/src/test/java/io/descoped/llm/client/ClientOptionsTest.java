@@ -1,9 +1,11 @@
 package io.descoped.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.egress.RateLimitRetry;
 import io.descoped.llm.client.egress.ResilientRetry;
@@ -15,6 +17,8 @@ import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.error.ProfileException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.limiter.AimdParams;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
@@ -238,5 +242,26 @@ class ClientOptionsTest {
         ProfileException error =
                 assertThrows(ProfileException.class, () -> ProviderProfile.of(params));
         assertEquals(new ProfileError.InsecureBaseUrl(url), error.error());
+    }
+
+    /** A refused key of provider_options is named, never its value (spec §7). */
+    @Test
+    void aRefusedProviderOptionIsNamedWithoutItsValue() {
+        LlmRequest request =
+                LlmRequest.builder("m", List.of(Message.user("hi")), 16)
+                        .providerOptions(
+                                (JsonValue.JsonObject)
+                                        JsonCodec.parse("{\"messages\": [{\"content\": \"s3cret\"}]}"))
+                        .build();
+        try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1")) {
+            Chat chat = provider.chat().orElseThrow();
+            LlmProviderException refused =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> chat.dispatch(request, CancellationToken.none()));
+            assertInstanceOf(LlmProviderError.Configuration.class, refused.error());
+            assertTrue(refused.toString().contains("messages"), refused.toString());
+            assertFalse(refused.toString().contains("s3cret"), refused.toString());
+        }
     }
 }
