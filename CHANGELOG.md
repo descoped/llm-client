@@ -75,7 +75,13 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** a `thinking` block has a `provider`, which says whose `signature` or `encrypted` value it
   holds, and so have the chunks `thinking_signature` and `thinking_encrypted`
   ([the specification](spec/v0.3.md#24-canonical-requests--messages)). A block with one of the values and no `provider`
-  is refused before the call, as `configuration`.
+  is refused before the call, as `configuration`. In a saved conversation, set it to the kind of the provider that gave
+  the answer.
+- **Rust, Java and Go:** code that builds or takes apart these types needs the new fields. The records
+  `ContentBlock.Text`, `ContentBlock.Thinking`, `StreamingChunk.ThinkingSignature` and
+  `StreamingChunk.ThinkingEncrypted` have one more component, `signature` last on a text, `provider` last on a thinking
+  block and first on the two chunks. A Rust pattern or literal that lists every field of the same variants, and a Go
+  literal without field names, need it too.
 
 ### Changed
 
