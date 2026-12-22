@@ -136,8 +136,7 @@ fn collect_refs<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-/// The entries of a JSON object in code-point order of their names. A `Map` keeps that order by itself, unless
-/// another crate of the build turns on `serde_json`'s `preserve_order`.
+/// The entries of a JSON object in code-point order of their names. A `Map` keeps the order they came in.
 fn in_code_point_order(map: &Map<String, Value>) -> BTreeMap<&str, &Value> {
     map.iter().map(|(k, v)| (k.as_str(), v)).collect()
 }

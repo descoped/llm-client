@@ -75,6 +75,14 @@ All notable changes to `descoped/llm-client` are documented here.
     longer names the provider.
   - Go's `ChatOnly`, embedded by a provider of your own, is now `NoCalls`, which has none of the call interfaces; the
     provider defines the ones it has. Java's one-argument `dispatch` and `dispatchStream` overloads are on `Chat`.
+- **All five languages:** `context_exceeded` has no `limit_tokens` and `requested_tokens` any more: no provider's error
+  filled them. In Go, `NewContextExceededError` takes the model only, and in Java `ContextExceeded` has one component.
+- **All five languages:** a `base_url` is judged as written, by the same rules everywhere ([the
+  specification](spec/v0.1.md#23-providerprofile-and-profileerror)). Port 0, a host that looks like an IPv4 address
+  and is none (`1.2.3.999`), an empty label (`gw..example`), a label that starts or ends with `-`, a character no host
+  name has, an `xn--` label that is not the Punycode of a name (`xn--a`), and a path with a broken percent escape or a
+  character that must be percent-encoded are `invalid_base_url`. Each was accepted in some languages and refused in
+  others. A label longer than 63 characters or a name longer than 253 is refused too.
 
 ### Fixed
 
@@ -102,10 +110,16 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** a recursive `$ref` that goes through a property named `definitions` or `$defs` is refused
   before the call, as every other cycle is. A cycle is reported at the same definition in every language, whatever
   order the schema's map keeps.
+- **Rust, TypeScript, Java and Go:** a request read from JSON whose `schema` or `input_schema` is not a JSON object is
+  refused, as Python refuses it.
 - **Python:** `Retry-After` takes the three date forms of RFC 9110 only, as the other languages do, and no other mail
   date.
-- **Rust:** requests, schema checks and tool arguments keep their key order when another crate of the build turns on
-  `serde_json`'s `preserve_order`. The lowest `serde_json` is 1.0.129.
+- **Rust and Go:** the keys of a JSON schema are sent in the order the caller gave them, as the other languages send
+  them. They were sorted, so a model asked for `reasoning` and then `answer` wrote the answer first. The Rust client
+  turns on `serde_json`'s `preserve_order` for it, with 1.0.129 as the lowest version, so a `serde_json::Map` keeps
+  its insertion order in the whole build that uses the client. In Go a `json.RawMessage` or a struct keeps its order;
+  a `map` has none and is sent sorted. A request read from JSON holds its schemas as `json.RawMessage`, no longer as a
+  `map[string]any`.
 - **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
 - An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
   event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.
@@ -162,6 +176,24 @@ All notable changes to `descoped/llm-client` are documented here.
   - An empty `cost` from OpenRouter counts as absent; it was an empty `settled_cost_usd`, except in Go.
   - A Responses answer whose status is `queued`, `in_progress`, `cancelled` or unknown is `parse`. It was an empty or
     partial answer that ended as `end_turn`, also with `background: true` in the provider options.
+- **TypeScript, Python, Java and Go:** a vendor's JSON that writes a lone surrogate as an escape (`"\ud800"`) anywhere
+  is malformed, as in Rust: an answer or a stream event is `parse`, a tool call's arguments are `invalid_tool_args` or
+  `parse`, `parse_json` refuses it, and an error body is taken as text
+  ([the specification](spec/v0.1.md#common-response-rules)). Go put U+FFFD in its place without a word, and the others
+  handed over a string that no UTF-8 text can hold. The halves of a pair split over two events are no longer joined.
+- **TypeScript, Python, Java and Go:** the body of an answer read as JSON must be UTF-8 without a byte order mark, on
+  every operation; any other is `parse`, as in Rust. TypeScript and Go replaced the bytes that are not UTF-8, Python and
+  Java read UTF-16 and UTF-32 too, and TypeScript, Python and Java skipped a byte order mark.
+- **All five languages:** an error body with bytes that are not UTF-8 is read with those bytes replaced. Rust, Python
+  and Java did not find `insufficient_quota` or a delay hint in it, and in Go the message kept the raw bytes.
+- **All five languages:** `max_tokens`, `top_k`, `max_uses`, `max_content_tokens` and `max_results` have one upper
+  bound, 2147483647, and a larger value is `configuration`, read from JSON or set in code. Each language had its own
+  bound or none.
+- **Go and Java:** bytes in a stream that are not UTF-8 are replaced as the WHATWG decoder replaces them, as in the
+  other languages: Go wrote one U+FFFD for a whole run of them, and Java one for an encoded surrogate instead of three.
+- **Go:** a request or a cassette whose JSON holds an unknown key or a wrong value is an `LlmProviderError` of kind
+  `configuration`, as in TypeScript, Python and Java. It was a plain error. Text that is no JSON is still refused by
+  `encoding/json` itself, with its own error.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

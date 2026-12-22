@@ -511,6 +511,32 @@ func preflightModelAndBudget(chat Chat, req LlmRequest) error {
 			req.MaxTokens, minOut,
 		))
 	}
+	return preflightCounts(req)
+}
+
+// preflightCounts refuses a count above the largest every language can hold (spec §2.5, step 3).
+func preflightCounts(req LlmRequest) error {
+	type count struct {
+		field string
+		value *uint32
+	}
+	counts := []count{{"max_tokens", &req.MaxTokens}, {"sampling.top_k", req.Sampling.TopK}}
+	for _, tool := range req.ProviderTools {
+		switch t := tool.(type) {
+		case WebSearchTool:
+			counts = append(counts, count{"max_uses", t.MaxUses})
+		case WebFetchTool:
+			counts = append(counts, count{"max_uses", t.MaxUses}, count{"max_content_tokens", t.MaxContentTokens})
+		case FileSearchTool:
+			counts = append(counts, count{"max_results", t.MaxResults})
+		case CodeExecutionTool, MCPTool, ToolSearchTool:
+		}
+	}
+	for _, c := range counts {
+		if c.value != nil && *c.value > maxCount {
+			return NewConfigurationError(fmt.Sprintf("request %s must not be above %d", c.field, maxCount))
+		}
+	}
 	return nil
 }
 

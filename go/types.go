@@ -152,6 +152,19 @@ func decodeAnyPreserveNumbers(raw json.RawMessage) (any, error) {
 	return v, nil
 }
 
+// decodeSchema keeps a JSON Schema as its text: a map would lose the order of its keys, which a model
+// follows when it writes the answer (spec §7).
+func decodeSchema(raw json.RawMessage) (json.RawMessage, error) {
+	schema, err := decodeAnyPreserveNumbers(raw)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := schema.(map[string]any); !ok {
+		return nil, fmt.Errorf("a JSON schema must be a JSON object")
+	}
+	return bytes.Clone(raw), nil
+}
+
 func allowedKeys(keys ...string) map[string]struct{} {
 	m := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
@@ -1007,6 +1020,8 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 type ToolDefinition struct {
 	Name        string
 	Description string
+	// InputSchema is the JSON Schema of the arguments: a map, a struct or a json.RawMessage. A map is sent
+	// with its keys sorted; a struct or a json.RawMessage keeps its order, which a model follows.
 	InputSchema any
 	// Strict says whether the provider must hold the arguments to the schema (spec §5.3); nil
 	// leaves the choice to the adapter.
@@ -1057,7 +1072,7 @@ func (t *ToolDefinition) UnmarshalJSON(data []byte) error {
 	if !ok {
 		return fmt.Errorf("tool definition missing required field \"input_schema\"")
 	}
-	schema, err := decodeAnyPreserveNumbers(schemaRaw)
+	schema, err := decodeSchema(schemaRaw)
 	if err != nil {
 		return err
 	}
@@ -1161,7 +1176,9 @@ type ResponseFormat interface {
 
 type ResponseFormatAuto struct{}
 type ResponseFormatJSONSchema struct {
-	Name   string
+	Name string
+	// Schema is a map, a struct or a json.RawMessage. A map is sent with its keys sorted; a struct or a
+	// json.RawMessage keeps its order, which a model follows when it writes the answer.
 	Schema any
 }
 
@@ -1210,7 +1227,7 @@ func UnmarshalResponseFormat(data []byte) (ResponseFormat, error) {
 		if !ok {
 			return nil, fmt.Errorf("response_format json_schema missing required field \"schema\"")
 		}
-		schema, err := decodeAnyPreserveNumbers(schemaRaw)
+		schema, err := decodeSchema(schemaRaw)
 		if err != nil {
 			return nil, err
 		}
@@ -1259,12 +1276,8 @@ func (s *Sampling) UnmarshalJSON(data []byte) error {
 		}
 		out.TopP = &f
 	}
-	if v, ok := raw["top_k"]; ok && string(bytes.TrimSpace(v)) != "null" {
-		var k uint32
-		if err := json.Unmarshal(v, &k); err != nil {
-			return err
-		}
-		out.TopK = &k
+	if out.TopK, err = decodeOptionalCount(raw, "top_k"); err != nil {
+		return err
 	}
 	*s = out
 	return nil
@@ -1333,7 +1346,9 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (r *LlmRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *LlmRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("LlmRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys(
 		"model",
 		"messages",
@@ -1370,13 +1385,12 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 	if msgs == nil {
 		return fmt.Errorf("request messages must be an array")
 	}
-	maxRaw, ok := raw["max_tokens"]
-	if !ok || isJSONNull(maxRaw) {
-		return fmt.Errorf("request missing required field \"max_tokens\"")
-	}
-	var maxTokens uint32
-	if err := json.Unmarshal(maxRaw, &maxTokens); err != nil {
+	maxTokens, err := decodeOptionalCount(raw, "max_tokens")
+	if err != nil {
 		return err
+	}
+	if maxTokens == nil {
+		return fmt.Errorf("request missing required field \"max_tokens\"")
 	}
 	tools := []ToolDefinition{}
 	if toolsRaw, ok := nonNullField(raw, "tools"); ok {
@@ -1443,7 +1457,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 	*r = LlmRequest{
 		Model:           model,
 		Messages:        msgs,
-		MaxTokens:       maxTokens,
+		MaxTokens:       *maxTokens,
 		Tools:           tools,
 		ToolChoice:      tc,
 		ResponseFormat:  rf,
@@ -1894,6 +1908,9 @@ func (r LlmResponse) ToAssistantMessage() Message {
 // Fails closed with ErrKindParse on empty, fenced, or malformed JSON.
 func (r LlmResponse) DecodeJSON(dst any) error {
 	text := r.Text()
+	if !rawJSONWellFormed([]byte(text)) {
+		return NewParseError("response text is not valid JSON: a string holds a lone surrogate")
+	}
 	if err := json.Unmarshal([]byte(text), dst); err != nil {
 		return NewParseError(fmt.Sprintf("response text is not valid JSON: %v", err))
 	}
@@ -2333,7 +2350,7 @@ func (c UpstreamRouteChunk) MarshalJSON() ([]byte, error) {
 	}{Kind: "upstream_route", Route: c.Route})
 }
 
-// UnmarshalStreamingChunk strictly decodes any of the 15 StreamingChunk variants.
+// UnmarshalStreamingChunk strictly decodes any StreamingChunk variant.
 func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 	kind, raw, err := decodeTaggedObject(data)
 	if err != nil {

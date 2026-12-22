@@ -45,6 +45,114 @@
       }
     },
     {
+      "id": "vectors/sse/comment-inside-event",
+      "description": "A comment between two data lines of one event is ignored and does not end the event",
+      "chunks": [
+        "data: a\n: keep-alive\ndata: b\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          {
+            "event": null,
+            "data": "a\nb"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/no-space-after-colon",
+      "description": "The space after the colon is optional for data and event",
+      "chunks": [
+        "event:delta\ndata:{\"a\":1}\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          {
+            "event": "delta",
+            "data": "{\"a\":1}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/last-event-name-wins",
+      "description": "A second event line in one event overwrites the name",
+      "chunks": [
+        "event: first\nevent: second\ndata: a\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          {
+            "event": "second",
+            "data": "a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/blank-lines-between-events",
+      "description": "Blank lines after an event dispatch nothing more",
+      "chunks": [
+        "\n\nevent: a\ndata: 1\n\n\n\n\r\ndata: 2\n\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          {
+            "event": "a",
+            "data": "1"
+          },
+          {
+            "event": null,
+            "data": "2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/empty-data-line",
+      "description": "An empty data line gives an event whose data is empty",
+      "chunks": [
+        "data:\n\ndata: a\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          {
+            "event": null,
+            "data": ""
+          },
+          {
+            "event": null,
+            "data": "a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/event-name-without-data",
+      "description": "An event with a name and no data line is dispatched with empty data",
+      "chunks": [
+        "event: ping\n\ndata: a\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          {
+            "event": "ping",
+            "data": ""
+          },
+          {
+            "event": null,
+            "data": "a"
+          }
+        ]
+      }
+    },
+    {
       "id": "vectors/sse/eof-flushes-unterminated-event",
       "description": "EOF without trailing blank line still flushes buffered event",
       "chunks": [
@@ -54,6 +162,26 @@
         "ok": true,
         "events": [
           { "event": "response.completed", "data": "{\"status\":\"completed\"}" }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/eof-flushes-event-name-without-data",
+      "description": "EOF flushes an event that has a name and no data line",
+      "chunks": [
+        "data: a\n\nevent: done"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          {
+            "event": null,
+            "data": "a"
+          },
+          {
+            "event": "done",
+            "data": ""
+          }
         ]
       }
     },

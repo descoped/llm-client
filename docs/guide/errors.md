@@ -21,7 +21,7 @@ All six languages expose the same `LlmProviderError` kinds and fields. `upstream
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
 | `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, or failed [preflight](../glossary.md#preflight) |
 | `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
-| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
+| `context_exceeded` | `model` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
 | `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, mid-stream rate limit, or limiter refusal |
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |

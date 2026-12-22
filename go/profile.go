@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -504,117 +507,123 @@ func (p *ProviderProfile) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// isLoopbackAuthority accepts exact loopback hosts only (spec §2.1), judged on the host as written:
-// localhost (case-insensitive), 127.0.0.1 and [::1]. The parser's normal forms (127.1, 2130706433,
-// 0x7f.0.0.1, [0:0:0:0:0:0:0:1]) are refused.
-func isLoopbackAuthority(authority string) bool {
-	host, _, _ := strings.Cut(authority, ":")
-	if strings.HasPrefix(authority, "[") {
-		if end := strings.Index(authority, "]"); end >= 0 {
-			host = authority[:end+1]
-		}
-	}
-	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "[::1]"
+func invalidBaseURL(detail string) *ProfileError {
+	return &ProfileError{Kind: ProfileErrInvalidBaseURL, Detail: detail}
 }
 
-// checkBaseURLAuthorityAsWritten judges the authority as written, so it must be what the request connects
-// to (spec §2.3): ASCII only, since net/http's IDNA mapping would turn it into another host, and no \ or
-// %, which URL parsers read as a path delimiter or decode into the host.
-func checkBaseURLAuthorityAsWritten(raw string) error {
-	_, rest, ok := strings.Cut(raw, "://")
-	if !ok {
-		return nil
-	}
-	authority := rest
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		authority = rest[:end]
-	}
-	if strings.ContainsFunc(authority, func(r rune) bool { return r > unicode.MaxASCII }) {
-		return &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
-		}
-	}
-	if strings.ContainsAny(authority, `\%`) {
-		return &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: `base_url authority must not contain '\' or '%'`,
-		}
-	}
-	return nil
-}
+var (
+	urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*$`)
+	// urlHostPort is a host, an IPv6 one with its brackets, and the port after it, if any.
+	urlHostPort = regexp.MustCompile(`^(\[[^\]]*\]|[^:\[][^:]*)(?::([0-9]*))?$`)
+	urlLabel    = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$`)
+	// urlNumber is the last label of a host that URL parsers read as an IPv4 address (WHATWG URL, "ends in
+	// a number").
+	urlNumber = regexp.MustCompile(`^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$`)
+	// urlPath has the characters of an RFC 3986 path, each % with its two hexadecimal digits.
+	urlPath = regexp.MustCompile(`^(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9A-Fa-f]{2})*$`)
+)
 
+// validateAndNormalizeBaseURL checks a base URL as written (spec §2.3), so what is judged is what the request
+// goes to, and every language refuses the same ones. No detail holds raw: it may carry user:password@ userinfo.
 func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
-	if strings.TrimSpace(raw) == "" {
-		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: "base_url must not be empty",
-		}
-	}
 	// unicode.IsSpace is the Unicode White_Space property (spec §2.5); a base_url is never trimmed.
 	if strings.ContainsFunc(raw, unicode.IsSpace) {
-		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: "base_url must not contain whitespace",
-		}
+		return "", false, invalidBaseURL("base_url must not contain whitespace")
 	}
-	if err := checkBaseURLAuthorityAsWritten(raw); err != nil {
+	if strings.ContainsFunc(raw, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return "", false, invalidBaseURL("base_url must not contain control characters")
+	}
+	// The scheme must be followed directly by //: the authority judged below is then the one the request
+	// connects to (http:evil.example/://localhost is refused).
+	scheme, afterScheme, found := strings.Cut(raw, "://")
+	if !found || !urlScheme.MatchString(scheme) {
+		return "", false, invalidBaseURL("base_url must be an absolute URL with scheme://authority")
+	}
+	authority, path := afterScheme, ""
+	if end := strings.IndexAny(afterScheme, "/?#"); end >= 0 {
+		authority, path = afterScheme[:end], afterScheme[end:]
+	}
+	host, err := baseURLHost(authority)
+	if err != nil {
 		return "", false, err
 	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "", false, &ProfileError{
-			Kind: ProfileErrInvalidBaseURL,
-			// Never echo raw or err: both carry the URL, which may hold user:password@ userinfo.
-			Detail: "malformed URL",
-		}
+	if strings.ContainsAny(path, "?#") {
+		return "", false, invalidBaseURL("base_url must not contain query or fragment")
 	}
-	if parsed.User != nil {
-		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: "base_url must not contain userinfo",
-		}
-	}
-	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(raw, "#") {
-		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: "base_url must not contain query or fragment",
-		}
-	}
-	host := parsed.Hostname()
-	if host == "" {
-		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: "base_url must have a host",
-		}
-	}
-	if portStr := parsed.Port(); portStr != "" {
-		port, err := strconv.Atoi(portStr)
-		if err != nil || port < 1 || port > 65535 {
-			return "", false, &ProfileError{
-				Kind:   ProfileErrInvalidBaseURL,
-				Detail: fmt.Sprintf("invalid port %q", portStr),
-			}
-		}
-	}
-	loopback := isLoopbackAuthority(parsed.Host)
-	switch parsed.Scheme {
+	loopback := isLoopbackHost(host)
+	switch strings.ToLower(scheme) {
 	case "https":
 	case "http":
 		if !loopback {
-			return "", false, &ProfileError{
-				Kind: ProfileErrInsecureBaseURL,
-				URL:  raw,
-			}
+			return "", false, &ProfileError{Kind: ProfileErrInsecureBaseURL, URL: raw}
 		}
 	default:
-		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: fmt.Sprintf("unsupported scheme %q", parsed.Scheme),
+		return "", false, invalidBaseURL(fmt.Sprintf("unsupported scheme %q", scheme))
+	}
+	if !isURLHost(host) {
+		return "", false, invalidBaseURL("base_url host is not a valid host name")
+	}
+	if !urlPath.MatchString(path) {
+		return "", false, invalidBaseURL("base_url path must be percent-encoded (RFC 3986)")
+	}
+	if _, err := url.Parse(raw); err != nil {
+		return "", false, invalidBaseURL("malformed URL")
+	}
+	return strings.TrimRight(raw, "/"), loopback, nil
+}
+
+// baseURLHost is the host of an authority as written. The authority is ASCII only, since net/http's IDNA mapping
+// would turn it into another host, and holds no userinfo and no \ or %, which URL parsers read as a path delimiter
+// or decode into the host. An empty port is the scheme's own (RFC 3986 §3.2.3); port 0 is reserved (RFC 6335 §6).
+func baseURLHost(authority string) (string, error) {
+	if strings.ContainsFunc(authority, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return "", invalidBaseURL("base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)")
+	}
+	if strings.ContainsAny(authority, `\%`) {
+		return "", invalidBaseURL(`base_url authority must not contain '\' or '%'`)
+	}
+	if strings.Contains(authority, "@") {
+		return "", invalidBaseURL("base_url must not contain userinfo")
+	}
+	parts := urlHostPort.FindStringSubmatch(authority)
+	if parts == nil {
+		return "", invalidBaseURL("base_url must have a host and, after it, at most a port")
+	}
+	if parts[2] != "" {
+		if port, err := strconv.ParseUint(parts[2], 10, 16); err != nil || port == 0 {
+			return "", invalidBaseURL("base_url port must be a number from 1 to 65535")
 		}
 	}
-	normalized := strings.TrimRight(raw, "/")
-	return normalized, loopback, nil
+	return parts[1], nil
+}
+
+// isLoopbackHost accepts exact loopback hosts only (spec §2.3), judged on the host as written: localhost
+// (case-insensitive), 127.0.0.1 and [::1], and no other spelling of them.
+func isLoopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "[::1]"
+}
+
+// The longest label and host name DNS carries (RFC 1035 section 2.3.4).
+const (
+	maxHostLabel = 63
+	maxHostName  = 253
+)
+
+// isURLHost reports whether host is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3): labels of
+// letters, digits, - and _, with no - at either end, and one trailing dot allowed.
+func isURLHost(host string) bool {
+	if inner, isBracketed := strings.CutPrefix(host, "["); isBracketed {
+		addr, err := netip.ParseAddr(strings.TrimSuffix(inner, "]"))
+		return err == nil && addr.Is6()
+	}
+	labels := strings.Split(strings.TrimSuffix(host, "."), ".")
+	if urlNumber.MatchString(labels[len(labels)-1]) {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.Is4()
+	}
+	return len(strings.TrimSuffix(host, ".")) <= maxHostName && !slices.ContainsFunc(labels, func(label string) bool {
+		return len(label) > maxHostLabel || !urlLabel.MatchString(label) || !isASCIIOrPunycode(label)
+	})
 }
 
 func isValidIdentifier(s string) bool {

@@ -1469,8 +1469,6 @@ fn classify_gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderEr
         {
             return LlmProviderError::ContextExceeded {
                 model: model.to_string(),
-                limit_tokens: None,
-                requested_tokens: None,
             };
         }
         let formatted = if err_status.is_empty() {

@@ -676,7 +676,7 @@ func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProvi
 	meta, _ := jsonMap(errObj, "metadata")
 	errorType, _ := jsonString(meta, "error_type")
 	if errorType == "context_length_exceeded" {
-		return NewContextExceededError(model, nil, nil)
+		return NewContextExceededError(model)
 	}
 
 	switch status {

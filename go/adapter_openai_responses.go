@@ -1073,7 +1073,7 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 		msg = noErrorMessage
 	}
 	if isOpenAIContextOverflow(code, ty, msg) {
-		return NewContextExceededError(model, nil, nil)
+		return NewContextExceededError(model)
 	}
 	if quota := isOpenAIQuotaCode(code); quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" {
 		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)

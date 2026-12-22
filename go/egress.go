@@ -921,6 +921,9 @@ func (e *httpEgress) classifyErrorResponse(
 		f.err = readErr
 		return f
 	}
+	// The status decides the error: bytes that are not UTF-8 are replaced, so that the rest stays readable (spec §7,
+	// "Encoding of vendor JSON").
+	body = []byte(decodeUTF8(body))
 	if f.retryAfter == nil && status == http.StatusTooManyRequests {
 		if ms, ok := BodyDelayHint(e.kind, body, time.Now()); ok {
 			hint := saturatingDuration(uint64(ms), time.Millisecond)

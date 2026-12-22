@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 const (
@@ -294,7 +293,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	call := listModelsCall()
 
 	for page := 1; page <= MaxModelListPages; page++ {
-		pageBody, err := unaryCall(p.egress, ctx, call,
+		val, err := unaryCall(p.egress, ctx, call,
 			func(reqCtx context.Context) (*http.Request, error) {
 				endpoint := p.modelsURL(afterID)
 				httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
@@ -308,12 +307,11 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 			},
 			func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, "") },
 			parseModelsPage("Anthropic"),
-			noUsage[modelsPage],
+			noUsage[map[string]any],
 		)
 		if err != nil {
 			return nil, err
 		}
-		val, rawBody := pageBody.val, pageBody.raw
 		pageModels, err := anthropicPageModels(val)
 		if err != nil {
 			return nil, err
@@ -328,9 +326,6 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 		nextCursor, ok := jsonString(val, "last_id")
 		if !ok || nextCursor == "" {
 			return nil, NewParseError("Anthropic models response set has_more=true without non-empty last_id")
-		}
-		if !rawJSONWellFormed(rawBody) && strings.ContainsRune(nextCursor, utf8.RuneError) {
-			return nil, NewParseError("Anthropic models list last_id cursor is not well-formed Unicode")
 		}
 		if _, dup := seenCursors[nextCursor]; dup {
 			return nil, NewParseError("Anthropic models list repeated last_id cursor")
@@ -1320,7 +1315,7 @@ func anthropicStreamError(errObj map[string]any, model string) error {
 		return NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, errorBody(errObj)), nil)
 	case "invalid_request_error":
 		if isAnthropicContextOverflow(msg) {
-			return NewContextExceededError(model, nil, nil)
+			return NewContextExceededError(model)
 		}
 		return NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
 	default:
@@ -1351,7 +1346,7 @@ func classifyAnthropicError(r errorResponse, model string) *LlmProviderError {
 			if status == 400 &&
 				ty == "invalid_request_error" &&
 				isAnthropicContextOverflow(msg) {
-				return NewContextExceededError(model, nil, nil)
+				return NewContextExceededError(model)
 			}
 			if ty != "" {
 				return classifyGenericStatus(r, fmt.Sprintf("%s: %s", ty, msg))

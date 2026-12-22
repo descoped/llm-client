@@ -800,6 +800,29 @@
       }
     },
     {
+      "id": "wire/list-models/err-closed-provider",
+      "description": "list_models() on a closed provider fails closed as configuration with zero outbound HTTP requests",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/list-models/err-anthropic-missing-last-id",
       "description": "Anthropic has_more=true with missing or empty last_id fails closed with parse error",
       "mode": "list_models",
@@ -2705,6 +2728,244 @@
             "structured_outputs": false
           }
         ]
+      }
+    },
+    {
+      "id": "wire/list-models/err-openai-compat-body-not-utf8",
+      "description": "A models page whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "list_models",
+      "profile": {
+        "id": "local-models",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "forbidden_headers": [
+              "authorization",
+              "api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJkYXRhIjogW3siaWQiOiAiY2Fm6SJ9XX0="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-openai-compat-lone-surrogate",
+      "description": "A models page that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "list_models",
+      "profile": {
+        "id": "local-models",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "forbidden_headers": [
+              "authorization",
+              "api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"data\": [{\"id\": \"a\\ud800b\"}]}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-gemini-body-not-utf8",
+      "description": "A models page whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-models",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJtb2RlbHMiOiBbeyJuYW1lIjogIm1vZGVscy9nZW1pbmktMy41LWZsYXNoLWxpdGUiLCAiZGlzcGxheU5hbWUiOiAiR2VtaW5pIDMuNSBGbGFzaCBMaXRlIiwgImlucHV0VG9rZW5MaW1pdCI6IDEwMDAwMDAuMCwgIm91dHB1dFRva2VuTGltaXQiOiA4MTkyLjB9XSwgIm5leHRQYWdlVG9rZW4iOiAiY2Fm6SJ9"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-gemini-lone-surrogate",
+      "description": "A models page that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-models",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"models\": [{\"name\": \"models/gemini-3.5-flash-lite\", \"displayName\": \"Gemini 3.5 Flash Lite\", \"inputTokenLimit\": 1000000.0, \"outputTokenLimit\": 8192.0}], \"nextPageToken\": \"a\\ud800b\"}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-anthropic-body-not-utf8",
+      "description": "A models page whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-facts",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJkYXRhIjogW3sidHlwZSI6ICJtb2RlbCIsICJpZCI6ICJjbGF1ZGUtaGFpa3UtNS01IiwgImRpc3BsYXlfbmFtZSI6ICJjYWbpIiwgIm1heF9pbnB1dF90b2tlbnMiOiAxMDAwMDAwLCAibWF4X3Rva2VucyI6IDEyODAwMCwgImNhcGFiaWxpdGllcyI6IHsiZWZmb3J0IjogeyJzdXBwb3J0ZWQiOiB0cnVlLCAibG93IjogeyJzdXBwb3J0ZWQiOiB0cnVlfSwgIm1lZGl1bSI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJoaWdoIjogeyJzdXBwb3J0ZWQiOiB0cnVlfSwgInhoaWdoIjogeyJzdXBwb3J0ZWQiOiB0cnVlfSwgIm1heCI6IHsic3VwcG9ydGVkIjogdHJ1ZX19LCAiaW1hZ2VfaW5wdXQiOiB7InN1cHBvcnRlZCI6IHRydWV9LCAicGRmX2lucHV0IjogeyJzdXBwb3J0ZWQiOiB0cnVlfSwgInN0cnVjdHVyZWRfb3V0cHV0cyI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJzZXJ2ZXJfdG9vbHMiOiB7InN1cHBvcnRlZCI6IHRydWUsICJjb2RlX2V4ZWN1dGlvbiI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJ3ZWJfc2VhcmNoIjogeyJzdXBwb3J0ZWQiOiB0cnVlfX0sICJ0aGlua2luZyI6IHsic3VwcG9ydGVkIjogdHJ1ZSwgInR5cGVzIjogeyJlbmFibGVkIjogeyJzdXBwb3J0ZWQiOiBmYWxzZX0sICJhZGFwdGl2ZSI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJkaXNhYmxlZCI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJiZXR3ZWVuX3Rvb2xzIjogeyJzdXBwb3J0ZWQiOiBmYWxzZX19fX19LCB7InR5cGUiOiAibW9kZWwiLCAiaWQiOiAiY2xhdWRlLWZhYmxlLTUtMiIsICJkaXNwbGF5X25hbWUiOiAiQ2xhdWRlIEZhYmxlIDUuMiIsICJtYXhfaW5wdXRfdG9rZW5zIjogMTAwMDAwMCwgIm1heF90b2tlbnMiOiAxMjgwMDAsICJjYXBhYmlsaXRpZXMiOiB7ImVmZm9ydCI6IHsic3VwcG9ydGVkIjogdHJ1ZSwgImxvdyI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJtZWRpdW0iOiB7InN1cHBvcnRlZCI6IHRydWV9LCAiaGlnaCI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJ4aGlnaCI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJtYXgiOiB7InN1cHBvcnRlZCI6IHRydWV9fSwgImltYWdlX2lucHV0IjogeyJzdXBwb3J0ZWQiOiB0cnVlfSwgInBkZl9pbnB1dCI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJzdHJ1Y3R1cmVkX291dHB1dHMiOiB7InN1cHBvcnRlZCI6IHRydWV9LCAidGhpbmtpbmciOiB7InN1cHBvcnRlZCI6IHRydWUsICJ0eXBlcyI6IHsiZW5hYmxlZCI6IHsic3VwcG9ydGVkIjogZmFsc2V9LCAiYWRhcHRpdmUiOiB7InN1cHBvcnRlZCI6IHRydWV9LCAiZGlzYWJsZWQiOiB7InN1cHBvcnRlZCI6IGZhbHNlfSwgImJldHdlZW5fdG9vbHMiOiB7InN1cHBvcnRlZCI6IGZhbHNlfX19fX0sIHsidHlwZSI6ICJtb2RlbCIsICJpZCI6ICJjbGF1ZGUtb3B1cy00LTUtMjAyNTExMDEiLCAiZGlzcGxheV9uYW1lIjogIkNsYXVkZSBPcHVzIDQuNSIsICJtYXhfaW5wdXRfdG9rZW5zIjogMjAwMDAwLCAibWF4X3Rva2VucyI6IDY0MDAwLCAiY2FwYWJpbGl0aWVzIjogeyJlZmZvcnQiOiB7InN1cHBvcnRlZCI6IHRydWUsICJsb3ciOiB7InN1cHBvcnRlZCI6IHRydWV9LCAibWVkaXVtIjogeyJzdXBwb3J0ZWQiOiB0cnVlfSwgImhpZ2giOiB7InN1cHBvcnRlZCI6IHRydWV9LCAieGhpZ2giOiB7InN1cHBvcnRlZCI6IGZhbHNlfSwgIm1heCI6IHsic3VwcG9ydGVkIjogZmFsc2V9fSwgImltYWdlX2lucHV0IjogeyJzdXBwb3J0ZWQiOiB0cnVlfSwgInBkZl9pbnB1dCI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJzdHJ1Y3R1cmVkX291dHB1dHMiOiB7InN1cHBvcnRlZCI6IHRydWV9LCAidGhpbmtpbmciOiB7InN1cHBvcnRlZCI6IHRydWUsICJ0eXBlcyI6IHsiZW5hYmxlZCI6IHsic3VwcG9ydGVkIjogdHJ1ZX0sICJhZGFwdGl2ZSI6IHsic3VwcG9ydGVkIjogZmFsc2V9LCAiZGlzYWJsZWQiOiB7InN1cHBvcnRlZCI6IHRydWV9LCAiYmV0d2Vlbl90b29scyI6IHsic3VwcG9ydGVkIjogZmFsc2V9fX19fSwgeyJ0eXBlIjogIm1vZGVsIiwgImlkIjogImNsYXVkZS11bmtub3duLWZhY3RzIiwgImRpc3BsYXlfbmFtZSI6ICJDbGF1ZGUiLCAibWF4X2lucHV0X3Rva2VucyI6IG51bGwsICJtYXhfdG9rZW5zIjogbnVsbCwgImNhcGFiaWxpdGllcyI6IG51bGx9XSwgImhhc19tb3JlIjogZmFsc2UsICJsYXN0X2lkIjogImNsYXVkZS11bmtub3duLWZhY3RzIn0="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-anthropic-lone-surrogate",
+      "description": "A models page that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-facts",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"data\": [{\"type\": \"model\", \"id\": \"claude-haiku-5-5\", \"display_name\": \"a\\ud800b\", \"max_input_tokens\": 1000000, \"max_tokens\": 128000, \"capabilities\": {\"effort\": {\"supported\": true, \"low\": {\"supported\": true}, \"medium\": {\"supported\": true}, \"high\": {\"supported\": true}, \"xhigh\": {\"supported\": true}, \"max\": {\"supported\": true}}, \"image_input\": {\"supported\": true}, \"pdf_input\": {\"supported\": true}, \"structured_outputs\": {\"supported\": true}, \"server_tools\": {\"supported\": true, \"code_execution\": {\"supported\": true}, \"web_search\": {\"supported\": true}}, \"thinking\": {\"supported\": true, \"types\": {\"enabled\": {\"supported\": false}, \"adaptive\": {\"supported\": true}, \"disabled\": {\"supported\": true}, \"between_tools\": {\"supported\": false}}}}}, {\"type\": \"model\", \"id\": \"claude-fable-5-2\", \"display_name\": \"Claude Fable 5.2\", \"max_input_tokens\": 1000000, \"max_tokens\": 128000, \"capabilities\": {\"effort\": {\"supported\": true, \"low\": {\"supported\": true}, \"medium\": {\"supported\": true}, \"high\": {\"supported\": true}, \"xhigh\": {\"supported\": true}, \"max\": {\"supported\": true}}, \"image_input\": {\"supported\": true}, \"pdf_input\": {\"supported\": true}, \"structured_outputs\": {\"supported\": true}, \"thinking\": {\"supported\": true, \"types\": {\"enabled\": {\"supported\": false}, \"adaptive\": {\"supported\": true}, \"disabled\": {\"supported\": false}, \"between_tools\": {\"supported\": false}}}}}, {\"type\": \"model\", \"id\": \"claude-opus-4-5-20251101\", \"display_name\": \"Claude Opus 4.5\", \"max_input_tokens\": 200000, \"max_tokens\": 64000, \"capabilities\": {\"effort\": {\"supported\": true, \"low\": {\"supported\": true}, \"medium\": {\"supported\": true}, \"high\": {\"supported\": true}, \"xhigh\": {\"supported\": false}, \"max\": {\"supported\": false}}, \"image_input\": {\"supported\": true}, \"pdf_input\": {\"supported\": true}, \"structured_outputs\": {\"supported\": true}, \"thinking\": {\"supported\": true, \"types\": {\"enabled\": {\"supported\": true}, \"adaptive\": {\"supported\": false}, \"disabled\": {\"supported\": true}, \"between_tools\": {\"supported\": false}}}}}, {\"type\": \"model\", \"id\": \"claude-unknown-facts\", \"display_name\": \"Claude\", \"max_input_tokens\": null, \"max_tokens\": null, \"capabilities\": null}], \"has_more\": false, \"last_id\": \"claude-unknown-facts\"}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
       }
     }
   ]

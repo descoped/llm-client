@@ -9,6 +9,7 @@ pub mod limiter;
 pub mod observer;
 pub mod profile;
 pub mod provider;
+pub(crate) mod punycode;
 pub mod retry;
 pub mod routing;
 pub mod schema;

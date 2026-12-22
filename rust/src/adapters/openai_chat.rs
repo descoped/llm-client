@@ -813,8 +813,6 @@ fn classify_openrouter_error(
     if error_type == Some("context_length_exceeded") {
         return Some(LlmProviderError::ContextExceeded {
             model: model.to_string(),
-            limit_tokens: None,
-            requested_tokens: None,
         });
     }
 

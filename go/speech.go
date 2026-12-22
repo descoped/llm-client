@@ -173,7 +173,9 @@ type SpeechRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *SpeechRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *SpeechRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("SpeechRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("model", "input", "format", "voice", "instructions", "speed",
 		"provider_options"))
 	if err != nil {

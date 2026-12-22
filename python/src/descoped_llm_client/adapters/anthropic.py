@@ -17,7 +17,6 @@ from descoped_llm_client.adapters._common import (
     entries,
     extract_single_system_text,
     has_mcp,
-    is_well_formed,
     json_body,
     json_in_string,
     mcp_token,
@@ -367,7 +366,7 @@ def _model_info(item: Any) -> ModelInfo:
 
 
 def _next_cursor(page: dict[str, Any], seen: set[str]) -> str | None:
-    """The cursor of the page after ``page``, or None when it is the last; a missing, malformed or
+    """The cursor of the page after ``page``, or None when it is the last; a missing or
     repeated cursor fails as ``parse`` (§7.1)."""
     if page.get("has_more") is not True:
         return None
@@ -375,10 +374,6 @@ def _next_cursor(page: dict[str, Any], seen: set[str]) -> str | None:
     if not isinstance(last_id, str) or not last_id:
         raise LlmProviderError.parse(
             "Anthropic models response set has_more=true without non-empty last_id"
-        )
-    if not is_well_formed(last_id):
-        raise LlmProviderError.parse(
-            "Anthropic models list last_id cursor is not well-formed Unicode"
         )
     if last_id in seen:
         raise LlmProviderError.parse("Anthropic models list repeated last_id cursor")
@@ -859,7 +854,7 @@ def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
     if raw_inp is None:
         inp: dict[str, Any] = {}
     elif isinstance(raw_inp, dict):
-        inp = dict(raw_inp)
+        inp = raw_inp
     else:
         raise LlmProviderError.parse("Anthropic tool_use.input must be a JSON object")
     raw_id = b.get("id")

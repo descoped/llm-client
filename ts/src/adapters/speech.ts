@@ -33,6 +33,7 @@ import {
   finishedGeminiCandidate,
   geminiTokenCounts,
   jsonAnswer,
+  parseVendorBody,
   parseVendorJson,
   strictBase64,
 } from "./shared.js";
@@ -291,7 +292,7 @@ export function readAudio(
 /** The body as a JSON object, or `undefined` when it is not one. */
 function jsonObjectOrUndefined(raw: Uint8Array): Record<string, unknown> | undefined {
   try {
-    return asRecord(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)) as unknown);
+    return asRecord(parseVendorBody(raw, "speech"));
   } catch {
     return undefined;
   }

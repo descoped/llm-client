@@ -3758,6 +3758,159 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/speech/err-gemini-body-not-utf8",
+      "description": "A speech answer of Gemini whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJjYW5kaWRhdGVzIjogW3siZmluaXNoUmVhc29uIjogIlNUT1AiLCAiaW5kZXgiOiAwLCAiY29udGVudCI6IHsicGFydHMiOiBbeyJpbmxpbmVEYXRhIjogeyJtaW1lVHlwZSI6ICJhdWRpby93YXYiLCAiZGF0YSI6ICJVa2xHUnFRVkFRQlhRVlpGWm0xMElCQUFBQUFCQUFFQSJ9fV0sICJyb2xlIjogIm1vZGVsIn19XSwgInVzYWdlTWV0YWRhdGEiOiB7InByb21wdFRva2VuQ291bnQiOiA0LCAidG90YWxUb2tlbkNvdW50IjogMzYsICJjYW5kaWRhdGVzVG9rZW5Db3VudCI6IDMyLCAicHJvbXB0VG9rZW5zRGV0YWlscyI6IFt7Im1vZGFsaXR5IjogIlRFWFQiLCAidG9rZW5Db3VudCI6IDR9XSwgImNhbmRpZGF0ZXNUb2tlbnNEZXRhaWxzIjogW3sibW9kYWxpdHkiOiAiQVVESU8iLCAidG9rZW5Db3VudCI6IDMyfV19LCAibW9kZWxWZXJzaW9uIjogImNhZukiLCAicmVzcG9uc2VJZCI6ICJpRE1vYTg3Z0N1R0xrZFVQaElIRWdBUSJ9"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-lone-surrogate",
+      "description": "A speech answer of Gemini that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"candidates\": [{\"finishReason\": \"STOP\", \"index\": 0, \"content\": {\"parts\": [{\"inlineData\": {\"mimeType\": \"audio/wav\", \"data\": \"UklGRqQVAQBXQVZFZm10IBAAAAABAAEA\"}}], \"role\": \"model\"}}], \"usageMetadata\": {\"promptTokenCount\": 4, \"totalTokenCount\": 36, \"candidatesTokenCount\": 32, \"promptTokensDetails\": [{\"modality\": \"TEXT\", \"tokenCount\": 4}], \"candidatesTokensDetails\": [{\"modality\": \"AUDIO\", \"tokenCount\": 32}]}, \"modelVersion\": \"a\\ud800b\", \"responseId\": \"iDMoa87gCuGLkdUPhIHEgAQ\"}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-stream-gemini-lone-surrogate",
+      "description": "An event of the speech stream of Gemini that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "mp3"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            },
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello there."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "AUDIO"
+                ],
+                "responseFormat": {
+                  "audio": {
+                    "mimeType": "AUDIO_MP3"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mp3; rate=44100; channels=1\",\"data\":\"//uQxAA=\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"a\\ud800b\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":30,\"totalTokenCount\":34},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

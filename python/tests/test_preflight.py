@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Any
 
@@ -152,3 +153,29 @@ async def test_an_image_request_of_the_wrong_types_is_refused(fields: Any) -> No
     with pytest.raises(LlmProviderError) as exc:
         await generator.generate_image(ImageRequest(**request))
     assert exc.value.kind == "configuration"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        lambda n: {"max_tokens": n},
+        lambda n: {"sampling": Sampling(top_k=n)},
+        lambda n: {"provider_tools": [WebSearch(max_uses=n)]},
+        lambda n: {"provider_tools": [WebFetch(max_uses=n)]},
+        lambda n: {"provider_tools": [WebFetch(max_content_tokens=n)]},
+    ],
+)
+def test_a_count_outside_its_range_is_refused_as_configuration(fields) -> None:
+    """The integers of a request are bounded alike in every language (spec §2.4), also when code
+    sets them; the shared cases read them from JSON."""
+    provider = anthropic("sk-ant-preflight-test")
+
+    def check(n: int) -> None:
+        request = LlmRequest(model="m", messages=[Message.user("hi")], max_tokens=16)
+        _preflight(provider, dataclasses.replace(request, **fields(n)))
+
+    check(2**31 - 1)
+    for n in (2**31, -1):
+        with pytest.raises(LlmProviderError) as exc:
+            check(n)
+        assert exc.value.kind == "configuration"

@@ -38,7 +38,9 @@ type TranscriptionRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *TranscriptionRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *TranscriptionRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("TranscriptionRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys(
 		"model", "audio", "languages", "vocabulary", "prompt", "word_timestamps", "speakers",
 		"provider_options"))

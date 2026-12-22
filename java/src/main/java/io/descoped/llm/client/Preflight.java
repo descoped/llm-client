@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -74,6 +75,7 @@ public final class Preflight {
                                     + ")")
                     .toException();
         }
+        request.providerTools().forEach(Preflight::checkCounts);
 
         Set<String> seenTools = new HashSet<>(request.tools().size());
         for (ToolDefinition tool : request.tools()) {
@@ -326,6 +328,25 @@ public final class Preflight {
         if ((deferredTool || deferredServer) && !searched) {
             throw new LlmProviderError.Configuration(
                             "a tool or MCP server with defer_loading needs a tool_search provider tool to load it")
+                    .toException();
+        }
+    }
+
+    /** Refuses a negative count; an int holds none above the bound (spec §2.5, step 3). */
+    private static void checkCounts(ProviderTool tool) {
+        Stream<Integer> counts =
+                switch (tool) {
+                    case ProviderTool.WebSearch search -> Stream.of(search.maxUses());
+                    case ProviderTool.WebFetch fetch ->
+                            Stream.of(fetch.maxUses(), fetch.maxContentTokens());
+                    case ProviderTool.FileSearch search -> Stream.of(search.maxResults());
+                    case ProviderTool.CodeExecution _,
+                            ProviderTool.Mcp _,
+                            ProviderTool.ToolSearch _ -> Stream.empty();
+                };
+        if (counts.anyMatch(count -> count != null && count < 0)) {
+            throw new LlmProviderError.Configuration(
+                            "a count of a provider tool must not be negative")
                     .toException();
         }
     }

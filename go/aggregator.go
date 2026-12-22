@@ -175,6 +175,9 @@ func decodeStreamedToolInput(argsStr string) (map[string]any, error) {
 	if argsStr == "" {
 		return map[string]any{}, nil
 	}
+	if !rawJSONWellFormed([]byte(argsStr)) {
+		return nil, &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "a string in the tool args holds a lone surrogate"}
+	}
 	dec := json.NewDecoder(bytes.NewBufferString(argsStr))
 	dec.UseNumber()
 	var parsed any

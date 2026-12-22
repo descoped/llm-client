@@ -258,6 +258,75 @@
       }
     },
     {
+      "id": "vectors/profile/err-id-with-slash",
+      "description": "A character outside the pattern after the first one is refused",
+      "input": {
+        "id": "team/openai",
+        "kind": "openai"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/err-id-missing",
+      "description": "A profile without an id is refused",
+      "input": {
+        "kind": "openai"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/err-id-empty",
+      "description": "An empty id is refused",
+      "input": {
+        "id": "",
+        "kind": "openai"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/err-id-65-characters",
+      "description": "An id of 65 characters is refused",
+      "input": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "kind": "openai"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-id-64-characters",
+      "description": "An id of 64 characters, the longest the pattern allows, is accepted",
+      "input": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "kind": "openai"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "kind": "openai",
+          "base_url": null,
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
       "id": "vectors/profile/err-missing-base-url",
       "description": "openai_compatible without base_url is refused",
       "input": {
@@ -322,12 +391,38 @@
       }
     },
     {
+      "id": "vectors/profile/err-invalid-base-url-empty-query",
+      "description": "A lone ? at the end, an empty query, is refused as a query is",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v1?"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-invalid-base-url-fragment",
       "description": "base_url containing a fragment is refused",
       "input": {
         "id": "bad-fragment",
         "kind": "openai_compatible",
         "base_url": "https://api.example.com/v1#frag"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-empty-fragment",
+      "description": "A lone # at the end, an empty fragment, is refused as a fragment is",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v1#"
       },
       "expected": {
         "ok": false,
@@ -595,6 +690,19 @@
       }
     },
     {
+      "id": "vectors/profile/err-loopback-address-as-prefix-of-host",
+      "description": "A host that only starts with 127.0.0.1 is not loopback",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "http://127.0.0.1.example.com:11434"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-empty-userinfo",
       "description": "base_url with an empty userinfo (https://@host) is refused like any other userinfo",
       "input": {
@@ -709,6 +817,19 @@
       }
     },
     {
+      "id": "vectors/profile/err-invalid-base-url-unsupported-scheme",
+      "description": "A scheme other than https and http is refused, also on a loopback host",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "ws://localhost:8080"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-invalid-base-url-port-not-numeric",
       "description": "A non-numeric port is refused",
       "input": {
@@ -735,6 +856,19 @@
       }
     },
     {
+      "id": "vectors/profile/err-invalid-base-url-port-out-of-range",
+      "description": "A port above 65535 is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com:99999"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-partial-azure-config",
       "description": "Only api_version without deployment is refused",
       "input": {
@@ -742,6 +876,20 @@
         "kind": "openai_compatible",
         "base_url": "https://example.openai.azure.com",
         "api_version": "2025-04-01-preview"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
+      "id": "vectors/profile/err-partial-azure-config-deployment-only",
+      "description": "Only deployment without api_version is refused",
+      "input": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "base_url": "https://example.openai.azure.com",
+        "deployment": "gpt-prod"
       },
       "expected": {
         "ok": false,
@@ -757,6 +905,21 @@
         "base_url": "https://example.openai.azure.com",
         "api_version": "2025-04-01-preview",
         "deployment": ".."
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
+      "id": "vectors/profile/err-azure-dot-segment-deployment-with-spaces",
+      "description": "A deployment that is .. between spaces is refused as .. is",
+      "input": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "base_url": "https://example.openai.azure.com",
+        "api_version": "2025-04-01-preview",
+        "deployment": " .. "
       },
       "expected": {
         "ok": false,
@@ -839,6 +1002,34 @@
       }
     },
     {
+      "id": "vectors/profile/err-azure-on-openrouter-not-honoured",
+      "description": "An api_version on an openrouter profile is refused as a field that kind does not have",
+      "input": {
+        "id": "router",
+        "kind": "openrouter",
+        "api_version": "2025-04-01-preview"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "field_not_honoured",
+        "field": "api_version"
+      }
+    },
+    {
+      "id": "vectors/profile/err-deployment-on-anthropic-not-honoured",
+      "description": "A deployment without api_version on an anthropic profile is refused as a field that kind does not have",
+      "input": {
+        "id": "claude-main",
+        "kind": "anthropic",
+        "deployment": "claude-prod"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "field_not_honoured",
+        "field": "deployment"
+      }
+    },
+    {
       "id": "vectors/profile/valid-reasoning-field",
       "description": "An openai_compatible server that takes its reasoning text back as reasoning_content",
       "input": {
@@ -900,6 +1091,57 @@
         "kind": "openai_compatible",
         "base_url": "https://api.deepseek.com",
         "reasoning_field": "thinking"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/err-default-model-not-a-string",
+      "description": "A default_model that is not a string is refused",
+      "input": {
+        "id": "openai-main",
+        "kind": "openai",
+        "default_model": 6
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/err-serves-not-a-list",
+      "description": "A serves that is one string instead of a list is refused",
+      "input": {
+        "id": "openai-main",
+        "kind": "openai",
+        "serves": "gpt-6.2-sol"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/err-unknown-default-reasoning",
+      "description": "A default_reasoning outside the ReasoningEffort vocabulary is refused",
+      "input": {
+        "id": "openai-main",
+        "kind": "openai",
+        "default_reasoning": "maximum"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
+    },
+    {
+      "id": "vectors/profile/err-unknown-kind",
+      "description": "A kind outside the closed vocabulary is refused",
+      "input": {
+        "id": "azure-eu",
+        "kind": "azure"
       },
       "expected": {
         "ok": false,
@@ -1005,6 +1247,629 @@
       "expected": {
         "ok": false,
         "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-port-zero",
+      "description": "Port 0 is reserved (RFC 6335) and refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com:0"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-loopback-port-zero",
+      "description": "Port 0 is refused on a loopback host too",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "http://localhost:0"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-port-zeros",
+      "description": "Port 000 is port 0 and refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com:000/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-port-65535",
+      "description": "The highest port is accepted",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com:65535/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://example.com:65535/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv4-octet-out-of-range",
+      "description": "1.2.3.999 looks like an IPv4 address and is none: refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://1.2.3.999/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv4-short-form",
+      "description": "https:// to the short IPv4 form 127.1 is refused: an address is written with four octets",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://127.1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv4-hex-form",
+      "description": "https:// to 0x7f.0.0.1 is refused: an octet is decimal",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://0x7f.0.0.1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv4-single-hex-number",
+      "description": "https:// to 0x7f000001, one hexadecimal number that URL parsers read as an IPv4 address, is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://0x7f000001"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv4-five-octets",
+      "description": "Five octets are no IPv4 address: refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://1.2.3.4.5"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-host-ends-in-number",
+      "description": "A name whose last label is a number is read as an IPv4 address by URL parsers and is none: refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://gateway.1/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-ipv4-host",
+      "description": "An IPv4 address of four octets is a host",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://203.0.113.255:8443/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://203.0.113.255:8443/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/valid-ipv6-host",
+      "description": "An IPv6 address in brackets is a host",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[2001:db8::1]:8443/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://[2001:db8::1]:8443/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-malformed",
+      "description": "Brackets that hold no IPv6 address are refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[2001:db8::1::2]/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-text-after-bracket",
+      "description": "Text between the closing bracket and the port is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[2001:db8::1]x:8443"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-empty-label",
+      "description": "A host with an empty label is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://gw..example/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-leading-dot",
+      "description": "A host that starts with a dot has an empty label and is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://.example.com/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-host-trailing-dot",
+      "description": "One dot after the last label, the DNS root, is accepted and kept",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com./v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://api.example.com./v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-two-trailing-dots",
+      "description": "Two dots after the last label leave an empty label: refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com../v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv4-leading-zero",
+      "description": "01.2.3.4: some URL parsers read such an octet as octal, so it is no IPv4 address: refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://01.2.3.4/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-host-longest",
+      "description": "A name of 253 characters whose labels have 63 at most is accepted",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/valid-host-longest-trailing-dot",
+      "description": "The dot at the end does not count in the 253 characters",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa./v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa./v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-label-too-long",
+      "description": "A label of 64 characters is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-host-too-long",
+      "description": "A name of 254 characters is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-label-starts-with-hyphen",
+      "description": "A label that starts with a hyphen is refused (RFC 1123)",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://-gw.example.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-label-ends-with-hyphen",
+      "description": "A label that ends with a hyphen is refused (RFC 1123)",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://gw-.example.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-host-character",
+      "description": "A comma, which URL parsers take in a host, is no character of a host name: refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://a,b.example.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-insecure-ipv4-octet-out-of-range",
+      "description": "http:// to a host that is not loopback is insecure_base_url, also when the host is malformed",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "http://1.2.3.999"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-path-percent-escape",
+      "description": "A path with a whole percent escape is accepted and kept as written",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/caf%C3%A9/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://example.com/caf%C3%A9/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-path-broken-escape",
+      "description": "A % that two hexadecimal digits do not follow is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/a%zz"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-path-cut-escape",
+      "description": "A percent escape cut at the end of the path is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/a%4"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-path-every-character",
+      "description": "Every character of an RFC 3986 path is accepted and kept as written",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/aZ09-._~!$&'()*+,;=:@/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://example.com/aZ09-._~!$&'()*+,;=:@/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-path-vertical-line",
+      "description": "A character outside the RFC 3986 path characters is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/a|b"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-path-backslash",
+      "description": "A backslash in the path is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/a\\b"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-path-braces",
+      "description": "Braces in the path, an unfilled template, are refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/{tenant}/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-path-quote",
+      "description": "A quotation mark in the path is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/a\"b"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-path-non-ascii",
+      "description": "A character outside ASCII in the path is refused: it is written percent-encoded",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com/café/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-idna-label-control",
+      "description": "xn--a is the Punycode of the control U+0080, which no host name holds: refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://xn--a.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-idna-label-cut-short",
+      "description": "An xn-- label whose Punycode ends in the middle of a number is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://gw.xn--a-b.example/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-idna-label-out-of-range",
+      "description": "An xn-- label whose Punycode goes past the last code point is refused, in upper case too",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://XN--99999999.example"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-idna-label-not-a-digit",
+      "description": "An xn-- label with a character that is no digit of Punycode is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://xn--exmple-c_a.example"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-idna-labels",
+      "description": "Several xn-- labels, one of them in upper case and one without an ASCII letter, are kept as written",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://xn--bcher-kva.XN--FIQS8S:8443/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://xn--bcher-kva.XN--FIQS8S:8443/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
       }
     }
   ]

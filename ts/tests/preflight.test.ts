@@ -114,3 +114,33 @@ describe("pre-flight MCP server URL", () => {
     expect((caught as LlmClientError).kind).toBe("configuration");
   });
 });
+
+// The integers of a request are bounded alike in every language (spec §2.4), also when code sets them;
+// the shared cases read them from JSON.
+describe("pre-flight counts", () => {
+  const BOUND = 2_147_483_647;
+  const counts: ReadonlyArray<readonly [string, (n: number) => Partial<LlmRequest>]> = [
+    ["max_tokens", (max_tokens) => ({ max_tokens })],
+    ["top_k", (top_k) => ({ sampling: { top_k } })],
+    ["web_search.max_uses", (max_uses) => ({ provider_tools: [{ kind: "web_search", max_uses }] })],
+    ["web_fetch.max_uses", (max_uses) => ({ provider_tools: [{ kind: "web_fetch", max_uses }] })],
+    [
+      "web_fetch.max_content_tokens",
+      (max_content_tokens) => ({ provider_tools: [{ kind: "web_fetch", max_content_tokens }] }),
+    ],
+  ];
+
+  it.each(counts)("%s is an integer from 0 to the bound", (_, fields) => {
+    const provider = anthropic("sk-ant-preflight-test");
+    const check = (n: number) => () =>
+      preflightFor(
+        provider,
+        createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16, ...fields(n) }),
+        false,
+      );
+    expect(check(BOUND)).not.toThrow();
+    for (const n of [BOUND + 1, -1, 1.5, Number.NaN]) {
+      expect(check(n), String(n)).toThrow(LlmClientError);
+    }
+  });
+});

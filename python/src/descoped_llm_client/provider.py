@@ -27,6 +27,7 @@ from descoped_llm_client.profile import WHITE_SPACE, _is_blank
 from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
+    MAX_COUNT,
     Base64Source,
     ChatCapability,
     CodeExecution,
@@ -420,6 +421,7 @@ def preflight_check(
         raise LlmProviderError.configuration(
             f"request.max_tokens ({request.max_tokens}) is below min_output_tokens ({min_out})"
         )
+    _check_counts(request)
     _check_tool_definitions(request)
     _check_capabilities(chat.capabilities(), kind, request, streaming)
     _check_schema_dialect(request)
@@ -436,6 +438,30 @@ def preflight_check(
         )
     _check_computer_use(kind, request)
     _check_result_data(kind, request)
+
+
+def _check_counts(request: LlmRequest) -> None:
+    """Refuses a count that is negative or above the largest every language can hold (spec §2.5,
+    step 3)."""
+    counts = [("max_tokens", request.max_tokens), ("sampling.top_k", request.sampling.top_k)]
+    for tool in request.provider_tools:
+        match tool:
+            case WebSearch():
+                counts.append(("max_uses", tool.max_uses))
+            case WebFetch():
+                counts.append(("max_uses", tool.max_uses))
+                counts.append(("max_content_tokens", tool.max_content_tokens))
+            case FileSearch():
+                counts.append(("max_results", tool.max_results))
+            case CodeExecution() | Mcp() | ToolSearch():
+                pass
+            case _:
+                assert_never(tool)
+    for name, value in counts:
+        if value is not None and not 0 <= value <= MAX_COUNT:
+            raise LlmProviderError.configuration(
+                f"request.{name} must be an integer from 0 to {MAX_COUNT}"
+            )
 
 
 def _check_tool_definitions(request: LlmRequest) -> None:

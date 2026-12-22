@@ -26,8 +26,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::form_urlencoded;
 
-/// `value` as JSON text with the keys of every object in code-point order (`spec/v0.1.md` §7). A `Map` keeps that
-/// order by itself, unless another crate of the build turns on `serde_json`'s `preserve_order`.
+/// `value` as JSON text with the keys of every object in code-point order (`spec/v0.1.md` §7). A `Map` keeps
+/// the order its entries came in, as this crate turns on `serde_json`'s `preserve_order` for the schemas of a request.
 pub(crate) fn canonical_json(value: impl Into<Value>) -> String {
     let mut sorted = value.into();
     sorted.sort_all_objects();
@@ -868,8 +868,6 @@ pub(crate) fn parse_openai_error(
     if status == 400 && is_openai_context_overflow(code, ty, message) {
         return Ok(LlmProviderError::ContextExceeded {
             model: model.to_string(),
-            limit_tokens: None,
-            requested_tokens: None,
         });
     }
 

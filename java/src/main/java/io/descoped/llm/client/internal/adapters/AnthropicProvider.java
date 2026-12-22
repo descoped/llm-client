@@ -333,11 +333,6 @@ public final class AnthropicProvider implements Provider {
                                             new LlmProviderError.Parse(
                                                             "Anthropic models response set has_more=true without non-empty last_id")
                                                     .toException());
-            if (!AdapterSupport.isWellFormed(nextCursor)) {
-                throw new LlmProviderError.Parse(
-                                "Anthropic models list last_id cursor is not well-formed Unicode")
-                        .toException();
-            }
             if (!seenCursors.add(nextCursor)) {
                 throw new LlmProviderError.Parse("Anthropic models list repeated last_id cursor")
                         .toException();
@@ -1225,7 +1220,7 @@ public final class AnthropicProvider implements Provider {
                                     null);
                     case "invalid_request_error" ->
                             isContextOverflowMessage(lower)
-                                    ? LlmProviderError.ContextExceeded.of(model)
+                                    ? new LlmProviderError.ContextExceeded(model)
                                     : new LlmProviderError.Status(400, errType + ": " + msg);
                     default ->
                             new LlmProviderError.Status(
@@ -1253,7 +1248,7 @@ public final class AnthropicProvider implements Provider {
                 if (resp.status() == 400
                         && "invalid_request_error".equals(ty)
                         && isContextOverflowMessage(lower)) {
-                    return LlmProviderError.ContextExceeded.of(model);
+                    return new LlmProviderError.ContextExceeded(model);
                 }
                 String formatted = ty.isEmpty() ? msg : ty + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);

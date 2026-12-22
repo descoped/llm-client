@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
@@ -158,7 +159,7 @@ public record LlmResponse(
                     .toException();
         }
         try {
-            return JsonCodec.parse(raw);
+            return AdapterSupport.parseModelJson(raw);
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Parse(
                             "response text is not valid JSON: " + ex.getMessage())

@@ -3,6 +3,7 @@ package llmclient
 import (
 	"errors"
 	"strings"
+	"unicode/utf8"
 )
 
 // MaxSSELineBytes caps one line in UTF-8 bytes, its terminator excluded (32 MiB); it is as large as
@@ -86,8 +87,7 @@ func (p *SSEParser) Finish() ([]SSEEvent, error) {
 }
 
 // endLine ends the buffered line at its terminator (or at EOF): it drops one trailing \r, enforces
-// MaxSSELineBytes, decodes the bytes as UTF-8 (an invalid sequence becomes U+FFFD) and processes the
-// line.
+// MaxSSELineBytes, decodes the bytes as UTF-8 and processes the line.
 func (p *SSEParser) endLine() (SSEEvent, bool, error) {
 	if len(p.lineBuf) > 0 && p.lineBuf[len(p.lineBuf)-1] == '\r' {
 		p.lineBuf = p.lineBuf[:len(p.lineBuf)-1]
@@ -95,9 +95,30 @@ func (p *SSEParser) endLine() (SSEEvent, bool, error) {
 	if len(p.lineBuf) > MaxSSELineBytes {
 		return SSEEvent{}, false, ErrSSELineTooLong
 	}
-	line := strings.ToValidUTF8(string(p.lineBuf), "\uFFFD")
+	line := decodeUTF8(p.lineBuf)
 	p.lineBuf = p.lineBuf[:0]
 	return p.processLine(line)
+}
+
+// decodeUTF8 is b as text, as the WHATWG decoder reads it (spec §3): each maximal subpart of an invalid sequence
+// becomes one U+FFFD, so a character cut short is one and bytes that start nothing are one each.
+func decodeUTF8(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	var out strings.Builder
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		if r == utf8.RuneError && size == 1 {
+			// FullRune is false while the bytes are the start of a character.
+			for size < len(b) && !utf8.FullRune(b[:size+1]) {
+				size++
+			}
+		}
+		out.WriteRune(r)
+		b = b[size:]
+	}
+	return out.String()
 }
 
 func (p *SSEParser) processLine(line string) (SSEEvent, bool, error) {

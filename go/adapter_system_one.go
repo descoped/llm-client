@@ -208,7 +208,7 @@ func parseSystemOneModels(raw []byte) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, ok := jsonSlice(page.val, "models")
+	entries, ok := jsonSlice(page, "models")
 	if !ok {
 		return nil, NewParseError("models list response missing 'models' array")
 	}
@@ -446,7 +446,7 @@ func readSystemOneBody(raw []byte) (map[string]any, error) {
 // field names is left in it as the response's Vendor.
 func readSystemOneDecision(req DecisionRequest, body map[string]any) (*DecisionResponse, error) {
 	if truncated, _ := body["truncated"].(bool); truncated {
-		return nil, NewContextExceededError(req.Model, nil, nil)
+		return nil, NewContextExceededError(req.Model)
 	}
 	resp := &DecisionResponse{Model: nonEmptyString(body, "model"), Usage: decisionUsage(body)}
 	answers, ok := body["answers"].(map[string]any)
@@ -750,7 +750,7 @@ func numberOf(value any) (float64, bool) {
 // well-formed Unicode, numbers keep their digits and must fit a double, and nothing may follow the value.
 func decodeUniqueKeys(raw []byte) (any, error) {
 	if !rawJSONWellFormed(raw) {
-		return nil, errors.New("the body is not well-formed Unicode")
+		return nil, errIllFormedJSON
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -832,7 +832,7 @@ func overContext(status int, text, model string) *LlmProviderError {
 	lower := strings.ToLower(text)
 	for _, phrase := range overContextPhrases {
 		if strings.Contains(lower, phrase) {
-			return NewContextExceededError(model, nil, nil)
+			return NewContextExceededError(model)
 		}
 	}
 	return nil

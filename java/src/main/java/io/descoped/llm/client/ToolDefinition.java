@@ -118,8 +118,9 @@ public record ToolDefinition(
                                                         "ToolDefinition missing 'description'")
                                                 .toException());
         JsonValue schema = obj.get(INPUT_SCHEMA_KEY);
-        if (schema == null || schema.isNull()) {
-            throw new LlmProviderError.Configuration("ToolDefinition missing 'input_schema'")
+        if (!(schema instanceof JsonValue.JsonObject)) {
+            throw new LlmProviderError.Configuration(
+                            "ToolDefinition.input_schema must be a JSON object")
                     .toException();
         }
         JsonFields fields = new JsonFields(obj, "ToolDefinition");

@@ -51,6 +51,31 @@
       "expected": { "ok": false }
     },
     {
+      "id": "vectors/request/err-unknown-tool-choice-kind",
+      "description": "A tool_choice of an unknown kind is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tool_choice": {
+          "kind": "any"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/err-unknown-key-on-request",
       "description": "An unknown key on the request itself is refused",
       "request": {
@@ -68,6 +93,59 @@
         ],
         "max_tokens": 64,
         "max_token": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-without-messages",
+      "description": "A request without messages is refused: the caller always supplies it",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-without-max-tokens",
+      "description": "A request without max_tokens is refused: the caller always supplies it",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-without-model",
+      "description": "A request without model is refused: the caller always supplies it",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
       },
       "expected": {
         "ok": false
@@ -97,6 +175,28 @@
       }
     },
     {
+      "id": "vectors/request/err-unknown-role",
+      "description": "A role outside system, user and assistant is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "developer",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/err-unknown-key-on-text",
       "description": "An unknown key on a text block is refused",
       "request": {
@@ -109,6 +209,32 @@
                 "kind": "text",
                 "text": "Hello",
                 "extra": 1
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-content-kind",
+      "description": "A content block of an unknown kind is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "audio",
+                "data": "UklGRg=="
               }
             ]
           }
@@ -199,6 +325,215 @@
       }
     },
     {
+      "id": "vectors/request/err-unknown-key-on-citation",
+      "description": "A key the citation does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "text",
+                "text": "A",
+                "citations": [
+                  {
+                    "url": "https://a.example/",
+                    "source": "A"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-provider-tool-block",
+      "description": "A key the provider tool block does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "anthropic",
+                "data": {
+                  "type": "server_tool_use"
+                },
+                "id": "s1"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-redacted-thinking",
+      "description": "A key the redacted thinking does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "redacted_thinking",
+                "data": "cmVk",
+                "signature": "sig-1"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-thinking",
+      "description": "A key the thinking does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "thinking",
+                "text": "A",
+                "signature": "sig-1",
+                "summary": "A"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-source-base64",
+      "description": "A key the source base64 does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgo=",
+                  "url": "https://example.com/a.png"
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-document",
+      "description": "A key the document does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "document",
+                "source": {
+                  "kind": "url",
+                  "url": "https://example.com/a.pdf"
+                },
+                "title": "A"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-image",
+      "description": "A key the image does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgo="
+                },
+                "detail": "high"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/err-unknown-key-on-tool-definition",
       "description": "An unknown key on a tool definition is refused",
       "request": {
@@ -259,6 +594,29 @@
       }
     },
     {
+      "id": "vectors/request/err-unknown-reasoning",
+      "description": "A reasoning level outside ReasoningEffort is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "reasoning": "maximum"
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/err-unknown-key-on-tool-choice-none",
       "description": "tool_choice of kind none with a stray key is refused",
       "request": {
@@ -294,6 +652,120 @@
         }
       },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-response-format-schema-as-string",
+      "description": "A schema written as a string of JSON instead of an object is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": "{\"type\": \"object\", \"additionalProperties\": false, \"required\": [], \"properties\": {}}"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-input-schema-as-string",
+      "description": "A tool's input_schema written as a string of JSON instead of an object is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_time",
+            "description": "Get the time",
+            "input_schema": "{\"type\": \"object\", \"additionalProperties\": false, \"required\": [], \"properties\": {}}"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-response-format-kind",
+      "description": "A response_format of an unknown kind is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "response_format": {
+          "kind": "json_object"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-response-format-json-schema",
+      "description": "A key the json_schema response format does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+          },
+          "strict": true
+        }
+      },
+      "expected": {
+        "ok": false
+      }
     },
     {
       "id": "vectors/request/err-unknown-key-on-tool-choice-tool",
@@ -346,6 +818,35 @@
         "max_tokens": 64
       },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-unknown-source-kind",
+      "description": "A media source of an unknown kind is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "file",
+                  "file_id": "file_1"
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
     },
     {
       "id": "vectors/request/ok-tool-result-media",
@@ -442,6 +943,137 @@
         "sampling": null,
         "reasoning": null,
         "prompt_caching": null
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/request/ok-null-optional-fields-of-parts",
+      "description": "A null optional field of a block, a tool, a provider tool, sampling, computer_use and provider_options counts as absent",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "document",
+                "source": {
+                  "kind": "url",
+                  "url": "https://example.com/a.pdf"
+                },
+                "filename": null
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "A",
+                "signature": null,
+                "encrypted": null
+              },
+              {
+                "kind": "text",
+                "text": "B",
+                "citations": [
+                  {
+                    "url": "https://a.example/",
+                    "file_id": null,
+                    "container_id": null,
+                    "title": null,
+                    "cited_text": null,
+                    "page": null,
+                    "start": null,
+                    "end": null,
+                    "encrypted": null
+                  }
+                ]
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "f",
+                "input": {},
+                "toolset": null,
+                "signature": null,
+                "namespace": null
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "ok",
+                "is_error": false,
+                "data": null
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "f",
+            "description": "F",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {}
+            },
+            "defer_loading": null
+          }
+        ],
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "max_uses": null,
+            "allowed_domains": null,
+            "blocked_domains": null,
+            "user_location": null
+          },
+          {
+            "kind": "web_fetch",
+            "max_content_tokens": null
+          },
+          {
+            "kind": "code_execution",
+            "container": null
+          },
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ],
+            "max_results": null,
+            "filter": null
+          },
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": null,
+                "defer_loading": null
+              }
+            ]
+          }
+        ],
+        "computer_use": null,
+        "sampling": {
+          "temperature": null,
+          "top_p": null,
+          "top_k": null
+        },
+        "provider_options": null
       },
       "expected": {
         "ok": true
@@ -853,6 +1485,193 @@
       "expected": { "ok": false }
     },
     {
+      "id": "vectors/request/err-unknown-provider-tool-kind",
+      "description": "A provider tool of an unknown kind is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "image_generation"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-user-location",
+      "description": "A key the user location does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "user_location": {
+              "city": "Oslo",
+              "type": "approximate"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-mcp-server",
+      "description": "A key the mcp server does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "headers": {
+                  "X-A": "b"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-mcp",
+      "description": "A key the mcp does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              }
+            ],
+            "require_approval": "never"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-file-search",
+      "description": "A key the file search does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ],
+            "ranker": "auto"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-web-search",
+      "description": "A key the web search does not have is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "max_results": 3
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/ok-tool-strict-null",
       "description": "A tool's strict that is null decodes as unset",
       "request": {
@@ -1083,6 +1902,13 @@
     {"id": "vectors/request/err-decision-json-part-unknown-key", "description": "An unknown key in a json part is refused: data is the wire's name", "type": "decision_request", "request": {"model": "gpt-6-luna", "state": {"kind": "parts", "parts": [{"kind": "json", "value": {"order": 4471}, "data": {"order": 4471}}]}, "questions": [{"kind": "yes_no", "id": "damaged", "instructions": "The parcel is damaged."}]}, "expected": {"ok": false}},
     {"id": "vectors/request/err-decision-image-part-unknown-key", "description": "An unknown key in an image part is refused: OpenAI's detail is not a field of it", "type": "decision_request", "request": {"model": "gpt-6-luna", "state": {"kind": "parts", "parts": [{"kind": "image", "source": {"kind": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="}, "detail": "low"}]}, "questions": [{"kind": "yes_no", "id": "damaged", "instructions": "The parcel is damaged."}]}, "expected": {"ok": false}},
     {"id": "vectors/request/err-decision-image-part-source-unknown-key", "description": "An unknown key in the source of an image part is refused", "type": "decision_request", "request": {"model": "gpt-6-luna", "state": {"kind": "parts", "parts": [{"kind": "image", "source": {"kind": "url", "url": "https://example.com/returns/4471.jpg", "media_type": "image/jpeg"}}]}, "questions": [{"kind": "yes_no", "id": "damaged", "instructions": "The parcel is damaged."}]}, "expected": {"ok": false}},
-    {"id": "vectors/request/err-decision-unknown-part-kind", "description": "A part kind outside the closed vocabulary is refused: a state has no documents", "type": "decision_request", "request": {"model": "gpt-6-luna", "state": {"kind": "parts", "parts": [{"kind": "document", "source": {"kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK"}}]}, "questions": [{"kind": "yes_no", "id": "damaged", "instructions": "The parcel is damaged."}]}, "expected": {"ok": false}}
+    {"id": "vectors/request/err-decision-unknown-part-kind", "description": "A part kind outside the closed vocabulary is refused: a state has no documents", "type": "decision_request", "request": {"model": "gpt-6-luna", "state": {"kind": "parts", "parts": [{"kind": "document", "source": {"kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK"}}]}, "questions": [{"kind": "yes_no", "id": "damaged", "instructions": "The parcel is damaged."}]}, "expected": {"ok": false}},
+    {"id": "vectors/request/ok-counts-at-bound", "description": "Every count of a request may be 2147483647, the largest every language holds", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 2147483647, "tools": [], "response_format": {"kind": "auto"}, "sampling": {"top_k": 2147483647}, "provider_tools": [{"kind": "web_search", "max_uses": 2147483647}, {"kind": "web_fetch", "max_uses": 2147483647, "max_content_tokens": 2147483647}, {"kind": "file_search", "stores": ["vs_1"], "max_results": 2147483647}]}, "expected": {"ok": true}},
+    {"id": "vectors/request/err-max-tokens-above-bound", "description": "A max_tokens of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 2147483648, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-top-k-above-bound", "description": "A top_k of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {"top_k": 2147483648}}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-web-search-max-uses-above-bound", "description": "A max_uses of web_search of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}, "provider_tools": [{"kind": "web_search", "max_uses": 2147483648}]}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-web-fetch-max-uses-above-bound", "description": "A max_uses of web_fetch of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}, "provider_tools": [{"kind": "web_fetch", "max_uses": 2147483648}]}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-web-fetch-max-content-tokens-above-bound", "description": "A max_content_tokens of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}, "provider_tools": [{"kind": "web_fetch", "max_content_tokens": 2147483648}]}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-file-search-max-results-above-bound", "description": "A max_results of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}, "provider_tools": [{"kind": "file_search", "stores": ["vs_1"], "max_results": 2147483648}]}, "expected": {"ok": false}}
   ]
 }

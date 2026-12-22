@@ -219,9 +219,8 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test --locked
-          # another crate of a caller's build can turn these features on
+          # another crate of a caller's build can turn this feature on
           cargo test --locked --lib --features serde_json/arbitrary_precision
-          cargo test --locked --features serde_json/preserve_order
 
       - name: Verify 100% TCK parity report (Draft 2020-12)
         run: |

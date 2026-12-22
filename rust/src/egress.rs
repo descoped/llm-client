@@ -10,6 +10,7 @@ use crate::types::{SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage};
 use futures_core::{Future, Stream};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
@@ -416,7 +417,8 @@ async fn read_body(
 }
 
 /// Reads a non-`2xx` body, up to `MAX_ERROR_BODY_BYTES`. The status has already decided the error, so a body that
-/// breaks off or is not there within `timeout` is what arrived of it; only a cancellation fails (spec §6.1).
+/// breaks off or is not there within `timeout` is what arrived of it; only a cancellation fails (spec §6.1). Bytes
+/// that are not UTF-8 are replaced, so that the rest stays readable (spec §7, "Encoding of vendor JSON").
 async fn read_error_body(
     mut resp: Response,
     cancel: &CancellationToken,
@@ -435,7 +437,10 @@ async fn read_error_body(
         };
         // A timeout keeps what was read before it.
         let _ = tokio::time::timeout(timeout, read).await;
-        Ok(buf)
+        Ok(match String::from_utf8_lossy(&buf) {
+            Cow::Owned(text) => text.into_bytes(),
+            Cow::Borrowed(_) => buf,
+        })
     })
     .await
 }

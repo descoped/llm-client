@@ -103,7 +103,7 @@ final class Embeddings {
                 .flatMap(error -> error.getString("message"))
                 .map(message -> message.toLowerCase(Locale.ROOT))
                 .filter(message -> message.contains("exceeds the maximum number of tokens"))
-                .map(_ -> LlmProviderError.ContextExceeded.of(model));
+                .map(_ -> new LlmProviderError.ContextExceeded(model));
     }
 
     /** The answer, with its list of vectors kept apart. */
