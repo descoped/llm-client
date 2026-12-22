@@ -6,10 +6,7 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## 0.3.0 - 2026-12-22
 
-Published: Rust, TypeScript, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry
-
-Not yet on their registries: Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry. Each waits for its
-registry's publishing setup.
+Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry
 
 This release adds decisions, lets a conversation change provider, and makes a stream and a plain call give the same
 response. The specification is at 0.3, and every rule in it is held by a shared case, a unit test in every language or

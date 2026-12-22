@@ -73,10 +73,13 @@ jobs:
 
       # A release publishes only the packages its CHANGELOG.md section names, and every package must carry the version
       # (RELEASING.md): a release that does not publish TypeScript stops here. A dry run on main only warns.
+      # The section is read from main, so a package can join a release after its tag; the code is the tag's.
       - name: The release publishes TypeScript
         working-directory: .
         run: |
+          git show "$GITHUB_SHA:CHANGELOG.md" > CHANGELOG.md
           .github/scripts/check-release.sh "$VERSION" TypeScript || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
+          git checkout --quiet -- CHANGELOG.md
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
