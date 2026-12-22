@@ -40,6 +40,49 @@
       }
     },
     {
+      "id": "wire/preflight/err-already-cancelled-stream",
+      "description": "A stream opened by a call already cancelled fails as cancelled with zero outbound HTTP requests",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 0
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-empty-model",
       "description": "Empty/whitespace model name fails closed as configuration before any network call",
       "mode": "unary",
@@ -60,6 +103,46 @@
       "expected": {
         "outcome": "error",
         "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-empty-model-string",
+      "description": "An empty model is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
       }
     },
     {
@@ -86,6 +169,46 @@
       }
     },
     {
+      "id": "wire/preflight/err-stream-below-min-output-tokens",
+      "description": "A stream with max_tokens below the minimum of the Responses API is refused",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 15,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-compat-below-min-output-tokens",
       "description": "openai_compatible enforces min_output_tokens=1 and rejects max_tokens=0 before egress",
       "mode": "unary",
@@ -106,6 +229,219 @@
       "expected": {
         "outcome": "error",
         "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/compat-max-tokens-1-accepted",
+      "description": "max_tokens 1, the minimum of Chat Completions, is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Use tools"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Use tools"
+                }
+              ],
+              "max_tokens": 1,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 3,
+                "completion_tokens": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 1,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-below-min-output-tokens",
+      "description": "max_tokens 0 is below the minimum of 1 on openrouter",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 0,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-below-min-output-tokens",
+      "description": "max_tokens 0 is below the minimum of 1 on gemini",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 0,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-anthropic-below-min-output-tokens",
+      "description": "max_tokens 0 is below the minimum of 1 on anthropic",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 0,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
       }
     },
     {
@@ -859,6 +1195,93 @@
       }
     },
     {
+      "id": "wire/preflight/order-cancelled-before-closed",
+      "description": "A cancelled call on a closed provider is cancelled: cancellation is checked first",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0,
+        "cancel_after_ms": 0
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-closed-provider-stream",
+      "description": "A stream opened on a closed provider fails closed as configuration with zero outbound HTTP requests",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/order-cancelled-before-model",
       "description": "A cancelled call with an empty model is cancelled: cancellation is checked first",
       "mode": "unary",
@@ -903,6 +1326,452 @@
       },
       "exchanges": [],
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/order-capability-code-execution-before-computer-use",
+      "description": "With the capabilities before it advertised, a missing code_execution is reported before a missing computer_use",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": [
+          "tool_use",
+          "structured_outputs",
+          "streaming",
+          "prompt_caching",
+          "web_search"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+          }
+        },
+        "sampling": {},
+        "prompt_caching": true,
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "code_execution"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/order-capability-web-search-before-code-execution",
+      "description": "With the capabilities before it advertised, a missing web_search is reported before a missing code_execution",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": [
+          "tool_use",
+          "structured_outputs",
+          "streaming",
+          "prompt_caching"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+          }
+        },
+        "sampling": {},
+        "prompt_caching": true,
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "web_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/order-capability-prompt-caching-before-web-search",
+      "description": "With the capabilities before it advertised, a missing prompt_caching is reported before a missing web_search",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": [
+          "tool_use",
+          "structured_outputs",
+          "streaming"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+          }
+        },
+        "sampling": {},
+        "prompt_caching": true,
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "prompt_caching"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/order-capability-streaming-before-prompt-caching",
+      "description": "With the capabilities before it advertised, a missing streaming is reported before a missing prompt_caching",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": [
+          "tool_use",
+          "structured_outputs"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+          }
+        },
+        "sampling": {},
+        "prompt_caching": true,
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "streaming"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/order-capability-structured-outputs-before-streaming",
+      "description": "With the capabilities before it advertised, a missing structured_outputs is reported before a missing streaming",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": [
+          "tool_use"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+          }
+        },
+        "sampling": {},
+        "prompt_caching": true,
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "structured_outputs"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/order-capability-tool-use-before-structured-outputs",
+      "description": "With the capabilities before it advertised, a missing tool_use is reported before a missing structured_outputs",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": []
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+          }
+        },
+        "sampling": {},
+        "prompt_caching": true,
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          },
+          {
+            "kind": "code_execution"
+          }
+        ],
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "tool_use"
+        }
+      }
     },
     {
       "id": "wire/preflight/order-capability-before-schema",
@@ -990,6 +1859,68 @@
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
     },
     {
+      "id": "wire/preflight/err-image-in-assistant-message",
+      "description": "An image in an assistant message is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgo="
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Go on"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-document-not-a-pdf",
       "description": "A document whose media type is not application/pdf fails closed as configuration before egress",
       "mode": "unary",
@@ -1041,6 +1972,112 @@
       },
       "exchanges": [],
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-image-media-type-parameter",
+      "description": "An image media type with a parameter after it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png; charset=binary",
+                  "data": "iVBORw0KGgo="
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-image-media-type-empty-subtype",
+      "description": "An image media type with no subtype is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/",
+                  "data": "iVBORw0KGgo="
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     },
     {
       "id": "wire/preflight/err-compat-document-by-url",
@@ -1427,6 +2464,380 @@
       "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "web_search" } }
     },
     {
+      "id": "wire/preflight/err-openrouter-has-no-file-search",
+      "description": "openrouter does not advertise file_search: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "file_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-has-no-computer-use",
+      "description": "openai_compatible does not advertise computer_use: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "computer_use"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-has-no-tool-search",
+      "description": "openai_compatible does not advertise tool_search: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "tool_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-has-no-mcp",
+      "description": "openai_compatible does not advertise mcp: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              }
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "mcp"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-has-no-file-search",
+      "description": "openai_compatible does not advertise file_search: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "file_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-has-no-code-execution",
+      "description": "openai_compatible does not advertise code_execution: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "code_execution"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "code_execution"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-has-no-web-fetch",
+      "description": "openai_compatible does not advertise web_fetch: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_fetch"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "web_fetch"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-has-no-prompt-caching",
+      "description": "openai_compatible does not advertise prompt_caching: a request that asks for it is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "prompt_caching": true
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "prompt_caching"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-capability-unsupported-web-fetch",
       "description": "OpenAI has no fetch tool of its own, so openai refuses it before egress",
       "mode": "unary",
@@ -1465,6 +2876,57 @@
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
     },
     {
+      "id": "wire/preflight/err-web-fetch-both-domain-lists",
+      "description": "web_fetch with allowed_domains and blocked_domains is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_fetch",
+            "allowed_domains": [
+              "a.example"
+            ],
+            "blocked_domains": [
+              "b.example"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-provider-tool-empty-domain-list",
       "description": "An empty list of allowed domains is refused, never sent as no limit",
       "mode": "unary",
@@ -1481,6 +2943,98 @@
       },
       "exchanges": [],
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-web-fetch-empty-domain-list",
+      "description": "An empty domain list is refused on web_fetch too",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_fetch",
+            "allowed_domains": []
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-provider-tool-empty-blocked-domains",
+      "description": "An empty blocked_domains is refused as an empty allowed_domains is",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "blocked_domains": []
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     },
     {
       "id": "wire/preflight/err-provider-tool-empty-location",
@@ -1519,6 +3073,240 @@
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
     },
     {
+      "id": "wire/preflight/err-gemini-web-fetch-max-content-tokens",
+      "description": "Gemini's web fetch takes no max_content_tokens",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_fetch",
+            "max_content_tokens": 1000
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-web-fetch-max-uses",
+      "description": "Gemini's web fetch takes no max_uses",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_fetch",
+            "max_uses": 2
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-web-search-blocked-domains",
+      "description": "Gemini's web search takes no blocked_domains",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "blocked_domains": [
+              "b.example"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-web-search-user-location",
+      "description": "Gemini's web search takes no user_location",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "user_location": {
+              "country": "NO"
+            }
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-web-search-max-uses",
+      "description": "Gemini's web search takes no max_uses",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "max_uses": 2
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-gemini-provider-tool-with-tool-choice-none",
       "description": "Gemini searches even when tool_choice is none, so the combination is refused",
       "mode": "unary",
@@ -1554,6 +3342,475 @@
       },
       "exchanges": [],
       "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "web_fetch" } }
+    },
+    {
+      "id": "wire/preflight/err-gemini-tool-search-despite-override",
+      "description": "gemini has no form for tool_search: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "tool_search"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "tool_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-computer-use-despite-override",
+      "description": "openrouter has no form for computer_use: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "computer_use"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "computer_use": {
+          "environment": "browser"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "computer_use"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-tool-search-despite-override",
+      "description": "openrouter has no form for tool_search: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "tool_search"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "tool_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-mcp-despite-override",
+      "description": "openrouter has no form for mcp: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "mcp"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp"
+              }
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "mcp"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-file-search-despite-override",
+      "description": "openrouter has no form for file_search: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "file_search"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "file_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-file-search-despite-override",
+      "description": "openai_compatible has no form for file_search: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "file_search"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "file_search",
+            "stores": [
+              "s"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "file_search"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-code-execution-despite-override",
+      "description": "openai_compatible has no form for code_execution: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "code_execution"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "code_execution"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "code_execution"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-web-fetch-despite-override",
+      "description": "openai_compatible has no form for web_fetch: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "web_fetch"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_fetch"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "web_fetch"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-web-search-despite-override",
+      "description": "openai_compatible has no form for web_search: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": [
+          "tool_use",
+          "streaming",
+          "web_search"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "web_search"
+        }
+      }
     },
     {
       "id": "wire/preflight/err-capability-unsupported-code-execution",
@@ -3525,6 +5782,57 @@
       }
     },
     {
+      "id": "wire/preflight/err-mcp-url-without-scheme",
+      "description": "An MCP server URL without a scheme is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "mcp.example.com/mcp"
+              }
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-mcp-url-without-host",
       "description": "A server's URL must have a host",
       "mode": "unary",
@@ -3668,6 +5976,57 @@
           "kind": "auto"
         },
         "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-mcp-url-with-control-character",
+      "description": "An MCP server URL with a control character is refused",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp\u0000"
+              }
+            ]
+          }
+        ]
       },
       "exchanges": [],
       "expected": {

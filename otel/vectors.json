@@ -362,6 +362,144 @@
       }
     },
     {
+      "id": "stream-on-gemini",
+      "description": "A Gemini chat stream is a generate_content with the stream attribute.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "dispatch_stream",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-3.8-flash",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "dispatch_stream",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-3.8-flash",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 100,
+              "output_tokens": 20,
+              "cached_tokens": 40
+            },
+            "ttft_ms": 250
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "generate_content gemini-3.8-flash",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.8-flash",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.request.stream": true,
+              "gen_ai.response.time_to_first_chunk": 0.25,
+              "gen_ai.usage.input_tokens": 100,
+              "gen_ai.usage.output_tokens": 20,
+              "gen_ai.usage.cache_read.input_tokens": 40,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.8-flash",
+              "io.descoped.llm_client.profile": "gemini",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.8-flash",
+              "io.descoped.llm_client.profile": "gemini"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.time_to_first_chunk",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.8-flash",
+              "io.descoped.llm_client.profile": "gemini"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 100,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.8-flash",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 20,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.8-flash",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.cache_read.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 40,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.8-flash",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "stream-abandoned",
       "description": "A stream the caller closed early is no error. It has no usage.",
       "events": [
@@ -1393,6 +1531,115 @@
       }
     },
     {
+      "id": "generate-speech-on-gemini",
+      "description": "Gemini speaks through generateContent, so the operation keeps the name of the conventions.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "generate_speech",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-3.1-flash-tts",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "generate_speech",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-3.1-flash-tts",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 4,
+              "output_tokens": 32,
+              "cached_tokens": 0
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "generate_content gemini-3.1-flash-tts",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-tts",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.usage.input_tokens": 4,
+              "gen_ai.usage.output_tokens": 32,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-tts",
+              "io.descoped.llm_client.profile": "gemini",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-tts",
+              "io.descoped.llm_client.profile": "gemini"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 4,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-tts",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 32,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-tts",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "decide-on-system-one",
       "description": "A decision is an inference, with a name of our own, and counts its input tokens. A decision model writes no output tokens, so none are counted.",
       "events": [
@@ -1483,6 +1730,226 @@
               "gen_ai.provider.name": "system_one",
               "gen_ai.request.model": "jev-latest",
               "io.descoped.llm_client.profile": "system-one",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "decide-on-openai-and-openrouter",
+      "description": "A decision has one operation name on every provider, and its output and cached tokens are counted when it has them.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "decide",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "decide",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 130,
+              "output_tokens": 3,
+              "cached_tokens": 64
+            }
+          }
+        },
+        {
+          "attempt_end": {
+            "call_id": 2,
+            "operation": "decide",
+            "provider": "openrouter",
+            "provider_kind": "openrouter",
+            "model": "openai/gpt-6.2-sol",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 2,
+            "operation": "decide",
+            "provider": "openrouter",
+            "provider_kind": "openrouter",
+            "model": "openai/gpt-6.2-sol",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 130,
+              "output_tokens": 3,
+              "cached_tokens": 0
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "decision gpt-6.2-sol",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.usage.input_tokens": 130,
+              "gen_ai.usage.output_tokens": 3,
+              "gen_ai.usage.cache_read.input_tokens": 64,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          },
+          {
+            "name": "decision openai/gpt-6.2-sol",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "openai/gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openrouter",
+              "gen_ai.usage.input_tokens": 130,
+              "gen_ai.usage.output_tokens": 3,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openai",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 130,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 3,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.cache_read.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 64,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "openai/gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openrouter",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "openai/gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openrouter"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 130,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "openai/gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openrouter",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 3,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "openrouter",
+              "gen_ai.request.model": "openai/gpt-6.2-sol",
+              "io.descoped.llm_client.profile": "openrouter",
               "gen_ai.token.modality": "unknown"
             }
           }
@@ -1613,6 +2080,96 @@
       }
     },
     {
+      "id": "generate-speech-stream",
+      "description": "Streamed speech from a server of your own has the name of the unary call, and is not marked as a chat stream.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "generate_speech_stream",
+            "provider": "local",
+            "provider_kind": "openai_compatible",
+            "model": "qwen3-tts",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "generate_speech_stream",
+            "provider": "local",
+            "provider_kind": "openai_compatible",
+            "model": "qwen3-tts",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "ttft_ms": 250
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "speech_generation qwen3-tts",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "speech_generation",
+              "gen_ai.provider.name": "openai_compatible",
+              "gen_ai.request.model": "qwen3-tts",
+              "io.descoped.llm_client.profile": "local",
+              "gen_ai.response.time_to_first_chunk": 0.25,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "speech_generation",
+              "gen_ai.provider.name": "openai_compatible",
+              "gen_ai.request.model": "qwen3-tts",
+              "io.descoped.llm_client.profile": "local",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "speech_generation",
+              "gen_ai.provider.name": "openai_compatible",
+              "gen_ai.request.model": "qwen3-tts",
+              "io.descoped.llm_client.profile": "local"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.time_to_first_chunk",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.25,
+            "attributes": {
+              "gen_ai.operation.name": "speech_generation",
+              "gen_ai.provider.name": "openai_compatible",
+              "gen_ai.request.model": "qwen3-tts",
+              "io.descoped.llm_client.profile": "local"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "list-models",
       "description": "Listing models is no inference: a span and the attempt metrics, and no gen_ai metric.",
       "events": [
@@ -1667,6 +2224,68 @@
               "gen_ai.provider.name": "openrouter",
               "io.descoped.llm_client.profile": "openrouter",
               "http.response.status_code": 200
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "list-models-refused",
+      "description": "A refused listing has an error on its span and still no metric of the call.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "list_models",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 401
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "list_models",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "outcome": "error",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "error_kind": "configuration"
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "list_models",
+            "kind": "client",
+            "status": "error",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "list_models",
+              "gen_ai.provider.name": "gcp.gemini",
+              "io.descoped.llm_client.profile": "gemini",
+              "error.type": "configuration",
+              "io.descoped.llm_client.outcome": "error",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "list_models",
+              "gen_ai.provider.name": "gcp.gemini",
+              "io.descoped.llm_client.profile": "gemini",
+              "http.response.status_code": 401
             }
           }
         ]
@@ -2014,6 +2633,341 @@
             "attributes": {
               "gen_ai.operation.name": "chat",
               "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "azure-openai"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "provider-names-by-kind",
+      "description": "The kinds that keep their own name, and a caller's name that replaces the one of a factory profile.",
+      "provider_names": {
+        "azure-openai": "contoso"
+      },
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "dispatch",
+            "provider": "main",
+            "provider_kind": "openai",
+            "model": "m",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "dispatch",
+            "provider": "main",
+            "provider_kind": "openai",
+            "model": "m",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1
+          }
+        },
+        {
+          "attempt_end": {
+            "call_id": 2,
+            "operation": "dispatch",
+            "provider": "main",
+            "provider_kind": "anthropic",
+            "model": "m",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 2,
+            "operation": "dispatch",
+            "provider": "main",
+            "provider_kind": "anthropic",
+            "model": "m",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1
+          }
+        },
+        {
+          "attempt_end": {
+            "call_id": 3,
+            "operation": "dispatch",
+            "provider": "main",
+            "provider_kind": "gemini",
+            "model": "m",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 3,
+            "operation": "dispatch",
+            "provider": "main",
+            "provider_kind": "gemini",
+            "model": "m",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1
+          }
+        },
+        {
+          "attempt_end": {
+            "call_id": 4,
+            "operation": "decide",
+            "provider": "main",
+            "provider_kind": "system_one",
+            "model": "m",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 4,
+            "operation": "decide",
+            "provider": "main",
+            "provider_kind": "system_one",
+            "model": "m",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1
+          }
+        },
+        {
+          "attempt_end": {
+            "call_id": 5,
+            "operation": "dispatch",
+            "provider": "azure-openai",
+            "provider_kind": "openai_compatible",
+            "model": "m",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 5,
+            "operation": "dispatch",
+            "provider": "azure-openai",
+            "provider_kind": "openai_compatible",
+            "model": "m",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "chat m",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          },
+          {
+            "name": "chat m",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          },
+          {
+            "name": "generate_content m",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          },
+          {
+            "name": "decision m",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "system_one",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          },
+          {
+            "name": "chat m",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "contoso",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "azure-openai",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main"
+            }
+          },
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main"
+            }
+          },
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main"
+            }
+          },
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "system_one",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "decision",
+              "gen_ai.provider.name": "system_one",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "main"
+            }
+          },
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "contoso",
+              "gen_ai.request.model": "m",
+              "io.descoped.llm_client.profile": "azure-openai",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "contoso",
               "gen_ai.request.model": "m",
               "io.descoped.llm_client.profile": "azure-openai"
             }

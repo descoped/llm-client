@@ -166,6 +166,18 @@ def _first_header(headers: httpx.Headers | Mapping[str, str], name: str) -> str 
     return None
 
 
+_MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+_DAY = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+_TIME = "[0-9]{2}:[0-9]{2}:[0-9]{2}"
+# The three forms of an RFC 9110 HTTP-date (section 5.6.7): IMF-fixdate, RFC 850 and asctime. The
+# standard library's reader takes every RFC 5322 mail date, with zones and comments HTTP has not.
+_HTTP_DATE = re.compile(
+    f"{_DAY}, [0-9]{{2}} {_MONTH} [0-9]{{4}} {_TIME} GMT"
+    f"|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, [0-9]{{2}}-{_MONTH}-[0-9]{{2}} {_TIME} GMT"
+    f"|{_DAY} {_MONTH} [ 0-9][0-9] {_TIME} [0-9]{{4}}"
+)
+
+
 def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: float) -> int | None:
     """The delay hint of a non-2xx response in whole milliseconds, uncapped (spec/v0.1.md §6.2.4).
 
@@ -184,17 +196,12 @@ def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: fl
     if seconds is not None:
         return min(seconds * 1000, _U64_MAX)
     trimmed = value.strip(" \t")
-    if not trimmed or not trimmed.isascii():
+    if _HTTP_DATE.fullmatch(trimmed) is None:
         return None
     try:
         dt = email.utils.parsedate_to_datetime(trimmed)
-    except (TypeError, ValueError, IndexError, OverflowError):
-        return None
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    try:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
         delta = dt.timestamp() - now_epoch_s
     except (OverflowError, ValueError):
         return None
@@ -937,7 +944,7 @@ class HttpEgress:
             else deadline - asyncio.get_running_loop().time()
         )
         try:
-            body = await cancel_or(cancel, self._read_error_body(resp, body_timeout, phase))
+            body = await cancel_or(cancel, self._read_error_body(resp, body_timeout))
             if retry_after_ms is None and status == 429:
                 retry_after_ms = body_delay_hint(self._kind, body, time.time())
             return classify(ErrorResponse(status, body, retry_after_ms, self._kind)), retry_after_ms
@@ -1129,26 +1136,17 @@ class HttpEgress:
             error = LlmProviderError.http(_transport_error_text(exc))
         raise error  # outside the handler, so nothing holding the request is chained
 
-    async def _read_error_body(
-        self,
-        resp: httpx.Response,
-        timeout_s: float,
-        phase: UpstreamTimeoutPhase,
-    ) -> bytes:
-        """A non-2xx body, truncated at `MAX_ERROR_BODY_BYTES`."""
+    async def _read_error_body(self, resp: httpx.Response, timeout_s: float) -> bytes:
+        """A non-2xx body, truncated at `MAX_ERROR_BODY_BYTES`. The status has already decided the
+        error, so one that breaks off or is not there in time is what arrived of it (§6.1)."""
         buf = bytearray()
-        try:
+        with contextlib.suppress(TimeoutError, httpx.HTTPError):
             async with asyncio.timeout(max(timeout_s, 0.0)):
                 async for chunk in resp.aiter_bytes():
                     buf.extend(chunk[: MAX_ERROR_BODY_BYTES - len(buf)])
                     if len(buf) >= MAX_ERROR_BODY_BYTES:
                         break
-            return bytes(buf)
-        except (TimeoutError, httpx.TimeoutException):
-            error = LlmProviderError.upstream_timeout(phase)
-        except httpx.HTTPError as exc:
-            error = LlmProviderError.http(_transport_error_text(exc))
-        raise error  # outside the handler, so nothing holding the request is chained
+        return bytes(buf)
 
     def iter_sse_stream(
         self,

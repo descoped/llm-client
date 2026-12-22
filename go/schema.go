@@ -129,15 +129,20 @@ func ValidateDialect(schema any) *DialectViolation {
 	return nil
 }
 
+// collectRefs adds the $refs of a schema node, its own first and then those below it in code-point order of its
+// keys. A property may have the name of a definition container, so names are not keywords.
 func collectRefs(node any, out *[]string) {
 	switch n := node.(type) {
 	case map[string]any:
 		if r, ok := n["$ref"].(string); ok {
 			*out = append(*out, r)
 		}
-		keys := sortedMapKeys(n)
-		for _, k := range keys {
-			if k != "$defs" && k != "definitions" {
+		for _, k := range sortedMapKeys(n) {
+			if props, ok := n[k].(map[string]any); ok && k == "properties" {
+				for _, name := range sortedMapKeys(props) {
+					collectRefs(props[name], out)
+				}
+			} else if k != "$defs" && k != "definitions" {
 				collectRefs(n[k], out)
 			}
 		}
@@ -148,76 +153,49 @@ func collectRefs(node any, out *[]string) {
 	}
 }
 
-// The colours of the iterative depth-first search for recursive $ref cycles.
-const (
-	dialectRefUnvisited uint8 = iota
-	dialectRefVisiting
-	dialectRefVisited
-)
-
-type dialectRefFrame struct {
-	node     string
-	expanded bool
+// refVisit is a definition on the path of the search for recursive $ref cycles, with its $refs not yet followed.
+type refVisit struct {
+	node string
+	refs []string
 }
 
-// checkRefCycles finds a recursive $ref cycle among the root's definitions with an iterative
-// 3-colour depth-first search, taking the definitions in code-point order (spec §5.2).
+// checkRefCycles finds a recursive $ref cycle among the root's definitions with an iterative depth-first search,
+// taking the definitions in code-point order (spec §5.2).
 func checkRefCycles(defs map[string]any) *DialectViolation {
-	color := make(map[string]uint8, len(defs))
+	open, closed := map[string]bool{}, map[string]bool{}
+	enter := func(node string) refVisit {
+		open[node] = true
+		visit := refVisit{node: node}
+		collectRefs(defs[node], &visit.refs)
+		return visit
+	}
 	for _, start := range sortedMapKeys(defs) {
-		if color[start] != dialectRefUnvisited {
+		if closed[start] {
 			continue
 		}
-		stack := []dialectRefFrame{{node: start, expanded: false}}
-		for len(stack) > 0 {
-			top := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			switch {
-			case top.expanded:
-				color[top.node] = dialectRefVisited
-			case color[top.node] == dialectRefVisiting:
+		path := []refVisit{enter(start)}
+		for len(path) > 0 {
+			top := &path[len(path)-1]
+			if len(top.refs) == 0 {
+				delete(open, top.node)
+				closed[top.node] = true
+				path = path[:len(path)-1]
+				continue
+			}
+			target := top.refs[0]
+			top.refs = top.refs[1:]
+			if open[target] {
 				return &DialectViolation{
 					Path:   strings.TrimPrefix(top.node, "#"),
-					Reason: fmt.Sprintf("recursive $ref cycle detected involving %q", top.node),
+					Reason: fmt.Sprintf("recursive $ref cycle detected at %q", target),
 				}
-			case color[top.node] == dialectRefVisited:
-			default:
-				color[top.node] = dialectRefVisiting
-				stack = append(stack, dialectRefFrame{node: top.node, expanded: true})
-				targets, v := enterRefDefinition(defs, color, top.node)
-				if v != nil {
-					return v
-				}
-				stack = append(stack, targets...)
+			}
+			if _, exists := defs[target]; exists && !closed[target] {
+				path = append(path, enter(target))
 			}
 		}
 	}
 	return nil
-}
-
-// enterRefDefinition reads the $ref targets of the definition node, which the search has just
-// marked visiting: a target still being visited is a cycle, and each unvisited definition among
-// them is returned, in the order they appear, to be visited next.
-func enterRefDefinition(defs map[string]any, color map[string]uint8, node string) ([]dialectRefFrame, *DialectViolation) {
-	val, ok := defs[node]
-	if !ok {
-		return nil, nil
-	}
-	var refs []string
-	collectRefs(val, &refs)
-	var targets []dialectRefFrame
-	for _, target := range refs {
-		if color[target] == dialectRefVisiting {
-			return nil, &DialectViolation{
-				Path:   strings.TrimPrefix(node, "#"),
-				Reason: fmt.Sprintf("recursive $ref cycle detected at %q", target),
-			}
-		}
-		if _, exists := defs[target]; exists && color[target] == dialectRefUnvisited {
-			targets = append(targets, dialectRefFrame{node: target, expanded: false})
-		}
-	}
-	return targets, nil
 }
 
 // dialectWalk is the depth-first traversal of validate_dialect: the root's definitions that an

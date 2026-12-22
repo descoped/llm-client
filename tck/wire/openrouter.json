@@ -223,6 +223,77 @@
       }
     },
     {
+      "id": "wire/openrouter/err-403-moderation-reasons",
+      "description": "The moderation error of OpenRouter's documentation: reasons in the metadata make it filtered: safety",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 403,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 403,
+                "message": "Input was flagged by moderation",
+                "metadata": {
+                  "reasons": [
+                    "violence"
+                  ],
+                  "flagged_input": "...",
+                  "provider_name": "OpenAI",
+                  "model_slug": "openai/gpt-6.2-sol"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered",
+          "reason": {
+            "kind": "safety"
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openrouter/err-200-error-body-upstream-transient",
       "description": "A 200 OK whose body holds only an error object (the upstream provider failed after headers) is an upstream failure, classified like the stream's error chunk",
       "mode": "unary",
@@ -296,6 +367,72 @@
       "expected": {
         "outcome": "error",
         "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-200-error-body-408",
+      "description": "A provider that timed out, in a 200 body: transient with status 408",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-1",
+              "error": {
+                "code": 408,
+                "message": "Request timed out",
+                "metadata": {
+                  "provider_name": "OpenAI"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 408,
+          "detail": "Request timed out"
+        }
       }
     },
     {
@@ -1176,6 +1313,223 @@
             "provider_receipt": "gen-or-c"
           }
         }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-stream-summary-joined",
+      "description": "OpenAI through OpenRouter: the pieces of a reasoning.summary with one index are joined; the next index and the encrypted item, whose type differs, stay items of their own",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"gen-1\", \"model\": \"openai/gpt-6.2-sol\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"\", \"reasoning\": \"Find \", \"reasoning_details\": [{\"type\": \"reasoning.summary\", \"summary\": \"Find \", \"format\": \"openai-responses-v1\", \"index\": 0}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"model\": \"openai/gpt-6.2-sol\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"\", \"reasoning\": \"primes.\", \"reasoning_details\": [{\"type\": \"reasoning.summary\", \"summary\": \"primes.\", \"format\": \"openai-responses-v1\", \"index\": 0}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"model\": \"openai/gpt-6.2-sol\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"\", \"reasoning\": \"Count.\", \"reasoning_details\": [{\"type\": \"reasoning.summary\", \"summary\": \"Count.\", \"format\": \"openai-responses-v1\", \"index\": 1}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"model\": \"openai/gpt-6.2-sol\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"\", \"reasoning_details\": [{\"type\": \"reasoning.encrypted\", \"data\": \"gAAAAABo\", \"id\": \"rs_1\", \"format\": \"openai-responses-v1\", \"index\": 0}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"model\": \"openai/gpt-6.2-sol\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"15.\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"model\": \"openai/gpt-6.2-sol\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"model\": \"openai/gpt-6.2-sol\", \"choices\": [], \"usage\": {\"prompt_tokens\": 12, \"completion_tokens\": 9}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Find primes.Count."
+            },
+            {
+              "kind": "text",
+              "text": "15."
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "[{\"format\":\"openai-responses-v1\",\"index\":0,\"summary\":\"Find primes.\",\"type\":\"reasoning.summary\"},{\"format\":\"openai-responses-v1\",\"index\":1,\"summary\":\"Count.\",\"type\":\"reasoning.summary\"},{\"data\":\"gAAAAABo\",\"format\":\"openai-responses-v1\",\"id\":\"rs_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": {
+            "provider_receipt": "gen-1"
+          }
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "thinking_delta",
+            "text": "Find "
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "thinking_delta",
+            "text": "primes."
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "thinking_delta",
+            "text": "Count."
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "15."
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "encrypted": "[{\"format\":\"openai-responses-v1\",\"index\":0,\"summary\":\"Find primes.\",\"type\":\"reasoning.summary\"},{\"format\":\"openai-responses-v1\",\"index\":1,\"summary\":\"Count.\",\"type\":\"reasoning.summary\"},{\"data\":\"gAAAAABo\",\"format\":\"openai-responses-v1\",\"id\":\"rs_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+            "kind": "thinking_encrypted"
+          },
+          {
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "kind": "message_delta"
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
       }
     },
     {
@@ -2218,6 +2572,222 @@
       }
     },
     {
+      "id": "wire/openrouter/err-stream-402-configuration",
+      "description": "Credits that run out on a stream are configuration, as the 402 response is",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"gen-1\", \"object\": \"chat.completion.chunk\", \"created\": 1765000000, \"model\": \"openai/gpt-6.2-sol\", \"provider\": \"OpenAI\", \"error\": {\"code\": 402, \"message\": \"Insufficient credits\", \"metadata\": {\"error_type\": \"payment_required\"}}, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"\"}, \"finish_reason\": \"error\"}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openrouter/err-stream-typed-content-policy",
+      "description": "A content filter stops the answer on a stream: filtered: safety, after the text before it",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"gen-1\", \"object\": \"chat.completion.chunk\", \"created\": 1765000000, \"model\": \"openai/gpt-6.2-sol\", \"provider\": \"OpenAI\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"object\": \"chat.completion.chunk\", \"created\": 1765000000, \"model\": \"openai/gpt-6.2-sol\", \"provider\": \"OpenAI\", \"error\": {\"code\": 403, \"message\": \"Output blocked by content policy\", \"metadata\": {\"error_type\": \"content_policy_violation\"}}, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"\"}, \"finish_reason\": \"error\"}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered",
+          "reason": {
+            "kind": "safety"
+          }
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openrouter/err-stream-typed-context-length-exceeded",
+      "description": "error_type context_length_exceeded in the error chunk of a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"gen-1\", \"object\": \"chat.completion.chunk\", \"created\": 1765000000, \"model\": \"openai/gpt-6.2-sol\", \"provider\": \"OpenAI\", \"error\": {\"code\": 400, \"message\": \"The request is too large.\", \"metadata\": {\"error_type\": \"context_length_exceeded\"}}, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"\"}, \"finish_reason\": \"error\"}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "openai/gpt-6.2-sol"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/openrouter/err-200-error-body-context-exceeded",
       "description": "A prompt that is too long, in the 200 body OpenRouter sends once the headers are out: classified by its message as the 400 response with the same body is",
       "mode": "unary",
@@ -2565,6 +3135,275 @@
       }
     },
     {
+      "id": "wire/openrouter/schema-keys-in-the-given-order",
+      "description": "The keys of a json_schema and of a tool's input_schema go out in the order given, at every level: a model writes its answer in that order",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "reasoning": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "unit",
+                  "amount"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reasoning",
+              "answer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {},
+        "tool_choice": {
+          "kind": "none"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "openai/gpt-6.2-sol",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Weather in Oslo and Bergen?"
+                }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get the weather in a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "city"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "find_places",
+                    "description": "Find places near a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "near": {
+                          "type": "string"
+                        },
+                        "limit": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "near"
+                      ]
+                    },
+                    "strict": false
+                  }
+                }
+              ],
+              "tool_choice": "none",
+              "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                  "name": "answer",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "reasoning": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "object",
+                        "properties": {
+                          "unit": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "unit",
+                          "amount"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "reasoning",
+                      "answer"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                }
+              }
+            },
+            "key_order": {
+              "response_format.json_schema.schema": [
+                "type",
+                "properties",
+                "required",
+                "additionalProperties"
+              ],
+              "response_format.json_schema.schema.properties": [
+                "reasoning",
+                "answer"
+              ],
+              "response_format.json_schema.schema.properties.answer.properties": [
+                "unit",
+                "amount"
+              ],
+              "tools.1.function.parameters.properties": [
+                "near",
+                "limit"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-req",
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "{\"answer\":\"Sunny\"}"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 50,
+                "completion_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"answer\":\"Sunny\"}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": {
+            "provider_receipt": "gen-or-req"
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openrouter/err-400-provider-message",
       "description": "The provider's own message, from the error object in metadata.raw, follows OpenRouter's",
       "mode": "unary",
@@ -2611,6 +3450,307 @@
           "kind": "status",
           "status": 400,
           "message": "Provider returned error: tool_choice: type \"tool\" and \"any\" are not supported for this model."
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-stream-provider-context-exceeded",
+      "description": "The provider's payload names the context: context_exceeded, though OpenRouter's own message says nothing about it",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"gen-1\", \"object\": \"chat.completion.chunk\", \"created\": 1765000000, \"model\": \"openai/gpt-6.2-sol\", \"provider\": \"OpenAI\", \"error\": {\"code\": 400, \"message\": \"Provider returned error\", \"metadata\": {\"provider_name\": \"OpenAI\", \"raw\": \"{\\\"error\\\": {\\\"message\\\": \\\"This model's maximum context length is 128000 tokens. However, your messages resulted in 200034 tokens.\\\", \\\"type\\\": \\\"invalid_request_error\\\", \\\"param\\\": \\\"messages\\\", \\\"code\\\": \\\"context_length_exceeded\\\"}}\"}}, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"\"}, \"finish_reason\": \"error\"}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "openai/gpt-6.2-sol"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openrouter/err-200-choice-provider-message",
+      "description": "The same payload in the error of a choice",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-1",
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hel"
+                  },
+                  "finish_reason": "error",
+                  "error": {
+                    "code": 400,
+                    "message": "Provider returned error",
+                    "metadata": {
+                      "provider_name": "OpenAI",
+                      "raw": "{\"error\": {\"message\": \"Unsupported parameter: temperature\", \"type\": \"invalid_request_error\", \"param\": \"temperature\", \"code\": \"unsupported_parameter\"}}"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Provider returned error: Unsupported parameter: temperature"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-stream-provider-message",
+      "description": "The same payload in the error chunk of a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "content-type": "application/json",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"gen-1\", \"object\": \"chat.completion.chunk\", \"created\": 1765000000, \"model\": \"openai/gpt-6.2-sol\", \"provider\": \"OpenAI\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-1\", \"object\": \"chat.completion.chunk\", \"created\": 1765000000, \"model\": \"openai/gpt-6.2-sol\", \"provider\": \"OpenAI\", \"error\": {\"code\": 400, \"message\": \"Provider returned error\", \"metadata\": {\"provider_name\": \"OpenAI\", \"raw\": \"{\\\"error\\\": {\\\"message\\\": \\\"Unsupported parameter: temperature\\\", \\\"type\\\": \\\"invalid_request_error\\\", \\\"param\\\": \\\"temperature\\\", \\\"code\\\": \\\"unsupported_parameter\\\"}}\"}}, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"\"}, \"finish_reason\": \"error\"}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Provider returned error: Unsupported parameter: temperature"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openrouter/err-200-provider-message",
+      "description": "The provider's payload in a 200 body: its message follows OpenRouter's own, as in a 400 response",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-1",
+              "error": {
+                "code": 400,
+                "message": "Provider returned error",
+                "metadata": {
+                  "provider_name": "OpenAI",
+                  "raw": "{\"error\": {\"message\": \"Unsupported parameter: temperature\", \"type\": \"invalid_request_error\", \"param\": \"temperature\", \"code\": \"unsupported_parameter\"}}"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Provider returned error: Unsupported parameter: temperature"
         }
       }
     },

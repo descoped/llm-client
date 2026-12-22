@@ -211,6 +211,104 @@
       "expected_sha256_hex": "2692d75733d674eb245b2afb16277a17a4fc779d4c7d598882f4376629f8ba16"
     },
     {
+      "id": "vectors/cassette/jcs-string-escapes",
+      "description": "RFC 8785 section 3.2.2.2: a quote, a backslash and the controls below U+0020 are escaped, in their short form where they have one and as lowercase \\u00xx otherwise; every other character is written as it is",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "line 1\nline 2\r\n\t\"quoted\" C:\\temp \b\f\u0000\u0001\u001b[0m\u001f </a> &    é"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "set_path",
+            "description": "Sets \"path\"\n",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "a\"b\\c\n"
+              ],
+              "properties": {
+                "a\"b\\c\n": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"line 1\\nline 2\\r\\n\\t\\\"quoted\\\" C:\\\\temp \\b\\f\\u0000\\u0001\\u001b[0m\\u001f </a> &    é\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[{\"description\":\"Sets \\\"path\\\"\\n\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"a\\\"b\\\\c\\n\":{\"type\":\"string\"}},\"required\":[\"a\\\"b\\\\c\\n\"],\"type\":\"object\"},\"name\":\"set_path\"}]}",
+      "expected_sha256_hex": "df7e7d7494e80c48d3b6efb0fe727d1d0aa3add98af5caf73d55cdab788d1fbf"
+    },
+    {
+      "id": "vectors/cassette/jcs-small-numbers",
+      "description": "RFC 8785 section 3.2.2.3: a number below 1e-6 takes an exponent without padding, and digits are the shortest that round-trip",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "set_rate",
+            "description": "Sets a rate",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rate"
+              ],
+              "properties": {
+                "rate": {
+                  "type": "number",
+                  "enum": [
+                    1e-07,
+                    1.5e-09,
+                    1e-06,
+                    2.5e-06,
+                    0.30000000000000004,
+                    333333333.3333333,
+                    4.5,
+                    0.002
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.7
+        }
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{\"temperature\":0.7},\"tools\":[{\"description\":\"Sets a rate\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"rate\":{\"enum\":[1e-7,1.5e-9,0.000001,0.0000025,0.30000000000000004,333333333.3333333,4.5,0.002],\"type\":\"number\"}},\"required\":[\"rate\"],\"type\":\"object\"},\"name\":\"set_rate\"}]}",
+      "expected_sha256_hex": "18d05231c162295bd61ee3ca0053b9788383c1fef4c4a581cb4265209c8f2bb6"
+    },
+    {
       "id": "vectors/cassette/tool-strict-in-digest",
       "description": "A tool's strict is part of the request digest when it is set",
       "request": {

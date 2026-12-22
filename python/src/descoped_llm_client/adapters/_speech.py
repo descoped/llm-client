@@ -325,7 +325,7 @@ def _json_object(raw: bytes) -> dict[str, Any]:
     """The body as a JSON object, or an empty one when it is not one."""
     try:
         val = json.loads(raw.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return val if isinstance(val, dict) else {}
 
@@ -401,7 +401,7 @@ class GeminiSpeechEvents:
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
-            return
+            raise LlmProviderError.parse("a Gemini SSE event is not a JSON object")
         error = val.get("error")
         if isinstance(error, dict):
             raise self._stream_error(error, data)

@@ -1406,6 +1406,29 @@ func messageHelperErrorMatches(err error, exp map[string]any) bool {
 	return errors.As(err, &pe) && string(pe.Kind) == expKind
 }
 
+// wireRequestTexts gives the request of each scenario as its JSON text: a map would lose the order of the
+// keys of its schemas, which key_order compares.
+func wireRequestTexts(t *testing.T, path string) []json.RawMessage {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var doc struct {
+		Scenarios []struct {
+			Request json.RawMessage `json:"request"`
+		} `json:"scenarios"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	texts := make([]json.RawMessage, len(doc.Scenarios))
+	for i, sc := range doc.Scenarios {
+		texts[i] = sc.Request
+	}
+	return texts
+}
+
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
 	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
 	if err != nil {
@@ -1423,8 +1446,12 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 	for _, wf := range files {
 		doc := loadJSONFile(t, wf)
 		scenarios, _ := jsonSlice(doc, "scenarios")
-		for _, rawSC := range scenarios {
+		requests := wireRequestTexts(t, wf)
+		for i, rawSC := range scenarios {
 			sc := rawSC.(map[string]any)
+			if requests[i] != nil {
+				sc["request"] = requests[i]
+			}
 			id, _ := jsonString(sc, "id")
 			recordTCKCase(t, id, executeWireScenario(httpClient, serverURL, sc), passed, failed)
 		}
@@ -1465,6 +1492,11 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 
 	credMap, _ := jsonMap(sc, "credential")
 	secret, _ := jsonString(credMap, "key")
+	for _, field := range []string{"token", "access_token"} {
+		if v, ok := jsonString(credMap, field); ok {
+			secret = v
+		}
+	}
 	run := &wireScenarioRun{
 		sc:              sc,
 		exp:             exp0(sc),
@@ -2040,6 +2072,16 @@ func eventAsJSON(event any) (map[string]any, error) {
 	return out, nil
 }
 
+// hasUnstated reports whether an event has one of fields that its case does not state: an unexpected one
+// fails the case.
+func hasUnstated(exp any, got map[string]any, fields ...string) bool {
+	want, _ := exp.(map[string]any)
+	return slices.ContainsFunc(fields, func(f string) bool {
+		_, stated := want[f]
+		return !stated && got[f] != nil
+	})
+}
+
 // checkObserver compares the events a recording observer saw with expected.observer (spec §6.5):
 // the attempt events exactly in count and each as a subset, exactly one call event as a subset with
 // has_ttft standing in for ttft_ms, and no event carrying the credential.
@@ -2071,7 +2113,7 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 	}
 	call["has_ttft"] = calls[0].TTFTMs != nil
 	call["has_usage"] = calls[0].Usage != nil
-	if expCall, ok := obs["call_end"]; ok && !isSubset(expCall, call) {
+	if expCall, ok := obs["call_end"]; ok && (hasUnstated(expCall, call, "error_kind", "timeout_phase") || !isSubset(expCall, call)) {
 		return fmt.Errorf("observer: call_end mismatch\ngot: %v\nexp: %v", call, expCall)
 	}
 	if secret != "" {
@@ -2099,7 +2141,7 @@ func checkObserverAttempts(attempts []AttemptEndEvent, expAttempts []any) error 
 		expObj, _ := expAttempt.(map[string]any)
 		expHeaders, statesHeaders := expObj["safe_headers"]
 		headersDiffer := statesHeaders && !reflect.DeepEqual(expHeaders, got["safe_headers"])
-		if headersDiffer || !isSubset(expAttempt, got) {
+		if headersDiffer || hasUnstated(expAttempt, got, "http_status", "retry") || !isSubset(expAttempt, got) {
 			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
 		}
 	}
@@ -2162,8 +2204,9 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 		if err := sameExpectedErrorString(expErr, "reason", string(pe.RateLimitReason)); err != nil {
 			return err
 		}
-		if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok && (pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec) {
-			return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
+		wantSec, stated := jsonUint64(expErr, "retry_after_seconds")
+		if stated != (pe.RetryAfterSeconds != nil) || stated && *pe.RetryAfterSeconds != wantSec {
+			return fmt.Errorf("retry_after_seconds mismatch: got %v, stated %v: %d", pe.RetryAfterSeconds, stated, wantSec)
 		}
 	case ErrKindCancelled, ErrKindConfiguration, ErrKindParse, ErrKindHTTP, ErrKindInternal:
 		// The kind is all a case states of these.

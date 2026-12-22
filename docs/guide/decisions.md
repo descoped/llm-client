@@ -189,11 +189,13 @@ OpenAI has no field for what a yes and a no mean, so `decide` refuses a question
   a state, or base64 data whose media type is not an image type;
 - a `parts` state, on a decider without `state_parts`;
 - on `openai`, a `json` state or part that is an array holding anything but objects;
+- `provider_options` that cannot be merged into the request (see [Provider options](requests.md#provider-options));
 - an unknown key in the request, its state, a question, or an option.
 
 The limits of a model, such as its context or the options it takes, are not checked: the provider refuses what it does
-not take. The pure function `check_decision_request` applies every rule but the last, which applies when a request is
-read from its JSON form.
+not take. The pure function `check_decision_request` applies every rule but the last three. The provider applies the
+`openai` rule and the one of `provider_options`, and an unknown key is refused when a request is read from its JSON
+form.
 
 ## Errors
 

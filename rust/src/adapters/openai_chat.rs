@@ -1,9 +1,9 @@
 use crate::adapters::multipart::Body;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value, images,
-    is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put, speech,
-    system_one, tool_result_output, transcription, url_citation, wire_location,
+    DEFAULT_DOCUMENT_NAME, canonical_json, embeddings, encode_path_segment, encode_query_value,
+    images, is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put,
+    speech, system_one, tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -1019,8 +1019,7 @@ fn assistant_message(
             ContentBlock::ToolUse {
                 id, name, input, ..
             } => {
-                let args = serde_json::to_string(input)
-                    .map_err(|e| LlmProviderError::internal(format!("serialize tool args: {e}")))?;
+                let args = canonical_json(input.clone());
                 tool_calls.push(json!({
                     "id": id,
                     "type": "function",

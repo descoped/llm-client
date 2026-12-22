@@ -6,8 +6,8 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -406,70 +406,72 @@ public final class SchemaValidator {
         return sorted;
     }
 
+    /** Finds a recursive {@code $ref}: an iterative depth-first search over the root's definitions. */
     private static Optional<DialectViolation> checkRefCycles(TreeMap<String, JsonValue> defs) {
-        // 0 = unvisited, 1 = visiting, 2 = visited (iterative 3-color DFS)
-        Map<String, Integer> color = new HashMap<>();
-        record Frame(String node, boolean expanded) {}
-
+        record Visit(String node, Iterator<String> refs) {}
+        Set<String> open = new HashSet<>();
+        Set<String> closed = new HashSet<>();
         for (String start : defs.keySet()) {
-            if (color.getOrDefault(start, 0) != 0) {
+            if (closed.contains(start)) {
                 continue;
             }
-            Deque<Frame> stack = new ArrayDeque<>();
-            stack.push(new Frame(start, false));
-            while (!stack.isEmpty()) {
-                Frame frame = stack.pop();
-                if (frame.expanded) {
-                    color.put(frame.node, 2);
+            Deque<Visit> path = new ArrayDeque<>();
+            open.add(start);
+            path.push(new Visit(start, refsOf(defs.get(start))));
+            while (!path.isEmpty()) {
+                Visit top = path.element();
+                if (!top.refs.hasNext()) {
+                    path.pop();
+                    open.remove(top.node);
+                    closed.add(top.node);
                     continue;
                 }
-                int state = color.getOrDefault(frame.node, 0);
-                if (state == 1) {
+                String target = top.refs.next();
+                if (open.contains(target)) {
                     return Optional.of(
                             new DialectViolation(
-                                    stripLeadingHash(frame.node),
-                                    "recursive $ref cycle detected involving '"
-                                            + frame.node
-                                            + "'"));
+                                    stripLeadingHash(top.node),
+                                    "recursive $ref cycle detected at '" + target + "'"));
                 }
-                if (state == 2) {
-                    continue;
-                }
-                color.put(frame.node, 1);
-                stack.push(new Frame(frame.node, true));
-                JsonValue val = defs.get(frame.node);
-                if (val != null) {
-                    List<String> refs = new ArrayList<>();
-                    collectRefs(val, refs);
-                    for (String target : refs) {
-                        if (color.getOrDefault(target, 0) == 1) {
-                            return Optional.of(
-                                    new DialectViolation(
-                                            stripLeadingHash(frame.node),
-                                            "recursive $ref cycle detected at '" + target + "'"));
-                        }
-                        if (defs.containsKey(target) && color.getOrDefault(target, 0) == 0) {
-                            stack.push(new Frame(target, false));
-                        }
-                    }
+                if (defs.containsKey(target) && !closed.contains(target)) {
+                    open.add(target);
+                    path.push(new Visit(target, refsOf(defs.get(target))));
                 }
             }
         }
         return Optional.empty();
     }
 
+    private static Iterator<String> refsOf(JsonValue definition) {
+        List<String> refs = new ArrayList<>();
+        collectRefs(definition, refs);
+        return refs.iterator();
+    }
+
+    /**
+     * Adds the {@code $ref}s of a schema node, its own first and then those below it in code-point
+     * order of its keys. A property may have the name of a definition container, so names are not
+     * keywords.
+     */
     private static void collectRefs(JsonValue node, List<String> out) {
         switch (node) {
-            case JsonValue.JsonObject(var fields) -> {
-                JsonValue refVal = fields.get("$ref");
-                if (refVal instanceof JsonValue.JsonString(var r)) {
+            case JsonValue.JsonObject obj -> {
+                if (obj.fields().get("$ref") instanceof JsonValue.JsonString(var r)) {
                     out.add(r);
                 }
-                for (Map.Entry<String, JsonValue> entry : fields.entrySet()) {
-                    if (!entry.getKey().equals("$defs") && !entry.getKey().equals("definitions")) {
-                        collectRefs(entry.getValue(), out);
-                    }
-                }
+                byCodePoint(obj)
+                        .forEach(
+                                (key, value) -> {
+                                    if (key.equals("properties")
+                                            && value instanceof JsonValue.JsonObject properties) {
+                                        byCodePoint(properties)
+                                                .values()
+                                                .forEach(property -> collectRefs(property, out));
+                                    } else if (!key.equals("$defs")
+                                            && !key.equals("definitions")) {
+                                        collectRefs(value, out);
+                                    }
+                                });
             }
             case JsonValue.JsonArray(var elements) -> {
                 for (JsonValue item : elements) {

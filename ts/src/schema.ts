@@ -84,15 +84,24 @@ function childPointer(base: string, segment: string): string {
   return `${base}/${escapeJsonPointer(segment)}`;
 }
 
+/**
+ * The `$ref`s of a schema node, its own first and then those below it in code-point order of its keys. A property
+ * may have the name of a definition container, so names are not keywords.
+ */
 function collectRefs(node: unknown, out: string[]): void {
   if (isPlainObject(node)) {
     const refVal = node["$ref"];
     if (typeof refVal === "string") {
       out.push(refVal);
     }
-    for (const [k, v] of Object.entries(node)) {
-      if (k !== "$defs" && k !== "definitions") {
-        collectRefs(v, out);
+    for (const key of Object.keys(node).sort(compareCodePoints)) {
+      const value = node[key];
+      if (key === "properties" && isPlainObject(value)) {
+        for (const name of Object.keys(value).sort(compareCodePoints)) {
+          collectRefs(value[name], out);
+        }
+      } else if (key !== "$defs" && key !== "definitions") {
+        collectRefs(value, out);
       }
     }
   } else if (Array.isArray(node)) {
@@ -102,66 +111,37 @@ function collectRefs(node: unknown, out: string[]): void {
   }
 }
 
+/** Refuses a recursive `$ref`: an iterative depth-first search over the root's definitions. */
 function checkRefCycles(defs: ReadonlyMap<string, unknown>): void {
-  // 0 = unvisited, 1 = visiting, 2 = visited
-  const color = new Map<string, number>();
-  const sortedKeys = [...defs.keys()].sort(compareCodePoints);
-  for (const start of sortedKeys) {
-    if ((color.get(start) ?? 0) !== 0) {
+  const open = new Set<string>();
+  const closed = new Set<string>();
+  const enter = (node: string): { node: string; refs: string[]; next: number } => {
+    open.add(node);
+    const refs: string[] = [];
+    collectRefs(defs.get(node), refs);
+    return { node, refs, next: 0 };
+  };
+  for (const start of [...defs.keys()].sort(compareCodePoints)) {
+    if (closed.has(start)) {
       continue;
     }
-    const stack: Array<[string, boolean]> = [[start, false]];
-    while (stack.length > 0) {
-      const [node, expanded] = stack.pop()!;
-      if (expanded) {
-        color.set(node, 2);
-        continue;
-      }
-      const state = color.get(node) ?? 0;
-      if (state === 1) {
+    const path = [enter(start)];
+    for (let top = path.at(-1); top !== undefined; top = path.at(-1)) {
+      const target = top.refs[top.next++];
+      if (target === undefined) {
+        path.pop();
+        open.delete(top.node);
+        closed.add(top.node);
+      } else if (open.has(target)) {
         throw new SchemaDialectError({
-          path: node.replace(/^#/, ""),
-          reason: `recursive $ref cycle detected involving '${node}'`,
+          path: top.node.replace(/^#/, ""),
+          reason: `recursive $ref cycle detected at '${target}'`,
         });
+      } else if (defs.has(target) && !closed.has(target)) {
+        path.push(enter(target));
       }
-      if (state === 2) {
-        continue;
-      }
-      color.set(node, 1);
-      stack.push([node, true], ...unvisitedTargets(node, defs, color));
     }
   }
-}
-
-/**
- * The definitions that `node`'s `$ref`s lead to and the walk has not reached, in the order of the
- * refs; a ref to a definition the walk is still in is a cycle, and throws.
- */
-function unvisitedTargets(
-  node: string,
-  defs: ReadonlyMap<string, unknown>,
-  color: ReadonlyMap<string, number>,
-): Array<[string, boolean]> {
-  const val = defs.get(node);
-  if (val === undefined) {
-    return [];
-  }
-  const refs: string[] = [];
-  collectRefs(val, refs);
-  const targets: Array<[string, boolean]> = [];
-  for (const target of refs) {
-    const state = color.get(target) ?? 0;
-    if (state === 1) {
-      throw new SchemaDialectError({
-        path: node.replace(/^#/, ""),
-        reason: `recursive $ref cycle detected at '${target}'`,
-      });
-    }
-    if (state === 0 && defs.has(target)) {
-      targets.push([target, false]);
-    }
-  }
-  return targets;
 }
 
 /** A schema node: a JSON object, as `isPlainObject` finds one. */

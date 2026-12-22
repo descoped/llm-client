@@ -1,7 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    embeddings, encode_path_segment, encode_query_value, extract_single_system_text, images,
-    non_empty, put, speech, token_count, token_sum, transcription,
+    canonical_json, embeddings, encode_path_segment, encode_query_value,
+    extract_single_system_text, images, non_empty, put, speech, token_count, token_sum,
+    transcription,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -1295,8 +1296,7 @@ impl GeminiStreamTranslator {
                 .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
             let args_str = match fc.get("args") {
                 None | Some(Value::Null) => "{}".to_string(),
-                Some(v) => serde_json::to_string(v)
-                    .map_err(|e| LlmProviderError::parse(format!("serialize Gemini args: {e}")))?,
+                Some(v) => canonical_json(v.clone()),
             };
             self.grounding.close_text();
             chunks.push(StreamingChunk::ToolUseStart {

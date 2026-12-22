@@ -176,7 +176,8 @@ retry policy. To delegate retry timing exclusively to a custom limiter, pair it 
   most `32 MiB` (`33_554_432` bytes). `embed`, `generate_image`, and `generate_speech` buffer at most `256 MiB` to
   accommodate vectors, images, and audio. Oversized bodies fail closed as `parse` without reading the remainder.
 - **Error body cap.** Non-`2xx` unary and streaming error bodies read at most `1 MiB` (`1_048_576` bytes) and truncate
-  silently without raising a size error. Non-`2xx` streaming error reads are also bounded by `awaiting_response`.
+  silently without raising a size error. Non-`2xx` streaming error reads are also bounded by `awaiting_response`. An
+  error body that breaks off or stalls does not hide the status: the error is classified from what arrived.
 - **Identity-encoded streaming.** Streaming calls send `Accept-Encoding: identity` so `stream_idle` tracks raw wire
   bytes and resets on SSE keepalives such as `: keepalive`. Any `2xx` streaming response with a non-`identity`
   `Content-Encoding` fails closed as `parse`; see [Streaming](streaming.md).

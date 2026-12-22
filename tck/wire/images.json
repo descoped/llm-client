@@ -742,6 +742,74 @@
       }
     },
     {
+      "id": "wire/images/compat-empty-image-list",
+      "description": "An empty list of images is an image from the text alone: generations, and no field for it",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "tencent/HunyuanImage-3.0-Instruct",
+        "prompt": "a red circle on white",
+        "count": 3,
+        "images": []
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations",
+            "body": {
+              "model": "tencent/HunyuanImage-3.0-Instruct",
+              "prompt": "a red circle on white",
+              "n": 3,
+              "response_format": "b64_json"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN"
+                },
+                {
+                  "b64_json": "/9j/4AAQSkZJRgAB"
+                },
+                {
+                  "b64_json": "UklGRhoAAABXRUJQVlA4TA=="
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            },
+            {
+              "media_type": "image/jpeg",
+              "data": "/9j/4AAQSkZJRgAB"
+            },
+            {
+              "media_type": "image/webp",
+              "data": "UklGRhoAAABXRUJQVlA4TA=="
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "wire/images/err-compat-url",
       "description": "A server that answers with a URL all the same is parse",
       "mode": "generate_image",
@@ -1080,6 +1148,85 @@
             {
               "media_type": "image/jpeg",
               "data": "/9j/4AAQSkZJRgAB"
+            }
+          ],
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 196
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.00594"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/images/openrouter-type-stated",
+      "description": "The type OpenRouter states for an image is its type, also one that no first bytes show",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openrouter-image",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_provider_preferences": {
+          "data_collection": "deny"
+        }
+      },
+      "request": {
+        "model": "recraft/recraft-v4-vector",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/images",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "recraft/recraft-v4-vector",
+              "prompt": "a red circle on white",
+              "provider": {
+                "data_collection": "deny"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769831,
+              "data": [
+                {
+                  "b64_json": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+                  "media_type": "image/svg+xml"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 12,
+                "completion_tokens": 196,
+                "total_tokens": 208,
+                "cost": 0.00594
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/svg+xml",
+              "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
             }
           ],
           "usage": {
@@ -1886,6 +2033,50 @@
       }
     },
     {
+      "id": "wire/images/err-gemini-no-candidate",
+      "description": "An answer with neither a candidate nor a block reason is parse",
+      "mode": "generate_image",
+      "profile": {
+        "id": "gemini-image",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.1-flash-lite-image",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "usageMetadata": {
+                "promptTokenCount": 17,
+                "totalTokenCount": 17
+              },
+              "modelVersion": "gemini-3.1-flash-lite-image"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/images/err-gemini-cut-off",
       "description": "An answer cut off at the output limit is parse",
       "mode": "generate_image",
@@ -2028,6 +2219,27 @@
       }
     },
     {
+      "id": "wire/images/absent-system-one",
+      "description": "The System One protocol only decides, so its provider has no image_generator",
+      "mode": "generate_image",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
       "id": "wire/images/absent-gemini-gcp-adc",
       "description": "Gemini with a gcp_adc credential has no image generator",
       "mode": "generate_image",
@@ -2116,6 +2328,34 @@
         "size": {
           "width": 1024,
           "height": 0
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-width-zero",
+      "description": "A width of 0 is refused before the call",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white",
+        "size": {
+          "width": 0,
+          "height": 1024
         }
       },
       "exchanges": [],
@@ -3037,6 +3277,79 @@
                 "name": "image",
                 "filename": "image.png",
                 "content_type": "image/png",
+                "base64": "iVBORw0KGgoAAAAN"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/images/compat-edit-type-in-capitals",
+      "description": "The file name has the subtype in lower case, and the type is sent as given",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "flux-2-klein-4b",
+        "prompt": "make it blue",
+        "images": [
+          {
+            "kind": "base64",
+            "media_type": "image/PNG",
+            "data": "iVBORw0KGgoAAAAN"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/edits",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "flux-2-klein-4b"
+              },
+              {
+                "name": "prompt",
+                "value": "make it blue"
+              },
+              {
+                "name": "response_format",
+                "value": "b64_json"
+              },
+              {
+                "name": "image",
+                "filename": "image.png",
+                "content_type": "image/PNG",
                 "base64": "iVBORw0KGgoAAAAN"
               }
             ]

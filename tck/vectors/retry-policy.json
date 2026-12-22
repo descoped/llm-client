@@ -57,6 +57,50 @@
       "expected_ms": 0
     },
     {
+      "id": "vectors/retry/hint-retry-after-rfc850-date",
+      "description": "The obsolete RFC 850 form of an HTTP-date is read (RFC 9110 section 5.6.7)",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sunday, 14-Dec-25 19:00:15 GMT"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 15000
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-asctime-date",
+      "description": "The obsolete asctime form of an HTTP-date is read (RFC 9110 section 5.6.7)",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sun Dec 14 19:00:15 2025"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 15000
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-asctime-date-one-digit-day",
+      "description": "asctime pads a day below 10 with a space",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sun Dec  7 19:00:15 2025"
+      },
+      "now_epoch_s": 1765134000,
+      "cap_ms": 3600000000,
+      "expected_ms": 15000
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-rfc5322-date-none",
+      "description": "A mail date, with a numeric zone, is not an HTTP-date",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sun, 14 Dec 2025 19:00:15 -0000"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": null
+    },
+    {
       "id": "vectors/retry/hint-retry-after-decimal-none",
       "description": "A decimal is no hint",
       "operation": "parse_delay_hint",
@@ -240,6 +284,14 @@
       "operation": "rate_limit_reason",
       "provider_kind": "openrouter",
       "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"insufficient_quota\"}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-system-one-always-rate",
+      "description": "A System One 429 is rate: no server of the protocol states a quota in its body",
+      "operation": "rate_limit_reason",
+      "provider_kind": "system_one",
+      "body": "{\"detail\": \"Rate limit exceeded\"}",
       "expected": "rate"
     },
     {
@@ -791,6 +843,28 @@
         "error": {
           "kind": "rate_limited",
           "reason": "quota"
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/resilient-limiter-stops",
+      "description": "reason limiter is never retried, by ResilientRetry either",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "limiter"
         }
       },
       "expected": "stop"

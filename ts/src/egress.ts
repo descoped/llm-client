@@ -1228,6 +1228,7 @@ export class HttpEgress {
         bodyTimeoutMs,
         bounds.phase,
         MAX_ERROR_BODY_BYTES,
+        { keepPartial: true },
       );
       // A header hint wins; a 429's body may give one (spec §6.2.4).
       if (status === 429) {
@@ -1341,7 +1342,7 @@ export class HttpEgress {
         this.#options.streamIdleMs,
         "stream_idle",
         call.bodyLimit + 1,
-        true,
+        { betweenBytes: true },
       );
       error =
         body.length > call.bodyLimit
@@ -1536,9 +1537,14 @@ async function readBodyBounded(
   timeoutMs: number,
   timeoutPhase: UpstreamTimeoutPhase,
   maxBytes: number,
-  // When true, `timeoutMs` bounds each wait for the next bytes, as `stream_idle` bounds the time between
-  // bytes of a stream; otherwise it bounds the whole read.
-  betweenBytes = false,
+  options: {
+    // `timeoutMs` bounds each wait for the next bytes, as `stream_idle` bounds the time between bytes of a
+    // stream; otherwise it bounds the whole read.
+    readonly betweenBytes?: boolean;
+    // A read that breaks off or times out gives what had arrived: a non-2xx status has already decided the
+    // error (spec §6.1). A cancellation still throws.
+    readonly keepPartial?: boolean;
+  } = {},
 ): Promise<Uint8Array> {
   if (signal?.aborted) {
     controller.abort(CANCEL_SENTINEL);
@@ -1590,12 +1596,16 @@ async function readBodyBounded(
       const slice = result.value.subarray(0, maxBytes - total);
       chunks.push(slice);
       total += slice.length;
-      if (betweenBytes) {
+      if (options.betweenBytes === true) {
         deadlineMs = performance.now() + timeoutMs;
       }
     }
   } catch (err) {
-    throw err instanceof LlmClientError ? err : transportStepFailure(err, signal, timedOut, timeoutPhase);
+    const failure =
+      err instanceof LlmClientError ? err : transportStepFailure(err, signal, timedOut, timeoutPhase);
+    if (options.keepPartial !== true || failure.kind === "cancelled") {
+      throw failure;
+    }
   } finally {
     signal?.removeEventListener("abort", onAbort);
     if (!readerDone) {

@@ -1188,9 +1188,8 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
                 assert reason.value == exp_err["reason"], (
                     f"reason mismatch: got {reason.value!r}, exp {exp_err['reason']!r}"
                 )
-            if "retry_after_seconds" in exp_err:
-                exp_ras = exp_err["retry_after_seconds"]
-                assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
+            exp_ras = exp_err.get("retry_after_seconds")
+            assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
         case _:
             pass
 
@@ -1379,6 +1378,11 @@ def _is_subset(expected: Any, actual: Any) -> bool:
     return bool(expected == actual)
 
 
+def _unstated(expected: dict[str, Any], actual: dict[str, Any], *fields: str) -> list[str]:
+    """The fields an event has and its case does not state: an unexpected one fails the case."""
+    return [f for f in fields if f not in expected and actual.get(f) is not None]
+
+
 def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str | None) -> None:
     obs = expected.get("observer")
     if obs is None:
@@ -1392,6 +1396,7 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         mismatch = f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
         headers_differ = "safe_headers" in exp and exp["safe_headers"] != got.get("safe_headers")
         assert not headers_differ, mismatch
+        assert not _unstated(exp, got, "http_status", "retry"), mismatch
         assert _is_subset(exp, got), mismatch
     assert len(recorder.calls) == 1, f"observer: expected one call event, got {recorder.calls}"
     call = {
@@ -1403,9 +1408,9 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         assert attempt["call_id"] == call["call_id"], f"observer: attempt[{i}] call_id differs"
     exp_call = obs.get("call_end")
     if exp_call is not None:
-        assert _is_subset(exp_call, call), (
-            f"observer: call_end mismatch\ngot: {call}\nexp: {exp_call}"
-        )
+        mismatch = f"observer: call_end mismatch\ngot: {call}\nexp: {exp_call}"
+        assert not _unstated(exp_call, call, "error_kind", "timeout_phase"), mismatch
+        assert _is_subset(exp_call, call), mismatch
     if secret is not None:
         assert secret not in json.dumps([recorder.attempts, recorder.calls]), (
             "observer: an event carries the credential"
@@ -1538,7 +1543,11 @@ async def _execute_wire_scenario(
         observer = recorder
     if observer is not None:
         opts = dataclasses.replace(opts, observer=observer)
-    secret: str | None = (raw_cred or {}).get("key")
+    secret: str | None = (
+        next((raw_cred[f] for f in ("key", "token", "access_token") if f in raw_cred), None)
+        if raw_cred
+        else None
+    )
 
     provider = create_provider(profile, credential, opts)
 

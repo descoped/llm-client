@@ -109,6 +109,49 @@
       }
     },
     {
+      "id": "wire/list-models/err-compat-data-null",
+      "description": "Older releases of Ollama list data: null when no model is installed; a data that is no array is parse, never an empty list",
+      "mode": "list_models",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-compat"
+            },
+            "forbidden_headers": [
+              "content-type"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": null
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/list-models/azure-models",
       "description": "Azure openai_compatible calls GET /openai/models?api-version=... with api-key header and no Authorization",
       "mode": "list_models",
@@ -344,6 +387,203 @@
       }
     },
     {
+      "id": "wire/list-models/gemini-each-page-has-its-own-retries",
+      "description": "Each page request has its own attempt loop: with max_retries 1 a 429 on both pages is retried once each, and the second page is asked for again with its token",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-models",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "code": 429,
+                "message": "Resource has been exhausted (e.g. check quota).",
+                "status": "RESOURCE_EXHAUSTED"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-3.5-flash-lite",
+                  "displayName": "Gemini 3.5 Flash Lite",
+                  "inputTokenLimit": 1048576,
+                  "outputTokenLimit": 65536
+                }
+              ],
+              "nextPageToken": "next/tok+1&v=2"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "next/tok+1&v=2"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "code": 429,
+                "message": "Resource has been exhausted (e.g. check quota).",
+                "status": "RESOURCE_EXHAUSTED"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "next/tok+1&v=2"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "gemini-3.8-flash",
+                  "displayName": "Gemini 3.8 Flash"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "gemini-3.5-flash-lite",
+            "display_name": "Gemini 3.5 Flash Lite",
+            "context_window": 1048576,
+            "max_output": 65536
+          },
+          {
+            "id": "gemini-3.8-flash",
+            "display_name": "Gemini 3.8 Flash",
+            "context_window": null,
+            "max_output": null
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "list_models",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "list_models",
+              "attempt": 2,
+              "http_status": 200
+            },
+            {
+              "operation": "list_models",
+              "attempt": 3,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "list_models",
+              "attempt": 4,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "list_models",
+            "outcome": "ok",
+            "attempts": 4,
+            "has_usage": false
+          }
+        }
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "rate_limit",
+          "max_retries": 1
+        }
+      }
+    },
+    {
       "id": "wire/list-models/gemini-limits-written-with-fraction-or-exponent-unreported",
       "description": "A Gemini token limit written with a fraction or an exponent (1e6, 8192.0) is not an integer, so context_window and max_output are unreported (null)",
       "mode": "list_models",
@@ -560,6 +800,29 @@
       }
     },
     {
+      "id": "wire/list-models/err-closed-provider",
+      "description": "list_models() on a closed provider fails closed as configuration with zero outbound HTTP requests",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/list-models/err-anthropic-missing-last-id",
       "description": "Anthropic has_more=true with missing or empty last_id fails closed with parse error",
       "mode": "list_models",
@@ -671,6 +934,94 @@
                 }
               ],
               "nextPageToken": "loop-tok"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-anthropic-repeated-last-id",
+      "description": "A last_id seen before in the call would page for ever: parse, after the second page",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "forbidden_headers": [
+              "content-type"
+            ],
+            "query": {
+              "limit": "1000"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "type": "model",
+                  "id": "claude-haiku-5-5",
+                  "display_name": "Claude Haiku 5.5"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude-haiku-5-5"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "forbidden_headers": [
+              "content-type"
+            ],
+            "query": {
+              "limit": "1000",
+              "after_id": "claude-haiku-5-5"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "type": "model",
+                  "id": "claude-haiku-5-5",
+                  "display_name": "Claude Haiku 5.5"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude-haiku-5-5"
             }
           }
         }

@@ -152,6 +152,19 @@ func decodeAnyPreserveNumbers(raw json.RawMessage) (any, error) {
 	return v, nil
 }
 
+// decodeSchema keeps a JSON Schema as its text: a map would lose the order of its keys, which a model
+// follows when it writes the answer (spec §7).
+func decodeSchema(raw json.RawMessage) (json.RawMessage, error) {
+	schema, err := decodeAnyPreserveNumbers(raw)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := schema.(map[string]any); !ok {
+		return nil, fmt.Errorf("a JSON schema must be a JSON object")
+	}
+	return bytes.Clone(raw), nil
+}
+
 func allowedKeys(keys ...string) map[string]struct{} {
 	m := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
@@ -1007,6 +1020,8 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 type ToolDefinition struct {
 	Name        string
 	Description string
+	// InputSchema is the JSON Schema of the arguments: a map, a struct or a json.RawMessage. A map is sent
+	// with its keys sorted; a struct or a json.RawMessage keeps its order, which a model follows.
 	InputSchema any
 	// Strict says whether the provider must hold the arguments to the schema (spec §5.3); nil
 	// leaves the choice to the adapter.
@@ -1057,7 +1072,7 @@ func (t *ToolDefinition) UnmarshalJSON(data []byte) error {
 	if !ok {
 		return fmt.Errorf("tool definition missing required field \"input_schema\"")
 	}
-	schema, err := decodeAnyPreserveNumbers(schemaRaw)
+	schema, err := decodeSchema(schemaRaw)
 	if err != nil {
 		return err
 	}
@@ -1161,7 +1176,9 @@ type ResponseFormat interface {
 
 type ResponseFormatAuto struct{}
 type ResponseFormatJSONSchema struct {
-	Name   string
+	Name string
+	// Schema is a map, a struct or a json.RawMessage. A map is sent with its keys sorted; a struct or a
+	// json.RawMessage keeps its order, which a model follows when it writes the answer.
 	Schema any
 }
 
@@ -1210,7 +1227,7 @@ func UnmarshalResponseFormat(data []byte) (ResponseFormat, error) {
 		if !ok {
 			return nil, fmt.Errorf("response_format json_schema missing required field \"schema\"")
 		}
-		schema, err := decodeAnyPreserveNumbers(schemaRaw)
+		schema, err := decodeSchema(schemaRaw)
 		if err != nil {
 			return nil, err
 		}

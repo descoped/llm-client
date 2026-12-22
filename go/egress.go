@@ -648,7 +648,8 @@ func (e *httpEgress) readSuccessBody(
 	return body, nil
 }
 
-// readBody reads at most limit bytes of resp's body under ctx and timeout.
+// readBody reads at most limit bytes of resp's body under ctx and timeout. A read that times out or breaks
+// off returns what had arrived beside its error.
 func (e *httpEgress) readBody(
 	ctx context.Context,
 	resp *http.Response,
@@ -670,9 +671,9 @@ func (e *httpEgress) readBody(
 	}
 	if err != nil {
 		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
-			return nil, NewUpstreamTimeoutError(phase)
+			return body, NewUpstreamTimeoutError(phase)
 		}
-		return nil, NewHTTPError(transportErrorText(err))
+		return body, NewHTTPError(transportErrorText(err))
 	}
 	return body, nil
 }
@@ -986,7 +987,8 @@ func checkDecision(decision RetryDecision) (*RetryDecisionRetry, *LlmProviderErr
 }
 
 // readErrorBody reads a non-2xx body, truncated at MaxErrorBodyBytes, within a unary call's deadline or
-// a stream attempt's awaiting_response.
+// a stream attempt's awaiting_response. The status has already decided the error, so a body that breaks
+// off or is not there in time is what arrived of it; only a cancellation fails (spec §6.1).
 func (e *httpEgress) readErrorBody(
 	ctx context.Context,
 	resp *http.Response,
@@ -1004,7 +1006,11 @@ func (e *httpEgress) readErrorBody(
 	if !b.deadline.IsZero() {
 		timeout = max(time.Until(b.deadline), 0)
 	}
-	return e.readBody(ctx, resp, cancelReq, timeout, b.phase, MaxErrorBodyBytes)
+	body, err := e.readBody(ctx, resp, cancelReq, timeout, b.phase, MaxErrorBodyBytes)
+	if err != nil && err.Kind == ErrKindCancelled {
+		return nil, err
+	}
+	return body, nil
 }
 
 // admit asks the limiter, when one is set, to admit the attempt; it returns the permit and the time

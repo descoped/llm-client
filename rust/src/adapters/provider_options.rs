@@ -1,6 +1,7 @@
 //! Adds a request's `provider_options` to the body the adapter built (`spec/v0.1.md` §7, Provider options): an
 //! option adds a field and never replaces one.
 
+use crate::adapters::canonical_json;
 use crate::error::LlmProviderError;
 use serde_json::{Map, Value};
 
@@ -49,7 +50,7 @@ pub(crate) fn option_parts<'a>(
 pub(crate) fn form_text(value: &Value) -> String {
     value
         .as_str()
-        .map_or_else(|| value.to_string(), ToOwned::to_owned)
+        .map_or_else(|| canonical_json(value.clone()), ToOwned::to_owned)
 }
 
 /// The call decides how the answer is read.
