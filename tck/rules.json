@@ -19,6 +19,15 @@
         "go/well_formed_text_test.go::TestPreflightRefusesACountAboveTheBound"
       ]
     },
+    "a-provider-is-refused-on-a-second-event-loop": {
+      "in": [
+        "python/tests/test_egress.py::test_a_provider_is_refused_on_a_second_event_loop",
+        "python/tests/test_egress.py::test_a_token_shared_by_event_loops_wakes_a_waiter_in_each",
+        "python/tests/test_egress.py::test_a_stream_is_refused_on_a_second_event_loop_and_closes_from_it",
+        "python/tests/test_egress.py::test_closing_from_another_event_loop_closes_the_connection_on_its_own"
+      ],
+      "why": "Python only: no other language binds a connection to an event loop."
+    },
     "a-raising-limiter-ends-the-call-as-internal": {
       "in": [
         "rust/tests/retry_limiter.rs::a_panicking_limiter_ends_the_call_as_internal",
@@ -168,15 +177,6 @@
         "go/stream_close_test.go::TestCloseEndsAWaitingNextAsCancelled"
       ],
       "why": "In Rust a closed stream no longer exists to be read."
-    },
-    "closing-from-another-event-loop-closes-the-connection-on-its-own": {
-      "in": [
-        "python/tests/test_egress.py::test_closing_from_another_event_loop_closes_the_connection_on_its_own",
-        "python/tests/test_egress.py::test_a_stream_is_refused_on_a_second_event_loop_and_closes_from_it",
-        "python/tests/test_egress.py::test_a_provider_is_refused_on_a_second_event_loop",
-        "python/tests/test_egress.py::test_a_token_shared_by_event_loops_wakes_a_waiter_in_each"
-      ],
-      "why": "Python only: no other language binds a connection to an event loop."
     },
     "collect-stream-push-before-callback-and-guaranteed-aclose": {
       "in": [
@@ -502,9 +502,9 @@
       {"rule": "while native `asyncio.CancelledError` aborts in-flight I/O cleanly and re-raises `asyncio.CancelledError`", "tests": ["python-311-structured-concurrency-cancellation"]}
     ] },
     { "section": "1.7", "digest": "6f9b3a86624a", "text": "A provider and its streams in Python belong to the event loop of the provider's ", "rules": [
-      {"rule": "A call, or a read of a stream, in another event loop fails", "tests": ["closing-from-another-event-loop-closes-the-connection-on-its-own"]},
-      {"rule": "Closing a provider or a stream works from any event loop", "tests": ["closing-from-another-event-loop-closes-the-connection-on-its-own"]},
-      {"rule": "belong to no event loop: a cancel wakes every waiter,", "tests": ["closing-from-another-event-loop-closes-the-connection-on-its-own"]}
+      {"rule": "A call, or a read of a stream, in another event loop fails", "tests": ["a-provider-is-refused-on-a-second-event-loop"]},
+      {"rule": "Closing a provider or a stream works from any event loop", "tests": ["a-provider-is-refused-on-a-second-event-loop"]},
+      {"rule": "belong to no event loop: a cancel wakes every waiter,", "tests": ["a-provider-is-refused-on-a-second-event-loop"]}
     ] },
     { "section": "1.7", "digest": "023bdd3aeead", "text": "Closing a stream while a read of it waits, in another task, thread or goroutine,", "rules": [
       {"rule": "Closing a stream while a read of it waits, in another task", "tests": ["closing-a-stream-ends-a-read-waiting-in-another-task"]},
@@ -1538,7 +1538,7 @@
     ] },
     { "section": "5.3", "digest": "fba92028eb66", "text": "- Number or integer: `multipleOf`, `maximum`, `exclusiveMaximum`, `minimum`, `ex" },
     { "section": "5.3", "digest": "d76a778ecaef", "text": "OpenAI's limits on the size of a schema and of all tools together are not checke", "rules": [
-      {"rule": "An unset `strict` is never left out of the request", "cases": ["wire/openai-responses/request-tool-strict-off"]}
+      {"rule": "An unset `strict` is never left out of the request", "cases": ["wire/openai-responses/request-required-tool", "wire/openai-responses/request-tool-strict-off"]}
     ] },
     { "section": "5.4", "digest": "132b15e60887", "text": "For models that do not support native structured outputs, callers MAY opt into t", "rules": [
       {"rule": "Adapters MUST NEVER activate this fallback automatically.", "cases": ["wire/preflight/err-capability-unsupported-structured-outputs", "wire/openai-chat/request-no-tool-json-schema"]}
@@ -3064,7 +3064,8 @@
     { "section": "7.5", "digest": "daca5245dc97", "text": "- **Egress.** The stream runs over the shared egress as `dispatch_stream` does (", "rules": [
       {"rule": "the limiter and the retry policy act before a `2xx` head, `awaiting_response`", "cases": ["wire/speech/stream-compat-retry-429", "wire/speech/err-stream-compat-idle"]},
       {"rule": "and `unary_deadline` does not apply. A content-encoded answer is `parse`,", "cases": ["wire/speech/stream-compat-outlasts-unary-deadline"]},
-      {"rule": "Cancellation, and closing or dropping the stream, end it as", "cases": ["wire/speech/stream-compat-abandoned", "wire/speech/err-stream-already-cancelled"]}
+      {"rule": "Cancellation, and closing or dropping the stream, end it as", "cases": ["wire/speech/stream-compat-abandoned", "wire/speech/err-stream-already-cancelled"]},
+      {"rule": "A content-encoded answer is `parse`", "cases": ["wire/speech/err-stream-compat-content-encoded"]}
     ] },
     { "section": "7.5", "digest": "bc2cad4942bd", "text": "- **Errors.** An error ends the stream after the chunks of the events before it ", "rules": [
       {"rule": "and a stream that ends without audio is `parse`.", "cases": ["wire/speech/err-stream-compat-empty", "wire/speech/err-stream-gemini-no-audio"]}

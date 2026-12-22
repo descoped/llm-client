@@ -23,8 +23,8 @@ completely.
 The `changes` job inspects the diff and enables only affected targets. A single-language change (or an edit to
 `rust/README.md`, `ts/README.md`, or `python/README.md`) runs that language's matrix alone, and a change to
 `spec/v0.3.md` runs `tck` alone. Changes to `spec/schemas/**`, `tck/**` (except `*.md`), `.github/workflows/ci.yml`, or
-manual dispatch enable `tck` and every implementation. Each OpenTelemetry package under `otel/` has its own job triggered by changes to that package, its
-client, or `otel/vectors.json`.
+manual dispatch enable `tck` and every implementation. Each OpenTelemetry package under `otel/` has its own job
+triggered by changes to that package, its client, or `otel/vectors.json`.
 
 Pull requests diff against their base branch. Pushes to `main` diff from the head commit of the last successful
 `ci.yml` run on `main`, re-testing commits from cancelled or failed runs; if no prior successful commit is found, every

@@ -241,7 +241,7 @@ async def test_connect_timeout_ends_a_stalled_handshake() -> None:
     with socket.create_server(("127.0.0.1", 0)) as server:
         base_url = f"https://127.0.0.1:{server.getsockname()[1]}"
         options = ClientOptions(connect_timeout=0.1)
-        async with openai_compatible(base_url, "k", options) as provider:
+        async with openai_compatible(base_url, api_key="k", options=options) as provider:
             chat = provider.chat()
             assert chat is not None
             request = LlmRequest("m", [Message.user("hi")], 16)
