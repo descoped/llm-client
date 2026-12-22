@@ -730,7 +730,7 @@ def _check_provider_tool(
         )
     match tool:
         case WebSearch() | WebFetch():
-            _check_web_tool(kind, request, tool)
+            _check_web_tool(kind, auth_mode, request, tool)
         case CodeExecution(container=container):
             if container == "":
                 raise LlmProviderError.configuration("code_execution.container must not be empty")
@@ -843,7 +843,12 @@ def _is_https_url(url: str) -> bool:
     return bool(separator) and scheme.isascii() and scheme.lower() == "https" and bool(authority)
 
 
-def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | WebFetch) -> None:
+def _check_web_tool(
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
+    request: LlmRequest,
+    tool: WebSearch | WebFetch,
+) -> None:
     allowed, blocked = tool.allowed_domains, tool.blocked_domains
     if allowed is not None and blocked is not None:
         raise LlmProviderError.configuration(
@@ -853,11 +858,16 @@ def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | W
         raise LlmProviderError.configuration("a provider tool's domain list must not be empty")
     if isinstance(tool, WebSearch) and tool.user_location == UserLocation():
         raise LlmProviderError.configuration("user_location needs at least one field")
+    time_range = tool.time_range if isinstance(tool, WebSearch) else None
+    if time_range is not None and (
+        kind is not ProviderKind.GEMINI or auth_mode is ProviderAuthMode.GCP_ADC
+    ):
+        raise LlmProviderError.configuration("only the Gemini API's web search takes a time_range")
     match kind:
         case ProviderKind.GEMINI:
-            if tool not in (WebSearch(), WebFetch()):
+            if tool not in (WebSearch(time_range=time_range), WebFetch()):
                 raise LlmProviderError.configuration(
-                    "Gemini's web search and fetch take no options"
+                    "Gemini's web search takes only a time_range, and its web fetch no option"
                 )
         case ProviderKind.OPENAI:
             if tool.max_uses is not None and len(request.provider_tools) > 1:

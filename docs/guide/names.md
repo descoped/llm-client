@@ -120,6 +120,7 @@ closing methods and scoped resource syntax.
 | Provider tool search | `ProviderTool::tool_search`, `ToolSearch` | `{ kind: "tool_search" }` | `ToolSearch` | `ProviderTool.toolSearch`, `ProviderTool.ToolSearch` | `ToolSearchTool` |
 | Deferred tool or server | `defer_loading` | `defer_loading` | `defer_loading` | `withDeferLoading`, `deferLoading()` | `DeferLoading` |
 | Search user location | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
+| Search time range | `TimeRange` | `TimeRange` | `TimeRange` | `TimeRange` | `TimeRange` |
 | Computer use | `ComputerUse`, `with_computer_use` | `computer_use: { ... }` | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
 | Computer environment | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` |
 | Provider tool block | `ContentBlock::ProviderTool` | `{ kind: "provider_tool", ... }` | `ProviderToolBlock` | `ContentBlock.ProviderTool` | `ProviderToolBlock` |

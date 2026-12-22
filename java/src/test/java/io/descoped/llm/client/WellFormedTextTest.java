@@ -400,7 +400,7 @@ class WellFormedTextTest {
         try (Provider provider = LlmProviders.anthropic("sk-test", CLOSED, null)) {
             for (ProviderTool tool :
                     List.of(
-                            new ProviderTool.WebSearch(-1, null, null, null),
+                            new ProviderTool.WebSearch(-1, null, null, null, null),
                             new ProviderTool.WebFetch(-1, null, null, null),
                             new ProviderTool.WebFetch(null, null, null, -1))) {
                 LlmRequest request =

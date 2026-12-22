@@ -22,6 +22,8 @@ type WebSearchTool struct {
 	BlockedDomains []string
 	// UserLocation is the place to search from.
 	UserLocation *UserLocation
+	// TimeRange limits the search to pages of this time. Only the Gemini API takes it.
+	TimeRange *TimeRange
 }
 
 // WebFetchTool lets the provider read pages by their address. A nil field is not sent.
@@ -159,7 +161,8 @@ func (t WebSearchTool) MarshalJSON() ([]byte, error) {
 		AllowedDomains []string      `json:"allowed_domains,omitzero"`
 		BlockedDomains []string      `json:"blocked_domains,omitzero"`
 		UserLocation   *UserLocation `json:"user_location,omitempty"`
-	}{"web_search", t.MaxUses, t.AllowedDomains, t.BlockedDomains, t.UserLocation})
+		TimeRange      *TimeRange    `json:"time_range,omitempty"`
+	}{"web_search", t.MaxUses, t.AllowedDomains, t.BlockedDomains, t.UserLocation, t.TimeRange})
 }
 
 func (t WebFetchTool) MarshalJSON() ([]byte, error) {
@@ -217,7 +220,7 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 	}
 	switch kind {
 	case "web_search":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "max_uses", "allowed_domains", "blocked_domains", "user_location")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "max_uses", "allowed_domains", "blocked_domains", "user_location", "time_range")); err != nil {
 			return nil, err
 		}
 		var t WebSearchTool
@@ -231,6 +234,9 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 			return nil, err
 		}
 		if t.UserLocation, err = decodeOptional[UserLocation](raw, "user_location"); err != nil {
+			return nil, err
+		}
+		if t.TimeRange, err = decodeOptional[TimeRange](raw, "time_range"); err != nil {
 			return nil, err
 		}
 		return t, nil
@@ -314,6 +320,35 @@ func decodeFileFilter(raw json.RawMessage) (FileFilter, error) {
 		return nil, fmt.Errorf("field \"filter\" must be a string or an object: %w", err)
 	}
 	return FileFilterObject(object), nil
+}
+
+// TimeRange is the time a web search is limited to: from Start on and before End, each an RFC 3339 date
+// and time with its offset, such as 2026-12-01T00:00:00Z.
+type TimeRange struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+func (r *TimeRange) UnmarshalJSON(data []byte) error {
+	raw, err := decodeStrictObject(data, allowedKeys("start", "end"))
+	if err != nil {
+		return err
+	}
+	var out TimeRange
+	for _, field := range []struct {
+		key string
+		to  *string
+	}{{"start", &out.Start}, {"end", &out.End}} {
+		val, ok := raw[field.key]
+		if !ok {
+			return fmt.Errorf("time range missing required field %q", field.key)
+		}
+		if *field.to, err = decodeExactString(val); err != nil {
+			return fmt.Errorf("field %q: %w", field.key, err)
+		}
+	}
+	*r = out
+	return nil
 }
 
 // UserLocation is the approximate place a search is made from. A nil field is not sent.

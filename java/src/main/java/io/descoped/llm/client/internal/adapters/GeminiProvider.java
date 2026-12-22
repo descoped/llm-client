@@ -932,7 +932,18 @@ public final class GeminiProvider implements Provider {
     private static JsonValue.JsonObject wireProviderTool(
             ProviderTool tool, McpTokens.Slots tokens) {
         return switch (tool) {
-            case ProviderTool.WebSearch _ -> toolEntry("googleSearch", JsonValue.objectBuilder());
+            case ProviderTool.WebSearch(_, _, _, _, var timeRange) -> {
+                JsonValue.JsonObject.Builder options = JsonValue.objectBuilder();
+                if (timeRange != null) {
+                    options.put(
+                            "timeRangeFilter",
+                            JsonValue.objectBuilder()
+                                    .put("startTime", timeRange.start())
+                                    .put("endTime", timeRange.end())
+                                    .build());
+                }
+                yield toolEntry("googleSearch", options);
+            }
             case ProviderTool.WebFetch _ -> toolEntry("urlContext", JsonValue.objectBuilder());
             case ProviderTool.CodeExecution _ ->
                     toolEntry("codeExecution", JsonValue.objectBuilder());

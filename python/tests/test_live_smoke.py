@@ -78,6 +78,7 @@ from descoped_llm_client import (
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    TimeRange,
     TokenUsage,
     ToolChoiceAuto,
     ToolChoiceNone,
@@ -1449,7 +1450,11 @@ async def run_edges(
         provider_tools=(WebSearch(),),
     )
     try:
-        found, _ = await _stream_collect(direct, search, cancel)
+        first = search
+        if target_name == "gemini":
+            time_range = TimeRange(start="2026-10-01T00:00:00Z", end="2026-12-01T00:00:00Z")
+            first = replace(search, provider_tools=(WebSearch(time_range=time_range),))
+        found, _ = await _stream_collect(direct, first, cancel)
     except LlmProviderError as exc:
         if not _refused_by_model(exc):
             raise fail("web_search", f"turn 1 stream failed: {exc}") from exc

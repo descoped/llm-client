@@ -1104,10 +1104,16 @@ final class LiveSmokeTest {
                 Message.user(
                         "Search the web for the newest stable version of the Rust programming"
                                 + " language. Answer in one sentence.");
+        ProviderTool.WebSearch search = ProviderTool.webSearch();
+        if (targetName.equals("gemini")) {
+            search =
+                    search.withTimeRange(
+                            new TimeRange("2026-10-01T00:00:00Z", "2026-12-01T00:00:00Z"));
+        }
         LlmResponse turn1;
         try {
             turn1 =
-                    streamCollect(direct, searchRequest(model, List.of(question)), cancel)
+                    streamCollect(direct, searchRequest(model, List.of(question), search), cancel)
                             .response();
         } catch (LlmProviderException e) {
             if (!refusedByModel(e.error())) {
@@ -1131,7 +1137,8 @@ final class LiveSmokeTest {
                         Message.user("Say that again in Norwegian."));
         LlmResponse turn2;
         try {
-            turn2 = direct.chat().orElseThrow().dispatch(searchRequest(model, again), cancel);
+            turn2 = direct.chat().orElseThrow().dispatch(
+                                    searchRequest(model, again, ProviderTool.webSearch()), cancel);
         } catch (LlmProviderException e) {
             throw edgeFailure(
                     targetName, "web_search", "turn 2 dispatch failed: " + e.getMessage(), e);
@@ -1151,10 +1158,11 @@ final class LiveSmokeTest {
         }
     }
 
-    private static LlmRequest searchRequest(String model, List<Message> messages) {
+    private static LlmRequest searchRequest(
+            String model, List<Message> messages, ProviderTool.WebSearch search) {
         return LlmRequest.builder(model, messages, 4096)
                 .tools(List.of(GET_WEATHER_TOOL))
-                .providerTools(List.of(ProviderTool.webSearch()))
+                .providerTools(List.of(search))
                 .build();
     }
 

@@ -1353,7 +1353,13 @@ func (r smokeEdgeRun) webSearch(t *testing.T, ctx context.Context) {
 		Tools:         []ToolDefinition{smokeWeatherTool()},
 		ProviderTools: []ProviderTool{WebSearchTool{}},
 	}
-	turn1, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), req)
+	first := req
+	if r.targetName == "gemini" {
+		first.ProviderTools = []ProviderTool{WebSearchTool{
+			TimeRange: &TimeRange{Start: "2026-10-01T00:00:00Z", End: "2026-12-01T00:00:00Z"},
+		}}
+	}
+	turn1, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), first)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "web_search", err)
 		return

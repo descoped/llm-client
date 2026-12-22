@@ -27,7 +27,7 @@ public final class Preflight {
     /**
      * Runs all normative pre-flight guards in exact §2.5 order:
      * cancel -> model -> min_output_tokens -> duplicate tools -> tool_use capability ->
-     * structured_outputs capability -> streaming capability -> dialect validation -> top_k check ->
+     * structured_outputs capability -> streaming capability -> sampling and reasoning checks ->
      * image and document blocks -> provider tool options -> strict tools -> computer use.
      *
      * @param chat the chat the request goes to
@@ -345,7 +345,7 @@ public final class Preflight {
                     .toException();
         }
         switch (tool) {
-            case ProviderTool.WebTool web -> checkWebTool(kind, request, web);
+            case ProviderTool.WebTool web -> checkWebTool(kind, authMode, request, web);
             case ProviderTool.CodeExecution(var container) -> {
                 if (container != null && container.isEmpty()) {
                     throw new LlmProviderError.Configuration(
@@ -470,7 +470,10 @@ public final class Preflight {
     }
 
     private static void checkWebTool(
-            ProviderKind kind, LlmRequest request, ProviderTool.WebTool tool) {
+            ProviderKind kind,
+            ProviderAuthMode authMode,
+            LlmRequest request,
+            ProviderTool.WebTool tool) {
         List<String> allowed = tool.allowedDomains();
         List<String> blocked = tool.blockedDomains();
         if (allowed != null && blocked != null) {
@@ -483,17 +486,26 @@ public final class Preflight {
                             "a provider tool's domain list must not be empty")
                     .toException();
         }
-        if (tool instanceof ProviderTool.WebSearch(_, _, _, var location)
-                && new UserLocation(null, null, null, null).equals(location)) {
-            throw new LlmProviderError.Configuration("user_location needs at least one field")
+        TimeRange timeRange = null;
+        if (tool instanceof ProviderTool.WebSearch(_, _, _, var location, var range)) {
+            if (new UserLocation(null, null, null, null).equals(location)) {
+                throw new LlmProviderError.Configuration("user_location needs at least one field")
+                        .toException();
+            }
+            timeRange = range;
+        }
+        if (timeRange != null
+                && (kind != ProviderKind.GEMINI || authMode == ProviderAuthMode.GCP_ADC)) {
+            throw new LlmProviderError.Configuration(
+                            "only the Gemini API's web search takes a time_range")
                     .toException();
         }
         switch (kind) {
             case GEMINI -> {
-                if (!tool.equals(ProviderTool.webSearch())
+                if (!tool.equals(new ProviderTool.WebSearch(null, null, null, null, timeRange))
                         && !tool.equals(ProviderTool.webFetch())) {
                     throw new LlmProviderError.Configuration(
-                                    "Gemini's web search and fetch take no options")
+                                    "Gemini's web search takes only a time_range, and its web fetch no option")
                             .toException();
                 }
             }

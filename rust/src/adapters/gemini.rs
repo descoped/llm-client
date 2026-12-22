@@ -20,8 +20,8 @@ use crate::types::{
     ChatCapability, Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest,
     EmbeddingResponse, FinishReason, ImageRequest, ImageResponse, ImageUsage, LlmRequest,
     LlmResponse, Mcp, MediaSource, ModelInfo, ProviderTool, ReasoningEffort, ResponseFormat, Role,
-    SafetyCategory, SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk, TokenUsage,
-    ToolChoice, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    SafetyCategory, SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk, TimeRange,
+    TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -827,7 +827,12 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
 /// The `tools` entry of one provider tool.
 fn provider_tool(tool: &ProviderTool) -> Result<Value, LlmProviderError> {
     Ok(match tool {
-        ProviderTool::WebSearch(_) => json!({ "googleSearch": {} }),
+        ProviderTool::WebSearch(search) => match &search.time_range {
+            Some(TimeRange { start, end }) => json!({
+                "googleSearch": { "timeRangeFilter": { "startTime": start, "endTime": end } }
+            }),
+            None => json!({ "googleSearch": {} }),
+        },
         ProviderTool::WebFetch(_) => json!({ "urlContext": {} }),
         ProviderTool::CodeExecution(_) => json!({ "codeExecution": {} }),
         ProviderTool::FileSearch(search) => {

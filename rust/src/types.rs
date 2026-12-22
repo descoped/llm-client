@@ -502,6 +502,9 @@ pub struct WebSearch {
     pub blocked_domains: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_location: Option<UserLocation>,
+    /// Only pages of this time. Only the Gemini API takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_range: Option<TimeRange>,
 }
 
 /// Options of [`ProviderTool::WebFetch`]. A provider refuses one it has no field for.
@@ -680,6 +683,15 @@ pub struct UserLocation {
     /// IANA time zone name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+}
+
+/// The time a web search is limited to: from `start` on and before `end`, each an RFC 3339 date and
+/// time with its offset, such as `2026-12-01T00:00:00Z`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeRange {
+    pub start: String,
+    pub end: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

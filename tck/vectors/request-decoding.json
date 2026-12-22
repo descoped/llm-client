@@ -1037,7 +1037,8 @@
             "max_uses": null,
             "allowed_domains": null,
             "blocked_domains": null,
-            "user_location": null
+            "user_location": null,
+            "time_range": null
           },
           {
             "kind": "web_fetch",
@@ -1483,6 +1484,99 @@
         ]
       },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/ok-web-search-time-range",
+      "description": "A time range has a start and an end",
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T00:00:00Z",
+              "end": "2026-12-08T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/request/err-time-range-without-end",
+      "description": "A time range without its end is refused",
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-time-range",
+      "description": "A key the time range does not have is refused",
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T00:00:00Z",
+              "end": "2026-12-08T00:00:00Z",
+              "timezone": "Europe/Oslo"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
     },
     {
       "id": "vectors/request/err-unknown-provider-tool-kind",

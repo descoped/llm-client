@@ -7457,6 +7457,128 @@
       }
     },
     {
+      "id": "wire/gemini/web-search-time-range",
+      "description": "A time range goes out as timeRangeFilter, its times as the caller wrote them",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What did the Norwegian government announce?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T02:00:00+02:00",
+              "end": "2026-12-08T01:00:00+01:00"
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "What did the Norwegian government announce?"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "googleSearch": {
+                    "timeRangeFilter": {
+                      "startTime": "2026-12-01T02:00:00+02:00",
+                      "endTime": "2026-12-08T01:00:00+01:00"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "A minimum age of 16 for social media."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 20,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 29
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "A minimum age of 16 for social media."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
       "id": "wire/gemini/web-search-stream-grounding-in-parts",
       "description": "Grounding split over stream events: the lists are joined, and an index counts over all events",
       "mode": "stream",

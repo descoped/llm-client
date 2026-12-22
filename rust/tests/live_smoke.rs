@@ -8,7 +8,8 @@ use descoped_llm_client::{
     Provider, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
     ProviderTool, Question, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat,
     RetrySource, Role, Sampling, SpeechChunk, SpeechFormat, SpeechRequest, StreamAggregator,
-    StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest, create_provider,
+    StreamingChunk, TimeRange, TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest,
+    WebSearch, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -1966,7 +1967,17 @@ impl Edges<'_> {
                 .with_tools(vec![weather_tool_definition()])
                 .with_provider_tools(vec![ProviderTool::web_search()])
         };
-        match stream_collect(direct, search_request(&messages), &self.cancel).await {
+        let mut first = search_request(&messages);
+        if target_name == "gemini" {
+            first.provider_tools = vec![ProviderTool::WebSearch(WebSearch {
+                time_range: Some(TimeRange {
+                    start: "2026-10-01T00:00:00Z".into(),
+                    end: "2026-12-01T00:00:00Z".into(),
+                }),
+                ..WebSearch::default()
+            })];
+        }
+        match stream_collect(direct, first, &self.cancel).await {
             Err(e) if refused_by_model(&e) => report_refused(target_name, model, "web_search", &e),
             Err(e) => return Err(self.fail("web_search", format!("turn 1 stream failed: {e}"))),
             Ok((turn1, _)) => {

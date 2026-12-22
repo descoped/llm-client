@@ -748,6 +748,9 @@ func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequ
 	}
 	switch t := tool.(type) {
 	case WebSearchTool:
+		if t.TimeRange != nil && (kind != ProviderKindGemini || authMode == AuthModeGCPADC) {
+			return NewConfigurationError("only the Gemini API's web search takes a time_range")
+		}
 		if kind == ProviderKindOpenAI && t.MaxUses != nil && len(req.ProviderTools) > 1 {
 			return NewConfigurationError("OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool")
 		}
@@ -917,7 +920,7 @@ func checkWebTool(kind ProviderKind, allowed, blocked []string, location *UserLo
 	switch kind {
 	case ProviderKindGemini:
 		if hasLimit || location != nil || allowed != nil || blocked != nil {
-			return NewConfigurationError("Gemini's web search and fetch take no options")
+			return NewConfigurationError("Gemini's web search takes only a time_range, and its web fetch no option")
 		}
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic,
 		ProviderKindSystemOne:

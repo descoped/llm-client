@@ -248,7 +248,8 @@ See [Provider tools](provider-tools.md) for tool behaviour, provider support, an
 
 `ProviderTool` is sealed, with a static factory per tool kind: `webSearch()`, `webFetch()`, `codeExecution()`,
 `fileSearch(stores)`, `mcp(servers)`, and `toolSearch()`. Configure options with immutable `with*` methods such as
-`withMaxUses`, `withAllowedDomains`, `withUserLocation(new UserLocation(city, region, country, timezone))`, and
+`withMaxUses`, `withAllowedDomains`, `withUserLocation(new UserLocation(city, region, country, timezone))`,
+`withTimeRange(new TimeRange(start, end))`, and
 `codeExecution().withContainer(reply.containerId())`. `FileSearch.withFilter` accepts a `String` for `gemini` and a
 `JsonValue.JsonObject` for `openai`. Configure MCP servers via `new McpServer(name, url)` with `withAllowedTools`,
 `withAuthorization(ProviderCredential.oauthBearer(token))`, and `withDeferLoading`; mark deferred function tools with

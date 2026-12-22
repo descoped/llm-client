@@ -679,6 +679,13 @@ fn check_provider_tool(
             "user_location needs at least one field",
         ));
     }
+    if matches!(tool, ProviderTool::WebSearch(search) if search.time_range.is_some())
+        && (kind != ProviderKind::Gemini || auth_mode == ProviderAuthMode::GcpAdc)
+    {
+        return Err(LlmProviderError::configuration(
+            "only the Gemini API's web search takes a time_range",
+        ));
+    }
     match kind {
         ProviderKind::Gemini => {
             if max_uses.is_some()
@@ -688,7 +695,7 @@ fn check_provider_tool(
                 || max_content_tokens.is_some()
             {
                 return Err(LlmProviderError::configuration(
-                    "Gemini's web search and fetch take no options",
+                    "Gemini's web search takes only a time_range, and its web fetch no option",
                 ));
             }
         }
