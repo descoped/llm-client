@@ -1368,8 +1368,9 @@ func (e *httpEgress) spawnSSEStream(
 }
 
 // spawnStream drives a response stream whose body decoder reads, with raw-byte stream_idle liveness, biased
-// cancellation, and prompt teardown when the consumer calls Close(). The permit is released when the stream
-// ends, fails, or is closed: at a clean end with the latest usage a chunk stated.
+// cancellation, and prompt teardown when the consumer calls Close(). The permit is released with what the consumer
+// saw: the end it read, with the latest usage a chunk stated, the error it read, or cancelled when it closes the
+// stream or cancels the call first, however far the producer had got.
 func spawnStream[C any](
 	e *httpEgress,
 	ctx context.Context,
@@ -1393,11 +1394,16 @@ func spawnStream[C any](
 	}
 	producerDone := make(chan struct{})
 
+	// A caller that cancels may never read the stream again.
+	unwatch := context.AfterFunc(ctx, p.permit.releaseCancelled)
+
 	// Close waits for the producer to stop, so the stream's permit is released when Close returns.
 	closeFn := func() {
 		close(p.consumerDone)
 		p.cancelReq()
 		<-producerDone
+		unwatch()
+		p.permit.releaseCancelled()
 	}
 
 	go func() {
@@ -1405,11 +1411,23 @@ func spawnStream[C any](
 		p.run(ctx, initialChunks)
 	}()
 
-	return newChunkReader(ctx, p.outCh, closeFn, kind)
+	reader := newChunkReader(ctx, p.outCh, closeFn, kind)
+	reader.settle = func(err error) {
+		unwatch()
+		switch {
+		case err != nil:
+			p.permit.release(asProviderError(err), nil, nil)
+		case p.completed:
+			p.permit.release(nil, nil, p.usage)
+		default:
+			p.permit.releaseCancelled()
+		}
+	}
+	return reader
 }
 
 // streamProducer is the goroutine of one response stream: it reads the body, decodes it into chunks and
-// hands them to the consumer over outCh, releases the stream's permit once, and ends the call when it stops.
+// hands them to the consumer over outCh, and ends the call when it stops.
 type streamProducer[C any] struct {
 	resp         *http.Response
 	cancelReq    context.CancelFunc
@@ -1421,8 +1439,10 @@ type streamProducer[C any] struct {
 	idle         time.Duration
 	outCh        chan chunkItem[C]
 	consumerDone chan struct{}
-	// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps.
-	usage *TokenUsage
+	// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps. The consumer reads it
+	// and completed, whether the response ended cleanly, once outCh is closed.
+	usage     *TokenUsage
+	completed bool
 }
 
 // run hands over the initial chunks, then reads the body until the stream ends, fails, is cancelled or
@@ -1434,9 +1454,6 @@ func (p *streamProducer[C]) run(ctx context.Context, initialChunks []C) {
 		p.end()
 		close(p.outCh)
 	}()
-	// Every path that has not released the permit (a close, a cancellation) releases it as
-	// cancelled, before the consumer can see the end of the stream.
-	defer p.permit.releaseCancelled()
 
 	if !p.sendAll(ctx, initialChunks, nil) {
 		return
@@ -1523,7 +1540,6 @@ func (p *streamProducer[C]) expireIdle(ctx context.Context) {
 		return
 	}
 	idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
-	p.permit.release(idleErr, nil, nil)
 	p.deliverLast(ctx, chunkItem[C]{err: idleErr})
 }
 
@@ -1556,12 +1572,11 @@ func (p *streamProducer[C]) handleRead(ctx context.Context, res rawReadResult, i
 }
 
 // endRead ends the stream at the read error that ended the body: at EOF the decoder's last chunks and
-// a release with the stream's usage, else upstream_timeout or http, unless the caller cancelled it.
+// a clean end, else upstream_timeout or http, unless the caller cancelled it.
 func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	if errors.Is(readErr, io.EOF) {
-		if chunks, err := p.decoder.finish(); p.sendAll(ctx, chunks, err) {
-			p.permit.release(nil, nil, p.usage)
-		}
+		chunks, err := p.decoder.finish()
+		p.completed = p.sendAll(ctx, chunks, err)
 		return
 	}
 	if ctx.Err() != nil {
@@ -1573,7 +1588,6 @@ func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	} else {
 		errOut = p.secrets.clean(NewHTTPError(transportErrorText(readErr)))
 	}
-	p.permit.release(errOut, nil, nil)
 	p.deliverLast(ctx, chunkItem[C]{err: errOut})
 }
 
@@ -1605,12 +1619,9 @@ func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) boo
 	}
 }
 
-// fail releases the permit with the stream's error, without the secrets the call sent, then delivers it, so a
-// consumer that sees the error also sees the permit released.
+// fail delivers the stream's error, without the secrets the call sent.
 func (p *streamProducer[C]) fail(ctx context.Context, err error) {
-	cleaned := p.secrets.clean(asProviderError(err))
-	p.permit.release(cleaned, nil, nil)
-	_ = p.sendItem(ctx, chunkItem[C]{err: cleaned})
+	_ = p.sendItem(ctx, chunkItem[C]{err: p.secrets.clean(asProviderError(err))})
 }
 
 // sendAll hands chunks over in order, then fails with err when there is one; false once the stream ended.

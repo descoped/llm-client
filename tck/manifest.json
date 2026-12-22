@@ -1489,6 +1489,8 @@
         "wire/openai-responses/scripted-invalid-decision-is-internal",
         "wire/openai-responses/recording-limiter-stream-drained",
         "wire/openai-responses/recording-limiter-stream-abandoned",
+        "wire/openai-responses/recording-limiter-stream-abandoned-after-answer-arrived",
+        "wire/openai-responses/recording-limiter-stream-abandoned-before-error-read",
         "wire/openai-responses/err-stream-error-event-server-error",
         "wire/openai-responses/err-stream-error-event-overloaded",
         "wire/openai-responses/err-stream-error-event-api-error-type",

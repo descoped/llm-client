@@ -95,6 +95,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Go:** a stream closed early releases its limiter permit as `cancelled` also when its whole answer, or its error, had
+  already arrived. The permit now follows what the reader of the stream saw, as in the other languages; before, a short
+  answer closed after its first chunk counted as a success that grew an `AimdLimiter`.
 - **All five languages:** a tool whose `strict` is unset is sent to OpenAI with `strict: true` only when OpenAI takes its
   schema. `is_strict_conformant` said yes to an object that may be null and is not closed, an array without `items`, a
   property without a type, a `$ref` with a description beside it, a `$ref` to nothing, an object without `properties`,
