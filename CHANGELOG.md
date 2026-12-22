@@ -4,6 +4,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-22
+
+Published: Rust, TypeScript, Go
+
+This release makes the closed vocabularies easy to use from configuration: Rust reads every one from its name, and
+TypeScript and Go list the ones they did not list before. Requests and responses are the same as in 0.3.0. Python, Java
+and the OpenTelemetry packages have no changes and stay at 0.3.0.
+
 - **Rust:** every closed enum is read from its name with `str::parse`, writes it with `as_str`, and lists its values in
   `ALL`, for example `"high".parse::<ReasoningEffort>()`. An unknown name is a `configuration` error that lists the
   names there are. Before, only some of the enums had `as_str` or `ALL`, and none could be parsed without `serde_json`.
