@@ -13,6 +13,8 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.TokenStreamLocation;
+import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -119,6 +121,23 @@ public final class JacksonBridge {
     }
 
     /**
+     * What a text that Jackson refuses ends with: where it stopped, and nothing of the text. Jackson's
+     * own message, which the exception as a cause would carry too, quotes a piece of the text, and a
+     * piece of a key the vendor repeats is not found by a search for the key (spec §2.6).
+     */
+    private static IllegalArgumentException malformed(String what, JacksonException ex) {
+        String problem =
+                ex instanceof StreamConstraintsException
+                        ? "JSON over a limit (nesting depth, or the length of a number, name or string)"
+                        : what;
+        TokenStreamLocation at = ex.getLocation();
+        return new IllegalArgumentException(
+                at == null || at.getLineNr() < 1
+                        ? problem
+                        : problem + " at line " + at.getLineNr() + ", column " + at.getColumnNr());
+    }
+
+    /**
      * Parses a UTF-8 JSON string into a {@link JsonValue}.
      *
      * @param json JSON text
@@ -134,7 +153,7 @@ public final class JacksonBridge {
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON", ex);
         }
     }
 
@@ -154,7 +173,7 @@ public final class JacksonBridge {
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON", ex);
         }
     }
 
@@ -177,7 +196,7 @@ public final class JacksonBridge {
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON or a key given twice", ex);
         }
     }
 
@@ -207,7 +226,7 @@ public final class JacksonBridge {
             JsonNode taken = object.remove(key);
             return new Apart(toObject(object), taken);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON", ex);
         }
     }
 

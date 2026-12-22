@@ -27,6 +27,7 @@ import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.SentSecrets;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.routing.ModelRouter;
@@ -394,7 +395,8 @@ final class SecurityAndRegressionTest {
                 failures.add(c.name() + ": credential close must zero its bytes");
             }
             try {
-                byte[] ownedBytes = heapBytes(field(field(provider, "authApplier"), "ownedSecret"));
+                Object ownedCopy = field(field(provider, "authApplier"), "ownedSecret");
+                byte[] ownedBytes = heapBytes(field(ownedCopy, "secret"));
                 if (allZero(ownedBytes)) {
                     failures.add(c.name() + ": the provider's copy must hold the secret before close");
                 }
@@ -450,11 +452,15 @@ final class SecurityAndRegressionTest {
                         ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
                                 .baseUrl("http://127.0.0.1:1")
                                 .build());
-        try (HttpEgress egress = new HttpEgress(ClientOptions.DEFAULTS, profile)) {
+        try (HttpEgress egress = new HttpEgress(ClientOptions.DEFAULTS, profile, () -> null)) {
             HttpEgress.RawByteStream raw = new HttpEgress.RawByteStream();
             ChunkStream stream =
                     egress.openSseStream(
-                            new HttpEgress.StreamHead(raw, HttpEgress.PermitGuard.none(), null),
+                            new HttpEgress.StreamHead(
+                                    raw,
+                                    HttpEgress.PermitGuard.none(),
+                                    new SentSecrets(List.of()),
+                                    null),
                             List.of(
                                     new StreamingChunk.ModelId("m1"),
                                     new StreamingChunk.TextDelta("buffered-after-close")),

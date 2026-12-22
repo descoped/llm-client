@@ -152,9 +152,8 @@ class HttpSpeechGenerator(SpeechGenerator):
 
             await egress.refuse_stream(cancel, call, head, refuse)
         return HttpSpeechStream(
-            head.response,
+            head,
             egress.decode_stream(head, (), cancel, decoder, SPEECH_CHUNKS),
-            head.permit,
         )
 
 

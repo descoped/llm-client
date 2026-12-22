@@ -1,12 +1,16 @@
 use crate::adapters::{body_delay_hint, rate_limit_reason};
+use crate::credential::ProviderCredential;
 use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
 use crate::limiter::{AttemptOutcome, CallInfo, Permit};
 use crate::observer::{self, Operation, RetryWait};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::ClientOptions;
+use crate::redact::Secrets;
 use crate::retry::{RetryContext, RetryDecision};
 use crate::sse::{SseEvent, SseParser};
-use crate::types::{SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage};
+use crate::types::{
+    LlmRequest, ProviderTool, SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage,
+};
 use futures_core::{Future, Stream};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
@@ -139,9 +143,27 @@ pub(crate) struct CallSpec {
     operation: Operation,
     model: Option<String>,
     started: Instant,
+    /// The secrets the call sends beside the provider's own.
+    secrets: Secrets,
 }
 
 impl CallSpec {
+    /// The call with the tokens `request` holds for its MCP servers.
+    pub(crate) fn with_mcp_tokens(mut self, request: &LlmRequest) -> Self {
+        self.secrets = Secrets::of(request.provider_tools.iter().flat_map(|tool| {
+            let servers = match tool {
+                ProviderTool::Mcp(mcp) => mcp.servers.as_slice(),
+                ProviderTool::WebSearch(_)
+                | ProviderTool::WebFetch(_)
+                | ProviderTool::CodeExecution(_)
+                | ProviderTool::FileSearch(_)
+                | ProviderTool::ToolSearch(_) => &[],
+            };
+            servers.iter().filter_map(|s| s.authorization.as_ref())
+        }));
+        self
+    }
+
     pub(crate) fn dispatch(model: &str) -> Self {
         Self::new(Operation::Dispatch, Some(model))
     }
@@ -199,6 +221,7 @@ impl CallSpec {
             operation,
             model: model.map(ToOwned::to_owned),
             started: Instant::now(),
+            secrets: Secrets::default(),
         }
     }
 }
@@ -364,6 +387,7 @@ struct Failure {
 pub(crate) struct StreamHead {
     response: Response,
     permit: PermitGuard,
+    secrets: Secrets,
 }
 
 impl StreamHead {
@@ -610,6 +634,7 @@ pub struct HttpEgress {
     options: ClientOptions,
     provider: String,
     kind: ProviderKind,
+    secrets: Secrets,
 }
 
 impl HttpEgress {
@@ -618,6 +643,7 @@ impl HttpEgress {
     pub(crate) fn new(
         options: ClientOptions,
         profile: &ProviderProfile,
+        credential: Option<&ProviderCredential>,
     ) -> Result<Self, LlmProviderError> {
         options.validate()?;
         if options.observer.is_some() {
@@ -647,6 +673,7 @@ impl HttpEgress {
             options,
             provider: profile.id().to_owned(),
             kind: profile.kind(),
+            secrets: Secrets::of(credential),
         })
     }
 
@@ -720,7 +747,8 @@ impl HttpEgress {
             let body = read_body(resp, cancel, call.body_limit(), remaining, bounds.phase).await?;
             parse(content_type.as_deref(), &body)
         }
-        .await;
+        .await
+        .map_err(|e| self.clean(call, e));
         match &result {
             Ok(value) => permit.release(None, None, usage(value)),
             Err(e) => permit.release(Some(e.clone()), None, None),
@@ -748,7 +776,16 @@ impl HttpEgress {
         let (response, permit) = self
             .attempts(cancel, call, bounds, || build_req(&self.client), &classify)
             .await?;
-        Ok(StreamHead { response, permit })
+        Ok(StreamHead {
+            response,
+            permit,
+            secrets: self.secrets.with(&call.secrets),
+        })
+    }
+
+    /// `error` without the secrets the call sent (spec §2.6).
+    fn clean(&self, call: &CallSpec, error: LlmProviderError) -> LlmProviderError {
+        self.secrets.with(&call.secrets).clean(error)
     }
 
     /// The time left before a unary call's deadline, or the per-attempt `awaiting_response`.
@@ -806,7 +843,7 @@ impl HttpEgress {
                 }
             })
             .await;
-            let failure = match sent {
+            let mut failure = match sent {
                 Err(error) => Failure {
                     error,
                     status: None,
@@ -868,6 +905,7 @@ impl HttpEgress {
                     }
                 }
             };
+            failure.error = self.clean(call, failure.error);
             permit.release(Some(failure.error.clone()), failure.retry_after, None);
 
             // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all
@@ -1032,6 +1070,7 @@ impl HttpEgress {
         let StreamHead {
             response,
             mut permit,
+            secrets,
         } = head;
         let error = match read_stream_body(
             response,
@@ -1044,6 +1083,7 @@ impl HttpEgress {
             Ok(body) => refuse(&body),
             Err(e) => e,
         };
+        let error = secrets.clean(error);
         permit.release(Some(error.clone()), None, None);
         error
     }
@@ -1092,6 +1132,7 @@ impl HttpEgress {
             self.options.stream_idle,
             byte_stream,
             head.permit,
+            head.secrets,
             initial_chunks,
             cancel,
             decoder,
@@ -1252,6 +1293,7 @@ pub(crate) fn spawn_byte_stream<S, B, C, D>(
     idle: Duration,
     byte_stream: S,
     permit: PermitGuard,
+    secrets: Secrets,
     initial_chunks: Vec<C>,
     cancel: CancellationToken,
     decoder: D,
@@ -1324,7 +1366,7 @@ where
             }
             match decoded {
                 Err(e) => {
-                    fail(&tx, &cancel, e).await;
+                    fail(&tx, &cancel, secrets.clean(e)).await;
                     return;
                 }
                 Ok(()) if ended => {
@@ -1342,7 +1384,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{CancelBiasedStream, PermitGuard, SseDecoder, spawn_byte_stream};
+    use super::{CancelBiasedStream, PermitGuard, Secrets, SseDecoder, spawn_byte_stream};
     use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
     use crate::types::StreamingChunk;
     use futures_core::Stream;
@@ -1381,6 +1423,7 @@ mod tests {
             Duration::from_millis(60),
             ReceiverByteStream(rx),
             PermitGuard::new(None),
+            Secrets::default(),
             Vec::<StreamingChunk>::new(),
             cancel,
             SseDecoder::new(|_ev| Ok(Vec::new())),

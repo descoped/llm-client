@@ -172,7 +172,7 @@ export class OpenAiChatProvider implements Provider {
     options: ResolvedClientOptions,
   ) {
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(options, profile);
+    this.#egress = new HttpEgress(options, profile, () => this.#credential);
     this.#profile = profile;
     this.#credential = credential === undefined ? undefined : cloneCredential(credential);
     this.#authMode = authMode;
@@ -334,7 +334,7 @@ export class OpenAiChatProvider implements Provider {
     const isOpenRouter = this.#dialect === "openrouter";
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request.model),
+      CallSpec.dispatch(request),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl("chat/completions"),
@@ -368,7 +368,7 @@ export class OpenAiChatProvider implements Provider {
 
     const head = await this.#egress.stream(
       signal,
-      CallSpec.dispatchStream(request.model),
+      CallSpec.dispatchStream(request),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl("chat/completions"),

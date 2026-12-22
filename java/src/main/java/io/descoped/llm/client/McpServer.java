@@ -2,6 +2,7 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.internal.adapters.McpTokens;
+import io.descoped.llm.client.internal.egress.SentSecret;
 import io.descoped.llm.client.json.JsonValue;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -37,12 +38,14 @@ public record McpServer(
 
     private static final String ALLOWED_TOOLS = "allowed_tools";
     private static final String DEFER_LOADING = "defer_loading";
+    private static final String AUTHORIZATION_CLOSED =
+            "an MCP server's authorization has been closed";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of("name", "url", ALLOWED_TOOLS, DEFER_LOADING);
 
     static {
-        McpTokens.install(McpServer::token);
+        McpTokens.install(McpServer::token, McpServer::copyToken);
     }
 
     /** Compact constructor checking the required fields and copying the list defensively. */
@@ -168,9 +171,12 @@ public record McpServer(
         try {
             return bearer.withSecretBytes(bytes -> new String(bytes, StandardCharsets.UTF_8));
         } catch (IllegalStateException _) {
-            throw new LlmProviderError.Configuration(
-                            "an MCP server's authorization has been closed")
-                    .toException();
+            throw new LlmProviderError.Configuration(AUTHORIZATION_CLOSED).toException();
         }
+    }
+
+    /** A copy of a credential's token, for a call to keep out of its errors. */
+    private static SentSecret copyToken(ProviderCredential credential) {
+        return CredentialCopy.of(credential, AUTHORIZATION_CLOSED);
     }
 }

@@ -353,7 +353,7 @@ async def test_a_stream_closed_before_it_ended_releases_as_cancelled_with_its_st
     guard.head(200, httpx.Headers({"x-request-id": "r-1", "authorization": "secret"}))
     resp = httpx.Response(status_code=200, content=b'data: {"ok":true}\n\n')
     profile = ProviderProfile.create(ProviderProfileParams(id="p", kind=ProviderKind.OPENAI))
-    egress = HttpEgress(ClientOptions(), profile)
+    egress = HttpEgress(ClientOptions(), profile, None)
     try:
         stream = egress.iter_sse_stream(StreamHead(resp, guard), [], None, lambda _ev: [])
         await stream.aclose()

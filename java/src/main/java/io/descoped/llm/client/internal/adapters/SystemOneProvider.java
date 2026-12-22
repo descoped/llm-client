@@ -106,7 +106,11 @@ public final class SystemOneProvider implements Provider {
         }
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.egress =
+                new HttpEgress(
+                        Objects.requireNonNull(options, "options"),
+                        profile,
+                        authApplier::copySecret);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
     }
 

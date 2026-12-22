@@ -259,7 +259,7 @@ class OpenAiChatProvider(Provider):
                 else _DEFAULT_CAPABILITIES
             )
         try:
-            self._egress = HttpEgress(opts, profile)
+            self._egress = HttpEgress(opts, profile, api_key_cred)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             if api_key_cred is not None:
@@ -545,7 +545,7 @@ class OpenAiChatProvider(Provider):
         is_openrouter = self._dialect is _ChatDialect.OPENROUTER
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(model),
+            CallSpec.dispatch(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -569,7 +569,7 @@ class OpenAiChatProvider(Provider):
 
         head = await self._egress.stream(
             cancel,
-            CallSpec.dispatch_stream(req.model),
+            CallSpec.dispatch_stream(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",

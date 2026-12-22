@@ -57,7 +57,7 @@ func NewOpenAIResponsesProvider(
 		profile:          profile,
 		authMode:         cred.AuthMode(),
 		authHeader:       newSecretBytes(authHeader),
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -217,7 +217,7 @@ func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -261,7 +261,7 @@ func (c responsesChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 		return nil, err
 	}
 
-	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 	)

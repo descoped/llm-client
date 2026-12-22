@@ -19,6 +19,7 @@ import {
   SchemaDialectError,
   StreamAggregator,
   toolResultMessage,
+  openaiCompatible,
   userMessage,
   validateDialect,
   type ClientOptions,
@@ -27,6 +28,7 @@ import {
   type ReasoningField,
   type ImageRequest,
   type TranscriptionRequest,
+  type ChunkStream,
 } from "../src/index.js";
 
 interface CapturedRequest {
@@ -716,6 +718,43 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         s.destroy();
       }
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("finds the end when a stream is read again after it ended or was closed", async () => {
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const chunk = { model: "m", choices: [{ index: 0, delta: { content: "a" }, finish_reason: "stop" }] };
+        res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      const { port } = server.address() as AddressInfo;
+      using provider = openaiCompatible(`http://127.0.0.1:${port}`);
+      const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] });
+      const readAll = async (stream: ChunkStream): Promise<number> => {
+        let chunks = 0;
+        for await (const _ of stream) {
+          chunks += 1;
+        }
+        return chunks;
+      };
+
+      const ended = await provider.chat!.dispatchStream(request);
+      expect(await readAll(ended)).toBeGreaterThan(0);
+      expect(await readAll(ended)).toBe(0);
+
+      const closed = await provider.chat!.dispatchStream(request);
+      for await (const _ of closed) {
+        break;
+      }
+      expect(await readAll(closed)).toBe(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
     }
   });
 

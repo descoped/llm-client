@@ -91,6 +91,7 @@ public final class HttpEgress implements AutoCloseable {
     private final ClientOptions options;
     private final String provider;
     private final ProviderKind kind;
+    private final Supplier<@Nullable SentSecret> ownSecret;
 
     /**
      * Creates the egress of one provider: the retry policy and the limiter are told the profile's id
@@ -98,10 +99,16 @@ public final class HttpEgress implements AutoCloseable {
      *
      * @param options client options
      * @param profile the provider's profile
+     * @param ownSecret gives each call its own copy of the provider's secret, {@code null} when the
+     *     provider sends none
      */
-    public HttpEgress(ClientOptions options, ProviderProfile profile) {
+    public HttpEgress(
+            ClientOptions options,
+            ProviderProfile profile,
+            Supplier<@Nullable SentSecret> ownSecret) {
         this.options = Objects.requireNonNull(options, "options");
         Objects.requireNonNull(profile, "profile");
+        this.ownSecret = Objects.requireNonNull(ownSecret, "ownSecret");
         this.provider = profile.id();
         this.kind = profile.kind();
         this.client =
@@ -173,11 +180,31 @@ public final class HttpEgress implements AutoCloseable {
      * @param operation the provider method invoked
      * @param model the requested model, or {@code null} for {@code listModels}
      * @param startedNanos {@link System#nanoTime()} when the call started
+     * @param moreSecrets adds a copy of each secret the call sends beside the provider's own
      */
-    public record CallSpec(Operation operation, @Nullable String model, long startedNanos) {
+    public record CallSpec(
+            Operation operation,
+            @Nullable String model,
+            long startedNanos,
+            Consumer<List<SentSecret>> moreSecrets) {
         /** Compact constructor checking the operation. */
         public CallSpec {
             Objects.requireNonNull(operation, "operation");
+            Objects.requireNonNull(moreSecrets, "moreSecrets");
+        }
+
+        private CallSpec(Operation operation, @Nullable String model, long startedNanos) {
+            this(operation, model, startedNanos, _ -> {});
+        }
+
+        /**
+         * This call, which sends more secrets than the provider's own.
+         *
+         * @param secrets adds a copy of each, for the call to close
+         * @return the call
+         */
+        public CallSpec with(Consumer<List<SentSecret>> secrets) {
+            return new CallSpec(operation, model, startedNanos, secrets);
         }
 
         /**
@@ -310,14 +337,19 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * A streaming response whose {@code 2xx} head arrived, with the permit its stream releases.
+     * A streaming response whose {@code 2xx} head arrived, with the permit its stream releases and
+     * the secrets it closes when it ends.
      *
      * @param rawStream the open raw wire-byte stream
      * @param permit the attempt's permit
+     * @param secrets the call's copy of the secrets it sent
      * @param contentType the {@code Content-Type} of the head, or {@code null} when it has none
      */
     public record StreamHead(
-            RawByteStream rawStream, PermitGuard permit, @Nullable String contentType) {}
+            RawByteStream rawStream,
+            PermitGuard permit,
+            SentSecrets secrets,
+            @Nullable String contentType) {}
 
     /**
      * Turns the bytes of a response body into chunks. Each method adds the chunks it reads to
@@ -403,11 +435,25 @@ public final class HttpEgress implements AutoCloseable {
         Objects.requireNonNull(classify, "classify");
         Objects.requireNonNull(parse, "parse");
         Objects.requireNonNull(usage, "usage");
+        cancel.throwIfCancelled();
+        try (SentSecrets secrets = secretsOf(call)) {
+            return unaryWith(secrets, cancel, call, requestFactory, classify, parse, usage);
+        }
+    }
+
+    private <T> T unaryWith(
+            SentSecrets secrets,
+            CancellationToken cancel,
+            CallSpec call,
+            Supplier<HttpRequest> requestFactory,
+            ErrorClassifier classify,
+            BiFunction<@Nullable String, byte[], T> parse,
+            Function<? super T, @Nullable TokenUsage> usage) {
         Bounds bounds =
                 new Bounds(
                         System.nanoTime() + options.unaryDeadline().toNanos(),
                         UpstreamTimeoutPhase.REQUEST_DEADLINE);
-        Head head = attempts(cancel, call, bounds, requestFactory, classify);
+        Head head = attempts(cancel, call, secrets, bounds, requestFactory, classify);
         RawByteStream rawStream = head.response().body();
         PermitGuard permit = head.permit();
         try {
@@ -434,11 +480,33 @@ public final class HttpEgress implements AutoCloseable {
             permit.release(null, null, usage.apply(value));
             return value;
         } catch (LlmProviderException ex) {
-            permit.release(ex.error(), null, null);
-            throw ex;
+            // A new exception: the one caught holds the vendor's own text.
+            LlmProviderError error = secrets.clean(ex.error());
+            permit.release(error, null, null);
+            throw error.toException();
         } finally {
             permit.releaseCancelled();
             rawStream.cancel();
+        }
+    }
+
+    /**
+     * Copies the secrets {@code call} sends, for the caller to close when the call ends. A provider
+     * or an MCP credential that is closed by now fails with {@code configuration}: nothing is sent
+     * that could not be kept out of an error.
+     */
+    private SentSecrets secretsOf(CallSpec call) {
+        List<SentSecret> copies = new ArrayList<>();
+        try {
+            SentSecret own = ownSecret.get();
+            if (own != null) {
+                copies.add(own);
+            }
+            call.moreSecrets().accept(copies);
+            return new SentSecrets(copies);
+        } catch (RuntimeException | Error ex) {
+            copies.forEach(SentSecret::close);
+            throw ex;
         }
     }
 
@@ -462,11 +530,21 @@ public final class HttpEgress implements AutoCloseable {
         Objects.requireNonNull(call, "call");
         Objects.requireNonNull(requestFactory, "requestFactory");
         Objects.requireNonNull(classify, "classify");
+        cancel.throwIfCancelled();
         Bounds bounds = new Bounds(null, UpstreamTimeoutPhase.AWAITING_RESPONSE);
-        Head head = attempts(cancel, call, bounds, requestFactory, classify);
-        HttpResponse<RawByteStream> resp = head.response();
-        return new StreamHead(
-                resp.body(), head.permit(), resp.headers().firstValue("content-type").orElse(null));
+        SentSecrets secrets = secretsOf(call);
+        try {
+            Head head = attempts(cancel, call, secrets, bounds, requestFactory, classify);
+            HttpResponse<RawByteStream> resp = head.response();
+            return new StreamHead(
+                    resp.body(),
+                    head.permit(),
+                    secrets,
+                    resp.headers().firstValue("content-type").orElse(null));
+        } catch (RuntimeException | Error ex) {
+            secrets.close();
+            throw ex;
+        }
     }
 
     /**
@@ -547,14 +625,15 @@ public final class HttpEgress implements AutoCloseable {
             error =
                     body.length > limit
                             ? new LlmProviderError.Parse("response body exceeds " + limit + " bytes")
-                            : refuse.apply(body);
+                            : head.secrets().clean(refuse.apply(body));
             head.permit().release(error, null, null);
         } catch (LlmProviderException ex) {
-            error = ex.error();
+            error = head.secrets().clean(ex.error());
             head.permit().release(error, null, null);
         } finally {
             head.permit().releaseCancelled();
             head.rawStream().cancel();
+            head.secrets().close();
         }
         return error.toException();
     }
@@ -618,7 +697,12 @@ public final class HttpEgress implements AutoCloseable {
             @Nullable Integer status,
             @Nullable HttpHeaders headers,
             @Nullable Duration retryAfter,
-            Duration duration) {}
+            Duration duration) {
+        /** This failure without the secrets the call sent in its error (spec §2.6). */
+        Failure cleaned(SentSecrets secrets) {
+            return new Failure(secrets.clean(error), status, headers, retryAfter, duration);
+        }
+    }
 
     /** An admitted attempt's permit and the time it waited for admission ({@code null} without a limiter). */
     private record Admitted(PermitGuard permit, @Nullable Duration queued) {}
@@ -655,10 +739,11 @@ public final class HttpEgress implements AutoCloseable {
     private Head attempts(
             CancellationToken cancel,
             CallSpec call,
+            SentSecrets secrets,
             Bounds bounds,
             Supplier<HttpRequest> requestFactory,
             ErrorClassifier classify) {
-        Head head = attemptLoop(cancel, call, bounds, requestFactory, classify);
+        Head head = attemptLoop(cancel, call, secrets, bounds, requestFactory, classify);
         if (isContentEncoded(head.response().headers())) {
             LlmProviderError error =
                     new LlmProviderError.Parse(
@@ -673,11 +758,12 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * The attempt loop ({@code spec/v0.3.md} §6.2.1): admit, send, classify, release, decide.
      * Returns the first response with a {@code 2xx} head and its still-held permit, or throws the
-     * call's error.
+     * call's error, without the secrets the call sent.
      */
     private Head attemptLoop(
             CancellationToken cancel,
             CallSpec call,
+            SentSecrets secrets,
             Bounds bounds,
             Supplier<HttpRequest> requestFactory,
             ErrorClassifier classify) {
@@ -699,8 +785,9 @@ public final class HttpEgress implements AutoCloseable {
                     // and sends nothing.
                     request = requestFactory.get();
                 } catch (LlmProviderException ex) {
-                    permit.release(ex.error(), null, null);
-                    throw ex;
+                    LlmProviderError error = secrets.clean(ex.error());
+                    permit.release(error, null, null);
+                    throw error.toException();
                 }
                 InFlightAttempt inFlight = new InFlightAttempt(observation, admitted.queued());
                 try {
@@ -721,6 +808,8 @@ public final class HttpEgress implements AutoCloseable {
                     } catch (LlmProviderException ex) {
                         failure = new Failure(ex.error(), null, null, null, inFlight.elapsed());
                     }
+                    // Classified from the vendor's own text; from here on nobody sees that text.
+                    failure = failure.cleaned(secrets);
                     permit.release(failure.error(), failure.retryAfter(), null);
                     retryOrStop(decide(call, attempt, failure), inFlight, failure, cancel, bounds);
                 } finally {
@@ -1392,12 +1481,15 @@ public final class HttpEgress implements AutoCloseable {
      * follows what the consumer saw: the end it read (with the decoder's usage), the error it read
      * (after the chunks before it), or, when it closes the stream first, cancelled. A read that
      * waits when another thread closes the stream fails as cancelled; one after it finds the end.
+     * The call's secrets are closed once nothing is left to decode: at the end, at an error, or when
+     * the consumer closes the stream.
      *
      * @param <C> the chunks of the stream
      */
     private abstract static class DecodedStream<C> {
         private final RawByteStream rawStream;
         private final PermitGuard permit;
+        private final SentSecrets secrets;
         private final CancellationToken cancel;
         private final Duration idleTimeout;
         private final StreamDecoder<C> decoder;
@@ -1415,6 +1507,7 @@ public final class HttpEgress implements AutoCloseable {
                 StreamDecoder<C> decoder) {
             this.rawStream = head.rawStream();
             this.permit = head.permit();
+            this.secrets = head.secrets();
             this.cancel = cancel;
             this.idleTimeout = idleTimeout;
             this.decoder = decoder;
@@ -1461,6 +1554,7 @@ public final class HttpEgress implements AutoCloseable {
                     decode(decoder::finish);
                     if (failure == null) {
                         finished = true;
+                        secrets.close();
                         permit.release(null, null, decoder.usage());
                     }
                 }
@@ -1469,7 +1563,9 @@ public final class HttpEgress implements AutoCloseable {
                     throw new LlmProviderError.Cancelled().toException();
                 }
                 case RawItem.Error(var t) ->
-                        throw fail(ioError(t, cancel, UpstreamTimeoutPhase.STREAM_IDLE));
+                        throw fail(
+                                secrets.clean(
+                                        ioError(t, cancel, UpstreamTimeoutPhase.STREAM_IDLE)));
             }
         }
 
@@ -1479,7 +1575,8 @@ public final class HttpEgress implements AutoCloseable {
             try {
                 step.accept(out);
             } catch (LlmProviderException ex) {
-                failure = ex.error();
+                failure = secrets.clean(ex.error());
+                secrets.close();
             }
             pending.addAll(out);
         }
@@ -1498,6 +1595,7 @@ public final class HttpEgress implements AutoCloseable {
             closed = true;
             rawStream.cancel();
             permit.releaseCancelled();
+            secrets.close();
         }
     }
 

@@ -159,6 +159,17 @@ impl ProviderCredential {
         }
     }
 
+    /// The secret itself, whatever its kind; `None` for a `gcp_adc` without an access token.
+    pub(crate) fn expose_secret(&self) -> Option<&str> {
+        match &self.inner {
+            ProviderCredentialInner::ApiKey { key } => Some(key.as_str()),
+            ProviderCredentialInner::OauthBearer { token } => Some(token.as_str()),
+            ProviderCredentialInner::GcpAdc { access_token, .. } => {
+                access_token.as_deref().map(String::as_str)
+            }
+        }
+    }
+
     pub(crate) fn expose_api_key(&self) -> Option<&str> {
         match &self.inner {
             ProviderCredentialInner::ApiKey { key } => Some(key.as_str()),

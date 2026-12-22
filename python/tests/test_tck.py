@@ -2673,7 +2673,7 @@ async def test_uniterated_chunk_stream_aclose_closes_response() -> None:
 
     resp = httpx.Response(status_code=200, stream=_TrackingStream())
     profile = ProviderProfile.create(ProviderProfileParams(id="tck", kind=ProviderKind.OPENAI))
-    egress = HttpEgress(ClientOptions(), profile)
+    egress = HttpEgress(ClientOptions(), profile, None)
     try:
         head = StreamHead(resp, PermitGuard(None))
         stream: ChunkStream = egress.iter_sse_stream(head, [], None, lambda _ev: [])

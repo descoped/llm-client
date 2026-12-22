@@ -95,6 +95,15 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a credential that a server repeats in its error text no longer reaches the error. A gateway
+  that wrote the key it was sent into its answer put that key into the message of the `LlmProviderError`, and so into
+  the caller's logs. Each occurrence of the provider's key or token, and of an MCP server's token, is now replaced with
+  `<redacted:api_key>` or its own kind, for every call and stream, before the limiter and the retry policy see the
+  error. The match is exact, so a key of any form is found.
+- **TypeScript:** a stream that was closed finds its end when it is read again, as the specification says. It ended as
+  `cancelled`.
+- **TypeScript and Java:** the error of a text that is not JSON no longer quotes a piece of the text, which could be a
+  part of a key. Java gives the line and the column.
 - **Python:** `connect_timeout` bounds opening the connection only, as in the other languages. It also cut off the
   sending of a large request on a slow line.
 - **Python:** a `CancellationToken` that calls in several event loops share wakes all of them. Only the loop that waited

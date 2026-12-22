@@ -97,7 +97,7 @@ func NewOpenAICompatibleProvider(
 		authHeader:       newSecretBytes(authHeader),
 		hasAuth:          hasAuth,
 		dialect:          dialect,
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -133,7 +133,7 @@ func NewOpenRouterProvider(
 		authHeader:       newSecretBytes(authHeader),
 		hasAuth:          true,
 		dialect:          chatDialectOpenRouter,
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }

@@ -200,7 +200,7 @@ class GeminiProvider(Provider):
         self._credential: ProviderCredential = cloned
         self._auth_mode = cloned.auth_mode()
         try:
-            self._egress = HttpEgress(opts, profile)
+            self._egress = HttpEgress(opts, profile, cloned)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             cloned.close()
@@ -388,7 +388,7 @@ class GeminiProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(model),
+            CallSpec.dispatch(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -406,7 +406,7 @@ class GeminiProvider(Provider):
 
         head = await self._egress.stream(
             cancel,
-            CallSpec.dispatch_stream(req.model),
+            CallSpec.dispatch_stream(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
