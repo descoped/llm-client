@@ -195,6 +195,29 @@ class WellFormedTextTest {
         assertEquals(3, admitted.size());
     }
 
+    @Test
+    void decideOnTextThatIsNotWellFormedFailsAfterAdmission() {
+        Limiter refusing =
+                (_, _) -> {
+                    throw new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null)
+                            .toException();
+                };
+        ClientOptions options = ClientOptions.builder().limiter(refusing).build();
+        DecisionRequest request =
+                new DecisionRequest(
+                        "m", DecisionState.text(LONE), List.of(Question.yesNo("q", "Is it?")));
+        List<LlmProviderError> errors = new ArrayList<>();
+        try (Provider systemOne = LlmProviders.systemOne("k", CLOSED, options);
+                Provider openai = LlmProviders.openai("k", CLOSED, options);
+                Provider openrouter = LlmProviders.openrouter("k", CLOSED, options)) {
+            for (Provider p : List.of(systemOne, openai, openrouter)) {
+                errors.add(errorOf(() -> p.decider().orElseThrow().decide(request)));
+            }
+        }
+        LlmProviderError limiter = new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null);
+        assertEquals(List.of(limiter, limiter, limiter), errors);
+    }
+
     @FunctionalInterface
     private interface Call {
         void call(Provider provider) throws Exception;

@@ -111,7 +111,7 @@ publishing.
   lowest client (`client_floor` in `check-release.sh`), unless an observer now uses a name that client lacks: then the
   same PR moves `client_floor` and the four manifests to `<version>`, and `just release-check` fails until it does. The
   same PR moves the install lines of the published packages to the new version (the table in `README.md`,
-  `java/README.md`, `go/README.md`).
+  `rust/README.md`, `java/README.md`, `go/README.md`).
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,

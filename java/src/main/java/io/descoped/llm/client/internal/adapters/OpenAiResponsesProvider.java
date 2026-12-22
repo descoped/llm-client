@@ -263,13 +263,17 @@ public final class OpenAiResponsesProvider implements Provider {
             lifecycle.enter(cancel);
             Decisions.checkRequest(request, OpenAiDecisions.CAPABILITIES);
             OpenAiDecisions.checkState(request);
-            byte[] body = AdapterSupport.jsonBody(OpenAiDecisions.requestBody(request));
+            JsonValue.JsonObject body = OpenAiDecisions.requestBody(request);
             String model = request.model();
             return egress.unary(
                     cancel,
                     HttpEgress.CallSpec.decide(model),
                     // Built at each attempt, once it is admitted (spec §6.2.1).
-                    () -> postRequest(decisionsUri(), "application/json", body),
+                    () ->
+                            postRequest(
+                                    decisionsUri(),
+                                    "application/json",
+                                    AdapterSupport.jsonBody(body)),
                     resp ->
                             OpenAiDecisions.overContext(resp, model)
                                     .orElseGet(() -> classifyError(resp, model)),
