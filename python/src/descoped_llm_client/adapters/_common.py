@@ -561,6 +561,7 @@ class StreamBlocks:
 
     def push(self, chunks: list[StreamingChunk], key: object, text: str) -> None:
         """Add text of the block ``key``, after a ``text_stop`` when another one is still open."""
+        self._close_text(chunks)
         if self._text is not None and self._text != key:
             chunks.append(TextStopChunk())
         self._text = key
@@ -569,24 +570,58 @@ class StreamBlocks:
     def is_open(self, key: object) -> bool:
         return self._text == key
 
+    def _close_text(self, chunks: list[StreamingChunk]) -> None:
+        """Leave no text open when a chunk of another kind follows the last text among the event's
+        ``chunks``."""
+        for chunk in reversed(chunks):
+            match chunk:
+                case TextDeltaChunk():
+                    return
+                case (
+                    ThinkingDeltaChunk()
+                    | ThinkingSignatureChunk()
+                    | ThinkingEncryptedChunk()
+                    | RedactedThinkingChunk()
+                    | ProviderToolChunk()
+                    | ToolUseStartChunk()
+                ):
+                    self._text = None
+                    return
+                case (
+                    TextStopChunk()
+                    | ThinkingStopChunk()
+                    | CitationChunk()
+                    | ToolUseDeltaChunk()
+                    | ToolUseSignatureChunk()
+                    | ToolUseStopChunk()
+                    | MessageDeltaChunk()
+                    | ModelIdChunk()
+                    | UpstreamRouteChunk()
+                ):
+                    pass
+                case _:
+                    assert_never(chunk)
+
     def after(self, chunks: list[StreamingChunk], thinking: int) -> None:
         """Look at the chunks of one event, whose thinking is of the block ``thinking``.
 
         A ``thinking_stop`` goes before it when another thinking block is still open, and a chunk of
         another kind leaves no block open.
         """
+        self._close_text(chunks)
         stop_at: int | None = None
         for at, chunk in enumerate(chunks):
             match chunk:
                 case ThinkingDeltaChunk() | ThinkingSignatureChunk() | ThinkingEncryptedChunk():
-                    self._text = None
                     if self._thinking is not None and self._thinking != thinking:
                         stop_at = at
                     self._thinking = thinking
-                case RedactedThinkingChunk() | ProviderToolChunk() | ToolUseStartChunk():
-                    self._text = None
-                    self._thinking = None
-                case TextDeltaChunk():
+                case (
+                    RedactedThinkingChunk()
+                    | ProviderToolChunk()
+                    | ToolUseStartChunk()
+                    | TextDeltaChunk()
+                ):
                     self._thinking = None
                 case (
                     TextStopChunk()

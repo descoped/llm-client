@@ -15,6 +15,7 @@ from descoped_llm_client.adapters._common import (
     entries,
     finished_gemini_candidate,
     gemini_token_counts,
+    merge_counts,
     non_empty_str,
     refuse_empty_texts,
 )
@@ -373,7 +374,8 @@ def _speech_usage(val: dict[str, Any]) -> SpeechUsage | None:
 
 class GeminiSpeechEvents:
     """Reads Gemini's ``streamGenerateContent`` events: each ``inlineData`` part is a piece of the
-    audio, and the last ``modelVersion`` and ``usageMetadata`` are the end chunk's.
+    audio, and the last ``modelVersion`` and the counts of all ``usageMetadata`` are the end
+    chunk's.
 
     ``finish_reason`` maps Gemini's reasons (spec §7); ``stream_error`` is the error of an
     ``error`` event, given the object and the event's data."""
@@ -386,7 +388,7 @@ class GeminiSpeechEvents:
         self._finish_reason = finish_reason
         self._stream_error = stream_error
         self._model: str | None = None
-        self._usage: SpeechUsage | None = None
+        self._usage: dict[str, Any] = {}
         self._heard = False
 
     def decoder(self) -> SseDecoder[SpeechChunk]:
@@ -408,8 +410,9 @@ class GeminiSpeechEvents:
         model = non_empty_str(val.get("modelVersion"))
         if model is not None:
             self._model = model
-        if "usageMetadata" in val:
-            self._usage = _speech_usage(val)
+        usage = val.get("usageMetadata")
+        if isinstance(usage, dict):
+            self._usage = merge_counts(self._usage, usage)
         if "candidates" not in val and "promptFeedback" not in val:
             return
         candidate = finished_gemini_candidate(val, "speech", self._finish_reason)
@@ -421,4 +424,4 @@ class GeminiSpeechEvents:
     def _end(self) -> list[SpeechChunk]:
         if not self._heard:
             raise LlmProviderError.parse(_NO_AUDIO)
-        return [SpeechEndChunk(self._model, self._usage)]
+        return [SpeechEndChunk(self._model, _speech_usage({"usageMetadata": self._usage}))]

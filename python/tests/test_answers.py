@@ -1158,6 +1158,48 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
         "ok tool_use 7/2 [tool_use t]",
     ),
+    (
+        "reasoning and content in one chunk, then a refusal",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"reasoning_content":"t","content":"a"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [thinking, text, text]",
+    ),
+    (
+        "content, then reasoning and a refusal in one chunk",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning_content":"t","refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
+    (
+        "content, then reasoning, then a refusal",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning_content":"t"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
+    (
+        "reasoning and content in one chunk, then a refusal",
+        "openrouter",
+        True,
+        '{"choices":[{"delta":{"reasoning":"t","content":"a"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [thinking, text, text]",
+    ),
+    (
+        "content, then reasoning and a refusal in one chunk",
+        "openrouter",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning":"t","refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
+    (
+        "content, then reasoning, then a refusal",
+        "openrouter",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning":"t"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
 ]
 
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")

@@ -21,8 +21,10 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import java.net.URI;
 import java.net.http.HttpRequest;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
@@ -371,7 +373,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     /**
      * Reads Gemini's {@code streamGenerateContent} events: each {@code inlineData} part is a piece
      * of the audio, read as {@link #readGemini} reads the part, and the last {@code modelVersion}
-     * and {@code usageMetadata} are those of the end chunk.
+     * and the counts of all {@code usageMetadata} are those of the end chunk.
      *
      * @param finishReason maps Gemini's reasons, {@code null} included
      * @param streamError the error of an {@code error} event, from its object
@@ -389,6 +391,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         private final Function<JsonValue.JsonObject, LlmProviderError> streamError;
         private @Nullable String model;
         private @Nullable SpeechUsage usage;
+        private final Map<String, JsonValue> counts = new HashMap<>();
         private boolean heard;
 
         GeminiSpeechDecoder(
@@ -449,9 +452,16 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                 throw streamError.apply(error.get()).toException();
             }
             AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
-            if (answer.containsKey("usageMetadata")) {
-                usage = speechUsage(answer);
-            }
+            answer.getObject("usageMetadata")
+                    .ifPresent(
+                            next -> {
+                                AdapterSupport.mergeCounts(counts, next);
+                                usage =
+                                        speechUsage(
+                                                object(
+                                                        "usageMetadata",
+                                                        new JsonValue.JsonObject(counts)));
+                            });
             if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
                 return;
             }

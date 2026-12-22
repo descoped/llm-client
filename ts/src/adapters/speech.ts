@@ -33,6 +33,7 @@ import {
   finishedGeminiCandidate,
   geminiTokenCounts,
   jsonAnswer,
+  mergeCounts,
   parseVendorBody,
   parseVendorJson,
   strictBase64,
@@ -385,7 +386,8 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
   readonly #finishReason: (reason: string | undefined) => FinishReason;
   readonly #upstreamError: (error: Record<string, unknown>) => LlmClientError;
   #model: string | undefined;
-  #usage: SpeechUsage | undefined;
+  /** The counts of `usageMetadata` so far. */
+  #usage: Record<string, unknown> = {};
   #heard = false;
 
   constructor(
@@ -408,7 +410,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     out.push({
       type: "end",
       ...defined("model", this.#model),
-      ...defined("usage", this.#usage),
+      ...defined("usage", speechUsage({ usageMetadata: this.#usage })),
     });
   }
 
@@ -433,9 +435,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
       throw this.#upstreamError(error);
     }
     this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
-    if (root["usageMetadata"] !== undefined) {
-      this.#usage = speechUsage(root);
-    }
+    this.#usage = mergeCounts(this.#usage, asRecord(root["usageMetadata"]) ?? {});
     if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
       return;
     }

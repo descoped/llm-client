@@ -16,6 +16,7 @@ final class StreamBlocks<K> {
 
     /** Adds text of the block {@code key}, after a {@code text_stop} when another one is open. */
     void push(List<StreamingChunk> chunks, K key, String delta) {
+        closeText(chunks);
         if (text != null && !text.equals(key)) {
             chunks.add(StreamingChunk.TEXT_STOP);
         }
@@ -28,18 +29,50 @@ final class StreamBlocks<K> {
     }
 
     /**
+     * Leaves no text open when a chunk of another kind follows the last text among the event's
+     * {@code chunks}.
+     */
+    private void closeText(List<StreamingChunk> chunks) {
+        for (StreamingChunk chunk : chunks.reversed()) {
+            switch (chunk) {
+                case StreamingChunk.TextDelta _ -> {
+                    return;
+                }
+                case StreamingChunk.ThinkingDelta _,
+                        StreamingChunk.ThinkingSignature _,
+                        StreamingChunk.ThinkingEncrypted _,
+                        StreamingChunk.RedactedThinking _,
+                        StreamingChunk.ProviderTool _,
+                        StreamingChunk.ToolUseStart _ -> {
+                    text = null;
+                    return;
+                }
+                case StreamingChunk.TextStop _,
+                        StreamingChunk.ThinkingStop _,
+                        StreamingChunk.CitationChunk _,
+                        StreamingChunk.ToolUseDelta _,
+                        StreamingChunk.ToolUseSignature _,
+                        StreamingChunk.ToolUseStop _,
+                        StreamingChunk.MessageDelta _,
+                        StreamingChunk.ModelId _,
+                        StreamingChunk.UpstreamRouteChunk _ -> {}
+            }
+        }
+    }
+
+    /**
      * Looks at the chunks of one event, whose thinking is of the block {@code block}: a {@code
      * thinking_stop} goes before it when another thinking block is still open, and a chunk of
      * another kind leaves no block open.
      */
     void after(List<StreamingChunk> chunks, long block) {
+        closeText(chunks);
         int stopAt = -1;
         for (int at = 0; at < chunks.size(); at++) {
             switch (chunks.get(at)) {
                 case StreamingChunk.ThinkingDelta _,
                         StreamingChunk.ThinkingSignature _,
                         StreamingChunk.ThinkingEncrypted _ -> {
-                    text = null;
                     if (thinking != null && thinking != block) {
                         stopAt = at;
                     }
@@ -47,11 +80,9 @@ final class StreamBlocks<K> {
                 }
                 case StreamingChunk.RedactedThinking _,
                         StreamingChunk.ProviderTool _,
-                        StreamingChunk.ToolUseStart _ -> {
-                    text = null;
-                    thinking = null;
-                }
-                case StreamingChunk.TextDelta _ -> thinking = null;
+                        StreamingChunk.ToolUseStart _,
+                        StreamingChunk.TextDelta _ ->
+                        thinking = null;
                 case StreamingChunk.TextStop _,
                         StreamingChunk.ThinkingStop _,
                         StreamingChunk.CitationChunk _,

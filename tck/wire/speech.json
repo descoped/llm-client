@@ -2876,6 +2876,80 @@
       }
     },
     {
+      "id": "wire/speech/stream-gemini-usage-counts-left-out-later",
+      "description": "Every count of Google's usageMetadata is optional: one that a later event leaves out keeps the value it had",
+      "mode": "generate_speech_stream",
+      "profile": { "id": "gemini-speech", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck" },
+      "request": { "model": "gemini-3.8-flash-lite-tts", "input": "Hello there.", "format": "pcm" },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": { "x-goog-api-key": "AIza-tck", "accept-encoding": "identity" },
+            "body": {
+              "contents": [{"role": "user", "parts": [{"text": "Hello there."}]}],
+              "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "responseFormat": { "audio": { "mimeType": "AUDIO_L16" } }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"EAABAPP/\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"wwDSAJJGyUg=\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"candidatesTokenCount\":30,\"totalTokenCount\":34},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "speech_chunks": [
+          {
+            "type": "audio",
+            "data": "EAABAPP/wwDSAJJGyUg=",
+            "media_type": "audio/l16; rate=24000; channels=1"
+          },
+          {
+            "type": "end",
+            "model": "gemini-3.8-flash-lite-tts",
+            "usage": { "input_tokens": 4, "output_tokens": 30 }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "generate_speech_stream",
+              "model": "gemini-3.8-flash-lite-tts",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "generate_speech_stream",
+            "provider": "gemini-speech",
+            "model": "gemini-3.8-flash-lite-tts",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_usage": true,
+            "has_ttft": true
+          }
+        }
+      }
+    },
+    {
       "id": "wire/speech/stream-gemini-two-parts-in-one-event",
       "description": "Each inlineData part of an event is a piece of the audio, in order",
       "mode": "generate_speech_stream",

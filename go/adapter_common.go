@@ -686,6 +686,7 @@ type streamBlocks struct {
 
 // push appends text of the block key, after a text_stop when another one is open.
 func (b *streamBlocks) push(chunks []StreamingChunk, key textBlockKey, text string) []StreamingChunk {
+	b.closeText(chunks)
 	if b.text != nil && *b.text != key {
 		chunks = append(chunks, TextStopChunk{})
 	}
@@ -697,22 +698,35 @@ func (b *streamBlocks) isOpen(key textBlockKey) bool {
 	return b.text != nil && *b.text == key
 }
 
+// closeText leaves no text open when a chunk of another kind follows the last text among the event's chunks.
+func (b *streamBlocks) closeText(chunks []StreamingChunk) {
+	for _, chunk := range slices.Backward(chunks) {
+		switch chunk.(type) {
+		case TextDeltaChunk:
+			return
+		case ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk, RedactedThinkingChunk,
+			ProviderToolChunk, ToolUseStartChunk:
+			b.text = nil
+			return
+		case TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		}
+	}
+}
+
 // after looks at the chunks of one event, whose thinking is of the block thinking: a thinking_stop goes
 // before it when another thinking block is still open, and a chunk of another kind leaves no block open.
 func (b *streamBlocks) after(chunks []StreamingChunk, thinking uint64) []StreamingChunk {
+	b.closeText(chunks)
 	stopAt := -1
 	for at, chunk := range chunks {
 		switch chunk.(type) {
 		case ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk:
-			b.text = nil
 			if b.thinking != nil && *b.thinking != thinking {
 				stopAt = at
 			}
 			b.thinking = &thinking
-		case RedactedThinkingChunk, ProviderToolChunk, ToolUseStartChunk:
-			b.text = nil
-			b.thinking = nil
-		case TextDeltaChunk:
+		case RedactedThinkingChunk, ProviderToolChunk, ToolUseStartChunk, TextDeltaChunk:
 			b.thinking = nil
 		case TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:

@@ -1533,6 +1533,82 @@
       }
     },
     {
+      "id": "wire/openrouter/reasoning-beside-text-stream",
+      "description": "A chunk of OpenRouter's schema may hold reasoning and a text together: the chunks of one event open and close the text in their order, so a refusal after the content gets a text_stop, and content after new reasoning none",
+      "mode": "stream",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"gen-or-r\", \"model\": \"google/gemini-3.5-flash-lite\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"reasoning\": \"First.\", \"content\": \"Hi.\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-or-r\", \"model\": \"google/gemini-3.5-flash-lite\", \"choices\": [{\"index\": 0, \"delta\": {\"refusal\": \"I can't help with that.\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-or-r\", \"model\": \"google/gemini-3.5-flash-lite\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning\": \"Then.\", \"content\": \"Bye.\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"gen-or-r\", \"model\": \"google/gemini-3.5-flash-lite\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "google/gemini-3.5-flash-lite" },
+          { "kind": "model_id", "model": "google/gemini-3.5-flash-lite" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-r" } },
+          { "kind": "thinking_delta", "text": "First." },
+          { "kind": "text_delta", "text": "Hi." },
+          { "kind": "model_id", "model": "google/gemini-3.5-flash-lite" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-r" } },
+          { "kind": "text_stop" },
+          { "kind": "text_delta", "text": "I can't help with that." },
+          { "kind": "model_id", "model": "google/gemini-3.5-flash-lite" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-r" } },
+          { "kind": "thinking_delta", "text": "Then." },
+          { "kind": "text_delta", "text": "Bye." },
+          { "kind": "model_id", "model": "google/gemini-3.5-flash-lite" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-r" } },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } }
+          }
+        ],
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "First." },
+            { "kind": "text", "text": "Hi." },
+            { "kind": "text", "text": "I can't help with that." },
+            { "kind": "thinking", "text": "Then." },
+            { "kind": "text", "text": "Bye." }
+          ],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": { "provider_receipt": "gen-or-r" }
+        }
+      }
+    },
+    {
       "id": "wire/openrouter/reasoning-text-replayed",
       "description": "Reasoning without an encrypted value goes back as the plain reasoning string; a block signed by another vendor and a redacted block are left out",
       "mode": "unary",

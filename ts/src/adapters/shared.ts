@@ -437,6 +437,7 @@ export class StreamBlocks {
 
   /** Adds text of the block `key`, after a `text_stop` when another text block is still open. */
   push(chunks: StreamingChunk[], key: string, text: string): void {
+    this.#closeText(chunks);
     if (this.#text !== undefined && this.#text !== key) {
       chunks.push({ kind: "text_stop" });
     }
@@ -448,18 +449,48 @@ export class StreamBlocks {
     return this.#text === key;
   }
 
+  /** Leaves no text open when a chunk of another kind follows the last text among the event's `chunks`. */
+  #closeText(chunks: readonly StreamingChunk[]): void {
+    for (const chunk of chunks.toReversed()) {
+      switch (chunk.kind) {
+        case "text_delta":
+          return;
+        case "thinking_delta":
+        case "thinking_signature":
+        case "thinking_encrypted":
+        case "redacted_thinking":
+        case "provider_tool":
+        case "tool_use_start":
+          this.#text = undefined;
+          return;
+        case "text_stop":
+        case "thinking_stop":
+        case "citation":
+        case "tool_use_delta":
+        case "tool_use_signature":
+        case "tool_use_stop":
+        case "message_delta":
+        case "model_id":
+        case "upstream_route":
+          break;
+        default:
+          assertNever(chunk, "unhandled StreamingChunk");
+      }
+    }
+  }
+
   /**
    * Looks at the chunks of one event, whose thinking is of the block `thinking`: a `thinking_stop` goes
    * before it when another thinking block is still open, and a chunk of another kind leaves no block open.
    */
   after(chunks: StreamingChunk[], thinking: number): void {
+    this.#closeText(chunks);
     let stopAt: number | undefined;
     for (const [at, chunk] of chunks.entries()) {
       switch (chunk.kind) {
         case "thinking_delta":
         case "thinking_signature":
         case "thinking_encrypted":
-          this.#text = undefined;
           if (this.#thinking !== undefined && this.#thinking !== thinking) {
             stopAt = at;
           }
@@ -468,9 +499,6 @@ export class StreamBlocks {
         case "redacted_thinking":
         case "provider_tool":
         case "tool_use_start":
-          this.#text = undefined;
-          this.#thinking = undefined;
-          break;
         case "text_delta":
           this.#thinking = undefined;
           break;
