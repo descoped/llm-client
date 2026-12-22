@@ -207,6 +207,9 @@ All notable changes to `descoped/llm-client` are documented here.
   order the schema's map keeps.
 - **Rust, TypeScript, Java and Go:** a request read from JSON whose `schema` or `input_schema` is not a JSON object is
   refused, as Python refuses it.
+- **All five languages:** the probabilities of a decision's answer may add up to `1` within `0.02`. The limit was
+  `1e-6`, so an answer from a server that rounds each probability, as Ollaya does to four decimals, failed as `parse`:
+  three options of a third each add up to 0.9999.
 - **All five languages:** a date in `Retry-After` is read alike everywhere, by RFC 9110. The date decides, also when
   the server names the wrong weekday (Rust and Java gave no hint); a day its month does not have is no hint (Java read
   the last day of it); a leap second is read; a two-digit year is the latest one at most 50 years ahead; and Go no

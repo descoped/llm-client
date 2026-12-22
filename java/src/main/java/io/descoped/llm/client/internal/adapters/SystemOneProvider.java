@@ -55,8 +55,8 @@ public final class SystemOneProvider implements Provider {
     /** TypeSafe's base URL, used when the profile has none. */
     public static final String SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
 
-    /** How far the probabilities of one answer may add up away from 1. */
-    private static final double SUM_TOLERANCE = 1e-6;
+    /** How far the probabilities of one answer may add up away from 1: servers round each of them. */
+    private static final double SUM_TOLERANCE = 0.02;
 
     /**
      * The phrases of an error that says the state does not fit the model: TypeSafe's code,
