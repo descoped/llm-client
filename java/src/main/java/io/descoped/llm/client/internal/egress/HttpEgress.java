@@ -1390,7 +1390,8 @@ public final class HttpEgress implements AutoCloseable {
      * The consumer's side of a stream: pulls the raw body with {@code streamIdle} liveness, has
      * {@link StreamDecoder} turn it into chunks, and owns the attempt's permit, so the release
      * follows what the consumer saw: the end it read (with the decoder's usage), the error it read
-     * (after the chunks before it), or, when it closes the stream first, cancelled.
+     * (after the chunks before it), or, when it closes the stream first, cancelled. A read that
+     * waits when another thread closes the stream fails as cancelled; one after it finds the end.
      *
      * @param <C> the chunks of the stream
      */
@@ -1404,6 +1405,7 @@ public final class HttpEgress implements AutoCloseable {
         /** The error the body ended the stream with, thrown once the chunks before it are out. */
         private @Nullable LlmProviderError failure;
         private boolean finished;
+        private volatile boolean closed;
 
         DecodedStream(
                 StreamHead head,
@@ -1420,10 +1422,14 @@ public final class HttpEgress implements AutoCloseable {
         }
 
         public Optional<C> next() {
+            boolean closedBefore = closed;
             while (true) {
                 if (cancel.isCancelled()) {
                     close();
                     throw new LlmProviderError.Cancelled().toException();
+                }
+                if (closedBefore) {
+                    return Optional.empty();
                 }
                 if (!pending.isEmpty()) {
                     return Optional.of(pending.removeFirst());
@@ -1436,6 +1442,10 @@ public final class HttpEgress implements AutoCloseable {
                 }
 
                 RawItem item = rawStream.poll(idleTimeout.toNanos(), cancel);
+                if (closed) {
+                    // The answer was cut off, which is not its end.
+                    throw new LlmProviderError.Cancelled().toException();
+                }
                 if (item == null) {
                     throw fail(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.STREAM_IDLE));
                 }
@@ -1485,9 +1495,7 @@ public final class HttpEgress implements AutoCloseable {
         }
 
         public void close() {
-            finished = true;
-            failure = null;
-            pending.clear();
+            closed = true;
             rawStream.cancel();
             permit.releaseCancelled();
         }

@@ -556,6 +556,7 @@ function observedStream<C>(
     [Symbol.asyncIterator](): AsyncIterator<C> {
       const it = inner[Symbol.asyncIterator]();
       let finished = false;
+      let closed = false;
       let firstOutputMs: number | undefined;
       // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
       let usage = reading.noUsage;
@@ -580,11 +581,15 @@ function observedStream<C>(
             }
             return result;
           } catch (err) {
-            settle("error", err);
+            // A read that the close ended is no error of the call.
+            if (!closed) {
+              settle("error", err);
+            }
             throw err;
           }
         },
         async return(value?: unknown): Promise<IteratorResult<C>> {
+          closed = true;
           try {
             if (it.return !== undefined) {
               return await it.return(value);

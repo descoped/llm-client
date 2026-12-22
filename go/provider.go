@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -164,6 +165,7 @@ var chatChunks = chunkKind[StreamingChunk]{
 type chunkReader[C any] struct {
 	ctx       context.Context // the caller's: once done, nothing but cancelled is delivered
 	done      bool            // the stream ended (EOF, an error or cancelled)
+	closed    atomic.Bool     // Close was called, by any goroutine
 	ch        <-chan chunkItem[C]
 	closeOnce sync.Once
 	closeFn   func()
@@ -248,8 +250,9 @@ func (s *chunkReader[C]) observe(call *observedCall) {
 
 // receive takes the next item, biased towards the caller's cancellation: once the caller's context is done, it
 // returns cancelled instead of a chunk already buffered or another error (spec §1.7). After the end it stays ended.
+// A close while it waits cuts the answer off, which is not its end: that is cancelled too.
 func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
-	if s.done {
+	if s.done || s.closed.Load() {
 		return chunkItem[C]{}, false
 	}
 	cancelled := chunkItem[C]{err: NewCancelledError()}
@@ -264,7 +267,7 @@ func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
 			panic(item.panicked)
 		}
 		s.done = !ok || item.err != nil
-		if s.ctx.Err() != nil {
+		if s.ctx.Err() != nil || s.closed.Load() {
 			s.done = true
 			return cancelled, true
 		}
@@ -298,9 +301,9 @@ func (s *chunkReader[C]) sawChunk(chunk C) {
 }
 
 // ended reports the end of an observed stream's call; the first report wins, so a Close() after the
-// stream ended does not turn it into an abandoned one.
+// stream ended does not turn it into an abandoned one. Once closed, only close reports.
 func (s *chunkReader[C]) ended(outcome CallOutcome, err error) {
-	if s.watch != nil {
+	if s.watch != nil && (outcome == CallOutcomeAbandoned || !s.closed.Load()) {
 		s.watch.finish(outcome, err)
 	}
 }
@@ -330,6 +333,7 @@ func (s *chunkReader[C]) all() iter.Seq2[C, error] {
 
 func (s *chunkReader[C]) close() error {
 	s.closeOnce.Do(func() {
+		s.closed.Store(true)
 		if s.closeFn != nil {
 			s.closeFn()
 		}

@@ -1308,6 +1308,8 @@ export class HttpEgress {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let readerDone = false;
     let teardownPromise: Promise<void> | undefined;
+    // Closed by the consumer, which may have a read waiting.
+    let closed = false;
     // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
     let usage = reading.noUsage;
 
@@ -1392,6 +1394,10 @@ export class HttpEgress {
             throw LlmClientError.cancelled();
           }
           const readResult = await readChunkWithIdleAndCancel(reader, controller, idleMs, signal);
+          if (closed) {
+            // The answer was cut off, which is not its end.
+            throw LlmClientError.cancelled();
+          }
           if (readResult.done) {
             readerDone = true;
             break;
@@ -1419,24 +1425,19 @@ export class HttpEgress {
     const stream: AsyncIterable<C> = {
       [Symbol.asyncIterator](): AsyncIterator<C> {
         const inner = generate();
-        let started = false;
         // The iterator keeps the stream reachable, so a stream is only collected when no iterator of it is.
         const iterator: AsyncIterator<C> & { readonly owner: AsyncIterable<C> } = {
           owner: stream,
-          next(): Promise<IteratorResult<C>> {
-            started = true;
-            return inner.next();
-          },
+          next: () => inner.next(),
+          // The generator takes a close only after the read it waits in: the teardown ends that read.
           async return(value?: unknown): Promise<IteratorResult<C>> {
-            if (!started) {
-              await teardown();
-            }
+            closed = true;
+            await teardown();
             return inner.return(value as undefined);
           },
           async throw(err?: unknown): Promise<IteratorResult<C>> {
-            if (!started) {
-              await teardown();
-            }
+            closed = true;
+            await teardown();
             return inner.throw(err);
           },
         };

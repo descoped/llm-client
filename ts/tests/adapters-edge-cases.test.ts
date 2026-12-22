@@ -719,6 +719,44 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     }
   });
 
+  it("ends a read that waits when the stream is closed as cancelled, and the call as abandoned", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n');
+      },
+      async (baseUrl) => {
+        const outcomes: string[] = [];
+        const profile = ProviderProfile.create({
+          id: "local",
+          kind: "openai_compatible",
+          base_url: baseUrl,
+        });
+        using provider = createProvider(profile, null, {
+          observer: { onAttemptEnd: () => {}, onCallEnd: (event) => outcomes.push(event.outcome) },
+        });
+        const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] });
+        const stream = await provider.chat!.dispatchStream(request);
+        const iterator = stream[Symbol.asyncIterator]();
+        const waiting = (async (): Promise<string> => {
+          try {
+            while ((await iterator.next()).done !== true) {
+              // Reads until the stream ends.
+            }
+            return "the end";
+          } catch (err) {
+            return (err as LlmClientError).error.kind;
+          }
+        })();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await iterator.return!();
+        expect(await waiting).toBe("cancelled");
+        expect(await iterator.next()).toEqual({ done: true, value: undefined });
+        expect(outcomes).toEqual(["abandoned"]);
+      },
+    );
+  }, 5_000);
+
   it("reads the first of repeated headers as the delay hint", () => {
     expect(parseDelayHint({ "retry-after": ["3", "60"] }, 0)).toBe(3_000);
     expect(parseDelayHint({ "Retry-After-Ms": ["250", "9"], "Retry-After": "1" }, 0)).toBe(250);

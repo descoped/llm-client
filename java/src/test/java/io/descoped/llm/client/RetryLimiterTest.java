@@ -26,9 +26,11 @@ import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.limiter.Permit;
 import io.descoped.llm.client.observer.AttemptEndEvent;
 import io.descoped.llm.client.observer.CallEndEvent;
+import io.descoped.llm.client.observer.CallOutcome;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
 import io.descoped.llm.client.observer.RetrySource;
+import io.descoped.llm.client.streaming.ChunkStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -97,6 +99,67 @@ final class RetryLimiterTest {
         while (limiter.snapshot(call("m")).waiting() != waiting) {
             assertTrue(System.nanoTime() < deadline, "the waiter never queued");
             Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void closingAStreamEndsAWaitingReadAsCancelledAndTheCallAsAbandoned() throws Exception {
+        List<CallOutcome> outcomes = new CopyOnWriteArrayList<>();
+        LlmObserver observer =
+                new LlmObserver() {
+                    @Override
+                    public void onCallEnd(CallEndEvent event) {
+                        outcomes.add(event.outcome());
+                    }
+                };
+        String head =
+                """
+                HTTP/1.1 200 OK\r
+                content-type: text/event-stream\r
+                connection: close\r
+                \r
+                data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}
+
+                """;
+        try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getLoopbackAddress());
+                ExecutorService threads = Executors.newCachedThreadPool()) {
+            Future<?> served =
+                    threads.submit(
+                            () -> {
+                                try (Socket socket = listener.accept()) {
+                                    readRequest(socket.getInputStream());
+                                    socket.getOutputStream().write(head.getBytes(StandardCharsets.UTF_8));
+                                    // Silent until the client closes the connection.
+                                    return socket.getInputStream().read();
+                                }
+                            });
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl("http://127.0.0.1:" + listener.getLocalPort())
+                                    .build());
+            LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+            try (Provider provider =
+                    LlmProviders.create(profile, null, ClientOptions.builder().observer(observer).build())) {
+                ChunkStream stream = provider.chat().orElseThrow().dispatchStream(request);
+                Future<?> reader =
+                        threads.submit(
+                                () -> {
+                                    while (stream.next().isPresent()) {
+                                        // Reads until the stream ends.
+                                    }
+                                });
+                Thread.sleep(200);
+                stream.close();
+                ExecutionException ex =
+                        assertThrows(ExecutionException.class, () -> reader.get(5, TimeUnit.SECONDS));
+                LlmProviderException failure =
+                        assertInstanceOf(LlmProviderException.class, ex.getCause());
+                assertEquals("cancelled", failure.error().kind());
+                assertTrue(stream.next().isEmpty());
+                assertEquals(List.of(CallOutcome.ABANDONED), outcomes);
+            }
+            served.get(5, TimeUnit.SECONDS);
         }
     }
 
@@ -359,23 +422,26 @@ final class RetryLimiterTest {
         answerRaw(listener, answer.toByteArray());
     }
 
+    private static void readRequest(InputStream in) throws Exception {
+        StringBuilder head = new StringBuilder();
+        while (head.indexOf("\r\n\r\n") < 0) {
+            int b = in.read();
+            assertTrue(b >= 0, "the request ended early");
+            head.append((char) b);
+        }
+        int length =
+                head.toString()
+                        .lines()
+                        .filter(l -> l.regionMatches(true, 0, "content-length:", 0, 15))
+                        .mapToInt(l -> Integer.parseInt(l.substring(15).trim()))
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals(length, in.readNBytes(length).length);
+    }
+
     private static void answerRaw(ServerSocket listener, byte[] answer) throws Exception {
         try (Socket conn = listener.accept()) {
-            InputStream in = conn.getInputStream();
-            StringBuilder head = new StringBuilder();
-            while (head.indexOf("\r\n\r\n") < 0) {
-                int b = in.read();
-                assertTrue(b >= 0, "the request ended early");
-                head.append((char) b);
-            }
-            int length =
-                    head.toString()
-                            .lines()
-                            .filter(l -> l.regionMatches(true, 0, "content-length:", 0, 15))
-                            .mapToInt(l -> Integer.parseInt(l.substring(15).trim()))
-                            .findFirst()
-                            .orElseThrow();
-            assertEquals(length, in.readNBytes(length).length);
+            readRequest(conn.getInputStream());
             OutputStream out = conn.getOutputStream();
             out.write(answer);
             out.flush();
