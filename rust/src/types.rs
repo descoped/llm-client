@@ -46,6 +46,12 @@ pub enum Role {
     Assistant,
 }
 
+closed_names!(Role, "role", {
+    System => "system",
+    User => "user",
+    Assistant => "assistant",
+});
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
@@ -681,6 +687,12 @@ pub enum ComputerEnvironment {
     Desktop,
 }
 
+closed_names!(ComputerEnvironment, "computer environment", {
+    Browser => "browser",
+    Mobile => "mobile",
+    Desktop => "desktop",
+});
+
 /// An approximate place to search from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -760,19 +772,15 @@ pub enum ReasoningEffort {
     Max,
 }
 
-impl ReasoningEffort {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Minimal => "minimal",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Xhigh => "xhigh",
-            Self::Max => "max",
-        }
-    }
-}
+closed_names!(ReasoningEffort, "reasoning effort", {
+    None => "none",
+    Minimal => "minimal",
+    Low => "low",
+    Medium => "medium",
+    High => "high",
+    Xhigh => "xhigh",
+    Max => "max",
+});
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1226,14 +1234,10 @@ pub enum ImageBackground {
     Transparent,
 }
 
-impl ImageBackground {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Opaque => "opaque",
-            Self::Transparent => "transparent",
-        }
-    }
-}
+closed_names!(ImageBackground, "image background", {
+    Opaque => "opaque",
+    Transparent => "transparent",
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1243,15 +1247,11 @@ pub enum ImageFormat {
     Webp,
 }
 
-impl ImageFormat {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Png => "png",
-            Self::Jpeg => "jpeg",
-            Self::Webp => "webp",
-        }
-    }
-}
+closed_names!(ImageFormat, "image format", {
+    Png => "png",
+    Jpeg => "jpeg",
+    Webp => "webp",
+});
 
 /// An image to make or to change with `ImageGenerator::generate_image` (`spec/v0.3.md` §7.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1449,15 +1449,13 @@ pub enum SpeechFormat {
     Mp3,
 }
 
-impl SpeechFormat {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Wav => "wav",
-            Self::Pcm => "pcm",
-            Self::Mp3 => "mp3",
-        }
-    }
+closed_names!(SpeechFormat, "speech format", {
+    Wav => "wav",
+    Pcm => "pcm",
+    Mp3 => "mp3",
+});
 
+impl SpeechFormat {
     /// The media type of the format, for an answer that does not state one.
     pub(crate) fn media_type(self) -> &'static str {
         match self {
@@ -1786,6 +1784,20 @@ pub enum ChatCapability {
     ToolSearch,
     ComputerUse,
 }
+
+closed_names!(ChatCapability, "capability", {
+    Streaming => "streaming",
+    ToolUse => "tool_use",
+    StructuredOutputs => "structured_outputs",
+    PromptCaching => "prompt_caching",
+    WebSearch => "web_search",
+    WebFetch => "web_fetch",
+    CodeExecution => "code_execution",
+    FileSearch => "file_search",
+    Mcp => "mcp",
+    ToolSearch => "tool_search",
+    ComputerUse => "computer_use",
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

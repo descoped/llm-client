@@ -11,21 +11,11 @@ pub enum UpstreamTimeoutPhase {
     StreamIdle,
 }
 
-impl UpstreamTimeoutPhase {
-    pub const ALL: [UpstreamTimeoutPhase; 3] = [
-        UpstreamTimeoutPhase::RequestDeadline,
-        UpstreamTimeoutPhase::AwaitingResponse,
-        UpstreamTimeoutPhase::StreamIdle,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::RequestDeadline => "request_deadline",
-            Self::AwaitingResponse => "awaiting_response",
-            Self::StreamIdle => "stream_idle",
-        }
-    }
-}
+closed_names!(UpstreamTimeoutPhase, "timeout phase", {
+    RequestDeadline => "request_deadline",
+    AwaitingResponse => "awaiting_response",
+    StreamIdle => "stream_idle",
+});
 
 /// Why a call ended as `rate_limited` (`spec/v0.3.md` §2.6, §6.2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -40,21 +30,11 @@ pub enum RateLimitReason {
     Limiter,
 }
 
-impl RateLimitReason {
-    pub const ALL: [RateLimitReason; 3] = [
-        RateLimitReason::Rate,
-        RateLimitReason::Quota,
-        RateLimitReason::Limiter,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Rate => "rate",
-            Self::Quota => "quota",
-            Self::Limiter => "limiter",
-        }
-    }
-}
+closed_names!(RateLimitReason, "rate limit reason", {
+    Rate => "rate",
+    Quota => "quota",
+    Limiter => "limiter",
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

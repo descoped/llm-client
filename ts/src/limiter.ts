@@ -69,6 +69,8 @@ export type AimdKey =
   /** The profile id. */
   | "provider";
 
+export const ALL_AIMD_KEYS: readonly AimdKey[] = ["provider_model", "provider"];
+
 /** The parameters of `AimdCore` and `AimdLimiter` (§6.2.6); every field is optional. */
 export interface AimdParams {
   readonly key?: AimdKey;

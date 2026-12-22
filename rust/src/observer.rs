@@ -51,6 +51,18 @@ pub enum Operation {
     Decide,
 }
 
+closed_names!(Operation, "operation", {
+    Dispatch => "dispatch",
+    DispatchStream => "dispatch_stream",
+    ListModels => "list_models",
+    Embed => "embed",
+    Transcribe => "transcribe",
+    GenerateImage => "generate_image",
+    GenerateSpeech => "generate_speech",
+    GenerateSpeechStream => "generate_speech_stream",
+    Decide => "decide",
+});
+
 /// The wait the retry policy decided on after an attempt (§6.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RetryWait {
@@ -89,6 +101,12 @@ pub enum CallOutcome {
     /// A stream closed or dropped before it ended.
     Abandoned,
 }
+
+closed_names!(CallOutcome, "call outcome", {
+    Ok => "ok",
+    Error => "error",
+    Abandoned => "abandoned",
+});
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CallEndEvent {

@@ -4,6 +4,15 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+- **Rust:** every closed enum is read from its name with `str::parse`, writes it with `as_str`, and lists its values in
+  `ALL`, for example `"high".parse::<ReasoningEffort>()`. An unknown name is a `configuration` error that lists the
+  names there are. Before, only some of the enums had `as_str` or `ALL`, and none could be parsed without `serde_json`.
+- **TypeScript and Go:** the lists that were missing are there: `ALL_IMAGE_FORMATS`, `ALL_IMAGE_BACKGROUNDS`,
+  `ALL_SPEECH_FORMATS` and `ALL_AIMD_KEYS` in TypeScript, `AllImageFormats`, `AllImageBackgrounds` and
+  `AllSpeechFormats` in Go.
+- **Documentation:** the reasoning page says that reasoning is paid from `max_tokens` and how to see it, the retries
+  page has timeouts for interactive use, and the names page shows how each language reads a closed vocabulary by name.
+
 ## 0.3.0 - 2026-12-22
 
 Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry

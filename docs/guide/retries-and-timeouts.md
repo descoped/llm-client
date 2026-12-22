@@ -38,6 +38,27 @@ years) with `configuration` because egress tracks elapsed time in signed 64-bit 
 above `2^31 - 1` ms (~24.8 days) to prevent Node.js 32-bit timer overflow. In Go, a zero duration selects the default;
 negative durations are rejected.
 
+### Timeouts for interactive use
+
+The defaults leave room for a model that reasons for minutes. When a person waits for the answer, set all four and
+shorten the retries, because a call waits up to `max_retry_after` for each one:
+
+```python
+from descoped_llm_client import ClientOptions, RateLimitRetry
+
+interactive = ClientOptions(
+    connect_timeout=5.0,
+    unary_deadline=60.0,
+    awaiting_response=30.0,
+    stream_idle=30.0,
+    retry_policy=RateLimitRetry(max_retries=2, max_retry_after=10.0),
+)
+```
+
+`unary_deadline` covers the whole call, its retries included, and does not apply to a stream. A stream shows text as it
+arrives and may run as long as it keeps sending, so it suits long answers. A provider has one set of options: create a
+second provider for batch work that needs the longer limits.
+
 ## Attempt lifecycle
 
 Every `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, `generate_speech`,

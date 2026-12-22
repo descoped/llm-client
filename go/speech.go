@@ -148,6 +148,11 @@ const (
 	SpeechFormatMP3 SpeechFormat = "mp3"
 )
 
+// AllSpeechFormats returns every closed variant of SpeechFormat.
+func AllSpeechFormats() []SpeechFormat {
+	return []SpeechFormat{SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3}
+}
+
 func (f SpeechFormat) IsValid() bool {
 	switch f {
 	case SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3:

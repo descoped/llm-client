@@ -77,6 +77,11 @@ pub enum AimdKey {
     Provider,
 }
 
+closed_names!(AimdKey, "limiter key", {
+    ProviderModel => "provider_model",
+    Provider => "provider",
+});
+
 /// The parameters of `AimdCore` and `AimdLimiter` (§6.2.6).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AimdParams {

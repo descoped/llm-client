@@ -81,6 +81,33 @@ Observed output from `println!("credential: {cred}")`:
 credential: <redacted:api_key>
 ```
 
+## Closed enums from configuration
+
+Every closed enum reads its name with `str::parse`, writes it with `as_str`, and lists its values in `ALL`. A name that
+does not exist is `LlmProviderError::Configuration`, and the message lists the names that do:
+
+```rust
+use descoped_llm_client::{LlmProviderError, ProviderKind, ReasoningEffort};
+
+fn settings(kind: &str, effort: &str) -> Result<(ProviderKind, ReasoningEffort), LlmProviderError> {
+    Ok((kind.parse()?, effort.parse()?))
+}
+
+fn main() {
+    println!("{:?}", settings("anthropic", "high"));
+    if let Err(error) = settings("anthropic", "hgih") {
+        println!("{error}");
+    }
+}
+```
+
+Observed output:
+
+```text
+Ok((Anthropic, High))
+configuration error: unknown reasoning effort "hgih": expected one of none, minimal, low, medium, high, xhigh, max
+```
+
 ## Requests and responses
 
 See [Requests](requests.md) and [Responses](responses.md) for message roles, preflight rules, and response layout.

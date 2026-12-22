@@ -93,6 +93,7 @@ export { assertNever } from "./exhaustive.js";
 export {
   AimdCore,
   AimdLimiter,
+  ALL_AIMD_KEYS,
   DEFAULT_DECREASE_FACTOR,
   DEFAULT_HINTED_DECREASE_FACTOR,
   DEFAULT_INITIAL_LIMIT,
@@ -196,6 +197,9 @@ export {
 } from "./sse.js";
 export {
   ALL_COMPUTER_ENVIRONMENTS,
+  ALL_IMAGE_BACKGROUNDS,
+  ALL_IMAGE_FORMATS,
+  ALL_SPEECH_FORMATS,
   ALL_CHAT_CAPABILITIES,
   ALL_REASONING_EFFORTS,
   ALL_ROLES,

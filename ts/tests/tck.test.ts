@@ -6,6 +6,10 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  ALL_AIMD_KEYS,
+  ALL_IMAGE_BACKGROUNDS,
+  ALL_IMAGE_FORMATS,
+  ALL_SPEECH_FORMATS,
   ALL_PROVIDER_AUTH_MODES,
   ALL_CHAT_CAPABILITIES,
   ALL_QUESTION_TYPES,
@@ -3000,6 +3004,44 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
           break;
         default:
           assertNever(a);
+      }
+    }
+    for (const key of ALL_AIMD_KEYS) {
+      switch (key) {
+        case "provider_model":
+        case "provider":
+          break;
+        default:
+          assertNever(key);
+      }
+    }
+    for (const background of ALL_IMAGE_BACKGROUNDS) {
+      switch (background) {
+        case "opaque":
+        case "transparent":
+          break;
+        default:
+          assertNever(background);
+      }
+    }
+    for (const format of ALL_IMAGE_FORMATS) {
+      switch (format) {
+        case "png":
+        case "jpeg":
+        case "webp":
+          break;
+        default:
+          assertNever(format);
+      }
+    }
+    for (const format of ALL_SPEECH_FORMATS) {
+      switch (format) {
+        case "wav":
+        case "pcm":
+        case "mp3":
+          break;
+        default:
+          assertNever(format);
       }
     }
     for (const e of ALL_REASONING_EFFORTS) {

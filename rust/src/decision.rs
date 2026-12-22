@@ -249,17 +249,11 @@ pub enum QuestionType {
     Score,
 }
 
-impl QuestionType {
-    pub const ALL: [QuestionType; 3] = [Self::YesNo, Self::Choice, Self::Score];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::YesNo => "yes_no",
-            Self::Choice => "choice",
-            Self::Score => "score",
-        }
-    }
-}
+closed_names!(QuestionType, "question type", {
+    YesNo => "yes_no",
+    Choice => "choice",
+    Score => "score",
+});
 
 /// What a provider's wire can send. The provider kind decides it, never a model name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

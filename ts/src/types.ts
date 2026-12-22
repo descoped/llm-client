@@ -1732,7 +1732,11 @@ export interface ImageSize {
 
 export type ImageBackground = "opaque" | "transparent";
 
+export const ALL_IMAGE_BACKGROUNDS: readonly ImageBackground[] = ["opaque", "transparent"];
+
 export type ImageFormat = "png" | "jpeg" | "webp";
+
+export const ALL_IMAGE_FORMATS: readonly ImageFormat[] = ["png", "jpeg", "webp"];
 
 /** An image to make or to change with `ImageGenerator.generateImage` (`spec/v0.3.md` §7.4). */
 export interface ImageRequest {
@@ -1795,8 +1799,6 @@ const IMAGE_REQUEST_KEYS = new Set([
   "provider_options",
 ]);
 const IMAGE_SIZE_KEYS = new Set(["width", "height"]);
-const IMAGE_BACKGROUNDS = ["opaque", "transparent"] as const satisfies readonly ImageBackground[];
-const IMAGE_FORMATS = ["png", "jpeg", "webp"] as const satisfies readonly ImageFormat[];
 
 function parseImageSize(value: unknown): ImageSize {
   const label = "ImageSize";
@@ -1831,8 +1833,8 @@ export function parseImageRequest(value: unknown): ImageRequest {
     throw LlmClientError.configuration("ImageRequest.images must be an array");
   }
   const size = obj["size"];
-  const background = oneOf("background", IMAGE_BACKGROUNDS);
-  const output_format = oneOf("output_format", IMAGE_FORMATS);
+  const background = oneOf("background", ALL_IMAGE_BACKGROUNDS);
+  const output_format = oneOf("output_format", ALL_IMAGE_FORMATS);
   const count = optionalNonNegInt(obj, "count", label);
   const seed = optionalNonNegInt(obj, "seed", label);
   return {
@@ -1853,6 +1855,8 @@ export function parseImageRequest(value: unknown): ImageRequest {
 
 /** The audio format of a speech request; `pcm` is 16-bit samples without a header. */
 export type SpeechFormat = "wav" | "pcm" | "mp3";
+
+export const ALL_SPEECH_FORMATS: readonly SpeechFormat[] = ["wav", "pcm", "mp3"];
 
 /** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.3.md` §7.5). */
 export interface SpeechRequest {
@@ -1915,16 +1919,15 @@ const SPEECH_REQUEST_KEYS = new Set([
   "speed",
   "provider_options",
 ]);
-const SPEECH_FORMATS = ["wav", "pcm", "mp3"] as const satisfies readonly SpeechFormat[];
 
 export function parseSpeechRequest(value: unknown): SpeechRequest {
   const label = "SpeechRequest";
   const obj = assertObject(value, label);
   rejectUnknownKeys(obj, SPEECH_REQUEST_KEYS, label);
   const found = requireString(obj, "format", label);
-  const format = SPEECH_FORMATS.find((name) => name === found);
+  const format = ALL_SPEECH_FORMATS.find((name) => name === found);
   if (format === undefined) {
-    throw LlmClientError.configuration(`${label}.format must be one of ${SPEECH_FORMATS.join(", ")}`);
+    throw LlmClientError.configuration(`${label}.format must be one of ${ALL_SPEECH_FORMATS.join(", ")}`);
   }
   const voice = optionalString(obj, "voice", label);
   const instructions = optionalString(obj, "instructions", label);
