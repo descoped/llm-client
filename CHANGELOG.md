@@ -75,6 +75,8 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Rust, TypeScript and Java:** a `400` from an OpenAI-compatible server whose body is JSON but not an object, such as
   a bare string, is `status` with its text, as in Python and Go, also when the text names a context length. It was
   `context_exceeded`.
+- **Releases:** a release stops when an OpenTelemetry package uses a name that the lowest client it accepts does not
+  have, and the Go package is also built against that client from the module proxy before it is tagged.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 
