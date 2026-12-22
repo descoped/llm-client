@@ -60,10 +60,10 @@ runs it on the tag before it builds anything, and refuses a package the line doe
    - **Go OpenTelemetry** (`github.com/descoped/llm-client/otel/go` via tag `otel/go/v<version>`):
      `.github/workflows/publish-otel-go.yml` (environment `go`)
 
-Each OpenTelemetry package requires the client from the first version whose attempt event names its provider (in Go
-also the first whose observer gets the caller's context), not the version it is released with: in `otel/rust/Cargo.toml`
-the version beside the path, in `otel/ts/package.json` the peer dependency, in `otel/python/pyproject.toml` the
-dependency, in `otel/java/pom.xml` the property `llm-client.version`, and in `otel/go/go.mod` the `require` (its
+Each OpenTelemetry package requires the client from the first version that has every name its observer uses, such as an
+operation or a provider kind, not the version it is released with: in `otel/rust/Cargo.toml` the version beside the
+path, in `otel/ts/package.json` the peer dependency, in `otel/python/pyproject.toml` the dependency, in
+`otel/java/pom.xml` the property `llm-client.version`, and in `otel/go/go.mod` the `require` (its
 `replace` builds against the client beside it, and a module that depends on it ignores the `replace`). Each is built
 and tested against the client in this repository. The Rust and Go packages are verified against the client on its
 registry, so a release that publishes the Rust or Go client publishes it before the OpenTelemetry package.
@@ -108,8 +108,15 @@ publishing.
   `otel/java/pom.xml` carries `<version>` itself, as a `Cargo.toml` does.) For a minor or major version the same PR also
   moves the Rust OpenTelemetry package's requirement on the client to `<version>`: Cargo reads a `0.x` requirement as
   that minor version only, and checks it against the client beside it. The other four OpenTelemetry packages keep their
+<<<<<<< HEAD
   lowest client (`client_floor` in `check-release.sh`). The same PR moves the install lines of the published packages to
   the new version (the table in `README.md`, `rust/README.md`, `java/README.md`, `go/README.md`).
+=======
+  lowest client (`client_floor` in `check-release.sh`), unless an observer now uses a name that client lacks: then the
+  same PR moves `client_floor` and the four manifests to `<version>`, and `just release-check` fails until it does. The
+  same PR moves the install lines of the published packages to the new version (the table in `README.md`,
+  `java/README.md`, `go/README.md`).
+>>>>>>> origin/main
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
