@@ -144,7 +144,8 @@ All notable changes to `descoped/llm-client` are documented here.
     status.
   - A prompt that is too long is `context_exceeded` also in SGLang's words and with the error type older llama.cpp
     sends, and OpenRouter's `context_length_exceeded` is one whatever the code and the message say.
-  - A `usage` that is `null` counts as absent, and an Anthropic `message_delta` without one keeps the counts of
+  - A `usage` that is `null` or no object counts as absent. At the end of a Responses stream a list, a string or a
+    number there gave a usage of zero, except in Go. An Anthropic `message_delta` without one keeps the counts of
     `message_start`.
   - A Responses stream whose last event has no `status` takes it from the event's name, so an answer with a tool call
     ends as `tool_use`, and the item of a tool that OpenAI runs is passed on also when no event had added it.
@@ -160,8 +161,9 @@ All notable changes to `descoped/llm-client` are documented here.
   - An Anthropic thinking block with no text and no signature is left out in `dispatch` too.
   - Tool arguments that are neither a string, `null` nor absent are `parse`. They became an empty input, in `dispatch`
     and on a stream.
-  - A piece of tool arguments for a call that has ended, or never started, is `parse` on Chat Completions and
-    Responses. It was dropped or added to another call. A Chat Completions call without a name is no longer a call
+  - A piece of tool arguments for a call that has ended, or never started, is `parse` on Chat Completions, Responses
+    and Anthropic. It was dropped or added to another call. On Anthropic each piece goes to the call its index names,
+    also when a server tool's call is open beside it. A Chat Completions call without a name is no longer a call
     with an empty name: it is left out, or `parse` when it has arguments.
   - A Responses stream that brings no delta for a call's arguments, a text, a refusal or a reasoning summary takes them
     from the event that ends them, and an item that no event announced is read there too. The arguments became an empty
@@ -173,12 +175,24 @@ All notable changes to `descoped/llm-client` are documented here.
   - An Anthropic answer without a `stop_reason`, a Gemini one without a `finishReason`, and a Gemini one with neither a
     candidate nor a `blockReason` is `parse` in `dispatch` too, also when the field is empty. They were `end_turn`: both
     vendors leave the field out only of an answer that is not finished.
+  - An Anthropic call that is followed by an empty text or an unknown block in an answer that ends at `max_tokens` is
+    kept in `dispatch` too. It was taken for the call that was cut off.
+  - Gemini's `args` of a call that are not an object are `parse` on a stream too, as in Java. The other languages passed
+    them on as the call's arguments.
   - An Anthropic answer with a tool call whose `stop_reason` is `end_turn` ends as `tool_use` in `dispatch` too.
   - A token count that a later `usage` of a Gemini or Chat Completions stream, Gemini's speech stream too, leaves out
     keeps its value. It became zero, or absent on the speech stream.
   - An empty `cost` from OpenRouter counts as absent; it was an empty `settled_cost_usd`, except in Go.
   - A Responses answer whose status is `queued`, `in_progress`, `cancelled` or unknown is `parse`. It was an empty or
     partial answer that ended as `end_turn`, also with `background: true` in the provider options.
+- **All five languages:** embeddings, transcription, images and speech of Gemini read an answer as its chat does. An
+  `error` object in a `2xx` body is that error, classified, so a `503` there is `transient`; it was `parse`. A
+  transcript, an image or speech without a `finishReason` is `parse`, on the speech stream when it ends without one: it
+  is not finished, and was given as a whole answer.
+- **All five languages:** an event of Gemini's speech stream that fails gives none of its audio; the parts before the
+  bad one were given. The audio of earlier events is still given before the error.
+- **Python:** a speech answer whose body is not valid JSON, such as one with `NaN`, is no longer read for an `error`
+  object.
 - **TypeScript, Python, Java and Go:** a vendor's JSON that writes a lone surrogate as an escape (`"\ud800"`) anywhere
   is malformed, as in Rust: an answer or a stream event is `parse`, a tool call's arguments are `invalid_tool_args` or
   `parse`, `parse_json` refuses it, and an error body is taken as text

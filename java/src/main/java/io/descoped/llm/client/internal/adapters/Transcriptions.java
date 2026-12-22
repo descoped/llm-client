@@ -239,8 +239,7 @@ final class Transcriptions {
      * @param finishReason maps Gemini's reasons, {@code null} included
      */
     static TranscriptionResponse readGemini(
-            byte[] body, Function<@Nullable String, FinishReason> finishReason) {
-        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "transcription");
+            JsonValue.JsonObject answer, Function<String, FinishReason> finishReason) {
         JsonValue.JsonObject candidate =
                 AdapterSupport.finishedGeminiCandidate(answer, "transcription", finishReason);
         List<TranscriptSegment> segments = new ArrayList<>();

@@ -576,8 +576,8 @@ func parseOpenAIImages(raw []byte, model string, isOpenRouter bool) (*ImageRespo
 	return resp, nil
 }
 
-func parseGeminiImages(raw []byte, _ string) (*ImageResponse, error) {
-	answer, err := readAnswer(raw, "image")
+func parseGeminiImages(raw []byte, model string) (*ImageResponse, error) {
+	answer, err := readGeminiAnswer(raw, "image", model)
 	if err != nil {
 		return nil, err
 	}

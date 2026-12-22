@@ -34,7 +34,7 @@ from descoped_llm_client.adapters._embeddings import (
     HttpEmbedder,
     gemini_body,
     gemini_text_too_long,
-    parse_gemini_embeddings,
+    read_gemini_embeddings,
 )
 from descoped_llm_client.adapters._images import (
     HttpImageGenerator,
@@ -54,7 +54,7 @@ from descoped_llm_client.adapters._speech import (
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     TranscriptionConnection,
-    parse_gemini_transcript,
+    read_gemini_transcript,
 )
 from descoped_llm_client.adapters._transcription import gemini_body as gemini_transcription_body
 from descoped_llm_client.aggregator import cite_last_text
@@ -306,7 +306,9 @@ class GeminiProvider(Provider):
                 body=gemini_body,
                 text_too_long=gemini_text_too_long,
                 classify_error=_classify_gemini_error,
-                read=parse_gemini_embeddings,
+                read=lambda raw_body, request: read_gemini_embeddings(
+                    _read_gemini_answer(raw_body, "embeddings", request.model), request
+                ),
             )
         )
 
@@ -323,8 +325,8 @@ class GeminiProvider(Provider):
                 headers=self._auth_headers,
                 body=gemini_transcription_body,
                 classify_error=_classify_gemini_error,
-                read=lambda raw_body, _model: parse_gemini_transcript(
-                    raw_body, _map_gemini_finish_reason
+                read=lambda raw_body, model: read_gemini_transcript(
+                    _read_gemini_answer(raw_body, "transcription", model), _map_gemini_finish_reason
                 ),
             )
         )
@@ -342,8 +344,8 @@ class GeminiProvider(Provider):
                 headers=self._auth_headers,
                 body=gemini_image_body,
                 classify_error=_classify_gemini_error,
-                read=lambda raw_body, _model: read_gemini_images(
-                    read_answer(raw_body, "image"), _map_gemini_finish_reason
+                read=lambda raw_body, model: read_gemini_images(
+                    _read_gemini_answer(raw_body, "image", model), _map_gemini_finish_reason
                 ),
             )
         )
@@ -361,8 +363,9 @@ class GeminiProvider(Provider):
                 headers=self._auth_headers,
                 body=gemini_speech_body,
                 classify_error=_classify_gemini_error,
-                read=lambda _content_type, raw_body, _request: read_gemini_speech(
-                    read_answer(raw_body, "speech"), _map_gemini_finish_reason
+                read=lambda _content_type, raw_body, request: read_gemini_speech(
+                    _read_gemini_answer(raw_body, "speech", request.model),
+                    _map_gemini_finish_reason,
                 ),
                 streaming=SpeechStreaming(
                     url=lambda request: self._endpoint_url(request.model, stream=True),
@@ -381,7 +384,7 @@ class GeminiProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            return _parse_gemini_body(read_answer(raw_body, "Gemini"), model)
+            return _parse_gemini_body(_read_gemini_answer(raw_body, "Gemini", model), model)
 
         return await self._egress.unary(
             cancel,
@@ -801,8 +804,8 @@ def _function_calling_config(tc: ToolChoice) -> dict[str, Any]:
             assert_never(tc)
 
 
-def _map_gemini_finish_reason(raw: Any) -> FinishReason:
-    if raw is None or raw == "STOP":
+def _map_gemini_finish_reason(raw: str) -> FinishReason:
+    if raw == "STOP":
         return FinishReasonEndTurn()
     if raw in ("MAX_TOKENS", "CONTINUATION"):
         return FinishReasonMaxTokens()
@@ -1010,9 +1013,6 @@ def _call_identity(fc: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
-    error = val.get("error")
-    if isinstance(error, dict):
-        raise _gemini_stream_error(error, fallback_model)
     if not isinstance(val.get("candidates"), list) and not isinstance(
         val.get("promptFeedback"), dict
     ):
@@ -1104,14 +1104,17 @@ def _part_block(p: dict[str, Any], grounding: _Grounding) -> ContentBlock | None
 
 def _tool_use_block(fc: dict[str, Any], sig: str | None) -> ToolUseBlock:
     call_id, name = _call_identity(fc)
-    raw_args = fc.get("args")
-    if raw_args is None:
-        inp: dict[str, Any] = {}
-    elif isinstance(raw_args, dict):
-        inp = raw_args
-    else:
+    return ToolUseBlock(id=call_id, name=name, input=_call_args(fc), signature=sig)
+
+
+def _call_args(fc: dict[str, Any]) -> dict[str, Any]:
+    """The ``args`` of a ``functionCall``: an object, or nothing for an empty one."""
+    args = fc.get("args")
+    if args is None:
+        return {}
+    if not isinstance(args, dict):
         raise LlmProviderError.parse("Gemini functionCall.args must be a JSON object")
-    return ToolUseBlock(id=call_id, name=name, input=inp, signature=sig)
+    return args
 
 
 class _GeminiStreamTranslator:
@@ -1195,9 +1198,8 @@ class _GeminiStreamTranslator:
     def _call_chunks(self, fc: dict[str, Any], sig: str | None) -> list[StreamingChunk]:
         """A whole function call: Gemini sends each call in one part."""
         call_id, name = _call_identity(fc)
-        raw_args = fc.get("args")
         try:
-            args_str = json_in_string({} if raw_args is None else raw_args)
+            args_str = json_in_string(_call_args(fc))
         except RecursionError as exc:
             raise LlmProviderError.parse("a tool call's input is nested too deep") from exc
         self._grounding.close_text()
@@ -1226,6 +1228,15 @@ def _parse_models_page(raw_body: bytes) -> object:
         return _loads_strict_json(raw_body)
     except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
+
+
+def _read_gemini_answer(raw_body: bytes, what: str, model: str) -> dict[str, Any]:
+    """The JSON object of a unary ``2xx`` body, or the error its ``error`` object is."""
+    val = read_answer(raw_body, what)
+    error = val.get("error")
+    if isinstance(error, dict):
+        raise _gemini_stream_error(error, model)
+    return val
 
 
 def _gemini_stream_error(err: dict[str, Any], model: str) -> LlmProviderError:

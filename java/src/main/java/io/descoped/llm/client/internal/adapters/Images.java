@@ -268,8 +268,7 @@ final class Images {
      * @param finishReason maps Gemini's reasons, {@code null} included
      */
     static ImageResponse readGemini(
-            byte[] body, Function<@Nullable String, FinishReason> finishReason) {
-        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "image");
+            JsonValue.JsonObject answer, Function<String, FinishReason> finishReason) {
         List<GeneratedImage> images =
                 AdapterSupport.finishedGeminiCandidate(answer, "image", finishReason)
                         .getObject("content")

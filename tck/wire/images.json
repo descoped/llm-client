@@ -2139,6 +2139,88 @@
       }
     },
     {
+      "id": "wire/images/err-gemini-without-finish-reason",
+      "description": "An answer without a finishReason is not finished, so it is parse",
+      "mode": "generate_image",
+      "profile": {
+        "id": "gemini-image",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.1-flash-lite-image",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "a red circle on white"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "IMAGE"
+                ]
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "image/jpeg",
+                          "data": "/9j/4AAQSkZJRgAB"
+                        },
+                        "thoughtSignature": "EtoBCtcB"
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 7,
+                "totalTokenCount": 1410,
+                "candidatesTokenCount": 1403
+              },
+              "modelVersion": "gemini-3.1-flash-lite-image"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/images/err-gemini-text-only",
       "description": "An answer of text alone is parse",
       "mode": "generate_image",

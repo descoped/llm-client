@@ -883,16 +883,35 @@ public final class AdapterSupport {
                 .toList();
     }
 
+    /** A candidate of Gemini, and whether it says that it is finished. */
+    record GeminiCandidate(JsonValue.JsonObject fields, boolean finished) {}
+
     /**
-     * The first candidate of a complete Gemini answer, or the error that says why there is none.
-     *
-     * @param what names the answer
-     * @param finishReason maps Gemini's reasons, {@code null} included ({@code spec/v0.3.md} §7)
+     * The first candidate of a complete Gemini answer; one without a {@code finishReason} is not
+     * finished ({@code spec/v0.3.md} §7).
      */
     static JsonValue.JsonObject finishedGeminiCandidate(
             JsonValue.JsonObject answer,
             String what,
-            Function<@Nullable String, FinishReason> finishReason) {
+            Function<String, FinishReason> finishReason) {
+        GeminiCandidate candidate = geminiCandidate(answer, what, finishReason);
+        if (!candidate.finished()) {
+            throw noAnswer(what, "finishReason");
+        }
+        return candidate.fields();
+    }
+
+    /**
+     * The first candidate of a Gemini answer or of a stream's event, or the error that says why
+     * there is none.
+     *
+     * @param what names the answer
+     * @param finishReason maps Gemini's reasons ({@code spec/v0.3.md} §7)
+     */
+    static GeminiCandidate geminiCandidate(
+            JsonValue.JsonObject answer,
+            String what,
+            Function<String, FinishReason> finishReason) {
         Optional<JsonValue.JsonObject> candidate =
                 entries(answer, "candidates").stream().findFirst();
         Optional<String> reason =
@@ -900,7 +919,7 @@ public final class AdapterSupport {
                         ? nonEmpty(candidate.get(), "finishReason")
                         : answer.getObject("promptFeedback")
                                 .flatMap(feedback -> nonEmpty(feedback, "blockReason"));
-        return switch (finishReason.apply(reason.orElse(null))) {
+        switch (reason.map(finishReason).orElse(null)) {
             case FinishReason.Filtered(var category) ->
                     throw new LlmProviderError.Filtered(category).toException();
             case FinishReason.MaxTokens _ ->
@@ -909,10 +928,11 @@ public final class AdapterSupport {
             case FinishReason.EndTurn _,
                     FinishReason.StopSequence _,
                     FinishReason.ToolUse _,
-                    FinishReason.Paused _ ->
-                    candidate.orElseThrow(
-                            () -> malformed("the " + what + " answer has no candidate"));
-        };
+                    FinishReason.Paused _ -> {}
+            case null -> {}
+        }
+        return new GeminiCandidate(
+                candidate.orElseThrow(() -> noAnswer(what, "candidate")), reason.isPresent());
     }
 
     /** The input tokens of a Gemini answer (spec §8), or {@code null} when it reports none. */

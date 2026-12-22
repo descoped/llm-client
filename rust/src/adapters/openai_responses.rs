@@ -1441,7 +1441,7 @@ impl ResponsesStreamTranslator {
         let finish_reason = answer_finish(resp, incomplete, self.saw_refusal, self.saw_tool_call);
         let usage = resp
             .get("usage")
-            .filter(|u| !u.is_null())
+            .filter(|u| u.is_object())
             .map(|u| parse_responses_usage(Some(u)));
         chunks.push(StreamingChunk::MessageDelta {
             finish_reason: Some(finish_reason),

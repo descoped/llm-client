@@ -920,12 +920,12 @@ public final class AnthropicProvider implements Provider {
             finishReason = FinishReason.TOOL_USE;
         }
         // A call cut off by the token limit: a stream never closes its block (spec §7).
-        if (finishReason instanceof FinishReason.MaxTokens
-                && !content.isEmpty()
-                && (content.getLast() instanceof ContentBlock.ToolUse
-                        || content.getLast() instanceof ContentBlock.ProviderTool(_, var data)
-                                && isServerToolCall(data.getString("type").orElse("")))) {
-            content.removeLast();
+        if (finishReason instanceof FinishReason.MaxTokens && !blocks.isEmpty()) {
+            String lastKind =
+                    blocks.getLast().asObject().flatMap(b -> b.getString("type")).orElse("");
+            if (TOOL_USE.equals(lastKind) || isServerToolCall(lastKind)) {
+                content.removeLast();
+            }
         }
         containerData(obj)
                 .ifPresent(
@@ -994,30 +994,44 @@ public final class AnthropicProvider implements Provider {
         /** The usage so far: counts of {@code message_delta} replace those before them. */
         private final Map<String, JsonValue> usage = new HashMap<>();
 
-        private final Map<Long, String> blockKinds = new HashMap<>();
+        /** The open {@code tool_use} and provider tool blocks by index. */
+        private final Map<Long, OpenCall> calls = new HashMap<>();
+
         private final StreamBlocks<Long> blocks = new StreamBlocks<>();
         /** The citations of the open text block, which arrive before its text. */
         private final List<Citation> citations = new ArrayList<>();
-        /** The open provider tool block, and the fragments of its input. */
-        private JsonValue.@Nullable JsonObject providerTool;
 
-        private final StringBuilder providerToolInput = new StringBuilder();
-        /** The input a {@code tool_use} block opened with, until a fragment of it comes. */
-        private JsonValue.JsonObject toolInput = JsonValue.emptyObject();
+        /** An open call: its block as it started, and the joined pieces of its input. */
+        private record OpenCall(JsonValue.JsonObject block, StringBuilder input) {
+            OpenCall(JsonValue.JsonObject block) {
+                this(block, new StringBuilder());
+            }
+
+            boolean isToolUse() {
+                return TOOL_USE.equals(block.getString("type").orElse(""));
+            }
+        }
 
         AnthropicStreamTranslator(String requestedModel) {
             this.requestedModel = requestedModel;
         }
 
-        private void closeProviderTool(List<StreamingChunk> chunks) {
-            JsonValue.JsonObject data = providerTool;
-            if (data == null) {
+        /** The end of a call: a caller's tool's stop, or a provider tool's block whole. */
+        private static void closeCall(OpenCall call, List<StreamingChunk> chunks) {
+            JsonValue.JsonObject data = call.block();
+            if (call.isToolUse()) {
+                // Without a piece the input is the one the block started with.
+                JsonValue.JsonObject started = toolUseInput(data.get(INPUT));
+                if (call.input().isEmpty() && !started.fields().isEmpty()) {
+                    chunks.add(
+                            new StreamingChunk.ToolUseDelta(AdapterSupport.jsonInString(started)));
+                }
+                chunks.add(StreamingChunk.TOOL_USE_STOP);
                 return;
             }
-            providerTool = null;
-            if (!providerToolInput.isEmpty()) {
+            if (!call.input().isEmpty()) {
                 Map<String, JsonValue> fields = new LinkedHashMap<>(data.fields());
-                fields.put(INPUT, parseInput(providerToolInput.toString()));
+                fields.put(INPUT, parseInput(call.input().toString()));
                 data = new JsonValue.JsonObject(fields);
             }
             chunks.add(new StreamingChunk.ProviderTool(ProviderKind.ANTHROPIC, data));
@@ -1082,7 +1096,6 @@ public final class AnthropicProvider implements Provider {
         /** {@code content_block_start}: a tool call or a redacted thinking starts or is whole. */
         private void blockStart(long idx, JsonValue.JsonObject cb, List<StreamingChunk> chunks) {
             String kind = cb.getString("type").orElse("");
-            blockKinds.put(idx, kind);
             // What the start already has comes before the deltas (spec §7).
             if ("text".equals(kind)) {
                 citations.addAll(
@@ -1096,7 +1109,8 @@ public final class AnthropicProvider implements Provider {
                 AdapterSupport.nonEmpty(cb, SIGNATURE)
                         .ifPresent(s -> chunks.add(new StreamingChunk.ThinkingSignature(s)));
             } else if (TOOL_USE.equals(kind)) {
-                toolInput = toolUseInput(cb.get(INPUT));
+                toolUseInput(cb.get(INPUT)); // refuses an input that is no object
+                calls.put(idx, new OpenCall(cb));
                 chunks.add(
                         new StreamingChunk.ToolUseStart(
                                 cb.getString("id").orElse(""),
@@ -1107,8 +1121,7 @@ public final class AnthropicProvider implements Provider {
                 cb.getString("data")
                         .ifPresent(d -> chunks.add(new StreamingChunk.RedactedThinking(d)));
             } else if (isProviderToolBlock(kind)) {
-                providerTool = cb;
-                providerToolInput.setLength(0);
+                calls.put(idx, new OpenCall(cb));
             }
         }
 
@@ -1135,33 +1148,35 @@ public final class AnthropicProvider implements Provider {
                                         s -> chunks.add(new StreamingChunk.ThinkingSignature(s)));
                 case "input_json_delta" ->
                         inputFragment(
-                                AdapterSupport.toolArguments(delta.get("partial_json")), chunks);
+                                idx,
+                                AdapterSupport.toolArguments(delta.get("partial_json")),
+                                chunks);
                 default -> {
                     // Another kind of delta adds nothing the stream reports.
                 }
             }
         }
 
-        /** A fragment of a call's input: a provider tool keeps it, a caller's tool streams it. */
-        private void inputFragment(String fragment, List<StreamingChunk> chunks) {
-            if (providerTool != null) {
-                providerToolInput.append(fragment);
-            } else if (!fragment.isEmpty()) {
-                toolInput = JsonValue.emptyObject();
+        /** A piece of the input of the open call at {@code idx}; a caller's tool streams it too. */
+        private void inputFragment(long idx, String fragment, List<StreamingChunk> chunks) {
+            if (fragment.isEmpty()) {
+                return;
+            }
+            OpenCall call = calls.get(idx);
+            if (call == null) {
+                throw AdapterSupport.noOpenCall();
+            }
+            call.input().append(fragment);
+            if (call.isToolUse()) {
                 chunks.add(new StreamingChunk.ToolUseDelta(fragment));
             }
         }
 
-        /** {@code content_block_stop}: a call ends, a text gets its citations, a tool is whole. */
+        /** {@code content_block_stop}: the call with its index ends, or a text gets its citations. */
         private void blockStop(long idx, List<StreamingChunk> chunks) {
-            if (TOOL_USE.equals(blockKinds.remove(idx))) {
-                if (!toolInput.fields().isEmpty()) {
-                    chunks.add(
-                            new StreamingChunk.ToolUseDelta(
-                                    AdapterSupport.jsonInString(toolInput)));
-                    toolInput = JsonValue.emptyObject();
-                }
-                chunks.add(StreamingChunk.TOOL_USE_STOP);
+            OpenCall call = calls.remove(idx);
+            if (call != null) {
+                closeCall(call, chunks);
             }
             if (blocks.isOpen(idx)) {
                 for (Citation citation : citations) {
@@ -1169,7 +1184,6 @@ public final class AnthropicProvider implements Provider {
                 }
             }
             citations.clear();
-            closeProviderTool(chunks);
         }
 
         /** {@code message_delta}: the container, the finish reason and the usage so far. */

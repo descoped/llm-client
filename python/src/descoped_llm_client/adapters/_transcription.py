@@ -21,7 +21,6 @@ from descoped_llm_client.adapters._common import (
     finished_gemini_candidate,
     gemini_token_counts,
     non_empty_str,
-    read_answer,
 )
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress, parse_proto_seconds
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
@@ -353,11 +352,10 @@ def read_openai_transcript(val: dict[str, Any]) -> TranscriptionResponse:
     )
 
 
-def parse_gemini_transcript(
-    raw_body: bytes, finish_reason: Callable[[Any], FinishReason]
+def read_gemini_transcript(
+    val: dict[str, Any], finish_reason: Callable[[str], FinishReason]
 ) -> TranscriptionResponse:
     """The transcript in an answer of Gemini; ``finish_reason`` maps its reasons (spec §7)."""
-    val = read_answer(raw_body, "transcription")
     candidate = finished_gemini_candidate(val, "transcription", finish_reason)
     content = candidate.get("content")
     segments: list[TranscriptSegment] = []

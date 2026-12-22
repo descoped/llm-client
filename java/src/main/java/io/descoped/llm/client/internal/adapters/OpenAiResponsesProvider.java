@@ -1240,8 +1240,7 @@ public final class OpenAiResponsesProvider implements Provider {
                         finishReason = FinishReason.END_TURN;
                     }
                     TokenUsage usage =
-                            resp.optional("usage")
-                                    .filter(u -> !u.isNull())
+                            resp.getObject("usage")
                                     .map(u -> parseUsage(Optional.of(u)))
                                     .orElse(null);
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));

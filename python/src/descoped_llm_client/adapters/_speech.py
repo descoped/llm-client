@@ -3,7 +3,6 @@ request bodies and the answer, whole or as a stream."""
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -16,7 +15,9 @@ from descoped_llm_client.adapters._common import (
     finished_gemini_candidate,
     gemini_token_counts,
     merge_counts,
+    no_answer,
     non_empty_str,
+    read_gemini_candidate,
     refuse_empty_texts,
 )
 from descoped_llm_client.egress import (
@@ -325,14 +326,14 @@ class AudioDecoder:
 def _json_object(raw: bytes) -> dict[str, Any]:
     """The body as a JSON object, or an empty one when it is not one."""
     try:
-        val = json.loads(raw.decode("utf-8"))
+        val = _loads_strict_json(raw)
     except (ValueError, RecursionError):
         return {}
     return val if isinstance(val, dict) else {}
 
 
 def read_gemini_speech(
-    val: dict[str, Any], finish_reason: Callable[[Any], FinishReason]
+    val: dict[str, Any], finish_reason: Callable[[str], FinishReason]
 ) -> SpeechResponse:
     """Reads an answer of Gemini; ``finish_reason`` maps its reasons (spec §7)."""
     files = _inline_data(finished_gemini_candidate(val, "speech", finish_reason))
@@ -382,7 +383,7 @@ class GeminiSpeechEvents:
 
     def __init__(
         self,
-        finish_reason: Callable[[Any], FinishReason],
+        finish_reason: Callable[[str], FinishReason],
         stream_error: Callable[[dict[str, Any]], LlmProviderError],
     ) -> None:
         self._finish_reason = finish_reason
@@ -390,6 +391,7 @@ class GeminiSpeechEvents:
         self._model: str | None = None
         self._usage: dict[str, Any] = {}
         self._heard = False
+        self._finished = False
 
     def decoder(self) -> SseDecoder[SpeechChunk]:
         return SseDecoder(self._event, self._end)
@@ -415,13 +417,16 @@ class GeminiSpeechEvents:
             self._usage = merge_counts(self._usage, usage)
         if "candidates" not in val and "promptFeedback" not in val:
             return
-        candidate = finished_gemini_candidate(val, "speech", self._finish_reason)
-        for file in _inline_data(candidate):
-            audio, media_type = _read_audio_part(file)
-            self._heard = True
-            yield SpeechAudioChunk(audio, media_type)
+        candidate, finished = read_gemini_candidate(val, "speech", self._finish_reason)
+        # An event that fails gives none of its audio (spec §7).
+        chunks = [SpeechAudioChunk(*_read_audio_part(file)) for file in _inline_data(candidate)]
+        self._finished = self._finished or finished
+        self._heard = self._heard or bool(chunks)
+        yield from chunks
 
     def _end(self) -> list[SpeechChunk]:
         if not self._heard:
             raise LlmProviderError.parse(_NO_AUDIO)
+        if not self._finished:
+            raise no_answer("speech", "finishReason")
         return [SpeechEndChunk(self._model, _speech_usage({"usageMetadata": self._usage}))]

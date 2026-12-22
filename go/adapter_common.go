@@ -1248,9 +1248,19 @@ func geminiTokenCounts(answer map[string]any) (inputTokens, outputTokens *uint64
 		tokenCountSum(usage, "candidatesTokenCount", "thoughtsTokenCount")
 }
 
-// finishedGeminiCandidate is the first candidate of a complete Gemini answer, or the error that says why there
-// is none. what names the answer.
+// finishedGeminiCandidate is the first candidate of a complete Gemini answer; one without a finishReason is not
+// finished (spec §7).
 func finishedGeminiCandidate(answer map[string]any, what string) (map[string]any, error) {
+	candidate, finished, err := readGeminiCandidate(answer, what)
+	if err == nil && !finished {
+		err = noAnswer(what, "finishReason")
+	}
+	return candidate, err
+}
+
+// readGeminiCandidate is the first candidate of a Gemini answer or of a stream's event and whether it says that it
+// is finished, or the error that says why there is none. what names the answer.
+func readGeminiCandidate(answer map[string]any, what string) (candidate map[string]any, finished bool, err error) {
 	candidates := jsonObjects(answer, "candidates")
 	var reason *string
 	if len(candidates) > 0 {
@@ -1259,19 +1269,17 @@ func finishedGeminiCandidate(answer map[string]any, what string) (map[string]any
 		feedback, _ := jsonMap(answer, "promptFeedback")
 		reason = nonEmptyString(feedback, "blockReason")
 	}
-	finish := mapGeminiFinishReason("", false)
 	if reason != nil {
-		finish = mapGeminiFinishReason(*reason, true)
-	}
-	switch f := finish.(type) {
-	case FinishReasonFiltered:
-		return nil, NewFilteredError(f.Reason)
-	case FinishReasonMaxTokens:
-		return nil, NewParseError("the " + what + " answer is cut off at the model's output limit")
-	case FinishReasonEndTurn, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused:
+		switch f := mapGeminiFinishReason(*reason).(type) {
+		case FinishReasonFiltered:
+			return nil, false, NewFilteredError(f.Reason)
+		case FinishReasonMaxTokens:
+			return nil, false, NewParseError("the " + what + " answer is cut off at the model's output limit")
+		case FinishReasonEndTurn, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused:
+		}
 	}
 	if len(candidates) == 0 {
-		return nil, NewParseError("the " + what + " answer has no candidate")
+		return nil, false, noAnswer(what, "candidate")
 	}
-	return candidates[0], nil
+	return candidates[0], reason != nil, nil
 }

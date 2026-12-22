@@ -707,23 +707,35 @@ def gemini_token_counts(val: Mapping[str, Any]) -> tuple[int | None, int | None]
     )
 
 
-def finished_gemini_candidate(
-    val: Mapping[str, Any], what: str, finish_reason: Callable[[Any], FinishReason]
-) -> dict[str, Any]:
-    """The first candidate of a complete Gemini answer, or the error that says why there is none.
+def read_gemini_candidate(
+    val: Mapping[str, Any], what: str, finish_reason: Callable[[str], FinishReason]
+) -> tuple[dict[str, Any], bool]:
+    """The first candidate of a Gemini answer or of a stream's event, and whether it says that it is
+    finished; or the error that says why there is none.
 
     ``what`` names the answer; ``finish_reason`` maps Gemini's reasons (spec §7)."""
     candidates = entries(val.get("candidates"))
     feedback = val.get("promptFeedback")
     if candidates:
-        reason = candidates[0].get("finishReason")
+        reason = non_empty_str(candidates[0].get("finishReason"))
     else:
         reason = non_empty_str(feedback.get("blockReason")) if isinstance(feedback, dict) else None
-    finish = finish_reason(reason)
+    finish = None if reason is None else finish_reason(reason)
     if isinstance(finish, FinishReasonFiltered):
         raise LlmProviderError.filtered(finish.reason)
     if isinstance(finish, FinishReasonMaxTokens):
         raise LlmProviderError.parse(f"the {what} answer is cut off at the model's output limit")
     if not candidates:
-        raise LlmProviderError.parse(f"the {what} answer has no candidate")
-    return candidates[0]
+        raise no_answer(what, "candidate")
+    return candidates[0], finish is not None
+
+
+def finished_gemini_candidate(
+    val: Mapping[str, Any], what: str, finish_reason: Callable[[str], FinishReason]
+) -> dict[str, Any]:
+    """The first candidate of a complete Gemini answer; one without a ``finishReason`` is not
+    finished (spec §7)."""
+    candidate, finished = read_gemini_candidate(val, what, finish_reason)
+    if not finished:
+        raise no_answer(what, "finishReason")
+    return candidate

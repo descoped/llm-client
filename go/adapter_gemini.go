@@ -245,7 +245,7 @@ func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse,
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := readAnswer(rawBody, "Gemini")
+			val, err := readGeminiAnswer(rawBody, "Gemini", req.Model)
 			if err != nil {
 				return nil, err
 			}
@@ -366,8 +366,8 @@ func (p *GeminiProvider) SpeechGenerator() (SpeechGenerator, bool) {
 		body:          geminiSpeechBody,
 		applyHeaders:  p.applyHeaders,
 		classifyError: classifyGeminiError,
-		read: func(_ string, raw []byte, _ SpeechRequest) (*SpeechResponse, error) {
-			return parseGeminiSpeech(raw)
+		read: func(_ string, raw []byte, req SpeechRequest) (*SpeechResponse, error) {
+			return parseGeminiSpeech(raw, req.Model)
 		},
 		streamURL:     func(req SpeechRequest) (string, error) { return p.endpointURL(req.Model, true), nil },
 		streamEvents:  true,
@@ -834,11 +834,10 @@ func geminiFunctionCallingConfig(choice ToolChoice) map[string]any {
 	return nil
 }
 
-func mapGeminiFinishReason(raw string, hasRaw bool) FinishReason {
-	if !hasRaw || raw == "STOP" {
-		return FinishReasonEndTurn{}
-	}
+func mapGeminiFinishReason(raw string) FinishReason {
 	switch raw {
+	case "STOP":
+		return FinishReasonEndTurn{}
 	case "MAX_TOKENS", "CONTINUATION":
 		return FinishReasonMaxTokens{}
 	case "SAFETY":
@@ -913,9 +912,6 @@ func isGeminiProviderToolPart(part map[string]any) bool {
 }
 
 func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
-	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, geminiStreamError(errObj, fallbackModel)
-	}
 	_, hasCandidates := jsonSlice(val, "candidates")
 	if _, hasFeedback := jsonMap(val, "promptFeedback"); !hasCandidates && !hasFeedback {
 		return nil, noAnswer("Gemini", "candidates")
@@ -969,7 +965,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	if frRaw == nil {
 		return nil, noAnswer("Gemini", "finishReason")
 	}
-	finishReason := mapGeminiFinishReason(*frRaw, true)
+	finishReason := mapGeminiFinishReason(*frRaw)
 	if _, isEndTurn := finishReason.(FinishReasonEndTurn); isEndTurn && sawToolCall {
 		finishReason = FinishReasonToolUse{}
 	}
@@ -997,7 +993,7 @@ func geminiFirstCandidate(val map[string]any) (cand map[string]any, listed bool)
 func geminiBlockReason(val map[string]any) FinishReason {
 	pf, _ := jsonMap(val, "promptFeedback")
 	if reason, ok := jsonString(pf, "blockReason"); ok && reason != "" {
-		return mapGeminiFinishReason(reason, true)
+		return mapGeminiFinishReason(reason)
 	}
 	return nil
 }
@@ -1074,16 +1070,24 @@ func addGeminiPiece(content []ContentBlock, block ContentBlock, grounding *gemin
 	return append(content, block)
 }
 
+// geminiCallArgs is the args of a functionCall: an object, or nothing for an empty one.
+func geminiCallArgs(fc map[string]any) (map[string]any, error) {
+	if fc["args"] == nil {
+		return map[string]any{}, nil
+	}
+	args, ok := jsonMap(fc, "args")
+	if !ok {
+		return nil, NewParseError("Gemini functionCall.args must be a JSON object")
+	}
+	return args, nil
+}
+
 // parseGeminiFunctionCall reads a call of a caller's tool; a call without args has empty input.
 func parseGeminiFunctionCall(fc map[string]any, sig *string) (ContentBlock, error) {
 	id, name := geminiCallIdentity(fc)
-	input := map[string]any{}
-	if argsVal, exists := fc["args"]; exists && argsVal != nil {
-		m, ok := argsVal.(map[string]any)
-		if !ok {
-			return nil, NewParseError("Gemini functionCall.args must be a JSON object")
-		}
-		input = m
+	input, err := geminiCallArgs(fc)
+	if err != nil {
+		return nil, err
 	}
 	return ToolUseBlock{
 		ID:        id,
@@ -1091,6 +1095,18 @@ func parseGeminiFunctionCall(fc map[string]any, sig *string) (ContentBlock, erro
 		Input:     input,
 		Signature: sig,
 	}, nil
+}
+
+// readGeminiAnswer is the JSON object of a unary 2xx body about what, or the error its error object is.
+func readGeminiAnswer(raw []byte, what, model string) (map[string]any, error) {
+	answer, err := readAnswer(raw, what)
+	if err != nil {
+		return nil, err
+	}
+	if errObj, ok := jsonMap(answer, "error"); ok {
+		return nil, geminiStreamError(errObj, model)
+	}
+	return answer, nil
 }
 
 // geminiStreamError is an error object after the 2xx head: it ends the call as that body would end a non-2xx
@@ -1190,7 +1206,7 @@ func (t *geminiStreamTranslator) candidateChunks(
 	if data := t.grounding.takeMetadata(); data != nil {
 		chunks = append(chunks, ProviderToolChunk{Provider: ProviderKindGemini, Data: data})
 	}
-	return chunks, mapGeminiFinishReason(frStr, true), nil
+	return chunks, mapGeminiFinishReason(frStr), nil
 }
 
 // partChunks is the chunks of one part of a candidate: a thought, a whole call of a caller's tool, a text,
@@ -1235,16 +1251,16 @@ func (t *geminiStreamTranslator) functionCallChunks(
 	chunks []StreamingChunk, fc map[string]any, sig *string,
 ) ([]StreamingChunk, error) {
 	id, name := geminiCallIdentity(fc)
-	argsStr := "{}"
-	if argsVal, exists := fc["args"]; exists && argsVal != nil {
-		b, err := jsonInString(argsVal)
-		if err != nil {
-			return nil, NewParseError(fmt.Sprintf("serialize Gemini args: %v", err))
-		}
-		argsStr = string(b)
+	input, err := geminiCallArgs(fc)
+	if err != nil {
+		return nil, err
+	}
+	args, err := jsonInString(input)
+	if err != nil {
+		return nil, NewParseError(fmt.Sprintf("serialize Gemini args: %v", err))
 	}
 	t.grounding.closeText()
-	chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name}, ToolUseDeltaChunk{PartialArgs: argsStr})
+	chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name}, ToolUseDeltaChunk{PartialArgs: string(args)})
 	if sig != nil {
 		chunks = append(chunks, ToolUseSignatureChunk{Signature: *sig})
 	}

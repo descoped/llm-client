@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 
@@ -16,9 +17,13 @@ from descoped_llm_client import (
     LlmRequest,
     LlmResponse,
     Message,
+    MessageDeltaChunk,
+    Provider,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    SpeechChunk,
+    StreamingChunk,
     ThinkingBlock,
     ToolUseBlock,
     collect_stream,
@@ -1257,6 +1262,118 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"a"}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":""}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
         "ok end_turn 0/0 [thinking a|]",
     ),
+    (
+        "a piece for a call that has ended, while another is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"u","name":"f","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "a piece for a call that never started, while one is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "a piece for a call that has ended, while a server tool's is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "a piece for a call that never started, while a server tool's is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "parse",
+    ),
+    (
+        "a piece when no call is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "an empty piece for a call that has ended",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":""}}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "ok tool_use 0/0 [tool_use t]",
+    ),
+    (
+        "a server tool's call and a call, open at once",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":1}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "ok tool_use 0/0 [tool_use t, provider_tool]",
+    ),
+    (
+        "two server tools' calls, open at once",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"u","name":"web_search","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "ok end_turn 0/0 [provider_tool, provider_tool]",
+    ),
+    (
+        "a call before an empty text, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before an empty text, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before a block of an unknown kind, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before a block of an unknown kind, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"other"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a server tool's call before an empty text, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before an empty text, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before a block of an unknown kind, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before a block of an unknown kind, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"other"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
 ]
 
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -1292,7 +1409,11 @@ def _describe(response: LlmResponse) -> str:
     return f"ok {finish} {usage.input_tokens}/{usage.output_tokens} [{', '.join(blocks)}]{cost}"
 
 
-async def _outcome(kind: str, stream: bool, body: str) -> str:
+async def _answered(
+    kind: str, stream: bool, body: str, call: Callable[[Provider], Awaitable[str]]
+) -> str:
+    """Runs ``call`` on a provider whose server answers with the body, or with the events, one a
+    line."""
     if stream:
         body = "".join(f"data: {event}\n\n" for event in body.split("\n"))
     content_type = "text/event-stream" if stream else "application/json"
@@ -1313,22 +1434,15 @@ async def _outcome(kind: str, stream: bool, body: str) -> str:
     try:
         base_url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         params = ProviderProfileParams(id="loopback", kind=ProviderKind(kind), base_url=base_url)
-        request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
         async with create_provider(
             ProviderProfile.create(params), ApiKeyCredential("k")
         ) as provider:
-            chat = provider.chat()
-            assert chat is not None
-            try:
-                if stream:
-                    response = await collect_stream(await chat.dispatch_stream(request))
-                else:
-                    response = await chat.dispatch(request)
-            except LlmProviderError as error:
-                return _describe_error(error)
-            return _describe(response)
+            return await call(provider)
     finally:
         server.close()
+
+
+_REQUEST = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
 
 
 @pytest.mark.parametrize(
@@ -1336,4 +1450,243 @@ async def _outcome(kind: str, stream: bool, body: str) -> str:
     [pytest.param(*case[1:], id=f"{case[1]}: {case[0]}") for case in CASES],
 )
 async def test_answer(kind: str, stream: bool, body: str, expected: str) -> None:
-    assert await _outcome(kind, stream, body) == expected
+    async def call(provider: Provider) -> str:
+        chat = provider.chat()
+        assert chat is not None
+        try:
+            if stream:
+                return _describe(await collect_stream(await chat.dispatch_stream(_REQUEST)))
+            return _describe(await chat.dispatch(_REQUEST))
+        except LlmProviderError as error:
+            return _describe_error(error)
+
+    assert await _answered(kind, stream, body, call) == expected
+
+
+# Such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk, and
+# what the other operations give.
+CALLS: list[tuple[str, str, str, str, str]] = [
+    (
+        "a call whose args are no object, after a text in its event",
+        "gemini",
+        "chunks",
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}\n{"candidates":[{"content":{"parts":[{"text":"b"},{"functionCall":{"name":"f","args":[1]}}]},"finishReason":"STOP"}]}',
+        "model_id text_delta parse",
+    ),
+    (
+        "a piece when no call is open",
+        "anthropic",
+        "chunks",
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "model_id tool_use_start tool_use_stop parse",
+    ),
+    (
+        "a usage of []",
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":[]}}',
+        "model_id message_delta",
+    ),
+    (
+        'a usage of "x"',
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":"x"}}',
+        "model_id message_delta",
+    ),
+    (
+        "a usage of 3",
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":3}}',
+        "model_id message_delta",
+    ),
+    (
+        "a usage of {}",
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":{}}}',
+        "model_id message_delta+usage",
+    ),
+    (
+        "a usage of []",
+        "openai_compatible",
+        "chunks",
+        '{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":[]}\n[DONE]',
+        "model_id message_delta",
+    ),
+    (
+        "a usage of []",
+        "anthropic",
+        "chunks",
+        '{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":[]}',
+        "model_id message_delta",
+    ),
+    (
+        "a usageMetadata of []",
+        "gemini",
+        "chunks",
+        '{"candidates":[{"finishReason":"STOP"}],"usageMetadata":[]}',
+        "model_id message_delta",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "embed",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "transcribe",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "generate_image",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "generate_speech",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "transcribe",
+        '{"candidates":[{"content":{"parts":[{"audioTranscription":{"text":"a"}}]},"finishReason":""}]}',
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "transcribe",
+        '{"candidates":[{"content":{"parts":[{"audioTranscription":{"text":"a"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_image",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":""}]}',
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_image",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_speech",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":""}]}',
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_speech",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_speech_stream",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":""}]}',
+        "audio parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_speech_stream",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "audio end",
+    ),
+    (
+        "two parts with audio in one event, the second not base64",
+        "gemini",
+        "generate_speech_stream",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]}}]}\n{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}},{"inlineData":{"mimeType":"audio/mpeg","data":"A!"}}]},"finishReason":"STOP"}]}',
+        "audio parse",
+    ),
+    (
+        "an error object in a body that is not JSON",
+        "openai_compatible",
+        "generate_speech",
+        '{"error":{"type":"server_error","message":"m"},"x":NaN}',
+        "parse",
+    ),
+    (
+        "an error object in a body",
+        "openai_compatible",
+        "generate_speech",
+        '{"error":{"type":"server_error","message":"m"}}',
+        "transient 500 server_error: m",
+    ),
+]
+
+
+async def _describe_chunks(stream: Awaitable[AsyncIterator[StreamingChunk | SpeechChunk]]) -> str:
+    """The kinds of a stream's chunks, then its error; a message_delta with counts says so."""
+    kinds: list[str] = []
+    try:
+        async for chunk in await stream:
+            counted = isinstance(chunk, MessageDeltaChunk) and chunk.usage is not None
+            kinds.append(f"{chunk.kind}+usage" if counted else chunk.kind)
+    except LlmProviderError as error:
+        kinds.append(_describe_error(error))
+    return " ".join(kinds)
+
+
+async def _run(provider: Provider, call: str) -> str:
+    chat, embedder = provider.chat(), provider.embedder()
+    transcriber, images = provider.transcriber(), provider.image_generator()
+    speaker = provider.speech_generator()
+    speech = {"model": "m", "input": "a", "format": "mp3"}
+    audio = {"kind": "base64", "media_type": "audio/wav", "data": "AAAA"}
+    try:
+        match call:
+            case "chunks":
+                assert chat
+                return await _describe_chunks(chat.dispatch_stream(_REQUEST))
+            case "generate_speech_stream":
+                assert speaker
+                return await _describe_chunks(speaker.generate_speech_stream(speech))
+            case "embed":
+                assert embedder
+                await embedder.embed({"model": "m", "inputs": ["a"]})
+            case "transcribe":
+                assert transcriber
+                await transcriber.transcribe({"model": "m", "audio": audio})
+            case "generate_image":
+                assert images
+                await images.generate_image({"model": "m", "prompt": "a"})
+            case "generate_speech":
+                assert speaker
+                await speaker.generate_speech(speech)
+            case _:
+                raise AssertionError(call)
+    except LlmProviderError as error:
+        return _describe_error(error)
+    return "ok"
+
+
+@pytest.mark.parametrize(
+    ("kind", "call", "body", "expected"),
+    [pytest.param(*case[1:], id=f"{case[1]} {case[2]}: {case[0]}") for case in CALLS],
+)
+async def test_call(kind: str, call: str, body: str, expected: str) -> None:
+    stream = call in ("chunks", "generate_speech_stream")
+    outcome = await _answered(kind, stream, body, lambda provider: _run(provider, call))
+    assert outcome == expected

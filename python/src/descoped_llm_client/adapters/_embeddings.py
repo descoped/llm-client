@@ -14,7 +14,6 @@ from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
     decode_base64,
     json_body,
-    read_answer,
 )
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
@@ -205,8 +204,7 @@ def gemini_body(request: EmbeddingRequest) -> dict[str, Any]:
     }
 
 
-def parse_gemini_embeddings(raw_body: bytes, request: EmbeddingRequest) -> EmbeddingResponse:
-    val = read_answer(raw_body, "embeddings")
+def read_gemini_embeddings(val: dict[str, Any], request: EmbeddingRequest) -> EmbeddingResponse:
     return EmbeddingResponse(
         embeddings=vectors_in_order(val.get("embeddings"), "values", request),
         usage=embedding_usage(val.get("usageMetadata"), "promptTokenCount"),

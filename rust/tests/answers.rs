@@ -2,13 +2,17 @@
 //! TCK has no case.
 
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, LlmProviderError, LlmRequest, LlmResponse, Message,
-    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, collect_stream,
+    CancellationToken, ClientOptions, EmbeddingRequest, ImageRequest, LlmProviderError, LlmRequest,
+    LlmResponse, MediaSource, Message, Provider, ProviderCredential, ProviderKind, ProviderProfile,
+    ProviderProfileParams, SpeechFormat, SpeechRequest, TranscriptionRequest, collect_stream,
     create_provider,
 };
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::pin::Pin;
+use std::sync::Arc;
+use tokio_stream::{Stream, StreamExt};
 
 /// Name, kind, whether it is a stream, the body or one event a line, and what the call gives.
 const CASES: &[(&str, &str, bool, &str, &str)] = &[
@@ -1343,6 +1347,118 @@ const CASES: &[(&str, &str, bool, &str, &str)] = &[
         "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
         "ok end_turn 0/0 [thinking a|]",
     ),
+    (
+        "a piece for a call that has ended, while another is open",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"u\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+        "parse",
+    ),
+    (
+        "a piece for a call that never started, while one is open",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+        "parse",
+    ),
+    (
+        "a piece for a call that has ended, while a server tool's is open",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+        "parse",
+    ),
+    (
+        "a piece for a call that never started, while a server tool's is open",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+        "parse",
+    ),
+    (
+        "a piece when no call is open",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+        "parse",
+    ),
+    (
+        "an empty piece for a call that has ended",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+        "ok tool_use 0/0 [tool_use t]",
+    ),
+    (
+        "a server tool's call and a call, open at once",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+        "ok tool_use 0/0 [tool_use t, provider_tool]",
+    ),
+    (
+        "two server tools' calls, open at once",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"u\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+        "ok end_turn 0/0 [provider_tool, provider_tool]",
+    ),
+    (
+        "a call before an empty text, cut off after it",
+        "anthropic",
+        false,
+        "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"text\",\"text\":\"\"}],\"stop_reason\":\"max_tokens\"}",
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before an empty text, cut off after it, in a stream",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}",
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before a block of an unknown kind, cut off after it",
+        "anthropic",
+        false,
+        "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}",
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before a block of an unknown kind, cut off after it, in a stream",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}",
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a server tool's call before an empty text, cut off after it",
+        "anthropic",
+        false,
+        "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"text\",\"text\":\"\"}],\"stop_reason\":\"max_tokens\"}",
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before an empty text, cut off after it, in a stream",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}",
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before a block of an unknown kind, cut off after it",
+        "anthropic",
+        false,
+        "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}",
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before a block of an unknown kind, cut off after it, in a stream",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}",
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
 ];
 
 /// Answers one request with `200` and the body; returns the base URL.
@@ -1432,18 +1548,22 @@ fn describe(result: Result<LlmResponse, LlmProviderError>) -> String {
     )
 }
 
+/// A provider whose server answers one request with the body, or with the events, one a line.
+fn answering_provider(kind: &str, stream: bool, body: &str) -> Arc<dyn Provider> {
+    let kind: ProviderKind = serde_json::from_value(Value::from(kind)).unwrap();
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("loopback", kind).with_base_url(answer_once(stream, body)),
+    )
+    .unwrap();
+    let credential = ProviderCredential::api_key("k").unwrap();
+    create_provider(profile, Some(credential), ClientOptions::default()).unwrap()
+}
+
 #[tokio::test]
 async fn answers_are_read_by_the_common_rules() {
     let mut wrong = Vec::new();
     for (name, kind_name, stream, body, expected) in CASES {
-        let kind: ProviderKind = serde_json::from_value(Value::from(*kind_name)).unwrap();
-        let profile = ProviderProfile::new(
-            ProviderProfileParams::new("loopback", kind).with_base_url(answer_once(*stream, body)),
-        )
-        .unwrap();
-        let credential = ProviderCredential::api_key("k").unwrap();
-        let provider =
-            create_provider(profile, Some(credential), ClientOptions::default()).unwrap();
+        let provider = answering_provider(kind_name, *stream, body);
         let chat = provider.chat().expect("a chat provider");
         let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
         let cancel = CancellationToken::new();
@@ -1459,6 +1579,269 @@ async fn answers_are_read_by_the_common_rules() {
         if got != *expected {
             wrong.push(format!(
                 "{kind_name}, {name}: got {got}, expected {expected}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk, and
+/// what the other operations give. Name, kind, call, the body or one event a line, and the outcome.
+const CALLS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "a call whose args are no object, after a text in its event",
+        "gemini",
+        "chunks",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"},{\"functionCall\":{\"name\":\"f\",\"args\":[1]}}]},\"finishReason\":\"STOP\"}]}",
+        "model_id text_delta parse",
+    ),
+    (
+        "a piece when no call is open",
+        "anthropic",
+        "chunks",
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+        "model_id tool_use_start tool_use_stop parse",
+    ),
+    (
+        "a usage of []",
+        "openai",
+        "chunks",
+        "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":[]}}",
+        "model_id message_delta",
+    ),
+    (
+        "a usage of \"x\"",
+        "openai",
+        "chunks",
+        "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":\"x\"}}",
+        "model_id message_delta",
+    ),
+    (
+        "a usage of 3",
+        "openai",
+        "chunks",
+        "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":3}}",
+        "model_id message_delta",
+    ),
+    (
+        "a usage of {}",
+        "openai",
+        "chunks",
+        "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{}}}",
+        "model_id message_delta+usage",
+    ),
+    (
+        "a usage of []",
+        "openai_compatible",
+        "chunks",
+        "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":[]}\n[DONE]",
+        "model_id message_delta",
+    ),
+    (
+        "a usage of []",
+        "anthropic",
+        "chunks",
+        "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":[]}",
+        "model_id message_delta",
+    ),
+    (
+        "a usageMetadata of []",
+        "gemini",
+        "chunks",
+        "{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":[]}",
+        "model_id message_delta",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "embed",
+        "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}",
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "transcribe",
+        "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}",
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "generate_image",
+        "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}",
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "generate_speech",
+        "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}",
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "transcribe",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"\"}]}",
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "transcribe",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"STOP\"}]}",
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_image",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}",
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_image",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}",
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_speech",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}",
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_speech",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}",
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_speech_stream",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}",
+        "audio parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_speech_stream",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}",
+        "audio end",
+    ),
+    (
+        "two parts with audio in one event, the second not base64",
+        "gemini",
+        "generate_speech_stream",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}},{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"A!\"}}]},\"finishReason\":\"STOP\"}]}",
+        "audio parse",
+    ),
+    (
+        "an error object in a body that is not JSON",
+        "openai_compatible",
+        "generate_speech",
+        "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"},\"x\":NaN}",
+        "parse",
+    ),
+    (
+        "an error object in a body",
+        "openai_compatible",
+        "generate_speech",
+        "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"}}",
+        "transient 500 server_error: m",
+    ),
+];
+
+type ChunksOf<C> = Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>;
+
+/// The kinds of a stream's chunks, then its error; a `message_delta` that carries counts says so.
+async fn describe_chunks<C: serde::Serialize>(
+    stream: Result<ChunksOf<C>, LlmProviderError>,
+) -> String {
+    let mut stream = match stream {
+        Ok(stream) => stream,
+        Err(error) => return describe(Err(error)),
+    };
+    let mut kinds = Vec::new();
+    while let Some(item) = stream.next().await {
+        let chunk = match item {
+            Ok(chunk) => serde_json::to_value(chunk).unwrap(),
+            Err(error) => {
+                kinds.push(describe(Err(error)));
+                break;
+            }
+        };
+        let kind = chunk.get("kind").unwrap_or(&chunk["type"]);
+        let mut kind = kind.as_str().unwrap().to_owned();
+        if kind == "message_delta" && chunk["usage"].is_object() {
+            kind.push_str("+usage");
+        }
+        kinds.push(kind);
+    }
+    kinds.join(" ")
+}
+
+fn outcome<T>(result: Result<T, LlmProviderError>) -> String {
+    match result {
+        Ok(_) => "ok".to_owned(),
+        Err(error) => describe(Err(error)),
+    }
+}
+
+async fn run(provider: &dyn Provider, call: &str) -> String {
+    let cancel = CancellationToken::new();
+    let speech = SpeechRequest::new("m", "a", SpeechFormat::Mp3);
+    match call {
+        "chunks" => {
+            let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
+            let chat = provider.chat().unwrap();
+            describe_chunks(chat.dispatch_stream(request, &cancel).await).await
+        }
+        "embed" => {
+            let request = EmbeddingRequest::new("m", ["a"]);
+            outcome(provider.embedder().unwrap().embed(request, &cancel).await)
+        }
+        "transcribe" => {
+            let request = TranscriptionRequest::new("m", MediaSource::base64("audio/wav", "AAAA"));
+            let transcriber = provider.transcriber().unwrap();
+            outcome(transcriber.transcribe(request, &cancel).await)
+        }
+        "generate_image" => {
+            let generator = provider.image_generator().unwrap();
+            outcome(
+                generator
+                    .generate_image(ImageRequest::new("m", "a"), &cancel)
+                    .await,
+            )
+        }
+        "generate_speech" => {
+            let generator = provider.speech_generator().unwrap();
+            outcome(generator.generate_speech(speech, &cancel).await)
+        }
+        "generate_speech_stream" => {
+            let generator = provider.speech_generator().unwrap();
+            describe_chunks(generator.generate_speech_stream(speech, &cancel).await).await
+        }
+        other => panic!("unknown call {other}"),
+    }
+}
+
+#[tokio::test]
+async fn calls_are_read_by_the_common_rules() {
+    let mut wrong = Vec::new();
+    for (name, kind, call, body, expected) in CALLS {
+        let stream = matches!(*call, "chunks" | "generate_speech_stream");
+        let provider = answering_provider(kind, stream, body);
+        let got = run(provider.as_ref(), call).await;
+        if got != *expected {
+            wrong.push(format!(
+                "{kind} {call}, {name}: got {got}, expected {expected}"
             ));
         }
     }

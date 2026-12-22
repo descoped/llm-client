@@ -19,7 +19,6 @@ import {
   asRecord,
   asString,
   decodeUtf8Lossy,
-  jsonAnswer,
   jsonBody,
   nonNegIntField,
   strictBase64,
@@ -191,10 +190,9 @@ export function geminiEmbeddingBody(request: EmbeddingRequest): Record<string, u
 }
 
 export function parseGeminiEmbeddings(
-  raw: Uint8Array,
+  root: Record<string, unknown>,
   request: EmbeddingRequest,
 ): EmbeddingResponse {
-  const root = jsonAnswer(raw, "embeddings");
   return {
     embeddings: vectorsInOrder(root["embeddings"], "values", request),
     ...embeddingUsage(asRecord(root["usageMetadata"]), "promptTokenCount"),

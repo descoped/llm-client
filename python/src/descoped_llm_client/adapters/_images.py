@@ -317,7 +317,7 @@ def read_openai_images(val: dict[str, Any]) -> ImageResponse:
 
 
 def read_gemini_images(
-    val: dict[str, Any], finish_reason: Callable[[Any], FinishReason]
+    val: dict[str, Any], finish_reason: Callable[[str], FinishReason]
 ) -> ImageResponse:
     """The images in an answer of Gemini; ``finish_reason`` maps its reasons (spec §7)."""
     content = finished_gemini_candidate(val, "image", finish_reason).get("content")

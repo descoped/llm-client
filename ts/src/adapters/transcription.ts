@@ -24,7 +24,6 @@ import {
   entries,
   finishedGeminiCandidate,
   geminiTokenCounts,
-  jsonAnswer,
   nonNegIntField,
   parseProtoSeconds,
 } from "./shared.js";
@@ -332,10 +331,9 @@ export function readOpenAiTranscript(root: Record<string, unknown>): Transcripti
 
 /** The transcript in an answer of Gemini; `finishReason` maps its reasons (spec §7). */
 export function parseGeminiTranscript(
-  raw: Uint8Array,
-  finishReason: (reason: string | undefined) => FinishReason,
+  root: Record<string, unknown>,
+  finishReason: (reason: string) => FinishReason,
 ): TranscriptionResponse {
-  const root = jsonAnswer(raw, "transcription");
   const candidate = finishedGeminiCandidate(root, "transcription", finishReason);
   const segments: TranscriptSegment[] = [];
   const words: TranscriptWord[] = [];

@@ -1326,10 +1326,8 @@ class ResponsesStreamTranslator {
     } else {
       finishReason = { kind: "end_turn" };
     }
-    const usage =
-      resp["usage"] !== undefined && resp["usage"] !== null
-        ? parseResponsesUsage(resp["usage"])
-        : undefined;
+    const rawUsage = asRecord(resp["usage"]);
+    const usage = rawUsage !== undefined ? parseResponsesUsage(rawUsage) : undefined;
     chunks.push({
       kind: "message_delta",
       finish_reason: finishReason,

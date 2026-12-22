@@ -1,10 +1,12 @@
 //! `generate_speech` and `generate_speech_stream` for every adapter that has them (`spec/v0.3.md` §7.5): the pre-flight, the request bodies
 //! and the answer.
 
-use crate::adapters::gemini::{finished_candidate, gemini_token_counts, stream_error};
+use crate::adapters::gemini::{
+    answer_object, finished_candidate, gemini_token_counts, read_candidate, stream_error,
+};
 use crate::adapters::openai_chat::classify_chat_error_body;
 use crate::adapters::provider_options::with_options;
-use crate::adapters::{merge_counts, non_empty};
+use crate::adapters::{merge_counts, no_answer, non_empty};
 use crate::egress::Decoder;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -167,8 +169,11 @@ pub(crate) fn parse_audio(
     })
 }
 
-pub(crate) fn parse_gemini(raw: &[u8]) -> Result<SpeechResponse, LlmProviderError> {
-    let answer = crate::adapters::json_object(raw, "speech")?;
+pub(crate) fn parse_gemini(
+    raw: &[u8],
+    request: &SpeechRequest,
+) -> Result<SpeechResponse, LlmProviderError> {
+    let answer = answer_object(raw, "speech", &request.model)?;
     let candidate = finished_candidate(&answer, "speech")?;
     let files: Vec<&Value> = inline_data(candidate).collect();
     let [file] = files.as_slice() else {
@@ -282,6 +287,7 @@ pub(crate) struct GeminiSpeechDecoder {
     /// The counts of `usageMetadata` so far.
     usage: Map<String, Value>,
     heard: bool,
+    finished: bool,
 }
 
 impl GeminiSpeechDecoder {
@@ -292,6 +298,7 @@ impl GeminiSpeechDecoder {
             answer_model: None,
             usage: Map::new(),
             heard: false,
+            finished: false,
         }
     }
 
@@ -324,12 +331,18 @@ impl GeminiSpeechDecoder {
             if val.get("candidates").is_none() && val.get("promptFeedback").is_none() {
                 continue;
             }
-            let candidate = finished_candidate(&val, "speech")?;
-            for file in inline_data(candidate) {
-                let (media_type, data) = read_audio_part(file)?;
-                self.heard = true;
-                out.push(SpeechChunk::Audio { data, media_type });
-            }
+            let (candidate, finished) = read_candidate(&val, "speech")?;
+            // An event that fails gives none of its audio (spec §7).
+            let audio = inline_data(candidate)
+                .map(read_audio_part)
+                .collect::<Result<Vec<_>, _>>()?;
+            self.finished |= finished;
+            self.heard |= !audio.is_empty();
+            out.extend(
+                audio
+                    .into_iter()
+                    .map(|(media_type, data)| SpeechChunk::Audio { data, media_type }),
+            );
         }
         Ok(())
     }
@@ -346,6 +359,9 @@ impl Decoder<SpeechChunk> for GeminiSpeechDecoder {
         self.events(events, out)?;
         if !self.heard {
             return Err(LlmProviderError::parse("the answer has no audio"));
+        }
+        if !self.finished {
+            return Err(no_answer("speech", "finishReason"));
         }
         out.push(SpeechChunk::End {
             model: self.answer_model,

@@ -294,6 +294,9 @@ func parseGeminiEmbeddings(raw []byte, req EmbeddingRequest) (*EmbeddingResponse
 	if err != nil {
 		return nil, err
 	}
+	if errObj, ok := jsonMap(rest, "error"); ok {
+		return nil, geminiStreamError(errObj, req.Model)
+	}
 	vectors, err := vectorsInOrder(list, "values", req)
 	if err != nil {
 		return nil, err
