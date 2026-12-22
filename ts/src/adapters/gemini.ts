@@ -74,6 +74,7 @@ import {
   setOptions,
   providerToolBlock,
   jsonAnswer,
+  mergeCounts,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -1157,6 +1158,8 @@ class GeminiStreamTranslator {
   readonly #blocks = new StreamBlocks();
   /** How many signatures the thoughts had: each ends a thinking block. */
   #signatures = 0;
+  /** The counts of `usageMetadata` so far. */
+  #usage: Record<string, unknown> = {};
 
   constructor(model: string) {
     this.#model = model;
@@ -1184,10 +1187,11 @@ class GeminiStreamTranslator {
     const finishReason =
       cand !== undefined ? this.#candidate(cand, chunks) : promptBlockReason(root);
 
-    const usage =
-      root["usageMetadata"] !== undefined && root["usageMetadata"] !== null
-        ? parseGeminiUsage(root["usageMetadata"])
-        : undefined;
+    const metadata = asRecord(root["usageMetadata"]);
+    if (metadata !== undefined) {
+      this.#usage = mergeCounts(this.#usage, metadata);
+    }
+    const usage = metadata !== undefined ? parseGeminiUsage(this.#usage) : undefined;
 
     chunks.push(...messageDelta(finishReason, usage));
     return chunks;

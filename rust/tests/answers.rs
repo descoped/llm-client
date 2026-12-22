@@ -1099,6 +1099,90 @@ const CASES: &[(&str, &str, bool, &str, &str)] = &[
         "{\"choices\":[{\"delta\":{\"refusal\":\"No.\",\"content\":\"a\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"},\"index\":0}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]",
         "ok filtered 0/0 [text, text, tool_use c]",
     ),
+    (
+        "a count that a later usage leaves out",
+        "openai_compatible",
+        true,
+        "{\"choices\":[{\"delta\":{},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":2}}\n[DONE]",
+        "ok end_turn 5/2 []",
+    ),
+    (
+        "a count that a later usage gives as no count",
+        "openai_compatible",
+        true,
+        "{\"choices\":[{\"delta\":{},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":2.5}}\n[DONE]",
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a usage that is no object",
+        "openai_compatible",
+        true,
+        "{\"choices\":[{\"delta\":{},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":\"x\"}\n[DONE]",
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a count that a later usageMetadata leaves out",
+        "gemini",
+        true,
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"thoughtsTokenCount\":3}}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"candidatesTokenCount\":2}}",
+        "ok end_turn 5/5 [text]",
+    ),
+    (
+        "a cost of '0.01'",
+        "openrouter",
+        false,
+        r#"{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}"#,
+        "ok end_turn 5/1 [] cost 0.01",
+    ),
+    (
+        "a cost of '0.01', in a stream",
+        "openrouter",
+        true,
+        "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":\"0.01\"}}\n[DONE]",
+        "ok end_turn 5/1 [] cost 0.01",
+    ),
+    (
+        "a cost of 0.5",
+        "openrouter",
+        false,
+        r#"{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}"#,
+        "ok end_turn 5/1 [] cost 0.5",
+    ),
+    (
+        "a cost of 0.5, in a stream",
+        "openrouter",
+        true,
+        "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":0.5}}\n[DONE]",
+        "ok end_turn 5/1 [] cost 0.5",
+    ),
+    (
+        "a cost of ''",
+        "openrouter",
+        false,
+        r#"{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}"#,
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of '', in a stream",
+        "openrouter",
+        true,
+        "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":\"\"}}\n[DONE]",
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of None",
+        "openrouter",
+        false,
+        r#"{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}"#,
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of None, in a stream",
+        "openrouter",
+        true,
+        "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":null}}\n[DONE]",
+        "ok end_turn 5/1 []",
+    ),
 ];
 
 /// Answers one request with `200` and the body; returns the base URL.
@@ -1174,8 +1258,10 @@ fn describe(result: Result<LlmResponse, LlmProviderError>) -> String {
         })
         .collect();
     let usage = &response["usage"];
+    let cost = response["upstream_route"]["settled_cost_usd"].as_str();
+    let cost = cost.map_or_else(String::new, |cost| format!(" cost {cost}"));
     format!(
-        "ok {} {}/{} [{}]",
+        "ok {} {}/{} [{}]{cost}",
         text(&response["finish_reason"]["kind"]),
         usage["input_tokens"],
         usage["output_tokens"],

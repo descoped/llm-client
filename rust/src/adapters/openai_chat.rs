@@ -3,7 +3,7 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, embeddings,
     encode_path_segment, encode_query_value, event_object, images, is_openai_quota_code,
-    json_object, media_url, no_answer, no_open_call, non_empty, parse_openai_error,
+    json_object, media_url, merge_counts, no_answer, no_open_call, non_empty, parse_openai_error,
     parse_openai_models_list, put, speech, system_one, tool_arguments, tool_result_output,
     transcription, url_citation, wire_location,
 };
@@ -1292,7 +1292,7 @@ pub(super) fn parse_openrouter_route(val: &Value) -> Option<UpstreamRoute> {
 fn openrouter_route(val: &Map<String, Value>) -> Option<UpstreamRoute> {
     let settled_cost_usd = val.get("usage").and_then(|u| u.get("cost")).and_then(|c| {
         if let Some(s) = c.as_str() {
-            Some(s.to_string())
+            (!s.is_empty()).then(|| s.to_string())
         } else {
             c.as_f64().map(|n| n.to_string())
         }
@@ -1593,6 +1593,8 @@ struct ChatStreamTranslator {
     finish_emitted: bool,
     reasoning_details: ReasoningDetails,
     blocks: StreamBlocks<ChatText>,
+    /// The counts of `usage` so far.
+    usage: Map<String, Value>,
 }
 
 /// The two texts of a message, a block each.
@@ -1800,12 +1802,11 @@ impl ChatStreamTranslator {
             self.finish(fr_str, &mut chunks)?;
         }
 
-        if let Some(u) = val.get("usage")
-            && !u.is_null()
-        {
+        if let Some(usage) = val.get("usage").and_then(Value::as_object) {
+            merge_counts(&mut self.usage, usage);
             chunks.push(StreamingChunk::MessageDelta {
                 finish_reason: None,
-                usage: Some(parse_chat_usage(Some(u))),
+                usage: Some(parse_chat_usage(Some(&Value::Object(self.usage.clone())))),
             });
         }
 

@@ -1061,6 +1061,23 @@ func jsonUint64(m map[string]any, key string) (uint64, bool) {
 // 2^53 - 1, the I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
 const maxTokenCount = 1<<53 - 1
 
+// mergeCounts takes the token counts of next, the later of two usage objects of one stream, into counts and
+// returns them: a count it leaves out, or that is no token count, keeps its earlier value (spec §7).
+func mergeCounts(counts, next map[string]any) map[string]any {
+	if counts == nil {
+		counts = map[string]any{}
+	}
+	for name, value := range next {
+		if nested, ok := value.(map[string]any); ok {
+			held, _ := counts[name].(map[string]any)
+			counts[name] = mergeCounts(held, nested)
+		} else if _, ok := jsonTokenCount(next, name); ok {
+			counts[name] = value
+		}
+	}
+	return counts
+}
+
 // jsonTokenCount reads a vendor usage count: a non-negative integer up to maxTokenCount, else
 // unreported.
 func jsonTokenCount(m map[string]any, key string) (uint64, bool) {

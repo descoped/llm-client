@@ -1168,7 +1168,7 @@ public final class OpenAiChatProvider implements Provider {
         if (costOpt.isPresent()) {
             JsonValue c = costOpt.get();
             if (c instanceof JsonValue.JsonString(var s)) {
-                settledCostUsd = s;
+                settledCostUsd = s.isEmpty() ? null : s;
             } else if (c instanceof JsonValue.JsonNumber n) {
                 settledCostUsd =
                         new BigDecimal(n.decimalString()).stripTrailingZeros().toPlainString();
@@ -1523,6 +1523,8 @@ public final class OpenAiChatProvider implements Provider {
         private boolean sawRefusal;
         private boolean finishEmitted;
         private final StreamBlocks<ChatText> blocks = new StreamBlocks<>();
+        /** The counts of {@code usage} so far. */
+        private final Map<String, JsonValue> usageCounts = new HashMap<>();
 
         /** The two texts of a message, a block each. */
         private enum ChatText {
@@ -1684,9 +1686,11 @@ public final class OpenAiChatProvider implements Provider {
                 }
             }
 
-            JsonValue usageVal = val.get("usage");
-            if (usageVal != null && !usageVal.isNull()) {
-                chunks.add(new StreamingChunk.MessageDelta(null, parseUsage(Optional.of(usageVal))));
+            Optional<JsonValue.JsonObject> usage = val.getObject("usage");
+            if (usage.isPresent()) {
+                AdapterSupport.mergeCounts(usageCounts, usage.get());
+                JsonValue counts = new JsonValue.JsonObject(usageCounts);
+                chunks.add(new StreamingChunk.MessageDelta(null, parseUsage(Optional.of(counts))));
             }
 
             return chunks;

@@ -27,6 +27,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     media_url,
+    merge_counts,
     no_answer,
     no_open_call,
     non_empty_str,
@@ -1165,7 +1166,7 @@ def _parse_chat_usage(usage_val: Any) -> TokenUsage:
 
 def _format_decimal_cost(cost: Any) -> str | None:
     if isinstance(cost, str):
-        return cost
+        return cost or None
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
         if isinstance(cost, float) and not math.isfinite(cost):
             raise LlmProviderError.parse("OpenRouter usage.cost is not a finite number")
@@ -1512,6 +1513,8 @@ class _ChatStreamTranslator:
         self._reasoning_details = _ReasoningDetails()
         # The refusal and the content of the message are a text block each.
         self._blocks = StreamBlocks()
+        # The counts of `usage` so far.
+        self._usage: dict[str, Any] = {}
 
     def _take_reasoning_details(self) -> list[StreamingChunk]:
         """The collected ``reasoning_details``, sent once the answer's last block has ended."""
@@ -1543,8 +1546,10 @@ class _ChatStreamTranslator:
                 chunks.extend(self._finish(raw_fr))
 
         usage_val = val.get("usage")
-        if usage_val is not None:
-            chunks.append(MessageDeltaChunk(finish_reason=None, usage=_parse_chat_usage(usage_val)))
+        if isinstance(usage_val, dict):
+            self._usage = merge_counts(self._usage, usage_val)
+            usage = _parse_chat_usage(self._usage)
+            chunks.append(MessageDeltaChunk(finish_reason=None, usage=usage))
         return chunks
 
     def _done(self) -> list[StreamingChunk]:

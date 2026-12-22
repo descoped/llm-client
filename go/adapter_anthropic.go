@@ -1076,19 +1076,6 @@ type anthropicStreamTranslator struct {
 	toolInput map[string]any
 }
 
-// addUsage takes over the counts next reports; one that is no token count is unreported.
-func (t *anthropicStreamTranslator) addUsage(next map[string]any) {
-	for name, value := range next {
-		_, reported := jsonTokenCount(next, name)
-		if name == "server_tool_use" {
-			reported = anthropicWebSearches(next) != nil
-		}
-		if reported {
-			t.usage[name] = value
-		}
-	}
-}
-
 func (t *anthropicStreamTranslator) closeProviderTool(chunks []StreamingChunk) ([]StreamingChunk, error) {
 	data := t.providerTool
 	if data == nil {
@@ -1153,7 +1140,7 @@ func (t *anthropicStreamTranslator) messageStart(val map[string]any) []Streaming
 		chunks = append(chunks, ModelIDChunk{Model: m})
 	}
 	usageMap, _ := jsonMap(msg, "usage")
-	t.addUsage(usageMap)
+	t.usage = mergeCounts(t.usage, usageMap)
 	return chunks
 }
 
@@ -1296,7 +1283,7 @@ func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []Streaming
 	}
 	var usage *TokenUsage
 	uMap, stated := jsonMap(val, "usage")
-	t.addUsage(uMap)
+	t.usage = mergeCounts(t.usage, uMap)
 	// Without a new count those of message_start stand (spec §7).
 	if stated || len(t.usage) > 0 {
 		combined := parseAnthropicUsage(t.usage)

@@ -21,6 +21,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     mcp_token,
+    merge_counts,
     no_answer,
     non_empty_str,
     rate_limit_reason,
@@ -899,15 +900,6 @@ class _AnthropicStreamTranslator:
         # The input a tool_use block opened with, until a fragment of it comes.
         self._tool_input: Mapping[str, Any] = {}
 
-    def _add_usage(self, usage: Any) -> None:
-        """Take over the counts ``usage`` reports; one that is no token count is unreported."""
-        if not isinstance(usage, dict):
-            return
-        for name, value in usage.items():
-            reported = _web_searches(usage) if name == "server_tool_use" else value
-            if as_token_count_or_none(reported) is not None:
-                self._usage[name] = value
-
     def _close_provider_tool(self, chunks: list[StreamingChunk]) -> None:
         if self._provider_tool is None:
             return
@@ -958,7 +950,9 @@ class _AnthropicStreamTranslator:
         m = msg.get("model")
         if isinstance(m, str) and m:
             chunks.append(ModelIdChunk(model=m))
-        self._add_usage(msg.get("usage"))
+        usage = msg.get("usage")
+        if isinstance(usage, dict):
+            self._usage = merge_counts(self._usage, usage)
 
     def _block_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A block opens: a tool call starts, a redacted thinking comes whole, or a server tool
@@ -1048,7 +1042,8 @@ class _AnthropicStreamTranslator:
             else None
         )
         usage_val = val.get("usage")
-        self._add_usage(usage_val)
+        if isinstance(usage_val, dict):
+            self._usage = merge_counts(self._usage, usage_val)
         # Without a new count those of `message_start` stand (spec §7).
         stated = isinstance(usage_val, dict) or self._usage
         usage = _parse_anthropic_usage(self._usage) if stated else None

@@ -71,6 +71,7 @@ import {
   textAndMedia,
   jsonInString,
   toolArguments,
+  mergeCounts,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -768,17 +769,6 @@ function readCounts(usageVal: unknown): AnthropicCounts {
   };
 }
 
-/** The counts of `message_delta` in place of those of `message_start`, where it reports them. */
-function updateCounts(held: AnthropicCounts, later: AnthropicCounts): AnthropicCounts {
-  return {
-    input: later.input ?? held.input,
-    cacheCreation: later.cacheCreation ?? held.cacheCreation,
-    cacheRead: later.cacheRead ?? held.cacheRead,
-    output: later.output ?? held.output,
-    searches: later.searches ?? held.searches,
-  };
-}
-
 function tokenUsage(counts: AnthropicCounts): TokenUsage {
   const cacheRead = counts.cacheRead ?? 0;
   return {
@@ -981,7 +971,8 @@ function serverToolInput(json: string): JsonObject {
 
 class AnthropicStreamTranslator {
   readonly #model: string;
-  #counts: AnthropicCounts = {};
+  /** The counts of `usage` so far. */
+  #counts: Record<string, unknown> = {};
   readonly #blocks = new StreamBlocks();
   /** The citations of the open text block, which arrive before its text. */
   #citations: Citation[] = [];
@@ -1041,7 +1032,7 @@ class AnthropicStreamTranslator {
     if (m !== undefined) {
       chunks.push({ kind: "model_id", model: m });
     }
-    this.#counts = readCounts(msg["usage"]);
+    this.#counts = mergeCounts(this.#counts, asRecord(msg["usage"]) ?? {});
   }
 
   /** `content_block_start`: a tool call begins, a redacted thinking block arrives whole, or a provider tool block opens. */
@@ -1177,10 +1168,11 @@ class AnthropicStreamTranslator {
     const finishReason =
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
     const rawUsage = asRecord(root["usage"]);
-    this.#counts = updateCounts(this.#counts, readCounts(rawUsage));
+    this.#counts = mergeCounts(this.#counts, rawUsage ?? {});
     // Without a new count those of `message_start` stand (spec §7).
-    const held = Object.values(this.#counts).some((count) => count !== undefined);
-    const usage = rawUsage !== undefined || held ? tokenUsage(this.#counts) : undefined;
+    const held = Object.keys(this.#counts).length > 0;
+    const usage =
+      rawUsage !== undefined || held ? tokenUsage(readCounts(this.#counts)) : undefined;
     chunks.push({
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),

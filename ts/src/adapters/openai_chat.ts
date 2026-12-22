@@ -89,6 +89,7 @@ import {
   noOpenCall,
   toolArguments,
   StreamBlocks,
+  mergeCounts,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import {
@@ -1199,7 +1200,7 @@ function parseOpenRouterRoute(root: Record<string, unknown>): UpstreamRoute | un
   const rawCost = usage?.["cost"];
   let settledCostUsd: string | undefined;
   if (typeof rawCost === "string") {
-    settledCostUsd = rawCost;
+    settledCostUsd = asNonEmptyString(rawCost);
   } else if (typeof rawCost === "number") {
     if (!Number.isFinite(rawCost)) {
       throw LlmClientError.parse("OpenRouter usage.cost is not a finite number");
@@ -1530,6 +1531,8 @@ class ChatStreamTranslator {
   readonly #reasoningDetails = new StreamedReasoningDetails();
   /** The refusal and the content of the message, a text block each. */
   readonly #blocks = new StreamBlocks();
+  /** The counts of `usage` so far. */
+  #usage: Record<string, unknown> = {};
 
   constructor(isOpenRouter: boolean, model: string) {
     this.#isOpenRouter = isOpenRouter;
@@ -1568,11 +1571,10 @@ class ChatStreamTranslator {
       this.#choice(choice, chunks);
     }
 
-    if (root["usage"] !== undefined && root["usage"] !== null) {
-      chunks.push({
-        kind: "message_delta",
-        usage: parseChatUsage(root["usage"]),
-      });
+    const usage = asRecord(root["usage"]);
+    if (usage !== undefined) {
+      this.#usage = mergeCounts(this.#usage, usage);
+      chunks.push({ kind: "message_delta", usage: parseChatUsage(this.#usage) });
     }
 
     return chunks;

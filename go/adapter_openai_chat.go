@@ -1507,6 +1507,8 @@ type chatStreamTranslator struct {
 	reasoningDetails reasoningDetails
 	// blocks keeps apart the refusal (0) and the content (1) of the message.
 	blocks streamBlocks
+	// usage holds the counts of usage so far.
+	usage map[string]any
 }
 
 // appendReasoningDetails appends the collected reasoning_details, once the answer's last block has
@@ -1561,7 +1563,8 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 
 	if uMap, ok := jsonMap(val, "usage"); ok {
-		u := parseChatUsage(uMap)
+		t.usage = mergeCounts(t.usage, uMap)
+		u := parseChatUsage(t.usage)
 		chunks = append(chunks, MessageDeltaChunk{Usage: &u})
 	}
 

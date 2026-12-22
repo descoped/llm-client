@@ -1,8 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     NO_ERROR_MESSAGE, StreamBlocks, canonical_json, encode_query_value, event_object,
-    extract_single_system_text, json_object, no_answer, non_empty, put, rate_limit_reason,
-    text_and_media, token_count, tool_arguments, wire_location,
+    extract_single_system_text, json_object, merge_counts, no_answer, non_empty, put,
+    rate_limit_reason, text_and_media, token_count, tool_arguments, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -1058,20 +1058,6 @@ struct AnthropicStreamTranslator {
 }
 
 impl AnthropicStreamTranslator {
-    /// Takes over the counts `usage` reports; one that is no token count counts as unreported.
-    fn add_usage(&mut self, usage: Option<&Value>) {
-        for (name, value) in usage.and_then(Value::as_object).into_iter().flatten() {
-            let reported = if name == "server_tool_use" {
-                value.get("web_search_requests")
-            } else {
-                Some(value)
-            };
-            if reported.and_then(super::token_count).is_some() {
-                self.usage.insert(name.clone(), value.clone());
-            }
-        }
-    }
-
     /// `content_block_start`: a tool call, redacted thinking or a server tool's block opens.
     fn block_start(
         &mut self,
@@ -1214,7 +1200,9 @@ impl AnthropicStreamTranslator {
                             model: m.to_string(),
                         });
                     }
-                    self.add_usage(msg.get("usage"));
+                    if let Some(usage) = msg.get("usage").and_then(Value::as_object) {
+                        merge_counts(&mut self.usage, usage);
+                    }
                 }
             }
             "content_block_start" => self.block_start(&val, &mut chunks)?,
@@ -1266,8 +1254,10 @@ impl AnthropicStreamTranslator {
                 let stop_details = delta.and_then(|d| d.get("stop_details"));
                 let finish_reason =
                     stop_reason.map(|sr| map_anthropic_stop_reason(&sr, stop_details));
-                let stated = val.get("usage").filter(|u| u.is_object());
-                self.add_usage(stated);
+                let stated = val.get("usage").and_then(Value::as_object);
+                if let Some(usage) = stated {
+                    merge_counts(&mut self.usage, usage);
+                }
                 // Without a new count those of `message_start` stand (spec §7).
                 let usage = (stated.is_some() || !self.usage.is_empty())
                     .then(|| parse_anthropic_usage(Some(&Value::Object(self.usage.clone()))));

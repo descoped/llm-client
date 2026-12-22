@@ -119,6 +119,28 @@ public final class AdapterSupport {
     }
 
     /**
+     * Takes the token counts of {@code next}, the later of two {@code usage} objects of one stream,
+     * into {@code counts}: a count it leaves out, or that is no token count, keeps its earlier
+     * value (spec §7).
+     */
+    static void mergeCounts(Map<String, JsonValue> counts, JsonValue.JsonObject next) {
+        next.fields()
+                .forEach(
+                        (name, value) -> {
+                            if (value instanceof JsonValue.JsonObject nested) {
+                                Map<String, JsonValue> held = new LinkedHashMap<>();
+                                if (counts.get(name) instanceof JsonValue.JsonObject(var earlier)) {
+                                    held.putAll(earlier);
+                                }
+                                mergeCounts(held, nested);
+                                counts.put(name, new JsonValue.JsonObject(held));
+                            } else if (tokenCount(next, name).isPresent()) {
+                                counts.put(name, value);
+                            }
+                        });
+    }
+
+    /**
      * Reads a vendor token count: a non-negative integer up to {@link #MAX_TOKEN_COUNT}, or empty
      * when the value is negative, fractional, larger or not a number, which counts as unreported
      * ({@code spec/v0.1.md} §7).

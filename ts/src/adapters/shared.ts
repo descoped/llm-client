@@ -413,6 +413,28 @@ export function providerToolBlock(
 }
 
 /**
+ * The token counts of two `usage` objects of one stream: a count that `next`, the later one, leaves out, or
+ * that is no token count, keeps its earlier value (spec §7).
+ */
+export function mergeCounts(
+  held: Readonly<Record<string, unknown>>,
+  next: Record<string, unknown>,
+): Record<string, unknown> {
+  const counts: Record<string, unknown> = { ...held };
+  for (const [name, value] of Object.entries(next)) {
+    const nested = asRecord(value);
+    const count =
+      nested === undefined
+        ? nonNegIntField(next, name)
+        : mergeCounts(asRecord(held[name]) ?? {}, nested);
+    if (count !== undefined) {
+      counts[name] = count;
+    }
+  }
+  return counts;
+}
+
+/**
  * Keeps apart the text blocks of a stream that follow each other directly, and its thinking blocks: it
  * knows which block the last text or thinking came from, until another kind ends it (spec §7).
  */

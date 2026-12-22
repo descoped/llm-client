@@ -970,6 +970,90 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         '{"choices":[{"delta":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]}}]}\n{"choices":[{"delta":{},"finish_reason":"stop"}]}\n[DONE]',
         "ok filtered 0/0 [text, text, tool_use c]",
     ),
+    (
+        "a count that a later usage leaves out",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"completion_tokens":2}}\n[DONE]',
+        "ok end_turn 5/2 []",
+    ),
+    (
+        "a count that a later usage gives as no count",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":-1,"completion_tokens":2.5}}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a usage that is no object",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":"x"}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a count that a later usageMetadata leaves out",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}],"usageMetadata":{"promptTokenCount":5,"thoughtsTokenCount":3}}\n{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":2}}',
+        "ok end_turn 5/5 [text]",
+    ),
+    (
+        "a cost of '0.01'",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}',
+        "ok end_turn 5/1 [] cost 0.01",
+    ),
+    (
+        "a cost of '0.01', in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}\n[DONE]',
+        "ok end_turn 5/1 [] cost 0.01",
+    ),
+    (
+        "a cost of 0.5",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}',
+        "ok end_turn 5/1 [] cost 0.5",
+    ),
+    (
+        "a cost of 0.5, in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}\n[DONE]',
+        "ok end_turn 5/1 [] cost 0.5",
+    ),
+    (
+        "a cost of ''",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of '', in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of None",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of None, in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
 ]
 
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -992,7 +1076,9 @@ def _describe(response: LlmResponse) -> str:
         for block in response.content
     ]
     finish = response.finish_reason.kind
-    return f"ok {finish} {usage.input_tokens}/{usage.output_tokens} [{', '.join(blocks)}]"
+    route = response.upstream_route
+    cost = f" cost {route.settled_cost_usd}" if route and route.settled_cost_usd is not None else ""
+    return f"ok {finish} {usage.input_tokens}/{usage.output_tokens} [{', '.join(blocks)}]{cost}"
 
 
 async def _outcome(kind: str, stream: bool, body: str) -> str:

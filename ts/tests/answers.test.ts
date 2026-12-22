@@ -185,6 +185,18 @@ const CASES: [name: string, kind: ProviderKind, stream: boolean, body: string, e
   ["a response whose status is other, in a stream", "openai", true, `{"type":"response.completed","response":{"status":"other","output":[]}}`, "parse"],
   ["a refusal beside content and a call", "openai_compatible", false, `{"choices":[{"message":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]},"finish_reason":"stop"}]}`, "ok filtered 0/0 [text, text, tool_use c]"],
   ["a refusal beside content and a call, in a stream", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"refusal\":\"No.\",\"content\":\"a\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"},\"index\":0}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]", "ok filtered 0/0 [text, text, tool_use c]"],
+  ["a count that a later usage leaves out", "openai_compatible", true, "{\"choices\":[{\"delta\":{},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":2}}\n[DONE]", "ok end_turn 5/2 []"],
+  ["a count that a later usage gives as no count", "openai_compatible", true, "{\"choices\":[{\"delta\":{},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":2.5}}\n[DONE]", "ok end_turn 5/1 []"],
+  ["a usage that is no object", "openai_compatible", true, "{\"choices\":[{\"delta\":{},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":\"x\"}\n[DONE]", "ok end_turn 5/1 []"],
+  ["a count that a later usageMetadata leaves out", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"thoughtsTokenCount\":3}}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"candidatesTokenCount\":2}}", "ok end_turn 5/5 [text]"],
+  ["a cost of '0.01'", "openrouter", false, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}`, "ok end_turn 5/1 [] cost 0.01"],
+  ["a cost of '0.01', in a stream", "openrouter", true, "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":\"0.01\"}}\n[DONE]", "ok end_turn 5/1 [] cost 0.01"],
+  ["a cost of 0.5", "openrouter", false, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}`, "ok end_turn 5/1 [] cost 0.5"],
+  ["a cost of 0.5, in a stream", "openrouter", true, "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":0.5}}\n[DONE]", "ok end_turn 5/1 [] cost 0.5"],
+  ["a cost of ''", "openrouter", false, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}`, "ok end_turn 5/1 []"],
+  ["a cost of '', in a stream", "openrouter", true, "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":\"\"}}\n[DONE]", "ok end_turn 5/1 []"],
+  ["a cost of None", "openrouter", false, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}`, "ok end_turn 5/1 []"],
+  ["a cost of None, in a stream", "openrouter", true, "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":null}}\n[DONE]", "ok end_turn 5/1 []"],
 ];
 
 function describeError(err: unknown): string {
@@ -202,7 +214,9 @@ function describeResponse(response: LlmResponse): string {
       : block.kind,
   );
   const { input_tokens, output_tokens } = response.usage;
-  return `ok ${response.finish_reason.kind} ${input_tokens}/${output_tokens} [${blocks.join(", ")}]`;
+  const settled = response.upstream_route?.settled_cost_usd;
+  const cost = settled === undefined ? "" : ` cost ${settled}`;
+  return `ok ${response.finish_reason.kind} ${input_tokens}/${output_tokens} [${blocks.join(", ")}]${cost}`;
 }
 
 it.each(CASES)("%s (%s, stream %s)", async (_name, kind, stream, body, expected) => {

@@ -981,6 +981,7 @@
         "wire/gemini/unary-adjacent-parts",
         "wire/gemini/streaming-adjacent-parts",
         "wire/gemini/err-unary-without-finish-reason",
+        "wire/gemini/streaming-usage-counts-left-out-later",
         "wire/gemini/unary-function-calls-without-ids",
         "wire/gemini/streaming-function-calls-without-ids",
         "wire/gemini/vertex-gcp-adc-streaming-path-and-bearer",

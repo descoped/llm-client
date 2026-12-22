@@ -61,8 +61,9 @@ chunks as arguments arrive, a truncated tool call remains open and is dropped by
 `filtered`.
 
 When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter preserves the refusal text in `content`
-and sets `finish_reason` to `filtered` (`safety`). When Gemini returns `promptFeedback.blockReason` with no candidates,
-`content` is empty and `finish_reason` carries the mapped `SafetyCategory`.
+and sets `finish_reason` to `filtered` (`safety`); text and tool calls that come with the refusal are kept. When Gemini
+returns `promptFeedback.blockReason` with no candidates, `content` is empty and `finish_reason` carries the mapped
+`SafetyCategory`.
 
 `SafetyCategory` is the closed vocabulary shared by `FinishReason.filtered` and `LlmProviderError.filtered`.
 

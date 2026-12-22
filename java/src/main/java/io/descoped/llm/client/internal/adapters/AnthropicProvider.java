@@ -1009,19 +1009,6 @@ public final class AnthropicProvider implements Provider {
             this.requestedModel = requestedModel;
         }
 
-        /** Takes over the counts {@code next} reports; one that is no token count is unreported. */
-        private void addUsage(JsonValue.JsonObject next) {
-            for (String name : next.fields().keySet()) {
-                Optional<Long> reported =
-                        name.equals("server_tool_use")
-                                ? webSearches(next)
-                                : AdapterSupport.tokenCount(next, name);
-                if (reported.isPresent()) {
-                    usage.put(name, next.get(name));
-                }
-            }
-        }
-
         private void closeProviderTool(List<StreamingChunk> chunks) {
             JsonValue.JsonObject data = providerTool;
             if (data == null) {
@@ -1089,7 +1076,7 @@ public final class AnthropicProvider implements Provider {
             msg.getString(MODEL)
                     .filter(m -> !m.isEmpty())
                     .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));
-            msg.getObject(USAGE).ifPresent(this::addUsage);
+            msg.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
         }
 
         /** {@code content_block_start}: a tool call or a redacted thinking starts or is whole. */
@@ -1199,7 +1186,7 @@ public final class AnthropicProvider implements Provider {
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);
             Optional<JsonValue.JsonObject> latest = val.getObject(USAGE);
-            latest.ifPresent(this::addUsage);
+            latest.ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
             // Without a new count those of message_start stand (spec §7).
             TokenUsage total =
                     latest.isPresent() || !usage.isEmpty()

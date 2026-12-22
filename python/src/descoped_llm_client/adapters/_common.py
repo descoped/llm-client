@@ -253,6 +253,22 @@ def sum_token_counts(*counts: int) -> int:
     return min(sum(counts), MAX_TOKEN_COUNT)
 
 
+def merge_counts(held: Mapping[str, Any], later: Mapping[str, Any]) -> dict[str, Any]:
+    """The token counts of two ``usage`` objects of one stream.
+
+    A count that the later one leaves out, or that is no token count, keeps its earlier value
+    (spec §7).
+    """
+    counts = dict(held)
+    for name, value in later.items():
+        if isinstance(value, dict):
+            nested = counts.get(name)
+            counts[name] = merge_counts(nested if isinstance(nested, dict) else {}, value)
+        elif as_token_count_or_none(value) is not None:
+            counts[name] = value
+    return counts
+
+
 def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:
     """The spec §7 OpenAI context-overflow rule, shared by error bodies and mid-stream
     Responses error events. ``BadRequestError`` is vLLM's type for every ``400``,

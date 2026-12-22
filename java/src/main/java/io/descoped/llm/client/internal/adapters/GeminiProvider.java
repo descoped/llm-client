@@ -1172,6 +1172,8 @@ public final class GeminiProvider implements Provider {
         private final StreamBlocks<Long> blocks = new StreamBlocks<>();
         /** How many signatures the thoughts had: each ends a thinking block. */
         private long signatures;
+        /** The counts of {@code usageMetadata} so far. */
+        private final Map<String, JsonValue> usageCounts = new HashMap<>();
 
         GeminiStreamTranslator(String model) {
             this.model = model;
@@ -1206,8 +1208,12 @@ public final class GeminiProvider implements Provider {
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
 
-            Optional<JsonValue> metadata = val.optional("usageMetadata").filter(m -> !m.isNull());
-            TokenUsage usage = metadata.isPresent() ? parseUsage(metadata) : null;
+            Optional<JsonValue.JsonObject> metadata = val.getObject("usageMetadata");
+            metadata.ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
+            TokenUsage usage =
+                    metadata.isPresent()
+                            ? parseUsage(Optional.of(new JsonValue.JsonObject(usageCounts)))
+                            : null;
             if (finishReason != null || usage != null) {
                 chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
             }

@@ -22,6 +22,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     mcp_token,
+    merge_counts,
     no_answer,
     non_empty_str,
     read_answer,
@@ -1123,6 +1124,8 @@ class _GeminiStreamTranslator:
         self._blocks = StreamBlocks()
         # How many signatures the thoughts had: each ends a thinking block.
         self._signatures = 0
+        # The counts of `usageMetadata` so far.
+        self._usage: dict[str, Any] = {}
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1157,7 +1160,10 @@ class _GeminiStreamTranslator:
             finish_reason = _refused_prompt_finish(val)
 
         usage_val = val.get("usageMetadata")
-        usage = _parse_gemini_usage(usage_val) if usage_val is not None else None
+        usage: TokenUsage | None = None
+        if isinstance(usage_val, dict):
+            self._usage = merge_counts(self._usage, usage_val)
+            usage = _parse_gemini_usage(self._usage)
         if finish_reason is not None or usage is not None:
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
         return chunks

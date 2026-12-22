@@ -1,8 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     NO_ERROR_MESSAGE, StreamBlocks, canonical_json, embeddings, encode_path_segment,
-    encode_query_value, event_object, extract_single_system_text, images, json_object, no_answer,
-    non_empty, put, speech, token_count, token_sum, transcription,
+    encode_query_value, event_object, extract_single_system_text, images, json_object,
+    merge_counts, no_answer, non_empty, put, speech, token_count, token_sum, transcription,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -313,6 +313,7 @@ impl Chat for Connection {
             model: request.model,
             grounding: Grounding::default(),
             blocks: StreamBlocks::default(),
+            usage: Map::new(),
             signatures: 0,
         };
         Ok(self
@@ -1287,6 +1288,8 @@ struct GeminiStreamTranslator {
     model: String,
     grounding: Grounding,
     blocks: StreamBlocks<()>,
+    /// The counts of `usageMetadata` so far.
+    usage: Map<String, Value>,
     /// How many signatures the thoughts had: each ends a thinking block.
     signatures: u64,
 }
@@ -1434,8 +1437,11 @@ impl GeminiStreamTranslator {
 
         let usage = val
             .get("usageMetadata")
-            .filter(|u| !u.is_null())
-            .map(|u| parse_gemini_usage(Some(u)));
+            .and_then(Value::as_object)
+            .map(|usage| {
+                merge_counts(&mut self.usage, usage);
+                parse_gemini_usage(Some(&Value::Object(self.usage.clone())))
+            });
 
         if finish_reason.is_some() || usage.is_some() {
             chunks.push(StreamingChunk::MessageDelta {

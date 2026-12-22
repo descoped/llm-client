@@ -38,6 +38,23 @@ pub(crate) fn canonical_json(value: impl Into<Value>) -> String {
 /// I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
 pub(crate) const MAX_TOKEN_COUNT: u64 = (1 << 53) - 1;
 
+/// Takes the token counts of `next`, the later of two `usage` objects of one stream, into `counts`: a
+/// count it leaves out, or that is no token count, keeps its earlier value (spec §7).
+pub(crate) fn merge_counts(counts: &mut Map<String, Value>, next: &Map<String, Value>) {
+    for (name, value) in next {
+        if let Some(nested) = value.as_object() {
+            let mut held = match counts.remove(name) {
+                Some(Value::Object(held)) => held,
+                _ => Map::new(),
+            };
+            merge_counts(&mut held, nested);
+            counts.insert(name.clone(), Value::Object(held));
+        } else if token_count(value).is_some() {
+            counts.insert(name.clone(), value.clone());
+        }
+    }
+}
+
 /// A vendor usage count: a non-negative integer up to [`MAX_TOKEN_COUNT`], else unreported.
 pub(crate) fn token_count(v: &serde_json::Value) -> Option<u64> {
     v.as_u64().filter(|n| *n <= MAX_TOKEN_COUNT)

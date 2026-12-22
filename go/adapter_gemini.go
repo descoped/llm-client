@@ -1114,6 +1114,8 @@ type geminiStreamTranslator struct {
 	blocks    streamBlocks
 	// signatures is how many signatures the thoughts had: each ends a thinking block.
 	signatures uint64
+	// usage holds the counts of usageMetadata so far.
+	usage map[string]any
 }
 
 func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -1150,7 +1152,8 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 
 	var usage *TokenUsage
 	if uMap, ok := jsonMap(val, "usageMetadata"); ok {
-		u := parseGeminiUsage(uMap)
+		t.usage = mergeCounts(t.usage, uMap)
+		u := parseGeminiUsage(t.usage)
 		usage = &u
 	}
 

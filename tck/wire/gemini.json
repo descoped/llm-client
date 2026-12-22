@@ -1720,6 +1720,67 @@
       "expected": { "outcome": "error", "error": { "kind": "parse" } }
     },
     {
+      "id": "wire/gemini/streaming-usage-counts-left-out-later",
+      "description": "Every count of Google's usageMetadata is optional: one that a later event leaves out keeps the value it had",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"Hel\"}]}, \"index\": 0}], \"modelVersion\": \"gemini-3.8-flash\", \"usageMetadata\": {\"promptTokenCount\": 20, \"toolUsePromptTokenCount\": 3, \"cachedContentTokenCount\": 16, \"thoughtsTokenCount\": 7, \"totalTokenCount\": 30}}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"lo\"}]}, \"index\": 0, \"finishReason\": \"STOP\"}], \"modelVersion\": \"gemini-3.8-flash\", \"usageMetadata\": {\"promptTokenCount\": 20, \"candidatesTokenCount\": 2, \"totalTokenCount\": 32}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{"kind": "text", "text": "Hello"}],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 23, "output_tokens": 9, "cached_tokens": 16 },
+          "model_id": "gemini-3.8-flash"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "Hel" },
+          {
+            "kind": "message_delta",
+            "usage": { "input_tokens": 23, "output_tokens": 7, "cached_tokens": 16 }
+          },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "lo" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 23, "output_tokens": 9, "cached_tokens": 16 }
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/gemini/unary-function-calls-without-ids",
       "description": "A functionCall without an id gets a minted one that names its tool, different for each call",
       "mode": "unary",
