@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
+    NO_ERROR_MESSAGE,
     TextBlocks,
     as_nonneg_int,
     as_token_count,
@@ -18,8 +20,11 @@ from descoped_llm_client.adapters._common import (
     is_well_formed,
     json_body,
     mcp_token,
+    no_answer,
     non_empty_str,
     rate_limit_reason,
+    read_answer,
+    read_event,
     set_options,
     sum_token_counts,
     text_and_media,
@@ -249,13 +254,7 @@ class AnthropicProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Anthropic JSON: root must be object")
-            return _parse_anthropic_body(val, model)
+            return _parse_anthropic_body(read_answer(raw_body, "Anthropic"), model)
 
         return await self._egress.unary(
             cancel,
@@ -797,6 +796,10 @@ def _refusal_category(stop_details: Any) -> SafetyCategory:
 
 
 def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
+    if isinstance(val.get("error"), dict):
+        raise _stream_error(val, fallback_model)
+    if not isinstance(val.get("content"), list):
+        raise no_answer("Anthropic", "content")
     parsed = (_content_block(b) for b in entries(val.get("content")))
     content = [block for block in parsed if block is not None]
 
@@ -918,12 +921,7 @@ class _AnthropicStreamTranslator:
         data = ev.data.strip()
         if not data:
             return []
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Anthropic SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Anthropic")
 
         raw_ty = val.get("type")
         ty = raw_ty if isinstance(raw_ty, str) else (ev.event or "")
@@ -940,7 +938,7 @@ class _AnthropicStreamTranslator:
         elif ty == "message_delta":
             self._message_delta(val, chunks)
         elif ty == "error":
-            raise _stream_error(val.get("error"), data, self._model)
+            raise _stream_error(val, self._model)
         self._text.after(chunks)
         return chunks
 
@@ -1033,29 +1031,31 @@ class _AnthropicStreamTranslator:
             else None
         )
         usage_val = val.get("usage")
-        usage: TokenUsage | None = None
-        if isinstance(usage_val, dict):
-            self._add_usage(usage_val)
-            usage = _parse_anthropic_usage(self._usage)
+        self._add_usage(usage_val)
+        # Without a new count those of `message_start` stand (spec §7).
+        stated = isinstance(usage_val, dict) or self._usage
+        usage = _parse_anthropic_usage(self._usage) if stated else None
         if (container := _container_data(delta)) is not None:
             chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=container))
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
 
 
-def _stream_error(err_obj: Any, data: str, model: str) -> LlmProviderError:
-    """The error an ``error`` event of a stream reports; ``data`` is the event's JSON."""
+def _stream_error(val: dict[str, Any], model: str) -> LlmProviderError:
+    """The error of an ``error`` event, or of a unary ``2xx`` body with an ``error`` object
+    (spec §7)."""
+    err_obj = val.get("error")
     err = err_obj if isinstance(err_obj, dict) else {}
     raw_err_ty = err.get("type")
     err_ty = raw_err_ty if isinstance(raw_err_ty, str) else ""
     raw_msg = err.get("message")
-    msg = raw_msg if isinstance(raw_msg, str) else data
+    msg = raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE
     if err_ty == "overloaded_error":
         return LlmProviderError.transient(status=529, detail=f"overloaded_error: {msg}")
     if err_ty == "api_error":
         return LlmProviderError.transient(status=500, detail=f"api_error: {msg}")
     if err_ty == "rate_limit_error":
         return LlmProviderError.rate_limited(
-            rate_limit_reason(ProviderKind.ANTHROPIC, data.encode("utf-8"))
+            rate_limit_reason(ProviderKind.ANTHROPIC, json.dumps(val).encode())
         )
     if err_ty == "invalid_request_error" and _is_anthropic_context_overflow(msg.lower()):
         return LlmProviderError.context_exceeded(model=model)

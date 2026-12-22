@@ -7,6 +7,7 @@ from typing import Any, assert_never
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
+    NO_ERROR_MESSAGE,
     TextBlocks,
     as_nonneg_int,
     as_token_count,
@@ -21,9 +22,12 @@ from descoped_llm_client.adapters._common import (
     json_in_string,
     mcp_token,
     media_url,
+    no_answer,
     non_empty_str,
     parse_openai_error,
     parse_openai_models_list,
+    read_answer,
+    read_event,
     set_options,
     tool_result_output,
     url_citation,
@@ -327,13 +331,7 @@ class OpenAiResponsesProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Responses JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Responses JSON: root must be object")
-            return _parse_responses_body(val, model)
+            return _parse_responses_body(read_answer(raw_body, "Responses"), model)
 
         return await self._egress.unary(
             cancel,
@@ -567,8 +565,13 @@ def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
 _COMPUTER = "computer"
 
 
-def _computer_call_id(item: Mapping[str, Any]) -> str:
-    return non_empty_str(item.get("call_id")) or ""
+def _call_id(item: Mapping[str, Any]) -> str:
+    """The id of a call's item: its ``call_id``, else its ``id``, else a minted one (spec §7)."""
+    return (
+        non_empty_str(item.get("call_id"))
+        or non_empty_str(item.get("id"))
+        or f"openai-call:{uuid.uuid4()}"
+    )
 
 
 def _computer_input(item: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -826,7 +829,7 @@ def _classify_error_object(error: dict[str, Any], model: str) -> LlmProviderErro
     if err_ty == "error":
         err_ty = None
     raw_msg = error.get("message")
-    message = raw_msg if isinstance(raw_msg, str) else "upstream stream error"
+    message = raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE
     if is_openai_context_overflow(code, err_ty, message):
         return LlmProviderError.context_exceeded(model=model)
     if is_openai_quota_code(code):
@@ -926,15 +929,11 @@ class _ResponseOutput:
         if item.get("status") == "incomplete" or inp is None:
             self.saw_cut_call = True
             return
-        call_id = item.get("call_id")
-        if not isinstance(call_id, str):
-            raw_id = item.get("id")
-            call_id = raw_id if isinstance(raw_id, str) else ""
         raw_name = item.get("name")
         self.saw_tool_call = True
         self.content.append(
             ToolUseBlock(
-                id=call_id,
+                id=_call_id(item),
                 name=raw_name if isinstance(raw_name, str) else "",
                 input=inp,
                 signature=None,
@@ -952,7 +951,7 @@ class _ResponseOutput:
         self.saw_tool_call = True
         self.content.append(
             ToolUseBlock(
-                id=_computer_call_id(item),
+                id=_call_id(item),
                 name=_COMPUTER,
                 input=inp,
                 toolset=OPENAI_COMPUTER_CALL,
@@ -964,6 +963,11 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     status = val.get("status")
     if status == "failed":
         raise _failed_response_error(val, fallback_model)
+    error = val.get("error")
+    if isinstance(error, dict):
+        raise _classify_error_object(error, fallback_model)
+    if not isinstance(val.get("output"), list):
+        raise no_answer("Responses", "output")
     output = _ResponseOutput()
     for item in entries(val.get("output")):
         output.add(item)
@@ -1036,14 +1040,10 @@ class _ResponsesStreamTranslator:
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
-        if not data:
+        # OpenRouter ends a stream with `[DONE]`, after the event that ends the answer (spec §7).
+        if not data or data == "[DONE]":
             return []
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Responses SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Responses")
         # The SSE event name, else the type the data names.
         event_name = ev.event
         if event_name is None:
@@ -1105,13 +1105,11 @@ class _ResponsesStreamTranslator:
         self._open_items[idx] = ty_str
         if ty_str != "function_call":
             return
-        raw_cid = item.get("call_id") or item.get("id")
-        call_id = raw_cid if isinstance(raw_cid, str) and raw_cid else f"openai-call:{uuid.uuid4()}"
         raw_name = item.get("name")
         self._call_args[idx] = []
         chunks.append(
             ToolUseStartChunk(
-                id=call_id,
+                id=_call_id(item),
                 name=raw_name if isinstance(raw_name, str) else "",
                 namespace=non_empty_str(item.get("namespace")),
             )
@@ -1144,9 +1142,7 @@ class _ResponsesStreamTranslator:
     def _computer_call_done(self, item: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A computer call comes whole when its item is done: its start, its input, its stop."""
         chunks.append(
-            ToolUseStartChunk(
-                id=_computer_call_id(item), name=_COMPUTER, toolset=OPENAI_COMPUTER_CALL
-            )
+            ToolUseStartChunk(id=_call_id(item), name=_COMPUTER, toolset=OPENAI_COMPUTER_CALL)
         )
         inp = _computer_input(item)
         if inp is not None:
@@ -1196,7 +1192,7 @@ class _ResponsesStreamTranslator:
             finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())
         elif status == "incomplete" or event_name == "response.incomplete":
             finish_reason = _incomplete_finish_reason(resp)
-        elif self._saw_tool_call and status == "completed":
+        elif self._saw_tool_call:
             finish_reason = FinishReasonToolUse()
         else:
             finish_reason = FinishReasonEndTurn()

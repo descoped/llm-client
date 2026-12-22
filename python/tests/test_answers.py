@@ -1,0 +1,381 @@
+"""What a 2xx answer is read as (spec §7) where no provider documents the input.
+
+The TCK has cases for the inputs that a provider documents.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+
+import pytest
+
+from descoped_llm_client import (
+    ApiKeyCredential,
+    LlmProviderError,
+    LlmRequest,
+    LlmResponse,
+    Message,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
+    ToolUseBlock,
+    collect_stream,
+    create_provider,
+)
+from descoped_llm_client.error import StatusErrorDetail, TransientErrorDetail
+
+# Name, kind, whether it is a stream, the body or one event a line, and what the call gives.
+CASES: list[tuple[str, str, bool, str, str]] = [
+    ("a body that is null", "openai_compatible", False, "null", "parse"),
+    ("an event that is null", "openai_compatible", True, "null", "parse"),
+    ("a body that is a list", "openai_compatible", False, "[]", "parse"),
+    ("an event that is a list", "openai_compatible", True, "[]", "parse"),
+    ("a body that is a string", "openai_compatible", False, '"x"', "parse"),
+    ("an event that is a string", "openai_compatible", True, '"x"', "parse"),
+    ("a body without an answer", "openai_compatible", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "openrouter", False, "null", "parse"),
+    ("an event that is null", "openrouter", True, "null", "parse"),
+    ("a body that is a list", "openrouter", False, "[]", "parse"),
+    ("an event that is a list", "openrouter", True, "[]", "parse"),
+    ("a body that is a string", "openrouter", False, '"x"', "parse"),
+    ("an event that is a string", "openrouter", True, '"x"', "parse"),
+    ("a body without an answer", "openrouter", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "openai", False, "null", "parse"),
+    ("an event that is null", "openai", True, "null", "parse"),
+    ("a body that is a list", "openai", False, "[]", "parse"),
+    ("an event that is a list", "openai", True, "[]", "parse"),
+    ("a body that is a string", "openai", False, '"x"', "parse"),
+    ("an event that is a string", "openai", True, '"x"', "parse"),
+    ("a body without an answer", "openai", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "gemini", False, "null", "parse"),
+    ("an event that is null", "gemini", True, "null", "parse"),
+    ("a body that is a list", "gemini", False, "[]", "parse"),
+    ("an event that is a list", "gemini", True, "[]", "parse"),
+    ("a body that is a string", "gemini", False, '"x"', "parse"),
+    ("an event that is a string", "gemini", True, '"x"', "parse"),
+    ("a body without an answer", "gemini", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "anthropic", False, "null", "parse"),
+    ("an event that is null", "anthropic", True, "null", "parse"),
+    ("a body that is a list", "anthropic", False, "[]", "parse"),
+    ("an event that is a list", "anthropic", True, "[]", "parse"),
+    ("a body that is a string", "anthropic", False, '"x"', "parse"),
+    ("an event that is a string", "anthropic", True, '"x"', "parse"),
+    ("a body without an answer", "anthropic", False, '{"id":"x"}', "parse"),
+    (
+        "an error object without a message",
+        "openai_compatible",
+        False,
+        '{"error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openai_compatible",
+        True,
+        '{"error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "openrouter",
+        False,
+        '{"error":{"code":502}}',
+        "transient 502 upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openrouter",
+        True,
+        '{"error":{"code":502}}',
+        "transient 502 upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "openai",
+        False,
+        '{"type":"error","error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openai",
+        True,
+        '{"type":"error","error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "gemini",
+        False,
+        '{"error":{"code":503}}',
+        "transient 503 upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "gemini",
+        True,
+        '{"error":{"code":503}}',
+        "transient 503 upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "anthropic",
+        False,
+        '{"type":"error","error":{"type":"api_error"}}',
+        "transient 500 api_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "anthropic",
+        True,
+        '{"type":"error","error":{"type":"api_error"}}',
+        "transient 500 api_error: upstream stream error",
+    ),
+    (
+        "an error code that is no error status",
+        "openai_compatible",
+        False,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status, in a stream",
+        "openai_compatible",
+        True,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status",
+        "openrouter",
+        False,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status, in a stream",
+        "openrouter",
+        True,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "context_length_exceeded without a code",
+        "openrouter",
+        False,
+        '{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}',
+        "context_exceeded",
+    ),
+    (
+        "context_length_exceeded without a code, in a stream",
+        "openrouter",
+        True,
+        '{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}',
+        "context_exceeded",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        False,
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "anthropic",
+        False,
+        '{"type":"error","error":{"type":"overloaded_error","message":"busy"}}',
+        "transient 529 overloaded_error: busy",
+    ),
+    (
+        "an error object in a body",
+        "openai",
+        False,
+        '{"error":{"code":"server_error","message":"busy"}}',
+        "transient 500 server_error: busy",
+    ),
+    (
+        "an empty list of choices",
+        "openai_compatible",
+        False,
+        '{"choices":[]}',
+        "ok end_turn 0/0 []",
+    ),
+    ("an empty output", "openai", False, '{"output":[]}', "ok end_turn 0/0 []"),
+    ("an empty content", "anthropic", False, '{"content":[]}', "ok end_turn 0/0 []"),
+    (
+        "a prompt feedback without candidates",
+        "gemini",
+        False,
+        '{"promptFeedback":{}}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a null usageMetadata after a count",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2}}\n{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":"STOP"}],"usageMetadata":null}',
+        "ok end_turn 5/2 [text]",
+    ),
+    (
+        "a message_delta with null usage",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":null}\n{"type":"message_stop"}',
+        "ok end_turn 7/1 []",
+    ),
+    (
+        "a message_delta with no usage",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n{"type":"message_stop"}',
+        "ok end_turn 7/1 []",
+    ),
+    (
+        "a call without any id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed"}]}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call without any id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call with only an item id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}]}',
+        "ok tool_use 0/0 [tool_use fc_1]",
+    ),
+    (
+        "a call with only an item id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use fc_1]",
+    ),
+    (
+        "a call of the computer with only an item id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}]}',
+        "ok tool_use 0/0 [tool_use cu_1]",
+    ),
+    (
+        "a call of the computer with only an item id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use cu_1]",
+    ),
+    (
+        "a call of the computer without any id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"computer_call","status":"completed","actions":[]}]}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call of the computer without any id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"computer_call","status":"completed","actions":[]}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"computer_call","status":"completed","actions":[]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a provider tool item that was never added",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","id":"ws_1","status":"completed"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [provider_tool]",
+    ),
+    (
+        "an id before the name is not another call's",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a"}]}}]}\n{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"g","arguments":"{}"}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok tool_use 0/0 [tool_use chat-call:*]",
+    ),
+    (
+        "an id and no name is no call",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a"}]}}]}\n{"choices":[{"delta":{},"finish_reason":"stop"}]}\n[DONE]',
+        "ok end_turn 0/0 []",
+    ),
+]
+
+_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def _describe_error(error: LlmProviderError) -> str:
+    match error.detail:
+        case StatusErrorDetail(status=status, message=text):
+            return f"status {status} {text}"
+        case TransientErrorDetail(status=status, detail=text):
+            return f"transient {status} {text}"
+        case detail:
+            return detail.kind
+
+
+def _describe(response: LlmResponse) -> str:
+    usage = response.usage
+    blocks = [
+        f"tool_use {_UUID.sub('*', block.id)}" if isinstance(block, ToolUseBlock) else block.kind
+        for block in response.content
+    ]
+    finish = response.finish_reason.kind
+    return f"ok {finish} {usage.input_tokens}/{usage.output_tokens} [{', '.join(blocks)}]"
+
+
+async def _outcome(kind: str, stream: bool, body: str) -> str:
+    if stream:
+        body = "".join(f"data: {event}\n\n" for event in body.split("\n"))
+    content_type = "text/event-stream" if stream else "application/json"
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        length = re.search(rb"content-length: (\d+)", head.lower())
+        assert length is not None
+        await reader.readexactly(int(length[1]))
+        writer.write(
+            f"HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\n"
+            f"content-length: {len(body)}\r\n\r\n{body}".encode()
+        )
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    try:
+        base_url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        params = ProviderProfileParams(id="loopback", kind=ProviderKind(kind), base_url=base_url)
+        request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
+        async with create_provider(
+            ProviderProfile.create(params), ApiKeyCredential("k")
+        ) as provider:
+            chat = provider.chat()
+            assert chat is not None
+            try:
+                if stream:
+                    response = await collect_stream(await chat.dispatch_stream(request))
+                else:
+                    response = await chat.dispatch(request)
+            except LlmProviderError as error:
+                return _describe_error(error)
+            return _describe(response)
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "stream", "body", "expected"),
+    [pytest.param(*case[1:], id=f"{case[1]}: {case[0]}") for case in CASES],
+)
+async def test_answer(kind: str, stream: bool, body: str, expected: str) -> None:
+    assert await _outcome(kind, stream, body) == expected

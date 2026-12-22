@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -8,6 +10,7 @@ from urllib.parse import quote
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
+    NO_ERROR_MESSAGE,
     as_token_count,
     as_token_count_or_none,
     classify_generic_status,
@@ -18,8 +21,10 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     mcp_token,
+    no_answer,
     non_empty_str,
     read_answer,
+    read_event,
     set_options,
     sum_token_counts,
 )
@@ -363,7 +368,7 @@ class GeminiProvider(Provider):
                     headers=lambda: {**self._auth_headers(), "accept": "text/event-stream"},
                     decoder=lambda _content_type, request: GeminiSpeechEvents(
                         _map_gemini_finish_reason,
-                        lambda error, data: _gemini_stream_error(error, data, request.model),
+                        lambda error: _gemini_stream_error(error, request.model),
                     ).decoder(),
                 ),
             )
@@ -375,13 +380,7 @@ class GeminiProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Gemini JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Gemini JSON: root must be object")
-            return _parse_gemini_body(val, model)
+            return _parse_gemini_body(read_answer(raw_body, "Gemini"), model)
 
         return await self._egress.unary(
             cancel,
@@ -508,6 +507,12 @@ def _next_page_token(raw_next: Any, seen_tokens: set[str]) -> str | None:
     return next_token
 
 
+#: A UUID in the text form of RFC 9562 section 4.
+_UUID_TEXT = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE | re.ASCII
+)
+
+
 def _is_minted_gemini_id(id_: str) -> bool:
     """A minted id is ``gemini:<name>:<uuid>``.
 
@@ -517,13 +522,7 @@ def _is_minted_gemini_id(id_: str) -> bool:
     if not id_.startswith("gemini:"):
         return False
     name, sep, tail = id_.removeprefix("gemini:").rpartition(":")
-    if not sep or not name:
-        return False
-    try:
-        uuid.UUID(tail)
-    except ValueError:
-        return False
-    return True
+    return bool(sep and name) and _UUID_TEXT.fullmatch(tail) is not None
 
 
 def _outbound_call_id(id_: str) -> str | None:
@@ -1017,6 +1016,13 @@ def _call_identity(fc: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
+    error = val.get("error")
+    if isinstance(error, dict):
+        raise _gemini_stream_error(error, fallback_model)
+    if not isinstance(val.get("candidates"), list) and not isinstance(
+        val.get("promptFeedback"), dict
+    ):
+        raise no_answer("Gemini", "candidates")
     model_id = non_empty_str(val.get("modelVersion")) or fallback_model
     usage = _parse_gemini_usage(val.get("usageMetadata"))
 
@@ -1106,16 +1112,11 @@ class _GeminiStreamTranslator:
         data = ev.data.strip()
         if not data:
             return []
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Gemini")
 
         err = val.get("error")
         if isinstance(err, dict):
-            raise _gemini_stream_error(err, data, self._model)
+            raise _gemini_stream_error(err, self._model)
 
         chunks: list[StreamingChunk] = []
         mv = non_empty_str(val.get("modelVersion"))
@@ -1201,16 +1202,17 @@ def _parse_models_page(raw_body: bytes) -> object:
         raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
 
 
-def _gemini_stream_error(err: dict[str, Any], data: str, model: str) -> LlmProviderError:
-    """An ``error`` event after the 2xx head: it ends the stream as that body would end a non-2xx
+def _gemini_stream_error(err: dict[str, Any], model: str) -> LlmProviderError:
+    """An ``error`` object after the 2xx head: it ends the call as that body would end a non-2xx
     response whose status is its code (spec §7), without a delay hint; nothing is retried."""
     code = err.get("code")
     status = (
         code if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599 else 500
     )
-    return _classify_gemini_error(
-        ErrorResponse(status, data.encode("utf-8"), None, ProviderKind.GEMINI), model
-    )
+    if not isinstance(err.get("message"), str):
+        err = {**err, "message": NO_ERROR_MESSAGE}
+    body = json.dumps({"error": err}).encode()
+    return _classify_gemini_error(ErrorResponse(status, body, None, ProviderKind.GEMINI), model)
 
 
 def _classify_gemini_error(resp: ErrorResponse, model: str) -> LlmProviderError:

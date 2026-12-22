@@ -254,18 +254,19 @@ def sum_token_counts(*counts: int) -> int:
 
 def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:
     """The spec §7 OpenAI context-overflow rule, shared by error bodies and mid-stream
-    Responses error events. ``BadRequestError`` is vLLM's type for every ``400``, so there the
-    message decides."""
+    Responses error events. ``BadRequestError`` is vLLM's type for every ``400``,
+    ``invalid_request_error`` older llama.cpp's, so there the message decides."""
     if code == "context_length_exceeded" or ty == "exceed_context_size_error":
         return True
     # An empty code or type counts as absent.
-    if code or ty not in (None, "", "BadRequestError"):
+    if code or ty not in (None, "", "BadRequestError", "invalid_request_error"):
         return False
     lower = message.lower()
     return (
         "exceeds the available context size" in lower
         or "maximum context length" in lower
         or "maximum model length" in lower
+        or "longer than the model's context length" in lower
         or "context window" in lower
         or "n_ctx" in lower
     )
@@ -574,6 +575,26 @@ def read_answer(raw_body: bytes, what: str) -> dict[str, Any]:
     if not isinstance(val, dict):
         raise LlmProviderError.parse(f"the {what} answer is not a JSON object")
     return val
+
+
+#: The error text of an error object after a ``2xx`` head that has no message (spec §7).
+NO_ERROR_MESSAGE = "upstream stream error"
+
+
+def read_event(data: str, what: str) -> dict[str, Any]:
+    """An SSE event's data as the JSON object it must be (spec §7)."""
+    try:
+        val = _loads_strict_json(data)
+    except (ValueError, RecursionError) as exc:
+        raise LlmProviderError.parse(f"invalid {what} SSE JSON: {exc}") from exc
+    if not isinstance(val, dict):
+        raise LlmProviderError.parse(f"a {what} SSE event is not a JSON object")
+    return val
+
+
+def no_answer(what: str, field: str) -> LlmProviderError:
+    """The error of a ``2xx`` answer that lacks the field its content is in (spec §7)."""
+    return LlmProviderError.parse(f"the {what} answer has no {field}")
 
 
 def entries(value: Any) -> list[dict[str, Any]]:

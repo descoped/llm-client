@@ -381,7 +381,7 @@ class GeminiSpeechEvents:
     def __init__(
         self,
         finish_reason: Callable[[Any], FinishReason],
-        stream_error: Callable[[dict[str, Any], str], LlmProviderError],
+        stream_error: Callable[[dict[str, Any]], LlmProviderError],
     ) -> None:
         self._finish_reason = finish_reason
         self._stream_error = stream_error
@@ -404,7 +404,7 @@ class GeminiSpeechEvents:
             raise LlmProviderError.parse("a Gemini SSE event is not a JSON object")
         error = val.get("error")
         if isinstance(error, dict):
-            raise self._stream_error(error, data)
+            raise self._stream_error(error)
         model = non_empty_str(val.get("modelVersion"))
         if model is not None:
             self._model = model
