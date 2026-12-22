@@ -683,7 +683,7 @@
       {"rule": "`ContentBlock` is a closed union of eight variants:", "cases": ["vectors/request/err-unknown-content-kind", "vectors/request/ok-code-execution-and-file-search", "vectors/request/ok-computer-use", "vectors/request/ok-counts-at-bound", "vectors/request/ok-document-source-base64", "vectors/request/ok-file-search-string-filter", "vectors/request/ok-mcp", "vectors/request/ok-null-optional-fields", "vectors/request/ok-null-optional-fields-of-parts", "vectors/request/ok-provider-options", "vectors/request/ok-provider-tools-and-replayed-search", "vectors/request/ok-struct-variants", "vectors/request/ok-tool-result-media", "vectors/request/ok-tool-search", "vectors/request/ok-tool-strict-null", "vectors/request/ok-unit-variants"]}
     ] },
     { "section": "2.4", "digest": "ecc61176e60a", "text": "| `ContentBlock` kind | Fields | Meaning |" },
-    { "section": "2.4", "digest": "f049cbaff9ab", "text": "| `text` | `text: string`, `citations?: Citation[]`, `phase?: string` | Plain te", "rules": [
+    { "section": "2.4", "digest": "203ae6d79f15", "text": "| `text` | `text: string`, `citations?: Citation[]`, `phase?: string`, `signatur", "rules": [
       {"rule": "`phase` is what OpenAI says the text is, as it names it", "cases": ["wire/openai-responses/web-search-unary", "vectors/request/err-text-phase-not-a-string", "vectors/cassette/jcs-text-phase-request"]}
     ] },
     { "section": "2.4", "digest": "de3896ecfff3", "text": "| `image` | `source: MediaSource` | An image for the model to read. |" },
@@ -695,7 +695,9 @@
       {"rule": "it is left out of the JSON form when there are none. `data` is what", "cases": ["vectors/cassette/jcs-tool-result-media-request", "vectors/cassette/jcs-tool-and-reasoning-request"]},
       {"rule": "`data` is what the provider takes with a result in", "cases": ["vectors/request/err-tool-result-data-not-an-object"]}
     ] },
-    { "section": "2.4", "digest": "8986b64fec5b", "text": "| `thinking` | `text: string`, `signature?: string`, `encrypted?: string` | Reas" },
+    { "section": "2.4", "digest": "cf0e68cb1071", "text": "| `thinking` | `text: string`, `signature?: string`, `encrypted?: string`, `prov", "rules": [
+      {"rule": "is there whenever one of them is", "cases": ["wire/gemini/err-signed-thinking-without-provider", "wire/openai-responses/err-encrypted-thinking-without-provider", "vectors/request/err-unknown-provider-on-thinking"]}
+    ] },
     { "section": "2.4", "digest": "42a21649e0d5", "text": "| `redacted_thinking` | `data: string` | An opaque reasoning block withheld by t" },
     { "section": "2.4", "digest": "d89e8358ca97", "text": "| `provider_tool` | `provider: ProviderKind`, `data: JsonObject` | What a provid" },
     { "section": "2.4", "digest": "d91723e2e104", "text": "`MediaSource` is a closed union of two variants:" },
@@ -835,9 +837,9 @@
     ] },
     { "section": "2.4", "digest": "f3f16c7bc6a1", "text": "`SafetyCategory` is a closed union of eleven variants: `safety`, `recitation`, `" },
     { "section": "2.4", "digest": "b8cad92981d1", "text": "**Opaque token invariants:**" },
-    { "section": "2.4", "digest": "83e817e12a8a", "text": "Implementations MUST preserve `ContentBlock.tool_use.signature`, `ContentBlock.t", "rules": [
-      {"rule": "Implementations MUST preserve `ContentBlock.tool_use.signature`, `ContentBlock.tool_use.namespace`, `ContentBlock.thinking.signature`, `ContentBlock.thinking.encrypted` (OpenAI Responses `reasoning.encrypted_content`,", "cases": ["wire/anthropic/request-thinking-replayed", "wire/anthropic/web-search-replayed", "wire/gemini/multiturn-thought-signature-and-tool-name-recovery", "wire/openai-responses/reasoning-and-search-replayed-in-place", "wire/openai-responses/tool-search-replayed", "wire/openrouter/reasoning-details-replayed", "vectors/response-helpers/to-assistant-message-citations-toolset-and-namespace", "vectors/response-helpers/to-assistant-message-verbatim"]},
-      {"rule": "Adapters MUST NEVER decode, mutate, strip, or fabricate these values.", "cases": ["wire/anthropic/err-thinking-without-signature-replayed", "wire/gemini/multiturn-thought-signature-and-tool-name-recovery"]}
+    { "section": "2.4", "digest": "98d0fa41f379", "text": "Implementations MUST preserve `ContentBlock.tool_use.signature`, `ContentBlock.t", "rules": [
+      {"rule": "Implementations MUST preserve `ContentBlock.tool_use.signature`, `ContentBlock.tool_use.namespace`, `ContentBlock.text.signature` (Gemini), `ContentBlock.thinking.signature`, `ContentBlock.thinking.encrypted` (OpenAI Responses `reasoning.encrypted_content`,", "cases": ["wire/anthropic/request-thinking-replayed", "wire/anthropic/web-search-replayed", "wire/gemini/multiturn-thought-signature-and-tool-name-recovery", "wire/openai-responses/reasoning-and-search-replayed-in-place", "wire/openai-responses/tool-search-replayed", "wire/openrouter/reasoning-details-replayed", "vectors/response-helpers/to-assistant-message-citations-toolset-and-namespace", "vectors/response-helpers/to-assistant-message-verbatim"]},
+      {"rule": "Adapters MUST NEVER decode, mutate, strip, or fabricate these values.", "cases": ["wire/anthropic/conversation-of-another-provider", "wire/gemini/multiturn-thought-signature-and-tool-name-recovery"]}
     ] },
     { "section": "2.4", "digest": "c8bed40c06f1", "text": "**Normative per-provider `TokenUsage` accounting:**" },
     { "section": "2.4", "digest": "56f69c41e4db", "text": "| Provider family | `input_tokens` | `output_tokens` | `cached_tokens` |" },
@@ -1001,8 +1003,9 @@
       {"rule": "If `request.sampling.top_k` is set and the provider kind is `openai`,", "cases": ["wire/preflight/err-openai-unsupported-top-k"]},
       {"rule": "If `temperature`, `top_p` or `top_k` is set and the provider kind is `anthropic`", "cases": ["wire/preflight/err-anthropic-temperature", "wire/preflight/err-anthropic-top-p", "wire/preflight/err-anthropic-top-k"]}
     ] },
-    { "section": "2.5", "digest": "b239ab5945ac", "text": "7. **Reasoning support:** If `request.reasoning` is `\"none\"` and the provider ki", "rules": [
-      {"rule": "If `request.reasoning` is `\"none\"` and the provider kind is `gemini`,", "cases": ["wire/preflight/err-gemini-reasoning-none"]}
+    { "section": "2.5", "digest": "dd1e9d8a87cc", "text": "7. **Reasoning support:** If `request.reasoning` is `\"none\"` and the provider ki", "rules": [
+      {"rule": "If `request.reasoning` is `\"none\"` and the provider kind is `gemini`,", "cases": ["wire/preflight/err-gemini-reasoning-none"]},
+      {"rule": "for a `thinking` block with a non-empty `signature` or `encrypted` value and no `provider`", "cases": ["wire/gemini/err-signed-thinking-without-provider", "wire/openai-responses/err-encrypted-thinking-without-provider"]}
     ] },
     { "section": "2.5", "digest": "80d79b1a702f", "text": "8. **Images and documents:** Return `LlmProviderError.configuration` for an `ima" },
     { "section": "2.5", "digest": "65b0bcc50d20", "text": "- in a message whose role is not `user`;", "rules": [
@@ -1194,8 +1197,8 @@
     { "section": "3", "digest": "d8709c136b2c", "text": "- **Idle timeout mapping:** An underlying read timeout while waiting for the nex", "rules": [
       {"rule": "An underlying read timeout while waiting for the next raw wire bytes", "cases": ["wire/openai-responses/err-stream-idle-timeout", "wire/speech/err-stream-compat-idle"]}
     ] },
-    { "section": "4.1", "digest": "b120f3c85adb", "text": "Streaming adapters translate vendor SSE events into a closed union of sixteen `S", "rules": [
-      {"rule": "Streaming adapters translate vendor SSE events into a closed union of sixteen", "tests": ["closed-vocabulary-exhaustive-canaries"]}
+    { "section": "4.1", "digest": "85aec64f39aa", "text": "Streaming adapters translate vendor SSE events into a closed union of seventeen ", "rules": [
+      {"rule": "Streaming adapters translate vendor SSE events into a closed union of seventeen", "tests": ["closed-vocabulary-exhaustive-canaries"]}
     ] },
     { "section": "4.1", "digest": "c136284b1af2", "text": "| `StreamingChunk` kind | Fields | Meaning |" },
     { "section": "4.1", "digest": "eae2a42cda6f", "text": "| `text_delta` | `text: string`, `phase?: string` | A fragment of assistant answ", "rules": [
@@ -1204,10 +1207,11 @@
     { "section": "4.1", "digest": "f6dbb5622e9e", "text": "| `text_stop` | *(none)* | Closes the current text block. Sent only when another", "rules": [
       {"rule": "Closes the current text block. Sent only when another text block follows directly.", "cases": ["wire/openai-responses/streaming-two-text-parts", "wire/openai-responses/web-search-stream", "wire/anthropic/web-search-stream", "wire/openai-chat/streaming-refusal-beside-content"]}
     ] },
+    { "section": "4.1", "digest": "55e681415b96", "text": "| `text_signature` | `signature: string` | Opaque signature of the current text " },
     { "section": "4.1", "digest": "094dda9a2120", "text": "| `citation` | `citation: Citation` | A source of the current text block, or of " },
     { "section": "4.1", "digest": "f53a19568b7f", "text": "| `thinking_delta` | `text: string` | A fragment of reasoning text. |" },
-    { "section": "4.1", "digest": "3720c5039c77", "text": "| `thinking_signature` | `signature: string` | Opaque signature closing or authe" },
-    { "section": "4.1", "digest": "faf993fb3830", "text": "| `thinking_encrypted` | `encrypted: string` | Opaque reasoning payload to repla" },
+    { "section": "4.1", "digest": "255bd2d687b9", "text": "| `thinking_signature` | `provider: ProviderKind`, `signature: string` | Opaque " },
+    { "section": "4.1", "digest": "ab3a6a4e877c", "text": "| `thinking_encrypted` | `provider: ProviderKind`, `encrypted: string` | Opaque " },
     { "section": "4.1", "digest": "427b9a99bd55", "text": "| `thinking_stop` | *(none)* | Closes the current reasoning block. Sent only whe", "rules": [
       {"rule": "Closes the current reasoning block. Sent only when another reasoning block follows directly.", "cases": ["wire/gemini/streaming-adjacent-parts", "wire/openai-responses/streaming-adjacent-reasoning-items"]}
     ] },
@@ -1232,22 +1236,26 @@
       {"rule": "into the exact `LlmResponse` that unary `dispatch` would return for", "cases": ["vectors/aggregator/text-and-split-message-delta", "wire/anthropic/web-search-beside-own-tool", "wire/anthropic/web-search-cut-off-stream", "wire/anthropic/web-search-cut-off-unary", "wire/anthropic/web-search-replayed", "wire/anthropic/web-search-stream", "wire/anthropic/web-search-unary", "wire/openai-responses/web-search-replayed", "wire/openai-responses/web-search-stream", "wire/openai-responses/web-search-unary", "wire/openai-chat/length-cut-after-tool-name-stream", "wire/openai-chat/length-cut-after-tool-name-unary", "wire/openai-chat/length-cut-between-tool-calls-stream", "wire/openai-chat/length-cut-between-tool-calls-unary", "wire/gemini/web-search-text-in-two-blocks-stream", "wire/gemini/web-search-text-in-two-blocks-unary"]},
       {"rule": "a refusal beside content on Chat Completions", "cases": ["wire/openai-chat/streaming-refusal-beside-content", "wire/openai-chat/streaming-refusal-parity", "wire/openai-chat/unary-refusal", "wire/openai-chat/unary-refusal-beside-content"]}
     ] },
-    { "section": "4.2", "digest": "472d214e90ca", "text": "**Internal state:** `content` (list of completed `ContentBlock`s), `text_buf`, `" },
+    { "section": "4.2", "digest": "75944da6f81d", "text": "**Internal state:** `content` (list of completed `ContentBlock`s), `text_buf`, `" },
     { "section": "4.2", "digest": "ca9a9a094d45", "text": "**Flush helpers:**" },
-    { "section": "4.2", "digest": "da5d99160343", "text": "- **`flush_text()`:** If `text_buf` is present and non-empty, append `{ kind: \"t", "rules": [
-      {"rule": "An empty `text_buf` is discarded.", "cases": ["vectors/aggregator/empty-deltas-make-no-block"]},
+    { "section": "4.2", "digest": "4e14e8d6f1d1", "text": "- **`flush_text()`:** If `text_buf` is non-empty, OR `text_signature_buf` is pre", "rules": [
+      {"rule": "An empty `text_buf` without a signature is discarded.", "cases": ["vectors/aggregator/empty-deltas-make-no-block"]},
       {"rule": "the phase of `text_phase_buf`", "cases": ["vectors/aggregator/text-phase"]}
     ] },
-    { "section": "4.2", "digest": "0d4555aa6ced", "text": "- **`flush_thinking()`:** If `thinking_buf` is non-empty, OR `thinking_signature", "rules": [
+    { "section": "4.2", "digest": "1af48c7deb07", "text": "- **`flush_thinking()`:** If `thinking_buf` is non-empty, OR `thinking_signature", "rules": [
       {"rule": "An empty-text thinking block that carries a `signature` or `encrypted` value MUST be preserved.", "cases": ["vectors/aggregator/empty-text-signed-thinking"]}
     ] },
     { "section": "4.2", "digest": "44a4542209ee", "text": "**Per-chunk transitions:**" },
-    { "section": "4.2", "digest": "806975d9ab47", "text": "- **`text_delta`:** Call `flush_thinking()`. If `phase` is not the one in `text_", "rules": [
+    { "section": "4.2", "digest": "2089273affeb", "text": "- **`text_delta`:** Call `flush_thinking()`. If `text_signature_buf` is already ", "rules": [
       {"rule": "Then append `text` to `text_buf`.", "cases": ["vectors/aggregator/text-and-unsigned-thinking-interleaved"]},
       {"rule": "If `phase` is not the one in `text_phase_buf`, both absent being the same, call `flush_text()` and put it there.", "cases": ["vectors/aggregator/text-phase"]}
     ] },
     { "section": "4.2", "digest": "cc70e9034dca", "text": "- **`text_stop`:** Call `flush_text()`.", "rules": [
       {"rule": "- **`text_stop`:** Call `flush_text()`.", "cases": ["vectors/aggregator/text-stop-citation-and-provider-tool"]}
+    ] },
+    { "section": "4.2", "digest": "bee552de7cc6", "text": "- **`text_signature`:** Call `flush_thinking()`, then append `signature` to `tex", "rules": [
+      {"rule": "then append `signature` to `text_signature_buf`.", "cases": ["vectors/aggregator/text-signature-closes-the-text"]},
+      {"rule": "This is valid even if no `text_delta` preceded it.", "cases": ["vectors/aggregator/text-signature-without-text"]}
     ] },
     { "section": "4.2", "digest": "6e8ee7a369a1", "text": "- **`citation`:** If `text_buf` is non-empty, append the citation to `citations_", "rules": [
       {"rule": "Otherwise append it to the `citations` of the last `text` block", "cases": ["vectors/aggregator/citation-of-text-before-thinking", "vectors/aggregator/citation-without-text-dropped", "vectors/aggregator/text-stop-citation-and-provider-tool"]}
@@ -1255,11 +1263,11 @@
     { "section": "4.2", "digest": "017d7f53bb02", "text": "- **`thinking_delta`:** Call `flush_text()`. If `thinking_signature_buf` or `thi", "rules": [
       {"rule": "because a signature or encrypted payload closes the previous thinking block", "cases": ["vectors/aggregator/signature-splits-subsequent-thinking", "vectors/aggregator/encrypted-splits-subsequent-thinking"]}
     ] },
-    { "section": "4.2", "digest": "727e97bd3f66", "text": "- **`thinking_signature`:** Call `flush_text()`, then append `signature` to `thi", "rules": [
+    { "section": "4.2", "digest": "d74f0c8ad77f", "text": "- **`thinking_signature`:** Call `flush_text()`, then append `signature` to `thi", "rules": [
       {"rule": "This is valid even if no `thinking_delta` preceded it.", "cases": ["vectors/aggregator/signature-and-encrypted-after-text", "vectors/aggregator/thinking-signature-in-fragments", "vectors/aggregator/empty-text-signed-thinking"]}
     ] },
-    { "section": "4.2", "digest": "68fe401913ea", "text": "- **`thinking_encrypted`:** Call `flush_text()`, then set or append `encrypted` ", "rules": [
-      {"rule": "then set or append `encrypted` to `thinking_encrypted_buf`.", "cases": ["vectors/aggregator/thinking-encrypted-in-fragments", "vectors/aggregator/signature-and-encrypted-after-text"]}
+    { "section": "4.2", "digest": "caed664887dc", "text": "- **`thinking_encrypted`:** Call `flush_text()`, then set or append `encrypted` ", "rules": [
+      {"rule": "then set or append `encrypted` to `thinking_encrypted_buf` and put `provider` in `thinking_provider_buf`.", "cases": ["vectors/aggregator/thinking-encrypted-in-fragments", "vectors/aggregator/signature-and-encrypted-after-text"]}
     ] },
     { "section": "4.2", "digest": "72562a1ad9d1", "text": "- **`thinking_stop`:** Call `flush_thinking()`.", "rules": [
       {"rule": "- **`thinking_stop`:** Call `flush_thinking()`.", "cases": ["vectors/aggregator/thinking-stop"]}
@@ -1341,7 +1349,7 @@
     { "section": "4.3", "digest": "440f789666a9", "text": "- `tool_uses`: returns all `ContentBlock.tool_use` blocks in wire order.", "rules": [
       {"rule": "returns all `ContentBlock.tool_use` blocks in wire order.", "cases": ["vectors/response-helpers/text-and-thinking-concat", "vectors/response-helpers/empty-content-projections"]}
     ] },
-    { "section": "4.3", "digest": "d5dbebe734c4", "text": "- `to_assistant_message`: returns `Message { role: \"assistant\", content: respons", "rules": [
+    { "section": "4.3", "digest": "b055883e511b", "text": "- `to_assistant_message`: returns `Message { role: \"assistant\", content: respons", "rules": [
       {"rule": "returns `Message { role: \"assistant\", content: response.content }`, preserving every", "cases": ["vectors/response-helpers/to-assistant-message-citations-toolset-and-namespace", "vectors/response-helpers/to-assistant-message-verbatim"]}
     ] },
     { "section": "4.3", "digest": "4048d35c5544", "text": "- `container_id`: the id of the container the provider ran code in, from the las", "rules": [
@@ -2292,6 +2300,10 @@
       {"rule": "A streaming adapter sends `thinking_stop` before the first chunk of", "cases": ["wire/openai-responses/streaming-adjacent-reasoning-items"]},
       {"rule": "A block without text, signature and encrypted value is left out", "tests": ["answers"]}
     ] },
+    { "section": "7", "digest": "b0f78ea6d712", "text": "- **Blocks of another provider:** A conversation can go on with another provider", "rules": [
+      {"rule": "a `thinking` block whose `provider` is not its own kind", "cases": ["wire/gemini/conversation-of-another-provider", "wire/anthropic/conversation-of-another-provider", "wire/openai-responses/conversation-of-another-provider", "wire/openai-chat/conversation-of-another-provider", "wire/openrouter/reasoning-text-replayed"]},
+      {"rule": "a `text` block with a `signature` and no text on every kind but `gemini`", "cases": ["wire/anthropic/conversation-of-another-provider", "wire/openai-responses/conversation-of-another-provider"]}
+    ] },
     { "section": "7", "digest": "33ddbbbe97be", "text": "- A `web_search_call`, `code_interpreter_call`, `file_search_call`, `mcp_list_to", "rules": [
       {"rule": "output item becomes a `provider_tool` block with the whole item", "cases": ["wire/openai-responses/web-search-replayed", "wire/openai-responses/web-search-stream", "wire/openai-responses/web-search-unary", "wire/openai-responses/code-execution-replayed", "wire/openai-responses/code-execution-stream", "wire/openai-responses/code-execution-unary", "wire/openai-responses/file-search-stream", "wire/openai-responses/file-search-unary", "wire/openai-responses/mcp-stream", "wire/openai-responses/mcp-unary", "wire/openai-responses/mcp-url-upper-case-scheme", "wire/openai-responses/tool-search-replayed", "wire/openai-responses/tool-search-stream", "wire/openai-responses/tool-search-unary"]},
       {"rule": "which carry nothing the item does not, are passed over.", "cases": ["wire/openai-responses/mcp-stream"]},
@@ -2394,7 +2406,7 @@
     { "section": "7", "digest": "3d77a2c14512", "text": "- **Reasoning output:** a non-empty string `reasoning_content` (DeepSeek), or el", "rules": [
       {"rule": "becomes a `thinking` block before the text and the tool calls", "cases": ["wire/openai-chat/reasoning-content-stream", "wire/openai-chat/reasoning-field-unary"]}
     ] },
-    { "section": "7", "digest": "6c5aa1821435", "text": "- **Reasoning replay:** the text of an assistant message's `thinking` blocks tha", "rules": [
+    { "section": "7", "digest": "507fe9104487", "text": "- **Reasoning replay:** the text of an assistant message's `thinking` blocks tha", "rules": [
       {"rule": "is joined and sent back in the message field the profile's", "cases": ["wire/openai-chat/reasoning-content-replayed", "wire/openai-chat/reasoning-field-replayed", "wire/openai-chat/reasoning-not-replayed-unset"]}
     ] },
     { "section": "7", "digest": "1f8dca1c0658", "text": "- Streaming requests set `stream: true` and `stream_options: { include_usage: tr", "rules": [
@@ -2466,12 +2478,19 @@
     { "section": "7", "digest": "5fdc864f54c9", "text": "- When a wire `functionCall` omits `id`, mints `gemini:<name>:<uuid>` (Common Re", "rules": [
       {"rule": "an outbound `functionCall.id` or `functionResponse.id` is a minted ID when", "cases": ["wire/gemini/replay-strips-minted-ids-tool-name-with-colon", "wire/gemini/replay-keeps-ids-that-are-not-minted-by-gemini", "wire/gemini/replay-keeps-ids-with-a-uuid-in-another-form"]}
     ] },
-    { "section": "7", "digest": "573f66d8856f", "text": "- Preserves `thoughtSignature` verbatim as a sibling of `thought` and `functionC", "rules": [
-      {"rule": "Preserves `thoughtSignature` verbatim as a sibling of `thought` and `functionCall`", "cases": ["wire/gemini/multiturn-thought-signature-and-tool-name-recovery", "wire/gemini/streaming-sse-empty-signed-thought-and-tool"]},
-      {"rule": "normalizing an empty string to absent.", "cases": ["wire/gemini/unary-empty-thought-signature"]}
+    { "section": "7", "digest": "76400a63d459", "text": "- Preserves `thoughtSignature` verbatim as a sibling of `thought`, `functionCall", "rules": [
+      {"rule": "Preserves `thoughtSignature` verbatim as a sibling of `thought`, `functionCall` and `text` parts", "cases": ["wire/gemini/multiturn-thought-signature-and-tool-name-recovery", "wire/gemini/streaming-sse-empty-signed-thought-and-tool"]},
+      {"rule": "normalizing an empty string to absent.", "cases": ["wire/gemini/unary-empty-thought-signature"]},
+      {"rule": "a stream sends it as `text_signature`", "cases": ["wire/gemini/text-signature-stream"]},
+      {"rule": "it then belongs to the text directly before it", "cases": ["wire/gemini/text-signature-unary", "wire/gemini/text-signature-stream", "wire/gemini/text-signature-replayed"]}
     ] },
-    { "section": "7", "digest": "d0e4b77dbaff", "text": "- **Parts:** Gemini splits an answer into parts as it likes, and a stream into o", "rules": [
-      {"rule": "`text` parts that follow each other directly are one `text` block", "cases": ["wire/gemini/unary-adjacent-parts", "wire/gemini/streaming-adjacent-parts"]}
+    { "section": "7", "digest": "593254070b9d", "text": "- **Calls Gemini did not make:** Gemini signs the first `functionCall` of each a", "rules": [
+      {"rule": "is sent with the `thoughtSignature` `\"skip_thought_signature_validator\"`", "cases": ["wire/gemini/conversation-of-another-provider", "wire/gemini/tool-result-with-media"]}
+    ] },
+    { "section": "7", "digest": "763d9629b366", "text": "- **Parts:** Gemini splits an answer into parts as it likes, and a stream into o", "rules": [
+      {"rule": "`text` parts that follow each other directly are one `text` block", "cases": ["wire/gemini/unary-adjacent-parts", "wire/gemini/streaming-adjacent-parts"]},
+      {"rule": "up to and including the first one with a `thoughtSignature`, which ends the block", "cases": ["wire/gemini/unary-adjacent-parts", "wire/gemini/text-signature-unary"]},
+      {"rule": "a stream sends `text_stop` before a `text` part", "cases": ["wire/gemini/text-signature-stream"]}
     ] },
     { "section": "7", "digest": "6b3189ac0d89", "text": "- `finishReason` mapping: `STOP` gives `end_turn` and `MAX_TOKENS` gives `max_to", "rules": [
       {"rule": "`STOP` gives `end_turn` and `MAX_TOKENS` gives `max_tokens`, as does `CONTINUATION`", "cases": ["wire/gemini/finish-reason-blocklist", "wire/gemini/finish-reason-continuation", "wire/gemini/finish-reason-max-tokens", "wire/gemini/finish-reason-other", "wire/gemini/finish-reason-prohibited-content", "wire/gemini/finish-reason-recitation", "wire/gemini/finish-reason-safety", "wire/gemini/finish-reason-spii", "wire/gemini/streaming-finish-reason-max-tokens", "wire/gemini/streaming-finish-reason-safety", "wire/gemini/malformed-function-call-filtered"]}
@@ -2515,8 +2534,12 @@
     { "section": "7", "digest": "d1db77b12cfb", "text": "- Whether a specific model accepts adaptive thinking or `\"none\"` is decided by A", "rules": [
       {"rule": "(a `400` surfaces directly as `status { status: 400 }` without retry)", "cases": ["wire/anthropic/err-reasoning-rejected-by-legacy-model"]}
     ] },
-    { "section": "7", "digest": "beb60fac02f0", "text": "- Replaying a `thinking` block requires a non-empty `signature`; missing signatu", "rules": [
-      {"rule": "missing signatures fail closed with `LlmProviderError.configuration`. `redacted_thinking` blocks carry opaque", "cases": ["wire/anthropic/err-thinking-without-signature-replayed", "wire/anthropic/request-thinking-replayed"]}
+    { "section": "7", "digest": "2a3e0fa98431", "text": "- A `thinking` block without a `signature` is left out: Anthropic signs all its ", "rules": [
+      {"rule": "A `thinking` block without a `signature` is left out", "cases": ["wire/anthropic/conversation-of-another-provider"]},
+      {"rule": "`redacted_thinking` blocks carry opaque `data` verbatim", "cases": ["wire/anthropic/request-thinking-replayed"]}
+    ] },
+    { "section": "7", "digest": "94c890c80ecc", "text": "- **Ids of calls:** Anthropic takes only ASCII letters, digits, `_` and `-` in t", "rules": [
+      {"rule": "Every other character of an id is sent as `_`, in both places.", "cases": ["wire/anthropic/tool-call-ids-of-another-provider"]}
     ] },
     { "section": "7", "digest": "23010ff46ce2", "text": "- `stop_reason` mapping: `\"end_turn\"`, `\"max_tokens\"`, `\"stop_sequence\"`, and `\"", "rules": [
       {"rule": "An answer with a `tool_use` block turns `end_turn` into `tool_use`", "tests": ["answers"]},

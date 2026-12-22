@@ -126,6 +126,8 @@ from descoped_llm_client.types import (
     StreamingChunk,
     TextBlock,
     TextDeltaChunk,
+    TextSignatureChunk,
+    TextStopChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingSignatureChunk,
@@ -585,6 +587,11 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
     return with_options(body, request.provider_options)
 
 
+#: The ``thoughtSignature`` that Google documents for a call Gemini did not make (spec §7). Gemini
+#: refuses a conversation whose first call of an answer has none.
+_FOREIGN_CALL_SIGNATURE = "skip_thought_signature_validator"
+
+
 def _gemini_contents(messages: Sequence[Message]) -> list[dict[str, Any]]:
     """The conversation as Gemini's contents; the system text goes to ``systemInstruction``."""
     id_to_name = {
@@ -599,10 +606,15 @@ def _gemini_contents(messages: Sequence[Message]) -> list[dict[str, Any]]:
         if role is None:
             continue
         parts: list[dict[str, Any]] = []
+        called = False
         for block in msg.content:
             part = _gemini_part(block, id_to_name)
-            if part is not None:
-                parts.append(part)
+            if part is None:
+                continue
+            if isinstance(block, ToolUseBlock) and not called:
+                called = True
+                part.setdefault("thoughtSignature", _FOREIGN_CALL_SIGNATURE)
+            parts.append(part)
         contents.append({"role": role, "parts": parts})
     return contents
 
@@ -623,18 +635,18 @@ def _gemini_role(role: Role) -> str | None:
 def _gemini_part(block: ContentBlock, id_to_name: Mapping[str, str]) -> dict[str, Any] | None:
     """One content block as a part; None for a block that is not sent."""
     match block:
-        case TextBlock(text=text):
-            return {"text": text}
+        case TextBlock(text=text, signature=sig):
+            return _signed({"text": text}, sig)
         case ImageBlock() | DocumentBlock():
             return _block_media(block)
-        case ThinkingBlock(text=text, signature=sig):
+        case ThinkingBlock(text=text, signature=sig, provider=None | ProviderKind.GEMINI):
             return _signed({"thought": True, "text": text}, sig)
         case ToolUseBlock():
             return _function_call_part(block)
         case ToolResultBlock():
             return {"functionResponse": _function_response(block, id_to_name)}
-        case RedactedThinkingBlock():
-            # Gemini has no redacted thinking: its thoughts come back as a signature on a part.
+        case ThinkingBlock() | RedactedThinkingBlock():
+            # Only the provider that made it can read it.
             return None
         case ProviderToolBlock(provider=provider, data=tool_data):
             # The metadata of an answer is not a part, and Gemini refuses an MCP call back
@@ -1066,12 +1078,12 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
 
 
 def _add_piece(content: list[ContentBlock], block: ContentBlock, grounding: _Grounding) -> None:
-    """Add the block of one part: parts are pieces, so text joins text, and a thought joins one
+    """Add the block of one part: parts are pieces, so a text joins a text, and a thought a thought,
     without a signature."""
     last = content[-1] if content else None
     if isinstance(block, TextBlock):
-        if isinstance(last, TextBlock):
-            content[-1] = TextBlock(text=last.text + block.text)
+        if isinstance(last, TextBlock) and last.signature is None:
+            content[-1] = replace(block, text=last.text + block.text)
             return
     elif isinstance(block, ThinkingBlock) and (
         isinstance(last, ThinkingBlock) and last.signature is None
@@ -1090,15 +1102,19 @@ def _part_block(p: dict[str, Any], grounding: _Grounding) -> ContentBlock | None
         raw_t = p.get("text")
         text = raw_t if isinstance(raw_t, str) else ""
         if text or sig is not None:
-            return ThinkingBlock(text=text, signature=sig, encrypted=None)
+            provider = None if sig is None else ProviderKind.GEMINI
+            return ThinkingBlock(text=text, signature=sig, provider=provider)
         return None
     fc = p.get("functionCall")
     if isinstance(fc, dict):
         return _tool_use_block(fc, sig)
-    text = non_empty_str(p.get("text"))
-    if text is not None:
+    text = p.get("text")
+    if isinstance(text, str) and (text or sig is not None):
         grounding.add_text(text)
-        return TextBlock(text=text)
+        # A signature ends the block, as in a thought.
+        if sig is not None:
+            grounding.close_text()
+        return TextBlock(text=text, signature=sig)
     if _is_provider_tool_part(p):
         return ProviderToolBlock(provider=ProviderKind.GEMINI, data=p)
     return None
@@ -1126,6 +1142,8 @@ class _GeminiStreamTranslator:
         self._blocks = StreamBlocks()
         # How many signatures the thoughts had: each ends a thinking block.
         self._signatures = 0
+        # Whether the last block is a text that its signature ended.
+        self._text_signed = False
         # The counts of `usageMetadata` so far.
         self._usage: dict[str, Any] = {}
 
@@ -1149,6 +1167,12 @@ class _GeminiStreamTranslator:
         if cand is not None:
             for p in _candidate_parts(cand):
                 part = self._part_chunks(p)
+                if part:
+                    if self._text_signed and isinstance(
+                        part[0], TextDeltaChunk | TextSignatureChunk
+                    ):
+                        part.insert(0, TextStopChunk())
+                    self._text_signed = isinstance(part[-1], TextSignatureChunk)
                 self._blocks.after(part, self._signatures)
                 if part and isinstance(part[-1], ThinkingSignatureChunk):
                     self._signatures += 1
@@ -1178,10 +1202,14 @@ class _GeminiStreamTranslator:
         fc = p.get("functionCall")
         if isinstance(fc, dict):
             return self._call_chunks(fc, sig)
-        text = non_empty_str(p.get("text"))
-        if text is not None:
+        text = p.get("text")
+        if isinstance(text, str) and (text or sig is not None):
             self._grounding.add_text(text)
-            return [TextDeltaChunk(text=text)]
+            chunks: list[StreamingChunk] = [TextDeltaChunk(text=text)] if text else []
+            if sig is not None:
+                self._grounding.close_text()
+                chunks.append(TextSignatureChunk(signature=sig))
+            return chunks
         if _is_provider_tool_part(p):
             self._grounding.close_text()
             return [ProviderToolChunk(provider=ProviderKind.GEMINI, data=p)]
@@ -1194,7 +1222,7 @@ class _GeminiStreamTranslator:
             chunks.append(ThinkingDeltaChunk(text=text))
         if sig is not None:
             self._grounding.close_text()
-            chunks.append(ThinkingSignatureChunk(signature=sig))
+            chunks.append(ThinkingSignatureChunk(provider=ProviderKind.GEMINI, signature=sig))
         return chunks
 
     def _call_chunks(self, fc: dict[str, Any], sig: str | None) -> list[StreamingChunk]:

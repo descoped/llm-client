@@ -276,7 +276,7 @@ try (var provider = LlmProviders.anthropic(
     System.out.println(reply.text());
     for (ContentBlock block : reply.content()) {
         switch (block) {
-            case ContentBlock.Text(var _, var citations, var _) ->
+            case ContentBlock.Text(var _, var citations, var _, var _) ->
                     citations.forEach(source -> System.out.println("source: " + source.url()));
             case ContentBlock.ProviderTool(var _, var data) ->
                     System.out.println("tool: " + data.getString("type").orElseThrow());
@@ -361,7 +361,7 @@ The button is green.
 See [Reasoning](reasoning.md) for provider effort mappings and thinking-block replay rules.
 
 Set reasoning effort on the request builder with `reasoning(ReasoningEffort.MEDIUM)` (`ReasoningEffort` ranges from
-`NONE` to `MAX`). Responses contain `ContentBlock.Thinking(text, signature, encrypted)` and
+`NONE` to `MAX`). Responses contain `ContentBlock.Thinking(text, signature, encrypted, provider)` and
 `ContentBlock.RedactedThinking(data)` blocks; `reply.thinking()` concatenates the thinking text. Replay
 `reply.toAssistantMessage()` in subsequent turns to preserve opaque signatures. For `openai_compatible` servers that
 accept replayed reasoning fields, set `reasoningField(ReasoningField.REASONING_CONTENT)` or `REASONING` on
@@ -381,10 +381,10 @@ try (var provider = LlmProviders.anthropic(
             .build());
     for (ContentBlock block : first.content()) {
         switch (block) {
-            case ContentBlock.Thinking(var text, var signature, var _) ->
+            case ContentBlock.Thinking(var text, var signature, var _, var _) ->
                     System.out.println("thinking: " + text + " (signed: " + (signature != null) + ")");
             case ContentBlock.RedactedThinking _ -> System.out.println("thinking: redacted");
-            case ContentBlock.Text(var text, var _, var _) -> System.out.println("answer: " + text);
+            case ContentBlock.Text(var text, var _, var _, var _) -> System.out.println("answer: " + text);
             case ContentBlock.Media _, ContentBlock.ToolUse _, ContentBlock.ToolResult _,
                     ContentBlock.ProviderTool _ -> {}
         }

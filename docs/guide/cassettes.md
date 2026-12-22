@@ -109,8 +109,8 @@ Every field of `LlmRequest` participates in the digest.
 - **Included only when set.** `tool_choice`, `reasoning`, `prompt_caching` (when true), `provider_tools` (when not
   empty), `computer_use`, `provider_options` (when not empty), `ToolDefinition.strict`, `sampling` fields
   (`temperature`, `top_p`, `top_k`), and optional content block fields (`citations` and `phase` on `text`, `signature`
-  on `tool_use` and `thinking`, `toolset` on `tool_use`, `media` and `data` on `tool_result`, `encrypted` on
-  `thinking`, `filename` on `document`).
+  on `text`, `tool_use` and `thinking`, `toolset` on `tool_use`, `media` and `data` on `tool_result`, `encrypted` and
+  `provider` on `thinking`, `filename` on `document`).
 
 Profile IDs, base URLs, credentials, `ClientOptions`, and `ProviderKind` are outside `LlmRequest` and do not affect the
 digest.

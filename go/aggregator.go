@@ -22,14 +22,15 @@ type toolUseInFlight struct {
 type StreamAggregator struct {
 	content        []ContentBlock
 	textBuf        strings.Builder
-	hasText        bool
 	textPhaseBuf   *string
+	textSigBuf     *string
 	citationsBuf   []Citation
 	thinkingBuf    strings.Builder
 	thinkingSigBuf strings.Builder
 	hasThinkingSig bool
 	thinkingEncBuf strings.Builder
 	hasThinkingEnc bool
+	thinkingFrom   ProviderKind
 	toolUseBuf     *toolUseInFlight
 	finishReason   FinishReason
 	usage          *TokenUsage
@@ -52,12 +53,20 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	switch c := chunk.(type) {
 	case TextDeltaChunk:
 		a.flushThinking()
-		if !equalStrings(c.Phase, a.textPhaseBuf) {
+		// A signature closes the text before it.
+		if a.textSigBuf != nil || !equalStrings(c.Phase, a.textPhaseBuf) {
 			a.flushText()
 			a.textPhaseBuf = c.Phase
 		}
-		a.hasText = true
 		a.textBuf.WriteString(c.Text)
+		return nil
+	case TextSignatureChunk:
+		a.flushThinking()
+		signature := c.Signature
+		if a.textSigBuf != nil {
+			signature = *a.textSigBuf + signature
+		}
+		a.textSigBuf = &signature
 		return nil
 	case TextStopChunk:
 		a.flushText()
@@ -80,11 +89,13 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	case ThinkingSignatureChunk:
 		a.flushText()
 		a.hasThinkingSig = true
+		a.thinkingFrom = c.Provider
 		a.thinkingSigBuf.WriteString(c.Signature)
 		return nil
 	case ThinkingEncryptedChunk:
 		a.flushText()
 		a.hasThinkingEnc = true
+		a.thinkingFrom = c.Provider
 		a.thinkingEncBuf.WriteString(c.Encrypted)
 		return nil
 	case ThinkingStopChunk:
@@ -287,12 +298,14 @@ func equalStrings(a, b *string) bool {
 }
 
 func (a *StreamAggregator) flushText() {
-	if a.hasText && a.textBuf.Len() > 0 {
-		a.content = append(a.content, TextBlock{Text: a.textBuf.String(), Citations: a.citationsBuf, Phase: a.textPhaseBuf})
+	if a.textBuf.Len() > 0 || a.textSigBuf != nil {
+		a.content = append(a.content, TextBlock{
+			Text: a.textBuf.String(), Citations: a.citationsBuf, Phase: a.textPhaseBuf, Signature: a.textSigBuf,
+		})
 	}
 	a.textBuf.Reset()
-	a.hasText = false
 	a.textPhaseBuf = nil
+	a.textSigBuf = nil
 	a.citationsBuf = nil
 }
 
@@ -312,11 +325,14 @@ func (a *StreamAggregator) flushThinking() {
 	a.hasThinkingSig = false
 	a.thinkingEncBuf.Reset()
 	a.hasThinkingEnc = false
+	from := a.thinkingFrom
+	a.thinkingFrom = ""
 	if text != "" || sig != nil || enc != nil {
 		a.content = append(a.content, ThinkingBlock{
 			Text:      text,
 			Signature: sig,
 			Encrypted: enc,
+			Provider:  from,
 		})
 	}
 }

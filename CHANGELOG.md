@@ -54,7 +54,7 @@ All notable changes to `descoped/llm-client` are documented here.
   `SMOKE_SYSTEM_ONE_MODEL`).
 
 - **All five languages:** `StreamingChunk` has a new variant, `thinking_stop`, which has no fields and closes the open
-  reasoning block ([the specification](spec/v0.3.md#41-streamingchunk-16-variants)). A stream has it only when another
+  reasoning block ([the specification](spec/v0.3.md#41-streamingchunk-17-variants)). A stream has it only when another
   reasoning block follows directly. Code that matches on every variant needs a branch for it.
 
 - **All five languages:** a web search can be limited to a time: `web_search` has a new option, `time_range`, with a
@@ -67,6 +67,15 @@ All notable changes to `descoped/llm-client` are documented here.
   OpenAI asks. It was dropped, and a model that does not get it back can stop early. A Rust pattern or literal of
   `ContentBlock::Text` and `StreamingChunk::TextDelta` has the new field, and the Java records `ContentBlock.Text` and
   `StreamingChunk.TextDelta` have one more component.
+- **All five languages:** the signature Gemini puts on a text is kept and sent back, as Google recommends
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). It was dropped. A `text` block has an optional
+  `signature`, and `StreamingChunk` has a new variant, `text_signature`, which closes the text block it belongs to. A
+  text that Gemini signs in the middle of an answer is therefore a block of its own. Code that matches on every variant
+  needs a branch for it.
+- **All five languages:** a `thinking` block has a `provider`, which says whose `signature` or `encrypted` value it
+  holds, and so have the chunks `thinking_signature` and `thinking_encrypted`
+  ([the specification](spec/v0.3.md#24-canonical-requests--messages)). A block with one of the values and no `provider`
+  is refused before the call, as `configuration`.
 
 ### Changed
 
@@ -122,6 +131,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a conversation can go on with another provider after an answer with reasoning or a tool call
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). Checked against the APIs.
+  - Reasoning that only the first provider can read is left out. Gemini answered `400` to a signature from Claude, and a
+    `thinking` block without a signature was refused before a call to `anthropic`.
+  - The first call of an answer that another provider gave goes to Gemini with the `thoughtSignature` Google documents
+    for it. Gemini answered `400`.
+  - A character that Anthropic does not take in the id of a call, such as a colon, goes to it as `_`, in the call and in
+    its result. Anthropic answered `400`.
 - **All five languages:** a text that is too long for the model behind OpenRouter is `context_exceeded` in an
   embeddings call also when OpenRouter keeps the provider's text in `error.metadata.raw`. It was `status` with `400`
   ([the specification](spec/v0.3.md#72-embedder-contract)).

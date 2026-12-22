@@ -313,10 +313,11 @@ public final class AdapterSupport {
      */
     public static void citeLastText(List<ContentBlock> content, Citation citation) {
         for (int i = content.size() - 1; i >= 0; i--) {
-            if (content.get(i) instanceof ContentBlock.Text(var text, var citations, var phase)) {
+            if (content.get(i) instanceof ContentBlock.Text(
+                    var text, var citations, var phase, var signature)) {
                 List<Citation> all = new ArrayList<>(citations);
                 all.add(citation);
-                content.set(i, new ContentBlock.Text(text, all, phase));
+                content.set(i, new ContentBlock.Text(text, all, phase, signature));
                 return;
             }
         }
@@ -436,7 +437,7 @@ public final class AdapterSupport {
             StringBuilder buf = new StringBuilder();
             for (ContentBlock block : msg.content()) {
                 switch (block) {
-                    case ContentBlock.Text(var text, _, _) -> buf.append(text);
+                    case ContentBlock.Text(var text, _, _, _) -> buf.append(text);
                     case ContentBlock.Image _,
                             ContentBlock.Document _,
                             ContentBlock.ToolUse _,

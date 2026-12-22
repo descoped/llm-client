@@ -40,6 +40,7 @@ from descoped_llm_client.types import (
     StreamingChunk,
     TextBlock,
     TextDeltaChunk,
+    TextSignatureChunk,
     TextStopChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
@@ -607,7 +608,8 @@ class StreamBlocks:
                     self._text = None
                     return
                 case (
-                    TextStopChunk()
+                    TextSignatureChunk()
+                    | TextStopChunk()
                     | ThinkingStopChunk()
                     | CitationChunk()
                     | ToolUseDeltaChunk()
@@ -643,7 +645,8 @@ class StreamBlocks:
                 ):
                     self._thinking = None
                 case (
-                    TextStopChunk()
+                    TextSignatureChunk()
+                    | TextStopChunk()
                     | ThinkingStopChunk()
                     | CitationChunk()
                     | ToolUseDeltaChunk()

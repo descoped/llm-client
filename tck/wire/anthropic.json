@@ -713,14 +713,14 @@
           {"kind": "model_id", "model": "claude-sonnet-4-5"},
           {"kind": "model_id", "model": "claude-sonnet-4-5"},
           {"kind": "thinking_delta", "text": "Planning..."},
-          {"kind": "thinking_signature", "signature": "anth-sig-1"},
+          {"kind": "thinking_signature", "signature": "anth-sig-1", "provider": "anthropic"},
           {"kind": "tool_use_start", "id": "toolu_cut", "name": "write_note"},
           {"kind": "tool_use_delta", "partial_args": "{\"body\":\"half"},
           {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}, "usage": {"input_tokens": 15, "output_tokens": 64, "cached_tokens": 3}}
         ],
         "response": {
           "content": [
-            { "kind": "thinking", "text": "Planning...", "signature": "anth-sig-1" }
+            { "kind": "thinking", "text": "Planning...", "signature": "anth-sig-1", "provider": "anthropic" }
           ],
           "finish_reason": { "kind": "max_tokens" },
           "usage": { "input_tokens": 15, "output_tokens": 64, "cached_tokens": 3 },
@@ -885,7 +885,8 @@
           },
           {
             "kind": "thinking_signature",
-            "signature": "anth-sig-1"
+            "signature": "anth-sig-1",
+            "provider": "anthropic"
           },
           {
             "kind": "tool_use_start",
@@ -917,7 +918,8 @@
             {
               "kind": "thinking",
               "text": "Planning...",
-              "signature": "anth-sig-1"
+              "signature": "anth-sig-1",
+              "provider": "anthropic"
             }
           ],
           "finish_reason": {
@@ -4039,7 +4041,7 @@
           {
             "role": "assistant",
             "content": [
-              { "kind": "thinking", "text": "Two cities, two calls.", "signature": "EqQBsig==" },
+              { "kind": "thinking", "text": "Two cities, two calls.", "signature": "EqQBsig==", "provider": "anthropic" },
               { "kind": "redacted_thinking", "data": "EmwKredacted==" },
               { "kind": "text", "text": "I will check both." },
               { "kind": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
@@ -4156,8 +4158,8 @@
       }
     },
     {
-      "id": "wire/anthropic/err-thinking-without-signature-replayed",
-      "description": "Reasoning text of a provider that signs none, sent on to Anthropic: configuration, and nothing is sent",
+      "id": "wire/anthropic/conversation-of-another-provider",
+      "description": "An answer of Gemini sent on to Claude: its signed thinking, its signatures and its text block without text are left out, and so is thinking without a signature, which Anthropic refuses",
       "mode": "unary",
       "profile": {
         "id": "anthropic-tck",
@@ -4168,14 +4170,14 @@
         "key": "sk-ant-tck"
       },
       "request": {
-        "model": "claude-haiku-5-5",
+        "model": "claude-haiku-4-5",
         "messages": [
           {
             "role": "user",
             "content": [
               {
                 "kind": "text",
-                "text": "Hi"
+                "text": "Weather in Oslo and Bergen?"
               }
             ]
           },
@@ -4184,11 +4186,32 @@
             "content": [
               {
                 "kind": "thinking",
-                "text": "A greeting."
+                "text": "Look it up."
+              },
+              {
+                "kind": "thinking",
+                "text": "Two calls.",
+                "signature": "sig-1",
+                "provider": "gemini"
               },
               {
                 "kind": "text",
-                "text": "Hello."
+                "text": "",
+                "signature": "sig-2"
+              },
+              {
+                "kind": "text",
+                "text": "I will check.",
+                "signature": "sig-3"
+              },
+              {
+                "kind": "tool_use",
+                "id": "fc-1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                },
+                "signature": "sig-4"
               }
             ]
           },
@@ -4196,24 +4219,288 @@
             "role": "user",
             "content": [
               {
-                "kind": "text",
-                "text": "Bye"
+                "kind": "tool_result",
+                "tool_use_id": "fc-1",
+                "output": "4 C",
+                "is_error": false
               }
             ]
           }
         ],
-        "max_tokens": 64,
+        "max_tokens": 1024,
         "tools": [],
         "response_format": {
           "kind": "auto"
         },
         "sampling": {}
       },
-      "exchanges": [],
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "I will check."
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "fc-1",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Oslo"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "fc-1",
+                      "content": "4 C",
+                      "is_error": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Sunny in Oslo; Bergen timed out."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
       "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "configuration"
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Sunny in Oslo; Bergen timed out."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/tool-call-ids-of-another-provider",
+      "description": "Ids of calls that hold a character Anthropic refuses are sent with _ in its place, on the call and on its result",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "gemini:get_weather:0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "functions.get_weather:1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Bergen"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "gemini:get_weather:0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                "output": "4 C",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "functions.get_weather:1",
+                "output": "6 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "gemini_get_weather_0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Oslo"
+                      }
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "functions_get_weather_1",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Bergen"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "gemini_get_weather_0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                      "content": "4 C",
+                      "is_error": false
+                    },
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "functions_get_weather_1",
+                      "content": "6 C",
+                      "is_error": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Sunny in Oslo; Bergen timed out."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Sunny in Oslo; Bergen timed out."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-4-5"
         }
       }
     },
@@ -4465,7 +4752,8 @@
             {
               "kind": "thinking",
               "text": "A greeting.",
-              "signature": "EqQBsig=="
+              "signature": "EqQBsig==",
+              "provider": "anthropic"
             },
             {
               "kind": "redacted_thinking",

@@ -157,6 +157,9 @@ pub enum ContentBlock {
         /// answer, or `final_answer`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         phase: Option<String>,
+        /// Gemini's opaque signature of the text, which Google recommends to send back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signature: Option<String>,
     },
     /// An image for the model to read, in a `user` message or a tool result.
     Image {
@@ -206,6 +209,9 @@ pub enum ContentBlock {
         signature: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         encrypted: Option<String>,
+        /// Whose `signature` or `encrypted` it is; there whenever one of them is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<ProviderKind>,
     },
     RedactedThinking {
         data: String,
@@ -284,6 +290,7 @@ impl ContentBlock {
             text: text.into(),
             citations: Vec::new(),
             phase: None,
+            signature: None,
         }
     }
 
@@ -1830,6 +1837,10 @@ pub enum StreamingChunk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         phase: Option<String>,
     },
+    /// The opaque signature of the current text block, which closes it (Gemini).
+    TextSignature {
+        signature: String,
+    },
     /// Closes the current text block; sent only when another one follows directly.
     #[serde(deserialize_with = "no_fields")]
     TextStop,
@@ -1841,9 +1852,11 @@ pub enum StreamingChunk {
         text: String,
     },
     ThinkingSignature {
+        provider: ProviderKind,
         signature: String,
     },
     ThinkingEncrypted {
+        provider: ProviderKind,
         encrypted: String,
     },
     /// Closes the current reasoning block; sent only when another one follows directly.

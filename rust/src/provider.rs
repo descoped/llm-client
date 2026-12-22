@@ -442,6 +442,7 @@ pub fn preflight_check(
         | ProviderKind::Anthropic
         | ProviderKind::SystemOne => {}
     }
+    check_reasoning_blocks(request)?;
     for message in &request.messages {
         for block in &message.content {
             check_media(kind, auth_mode, message.role, block)?;
@@ -458,6 +459,26 @@ pub fn preflight_check(
     }
     check_computer_use(kind, request)?;
     check_result_data(kind, request)
+}
+
+/// Refuses a signed or encrypted `thinking` block that does not say who can read it (§2.5, step 7).
+fn check_reasoning_blocks(request: &LlmRequest) -> Result<(), LlmProviderError> {
+    let held = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.is_empty());
+    for block in request.messages.iter().flat_map(|m| &m.content) {
+        if let ContentBlock::Thinking {
+            signature,
+            encrypted,
+            provider: None,
+            ..
+        } = block
+            && (held(signature) || held(encrypted))
+        {
+            return Err(LlmProviderError::configuration(
+                "a thinking block with a signature or encrypted value needs its provider",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whether the provider's wire has a form for computer use, whatever the caller's capabilities say.

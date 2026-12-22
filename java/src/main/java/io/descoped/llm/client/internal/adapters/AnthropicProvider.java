@@ -637,14 +637,22 @@ public final class AnthropicProvider implements Provider {
         return wire;
     }
 
+    /** The id of a call as Anthropic takes it: it refuses every other character (spec §7). */
+    private static String wireId(String id) {
+        return id.replaceAll("[^a-zA-Z0-9_-]", "_");
+    }
+
     /**
-     * One content block as Anthropic's block; empty for another provider's tool block and for the
-     * container of an answer, which are not sent back (spec §7).
+     * One content block as Anthropic's block; empty for one that only another provider reads and
+     * for the container of an answer, which are not sent back (spec §7).
      */
     private static Optional<JsonValue> wireBlock(
             Role role, ContentBlock block, Map<String, String> toolsets) {
         return switch (block) {
-            case ContentBlock.Text(var text, var citations, _) -> {
+            case ContentBlock.Text(var text, _, _, var signature)
+                    when text.isEmpty() && signature != null ->
+                    Optional.empty();
+            case ContentBlock.Text(var text, var citations, _, _) -> {
                 JsonValue.JsonObject.Builder wire =
                         JsonValue.objectBuilder().put("type", "text").put("text", text);
                 List<JsonValue> wireCitations = wireCitations(citations);
@@ -664,7 +672,7 @@ public final class AnthropicProvider implements Provider {
                             withToolset(
                                     JsonValue.objectBuilder()
                                             .put("type", TOOL_USE)
-                                            .put("id", id)
+                                            .put("id", wireId(id))
                                             .put("name", name)
                                             .put(INPUT, input),
                                     toolset));
@@ -681,7 +689,7 @@ public final class AnthropicProvider implements Provider {
                         withToolset(
                                 JsonValue.objectBuilder()
                                         .put("type", "tool_result")
-                                        .put("tool_use_id", toolUseId)
+                                        .put("tool_use_id", wireId(toolUseId))
                                         .put(
                                                 CONTENT,
                                                 AdapterSupport.textAndMedia(
@@ -689,19 +697,18 @@ public final class AnthropicProvider implements Provider {
                                         .put("is_error", isError),
                                 toolsets.get(toolUseId)));
             }
-            case ContentBlock.Thinking(var text, var signature, _) -> {
-                if (signature == null || signature.isEmpty()) {
-                    throw new LlmProviderError.Configuration(
-                                    "replayed Anthropic thinking block requires a non-empty signature")
-                            .toException();
-                }
-                yield Optional.of(
-                        JsonValue.objectBuilder()
-                                .put("type", THINKING)
-                                .put(THINKING, text)
-                                .put(SIGNATURE, signature)
-                                .build());
-            }
+            // Anthropic signs all its thinking and refuses a block without a signature.
+            case ContentBlock.Thinking(var text, var signature, _, var provider)
+                    when provider == ProviderKind.ANTHROPIC
+                            && signature != null
+                            && !signature.isEmpty() ->
+                    Optional.of(
+                            JsonValue.objectBuilder()
+                                    .put("type", THINKING)
+                                    .put(THINKING, text)
+                                    .put(SIGNATURE, signature)
+                                    .build());
+            case ContentBlock.Thinking _ -> Optional.empty();
             case ContentBlock.RedactedThinking(var data) ->
                     Optional.of(
                             JsonValue.objectBuilder()
@@ -944,6 +951,7 @@ public final class AnthropicProvider implements Provider {
                                         t,
                                         AdapterSupport.citations(
                                                 b, "citations", AnthropicProvider::parseCitation),
+                                        null,
                                         null));
             }
             case THINKING -> {
@@ -951,7 +959,12 @@ public final class AnthropicProvider implements Provider {
                 String sig = b.getString(SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
                 yield text.isEmpty() && sig == null
                         ? Optional.empty()
-                        : Optional.of(new ContentBlock.Thinking(text, sig, null));
+                        : Optional.of(
+                                new ContentBlock.Thinking(
+                                        text,
+                                        sig,
+                                        null,
+                                        sig == null ? null : ProviderKind.ANTHROPIC));
             }
             case REDACTED_THINKING ->
                     b.getString("data").map(ContentBlock.RedactedThinking::new);
@@ -1104,7 +1117,7 @@ public final class AnthropicProvider implements Provider {
                 AdapterSupport.nonEmpty(cb, THINKING)
                         .ifPresent(t -> chunks.add(new StreamingChunk.ThinkingDelta(t)));
                 AdapterSupport.nonEmpty(cb, SIGNATURE)
-                        .ifPresent(s -> chunks.add(new StreamingChunk.ThinkingSignature(s)));
+                        .ifPresent(s -> chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.ANTHROPIC, s)));
             } else if (TOOL_USE.equals(kind)) {
                 toolUseInput(cb.get(INPUT)); // refuses an input that is no object
                 calls.put(idx, new OpenCall(cb));
@@ -1142,7 +1155,7 @@ public final class AnthropicProvider implements Provider {
                         delta.getString(SIGNATURE)
                                 .filter(s -> !s.isEmpty())
                                 .ifPresent(
-                                        s -> chunks.add(new StreamingChunk.ThinkingSignature(s)));
+                                        s -> chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.ANTHROPIC, s)));
                 case "input_json_delta" ->
                         inputFragment(
                                 idx,

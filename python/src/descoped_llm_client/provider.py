@@ -429,6 +429,7 @@ def preflight_check(
     _check_tool_definitions(request)
     _check_capabilities(chat.capabilities(), kind, request, streaming)
     _check_sampling_and_reasoning(kind, request)
+    _check_reasoning_blocks(request)
     for message in request.messages:
         for block in message.content:
             _check_media(kind, auth_mode, message.role, block)
@@ -545,6 +546,21 @@ def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> No
             pass
         case _:
             assert_never(kind)
+
+
+def _check_reasoning_blocks(request: LlmRequest) -> None:
+    """Refuse a signed or encrypted ``thinking`` block that does not say who can read it (§2.5,
+    step 7)."""
+    for message in request.messages:
+        for block in message.content:
+            if (
+                isinstance(block, ThinkingBlock)
+                and block.provider is None
+                and (block.signature or block.encrypted)
+            ):
+                raise LlmProviderError.configuration(
+                    "a thinking block with a signature or encrypted value needs its provider"
+                )
 
 
 def _has_computer_use(kind: ProviderKind) -> bool:

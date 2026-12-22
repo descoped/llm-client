@@ -354,8 +354,8 @@ such as `web_search_call`, `code_interpreter_call`, or `mcp_call` on `openai`, a
 
 Continue multi-turn conversations by appending `response.to_assistant_message()`. Provider tool blocks and Anthropic
 citations replay to the same provider, excluding Gemini grounding metadata, Anthropic container blocks (non-message
-metadata), and Gemini MCP calls (rejected by Gemini on replay). When replaying to a different provider, only text blocks
-are forwarded so conversations can switch providers.
+metadata), and Gemini MCP calls (rejected by Gemini on replay). A conversation can also
+[continue with another provider](reasoning.md#continue-with-another-provider), which is not sent these blocks.
 
 `usage.web_search_requests` reports the search count when provided (`anthropic` and `openrouter`), and is otherwise
 absent. Fetched web content counts toward `input_tokens`.

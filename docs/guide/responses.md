@@ -37,8 +37,8 @@ method, and free-function names are listed in [Names across languages](names.md#
 
 Use `to_assistant_message()` when appending an assistant turn to conversation history. Vendors such as Anthropic,
 Gemini, and OpenAI Responses require opaque tokens (`thinking.signature`, `thinking.encrypted`, `tool_use.signature`,
-and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message from `text` drops them. See
-[Reasoning](reasoning.md).
+`text.signature` and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message from `text` drops them.
+See [Reasoning](reasoning.md).
 
 ### Commentary and final answer
 
@@ -129,7 +129,11 @@ async def main() -> None:
     request = LlmRequest(model="claude-sonnet-4-6", messages=[Message.user("Check weather in Oslo.")], max_tokens=256)
     recorded = LlmResponse(
         content=(
-            ThinkingBlock(text="Need current conditions for Oslo.", signature="sig_abc123"),
+            ThinkingBlock(
+                text="Need current conditions for Oslo.",
+                signature="sig_abc123",
+                provider=ProviderKind.ANTHROPIC,
+            ),
             RedactedThinkingBlock(data="opaque_redacted_payload"),
             TextBlock(text="Checking the Oslo forecast."),
             ToolUseBlock(id="call_1", name="get_weather", input={"city": "Oslo"}),

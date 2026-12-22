@@ -1250,7 +1250,8 @@ impl StreamItem for StreamingChunk {
             | Self::ToolUseStart { .. }
             | Self::RedactedThinking { .. }
             | Self::ProviderTool { .. } => true,
-            Self::TextStop
+            Self::TextSignature { .. }
+            | Self::TextStop
             | Self::Citation { .. }
             | Self::ThinkingSignature { .. }
             | Self::ThinkingEncrypted { .. }
@@ -1268,6 +1269,7 @@ impl StreamItem for StreamingChunk {
         match self {
             Self::MessageDelta { usage, .. } => *usage,
             Self::TextDelta { .. }
+            | Self::TextSignature { .. }
             | Self::TextStop
             | Self::Citation { .. }
             | Self::ThinkingDelta { .. }

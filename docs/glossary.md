@@ -166,9 +166,9 @@ A server-side tool executed by the vendor during a request (`ProviderTool`: `web
 
 ## Reasoning signature
 
-An opaque vendor token carried on `thinking`, `tool_use`, or `redacted_thinking` blocks (`signature`, `encrypted`, or
-`data`). llm-client preserves these tokens verbatim across multi-turn conversations via `to_assistant_message` without
-decoding or altering them. See [Reasoning](guide/reasoning.md).
+An opaque vendor token carried on `thinking`, `tool_use`, `text`, or `redacted_thinking` blocks (`signature`,
+`encrypted`, or `data`). llm-client preserves these tokens verbatim across multi-turn conversations via
+`to_assistant_message` without decoding or altering them. See [Reasoning](guide/reasoning.md).
 
 ## Request digest
 

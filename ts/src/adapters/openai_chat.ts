@@ -898,12 +898,11 @@ function assistantMessage(
           function: { name: block.name, arguments: jsonInString(block.input) },
         });
         break;
-      // Never into the visible `content`. A block with another vendor's signature or
-      // encrypted value means nothing to this one, so it is left out.
+      // Never into the visible `content`. What another provider signed or encrypted is left out.
       case "thinking":
-        if (block.encrypted !== undefined) {
+        if (block.encrypted !== undefined && block.provider === "openrouter") {
           reasoningDetails.push(...parseReasoningDetails(block.encrypted));
-        } else if (block.signature === undefined) {
+        } else if (block.encrypted === undefined && block.signature === undefined) {
           reasoning += block.text;
         }
         break;
@@ -1404,9 +1403,9 @@ function addReasoningDetails(content: ContentBlock[], msg: Record<string, unknow
   const called = Array.isArray(toolCalls) && toolCalls.some(isNamedCall);
   const last = content.at(-1);
   if (last?.kind === "thinking" && !called) {
-    content[content.length - 1] = { ...last, encrypted };
+    content[content.length - 1] = { ...last, encrypted, provider: "openrouter" };
   } else {
-    content.push({ kind: "thinking", text: "", encrypted });
+    content.push({ kind: "thinking", text: "", encrypted, provider: "openrouter" });
   }
 }
 
@@ -1714,7 +1713,7 @@ class ChatStreamTranslator {
   #pushReasoningDetails(chunks: StreamingChunk[]): void {
     const encrypted = this.#reasoningDetails.take();
     if (encrypted !== undefined) {
-      chunks.push({ kind: "thinking_encrypted", encrypted });
+      chunks.push({ kind: "thinking_encrypted", provider: "openrouter", encrypted });
     }
   }
 }

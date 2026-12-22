@@ -349,8 +349,8 @@ See [Reasoning](reasoning.md) for effort mapping, thinking blocks, multi-turn re
 
 `ReasoningEffort` is a `StrEnum` (`NONE`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`, `MAX`), so
 `ReasoningEffort("high")` parses a level from a string. Pass it via `LlmRequest(reasoning=...)`; the default `None`
-omits the field. Reasoning returns as `ThinkingBlock` (`text`, `signature`, `encrypted`) and `RedactedThinkingBlock`
-(`data`), and `response.thinking` concatenates all thinking text.
+omits the field. Reasoning returns as `ThinkingBlock` (`text`, `signature`, `encrypted`, `provider`) and
+`RedactedThinkingBlock` (`data`), and `response.thinking` concatenates all thinking text.
 
 An `openai_compatible` endpoint replays thinking text only when the profile specifies a `ReasoningField`. Because the
 direct factory has no `reasoning_field` parameter, construct the provider from a profile:

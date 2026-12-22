@@ -44,6 +44,7 @@ from descoped_llm_client.types import (
     SpeechResponse,
     StreamingChunk,
     TextDeltaChunk,
+    TextSignatureChunk,
     TextStopChunk,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
@@ -109,7 +110,8 @@ def _is_output(chunk: StreamingChunk) -> bool:
         ):
             return True
         case (
-            TextStopChunk()
+            TextSignatureChunk()
+            | TextStopChunk()
             | CitationChunk()
             | ThinkingSignatureChunk()
             | ThinkingEncryptedChunk()

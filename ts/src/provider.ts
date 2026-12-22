@@ -403,6 +403,7 @@ export function preflightCheck(
       "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
     );
   }
+  checkReasoningBlocks(request);
   for (const message of request.messages) {
     for (const block of message.content) {
       checkMedia(kind, authMode, message.role, block);
@@ -420,6 +421,21 @@ export function preflightCheck(
   }
   checkComputerUse(kind, request);
   checkResultData(kind, request);
+}
+
+/** Refuses a signed or encrypted `thinking` block that does not say who can read it (§2.5, step 7). */
+function checkReasoningBlocks(request: LlmRequest): void {
+  for (const block of request.messages.flatMap((message) => message.content)) {
+    if (
+      block.kind === "thinking" &&
+      block.provider === undefined &&
+      ((block.signature ?? "") !== "" || (block.encrypted ?? "") !== "")
+    ) {
+      throw LlmClientError.configuration(
+        "a thinking block with a signature or encrypted value needs its provider",
+      );
+    }
+  }
 }
 
 /** Refuses a count that is negative, no integer, or above the largest every language can hold (§2.5, step 3). */

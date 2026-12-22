@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -616,13 +617,18 @@ func geminiCallNames(messages []Message) map[string]string {
 	return idToName
 }
 
+// geminiForeignCallSignature is the thoughtSignature that Google documents for a call Gemini did not make
+// (spec §7). Gemini refuses a conversation whose first call of an answer has none.
+const geminiForeignCallSignature = "skip_thought_signature_validator"
+
 // geminiMessageParts is the content of one message as Gemini's parts.
 func geminiMessageParts(msg Message, idToName map[string]string) ([]any, error) {
 	parts := make([]any, 0, len(msg.Content))
+	called := false
 	for _, block := range msg.Content {
 		switch b := block.(type) {
 		case TextBlock:
-			parts = append(parts, map[string]any{"text": b.Text})
+			parts = append(parts, withGeminiThoughtSignature(map[string]any{"text": b.Text}, b.Signature))
 		case ImageBlock, DocumentBlock:
 			part, err := geminiBlockMedia(block)
 			if err != nil {
@@ -630,12 +636,20 @@ func geminiMessageParts(msg Message, idToName map[string]string) ([]any, error) 
 			}
 			parts = append(parts, part)
 		case ThinkingBlock:
+			if b.Provider != "" && b.Provider != ProviderKindGemini {
+				continue
+			}
 			parts = append(parts, withGeminiThoughtSignature(map[string]any{
 				"thought": true,
 				"text":    b.Text,
 			}, b.Signature))
 		case ToolUseBlock:
-			parts = append(parts, geminiFunctionCallPart(b))
+			part := geminiFunctionCallPart(b)
+			if _, signed := part["thoughtSignature"]; !signed && !called {
+				part["thoughtSignature"] = geminiForeignCallSignature
+			}
+			called = true
+			parts = append(parts, part)
 		case ToolResultBlock:
 			part, err := geminiFunctionResponsePart(b, idToName)
 			if err != nil {
@@ -1034,14 +1048,21 @@ func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock
 		if text == "" && sig == nil {
 			return nil, nil
 		}
-		return ThinkingBlock{Text: text, Signature: sig}, nil
+		if sig == nil {
+			return ThinkingBlock{Text: text}, nil
+		}
+		return ThinkingBlock{Text: text, Signature: sig, Provider: ProviderKindGemini}, nil
 	}
 	if fc, ok := jsonMap(p, "functionCall"); ok {
 		return parseGeminiFunctionCall(fc, sig)
 	}
-	if text, ok := jsonString(p, "text"); ok && text != "" {
+	if text, ok := jsonString(p, "text"); ok && (text != "" || sig != nil) {
 		grounding.addText(text)
-		return TextBlock{Text: text}, nil
+		// A signature ends the block, as in a thought.
+		if sig != nil {
+			grounding.closeText()
+		}
+		return TextBlock{Text: text, Signature: sig}, nil
 	}
 	if isGeminiProviderToolPart(p) {
 		return ProviderToolBlock{Provider: ProviderKindGemini, Data: p}, nil
@@ -1049,23 +1070,25 @@ func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock
 	return nil, nil
 }
 
-// addGeminiPiece adds the block of one part: parts are pieces, so text joins text, and a thought joins one
-// without a signature.
+// addGeminiPiece adds the block of one part: parts are pieces, so a text joins a text, and a thought a
+// thought, without a signature.
 func addGeminiPiece(content []ContentBlock, block ContentBlock, grounding *geminiGrounding) []ContentBlock {
 	var last ContentBlock
 	if len(content) > 0 {
 		last = content[len(content)-1]
 	}
 	if text, ok := block.(TextBlock); ok {
-		if open, ok := last.(TextBlock); ok {
-			content[len(content)-1] = TextBlock{Text: open.Text + text.Text}
+		if open, ok := last.(TextBlock); ok && open.Signature == nil {
+			text.Text = open.Text + text.Text
+			content[len(content)-1] = text
 			return content
 		}
 		return append(content, block)
 	}
 	if thought, ok := block.(ThinkingBlock); ok {
 		if open, ok := last.(ThinkingBlock); ok && open.Signature == nil {
-			content[len(content)-1] = ThinkingBlock{Text: open.Text + thought.Text, Signature: thought.Signature}
+			thought.Text = open.Text + thought.Text
+			content[len(content)-1] = thought
 			return content
 		}
 	}
@@ -1128,6 +1151,8 @@ type geminiStreamTranslator struct {
 	blocks    streamBlocks
 	// signatures is how many signatures the thoughts had: each ends a thinking block.
 	signatures uint64
+	// textSigned is whether the last block is a text that its signature ended.
+	textSigned bool
 	// usage holds the counts of usageMetadata so far.
 	usage map[string]any
 }
@@ -1190,6 +1215,12 @@ func (t *geminiStreamTranslator) candidateChunks(
 		if err != nil {
 			return nil, nil, err
 		}
+		if len(part) > 0 {
+			if t.textSigned && isTextPiece(part[0]) {
+				part = slices.Insert(part, 0, StreamingChunk(TextStopChunk{}))
+			}
+			_, t.textSigned = part[len(part)-1].(TextSignatureChunk)
+		}
 		part = t.blocks.after(part, t.signatures)
 		if len(part) > 0 {
 			if _, signed := part[len(part)-1].(ThinkingSignatureChunk); signed {
@@ -1212,6 +1243,13 @@ func (t *geminiStreamTranslator) candidateChunks(
 	return chunks, mapGeminiFinishReason(frStr), nil
 }
 
+// isTextPiece is true for a chunk that adds to a text block.
+func isTextPiece(chunk StreamingChunk) bool {
+	_, isText := chunk.(TextDeltaChunk)
+	_, isSignature := chunk.(TextSignatureChunk)
+	return isText || isSignature
+}
+
 // partChunks is the chunks of one part of a candidate: a thought, a whole call of a caller's tool, a text,
 // which the grounding follows, or a part of a tool Gemini runs itself.
 func (t *geminiStreamTranslator) partChunks(chunks []StreamingChunk, p map[string]any) ([]StreamingChunk, error) {
@@ -1222,9 +1260,16 @@ func (t *geminiStreamTranslator) partChunks(chunks []StreamingChunk, p map[strin
 	if fc, ok := jsonMap(p, "functionCall"); ok {
 		return t.functionCallChunks(chunks, fc, sig)
 	}
-	if text, ok := jsonString(p, "text"); ok && text != "" {
+	if text, ok := jsonString(p, "text"); ok && (text != "" || sig != nil) {
 		t.grounding.addText(text)
-		return append(chunks, TextDeltaChunk{Text: text}), nil
+		if text != "" {
+			chunks = append(chunks, TextDeltaChunk{Text: text})
+		}
+		if sig != nil {
+			t.grounding.closeText()
+			chunks = append(chunks, TextSignatureChunk{Signature: *sig})
+		}
+		return chunks, nil
 	}
 	if isGeminiProviderToolPart(p) {
 		t.grounding.closeText()
@@ -1243,7 +1288,7 @@ func (t *geminiStreamTranslator) thoughtChunks(chunks []StreamingChunk, p map[st
 		t.grounding.closeText()
 	}
 	if sig != nil {
-		chunks = append(chunks, ThinkingSignatureChunk{Signature: *sig})
+		chunks = append(chunks, ThinkingSignatureChunk{Provider: ProviderKindGemini, Signature: *sig})
 	}
 	return chunks
 }

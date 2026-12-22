@@ -342,7 +342,7 @@ func TestOpenRouterUnaryReasoningDetailsAreNotJoined(t *testing.T) {
 		t.Fatal(err)
 	}
 	encrypted := items
-	if want := []ContentBlock{ThinkingBlock{Encrypted: &encrypted}}; !reflect.DeepEqual(resp.Content, want) {
+	if want := []ContentBlock{ThinkingBlock{Encrypted: &encrypted, Provider: ProviderKindOpenRouter}}; !reflect.DeepEqual(resp.Content, want) {
 		t.Fatalf("got %#v, want the items %s", resp.Content, items)
 	}
 }
@@ -420,23 +420,9 @@ func TestGeminiVertexAndMintedIDHandling(t *testing.T) {
 }
 
 func TestAnthropicValidationAndErrorClassification(t *testing.T) {
-	// Missing signature on replayed thinking block fails closed as configuration.
-	_, err := buildAnthropicBody(LlmRequest{
-		Model: "claude-sonnet-4-5",
-		Messages: []Message{
-			UserMessage("Hi"),
-			{Role: RoleAssistant, Content: []ContentBlock{ThinkingBlock{Text: "unsigned"}}},
-			UserMessage("Continue"),
-		},
-		MaxTokens: 64,
-	}, false)
 	var pe *LlmProviderError
-	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
-		t.Fatalf("expected Configuration error for unsigned thinking, got %v", err)
-	}
-
 	// Conversation ending on assistant turn fails closed as internal.
-	_, err = buildAnthropicBody(LlmRequest{
+	_, err := buildAnthropicBody(LlmRequest{
 		Model: "claude-sonnet-4-5",
 		Messages: []Message{
 			UserMessage("Hi"),

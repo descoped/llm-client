@@ -649,7 +649,9 @@ def _tool_result_item(block: ToolResultBlock, toolsets: Mapping[str, str]) -> di
 
 def _reasoning_item(block: ThinkingBlock) -> dict[str, Any] | None:
     """A thinking block as a reasoning item; None when it has neither summary nor encrypted
-    content."""
+    content, or is another provider's."""
+    if block.provider not in (None, ProviderKind.OPENAI):
+        return None
     if not block.text and block.encrypted is None:
         return None
     item: dict[str, Any] = {
@@ -683,6 +685,9 @@ def _message_items(msg: Message, toolsets: Mapping[str, str]) -> list[dict[str, 
 
     for block in msg.content:
         match block:
+            case TextBlock(text="", signature=str()):
+                # Only Gemini reads a signature, and without a text nothing else is there.
+                pass
             case TextBlock(text=text):
                 # OpenAI asks for the phase of every assistant message back (spec §7).
                 phase = block.phase if msg.role is Role.ASSISTANT else None
@@ -919,7 +924,11 @@ class _ResponseOutput:
         encrypted = non_empty_str(item.get("encrypted_content"))
         if summary_text or encrypted is not None:
             self.content.append(
-                ThinkingBlock(text=summary_text, signature=None, encrypted=encrypted)
+                ThinkingBlock(
+                    text=summary_text,
+                    encrypted=encrypted,
+                    provider=None if encrypted is None else ProviderKind.OPENAI,
+                )
             )
 
     def _function_call(self, item: dict[str, Any]) -> None:
@@ -1200,7 +1209,11 @@ class _ResponsesStreamTranslator:
                 if block.text and not is_streamed:
                     chunks.append(ThinkingDeltaChunk(text=block.text))
                 if block.encrypted is not None:
-                    chunks.append(ThinkingEncryptedChunk(encrypted=block.encrypted))
+                    chunks.append(
+                        ThinkingEncryptedChunk(
+                            provider=ProviderKind.OPENAI, encrypted=block.encrypted
+                        )
+                    )
 
     def _computer_call_done(self, item: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A computer call comes whole when its item is done: its start, its input, its stop."""

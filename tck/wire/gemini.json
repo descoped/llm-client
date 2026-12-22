@@ -72,7 +72,7 @@
         "outcome": "ok",
         "response": {
           "content": [
-            { "kind": "thinking", "text": "Norway capital is Oslo.", "signature": "tsig-1" },
+            { "kind": "thinking", "text": "Norway capital is Oslo.", "signature": "tsig-1", "provider": "gemini" },
             { "kind": "text", "text": "Oslo" }
           ],
           "finish_reason": { "kind": "end_turn" },
@@ -268,7 +268,8 @@
             {
               "kind": "thinking",
               "text": "Norway capital is Oslo.",
-              "signature": "tsig-1"
+              "signature": "tsig-1",
+              "provider": "gemini"
             },
             {
               "kind": "text",
@@ -491,6 +492,460 @@
           "content": [{ "kind": "text", "text": "It is sunny and 18C in Oslo." }],
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 30, "output_tokens": 10, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/conversation-of-another-provider",
+      "description": "An answer of Claude sent on to Gemini: its signed and redacted thinking are left out, and the first call gets the value Google documents for a call Gemini did not make",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Two cities, two calls.",
+                "signature": "EqQBsig==",
+                "provider": "anthropic"
+              },
+              {
+                "kind": "redacted_thinking",
+                "data": "EmwKredacted=="
+              },
+              {
+                "kind": "text",
+                "text": "I will check both."
+              },
+              {
+                "kind": "tool_use",
+                "id": "toolu_01",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "toolu_02",
+                "name": "get_weather",
+                "input": {
+                  "city": "Bergen"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_01",
+                "output": "4 C",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_02",
+                "output": "6 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "I will check both."
+                    },
+                    {
+                      "functionCall": {
+                        "id": "toolu_01",
+                        "name": "get_weather",
+                        "args": {
+                          "city": "Oslo"
+                        }
+                      },
+                      "thoughtSignature": "skip_thought_signature_validator"
+                    },
+                    {
+                      "functionCall": {
+                        "id": "toolu_02",
+                        "name": "get_weather",
+                        "args": {
+                          "city": "Bergen"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "toolu_01",
+                        "name": "get_weather",
+                        "response": {
+                          "name": "get_weather",
+                          "content": "4 C"
+                        }
+                      }
+                    },
+                    {
+                      "functionResponse": {
+                        "id": "toolu_02",
+                        "name": "get_weather",
+                        "response": {
+                          "name": "get_weather",
+                          "content": "6 C"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 128
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "It is sunny and 18C in Oslo."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 30,
+                "candidatesTokenCount": 10
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "It is sunny and 18C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 30,
+            "output_tokens": 10,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-signed-thinking-without-provider",
+      "description": "A signed thinking block that does not say whose signature it is: configuration, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "A greeting.",
+                "signature": "EqQBsig=="
+              },
+              {
+                "kind": "text",
+                "text": "Hello."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Bye"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/text-signature-replayed",
+      "description": "The signature of a text part goes back with the part, also when the part has no text",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello.",
+                "signature": "sig-t1"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Again"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "A greeting.",
+                "signature": "sig-1",
+                "provider": "gemini"
+              },
+              {
+                "kind": "text",
+                "text": "",
+                "signature": "sig-t2"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Bye"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hi"
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "Hello.",
+                      "thoughtSignature": "sig-t1"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Again"
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "thought": true,
+                      "text": "A greeting.",
+                      "thoughtSignature": "sig-1"
+                    },
+                    {
+                      "text": "",
+                      "thoughtSignature": "sig-t2"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Bye"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 128
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "It is sunny and 18C in Oslo."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 30,
+                "candidatesTokenCount": 10
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "It is sunny and 18C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 30,
+            "output_tokens": 10,
+            "cached_tokens": 0
+          },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -771,7 +1226,7 @@
         "outcome": "ok",
         "chunks": [
           {"kind": "model_id", "model": "gemini-3.8-flash"},
-          {"kind": "thinking_signature", "signature": "empty-sig-1"},
+          {"kind": "thinking_signature", "signature": "empty-sig-1", "provider": "gemini"},
           {"kind": "tool_use_start", "id": "fc-1", "name": "ping"},
           {"kind": "tool_use_delta", "partial_args": "{}"},
           {"kind": "tool_use_signature", "signature": "fc-sig-1"},
@@ -780,7 +1235,7 @@
         ],
         "response": {
           "content": [
-            { "kind": "thinking", "text": "", "signature": "empty-sig-1" },
+            { "kind": "thinking", "text": "", "signature": "empty-sig-1", "provider": "gemini" },
             { "kind": "tool_use", "id": "fc-1", "name": "ping", "input": {}, "signature": "fc-sig-1" }
           ],
           "finish_reason": { "kind": "tool_use" },
@@ -1242,7 +1697,7 @@
                 {
                   "role": "model",
                   "parts": [
-                    { "functionCall": { "name": "lookup", "args": { "q": "Oslo" } } },
+                    { "functionCall": { "name": "lookup", "args": { "q": "Oslo" } }, "thoughtSignature": "skip_thought_signature_validator" },
                     { "functionCall": { "name": "ns:get_weather", "args": { "city": "Oslo" } } }
                   ]
                 },
@@ -1350,7 +1805,8 @@
               {
                 "kind": "thinking",
                 "text": "Two cities.",
-                "signature": "CiQBsig=="
+                "signature": "CiQBsig==",
+                "provider": "gemini"
               },
               {
                 "kind": "tool_use",
@@ -1442,7 +1898,8 @@
                         "args": {
                           "city": "Oslo"
                         }
-                      }
+                      },
+                      "thoughtSignature": "skip_thought_signature_validator"
                     },
                     {
                       "functionCall": {
@@ -1572,7 +2029,7 @@
           {
             "role": "assistant",
             "content": [
-              { "kind": "thinking", "text": "Two cities.", "signature": "CiQBsig==" },
+              { "kind": "thinking", "text": "Two cities.", "signature": "CiQBsig==", "provider": "gemini" },
               {
                 "kind": "tool_use",
                 "id": "gemini:get_weather:3f2b8c1e5a4d4e6f9b7a1c2d3e4f5a6b",
@@ -1638,7 +2095,8 @@
                         "id": "gemini:get_weather:3f2b8c1e5a4d4e6f9b7a1c2d3e4f5a6b",
                         "name": "get_weather",
                         "args": { "city": "Oslo" }
-                      }
+                      },
+                      "thoughtSignature": "skip_thought_signature_validator"
                     },
                     {
                       "functionCall": {
@@ -1762,8 +2220,8 @@
         "outcome": "ok",
         "response": {
           "content": [
-            { "kind": "thinking", "text": "One two", "signature": "sig-1" },
-            { "kind": "thinking", "text": "", "signature": "sig-2" },
+            { "kind": "thinking", "text": "One two", "signature": "sig-1", "provider": "gemini" },
+            { "kind": "thinking", "text": "", "signature": "sig-2", "provider": "gemini" },
             { "kind": "text", "text": "Hello" }
           ],
           "finish_reason": { "kind": "end_turn" },
@@ -1808,8 +2266,8 @@
         "outcome": "ok",
         "response": {
           "content": [
-            { "kind": "thinking", "text": "One two", "signature": "sig-1" },
-            { "kind": "thinking", "text": "", "signature": "sig-2" },
+            { "kind": "thinking", "text": "One two", "signature": "sig-1", "provider": "gemini" },
+            { "kind": "thinking", "text": "", "signature": "sig-2", "provider": "gemini" },
             { "kind": "text", "text": "Hello" }
           ],
           "finish_reason": { "kind": "end_turn" },
@@ -1821,15 +2279,260 @@
           { "kind": "model_id", "model": "gemini-3.8-flash" },
           { "kind": "thinking_delta", "text": "One " },
           { "kind": "thinking_delta", "text": "two" },
-          { "kind": "thinking_signature", "signature": "sig-1" },
+          { "kind": "thinking_signature", "signature": "sig-1", "provider": "gemini" },
           { "kind": "thinking_stop" },
-          { "kind": "thinking_signature", "signature": "sig-2" },
+          { "kind": "thinking_signature", "signature": "sig-2", "provider": "gemini" },
           { "kind": "text_delta", "text": "Hel" },
           { "kind": "text_delta", "text": "lo" },
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
             "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/gemini/text-signature-unary",
+      "description": "A signature on a text part ends its text block, and one on an empty last part belongs to the text before it",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Nine "
+                      },
+                      {
+                        "text": "sheep.",
+                        "thoughtSignature": "sig-1"
+                      },
+                      {
+                        "text": " All"
+                      },
+                      {
+                        "text": " safe."
+                      },
+                      {
+                        "text": "",
+                        "thoughtSignature": "sig-2"
+                      }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": {
+                "promptTokenCount": 5,
+                "candidatesTokenCount": 2,
+                "thoughtsTokenCount": 7
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Nine sheep.",
+              "signature": "sig-1"
+            },
+            {
+              "kind": "text",
+              "text": " All safe.",
+              "signature": "sig-2"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/text-signature-stream",
+      "description": "The same parts on a stream give the same blocks",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"Nine \"}, {\"text\": \"sheep.\", \"thoughtSignature\": \"sig-1\"}, {\"text\": \" All\"}, {\"text\": \" safe.\"}]}, \"index\": 0}], \"modelVersion\": \"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"\", \"thoughtSignature\": \"sig-2\"}]}, \"index\": 0, \"finishReason\": \"STOP\"}], \"modelVersion\": \"gemini-3.8-flash\", \"usageMetadata\": {\"promptTokenCount\": 5, \"candidatesTokenCount\": 2, \"thoughtsTokenCount\": 7}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Nine sheep.",
+              "signature": "sig-1"
+            },
+            {
+              "kind": "text",
+              "text": " All safe.",
+              "signature": "sig-2"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Nine "
+          },
+          {
+            "kind": "text_delta",
+            "text": "sheep."
+          },
+          {
+            "kind": "text_signature",
+            "signature": "sig-1"
+          },
+          {
+            "kind": "text_stop"
+          },
+          {
+            "kind": "text_delta",
+            "text": " All"
+          },
+          {
+            "kind": "text_delta",
+            "text": " safe."
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_signature",
+            "signature": "sig-2"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 5,
+              "output_tokens": 9,
+              "cached_tokens": 0
+            }
           }
         ]
       }
@@ -5068,7 +5771,8 @@
             {
               "kind": "thinking",
               "text": "Norway capital is Oslo.",
-              "signature": "tsig-1"
+              "signature": "tsig-1",
+              "provider": "gemini"
             },
             {
               "kind": "text",
@@ -5519,7 +6223,8 @@
             {
               "kind": "thinking",
               "text": "Norway capital is Oslo.",
-              "signature": "tsig-1"
+              "signature": "tsig-1",
+              "provider": "gemini"
             },
             {
               "kind": "text",
@@ -7629,7 +8334,8 @@
                         "id": "call_a",
                         "name": "look",
                         "args": {}
-                      }
+                      },
+                      "thoughtSignature": "skip_thought_signature_validator"
                     },
                     {
                       "functionCall": {
@@ -7837,6 +8543,7 @@
             {
               "kind": "text",
               "text": "Blåbær 🫐: Rust 1.100.1. Go 1.26.",
+              "signature": "sig-t",
               "citations": [
                 { "url": "https://example.com/r1", "title": "rust-lang.org", "start": 0, "end": 22 },
                 { "url": "https://example.com/r2", "title": "phoronix.com", "start": 0, "end": 22 },
@@ -8046,6 +8753,7 @@
           { "kind": "text_delta", "text": "Blåbær 🫐: Rust 1.100.1. " },
           { "kind": "model_id", "model": "gemini-3.5-flash-lite" },
           { "kind": "text_delta", "text": "Go 1.26." },
+          { "kind": "text_signature", "signature": "sig-t" },
           {
             "kind": "citation",
             "citation": { "url": "https://example.com/r1", "title": "rust-lang.org", "start": 0, "end": 22 }
@@ -8094,6 +8802,7 @@
             {
               "kind": "text",
               "text": "Blåbær 🫐: Rust 1.100.1. Go 1.26.",
+              "signature": "sig-t",
               "citations": [
                 { "url": "https://example.com/r1", "title": "rust-lang.org", "start": 0, "end": 22 },
                 { "url": "https://example.com/r2", "title": "phoronix.com", "start": 0, "end": 22 },

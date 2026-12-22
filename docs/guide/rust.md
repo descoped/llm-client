@@ -346,10 +346,10 @@ fn person_confirms(checks: &Value) -> bool {
 See [Reasoning](reasoning.md) for effort mapping and thinking-block replay across provider kinds.
 
 `with_reasoning` accepts a `ReasoningEffort`: `None`, `Minimal`, `Low`, `Medium`, `High`, `Xhigh`, or `Max`. Reasoning
-returns as `ContentBlock::Thinking { text, signature, encrypted }` and `ContentBlock::RedactedThinking { data }`;
-`reply.thinking()` concatenates the `text` of all `Thinking` blocks. For `openai_compatible`, configure
-`ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or `Reasoning`) and construct the
-provider with `create_provider` to replay thinking text on subsequent turns.
+returns as `ContentBlock::Thinking { text, signature, encrypted, provider }` and
+`ContentBlock::RedactedThinking { data }`; `reply.thinking()` concatenates the `text` of all `Thinking` blocks. For
+`openai_compatible`, configure `ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or
+`Reasoning`) and construct the provider with `create_provider` to replay thinking text on subsequent turns.
 
 ```rust
 use descoped_llm_client::{
@@ -365,7 +365,7 @@ async fn reasoning_example(
         .with_reasoning(ReasoningEffort::Max);
     let reply = chat.dispatch(request, cancel).await?;
     for block in &reply.content {
-        if let ContentBlock::Thinking { text, signature, encrypted } = block {
+        if let ContentBlock::Thinking { text, signature, encrypted, .. } = block {
             println!(
                 "thinking: {text:?} signature={} encrypted={}",
                 signature.is_some(),

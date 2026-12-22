@@ -465,6 +465,34 @@
       }
     },
     {
+      "id": "vectors/request/err-unknown-provider-on-thinking",
+      "description": "A provider that is no provider kind is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              },
+              {
+                "kind": "thinking",
+                "text": "A",
+                "signature": "sig-1",
+                "provider": "openai_responses"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/err-unknown-key-on-source-base64",
       "description": "A key the source base64 does not have is refused",
       "request": {

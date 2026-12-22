@@ -1051,7 +1051,7 @@
           {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
           {"kind": "tool_use_stop"},
-          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"},
+          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]", "provider": "openrouter"},
           {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}},
           {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
@@ -1078,7 +1078,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+              "provider": "openrouter"
             }
           ],
           "finish_reason": {
@@ -1255,7 +1256,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+              "provider": "openrouter"
             }
           ],
           "finish_reason": {
@@ -1320,7 +1322,8 @@
               {
                 "kind": "thinking",
                 "text": "",
-                "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+                "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+                "provider": "openrouter"
               }
             ]
           },
@@ -1557,7 +1560,7 @@
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
           {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
-          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"anthropic-claude-v1\",\"index\":0,\"signature\":\"EqQBsig\",\"text\":\"Oslo is in Norway.\",\"type\":\"reasoning.text\"}]"},
+          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"anthropic-claude-v1\",\"index\":0,\"signature\":\"EqQBsig\",\"text\":\"Oslo is in Norway.\",\"type\":\"reasoning.text\"}]", "provider": "openrouter"},
           {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}},
           {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
@@ -1568,7 +1571,8 @@
             {
               "kind": "thinking",
               "text": "Oslo is in Norway.",
-              "encrypted": "[{\"format\":\"anthropic-claude-v1\",\"index\":0,\"signature\":\"EqQBsig\",\"text\":\"Oslo is in Norway.\",\"type\":\"reasoning.text\"}]"
+              "encrypted": "[{\"format\":\"anthropic-claude-v1\",\"index\":0,\"signature\":\"EqQBsig\",\"text\":\"Oslo is in Norway.\",\"type\":\"reasoning.text\"}]",
+              "provider": "openrouter"
             }
           ],
           "finish_reason": {
@@ -1675,7 +1679,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "encrypted": "[{\"format\":\"openai-responses-v1\",\"index\":0,\"summary\":\"Find primes.\",\"type\":\"reasoning.summary\"},{\"format\":\"openai-responses-v1\",\"index\":1,\"summary\":\"Count.\",\"type\":\"reasoning.summary\"},{\"data\":\"gAAAAABo\",\"format\":\"openai-responses-v1\",\"id\":\"rs_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+              "encrypted": "[{\"format\":\"openai-responses-v1\",\"index\":0,\"summary\":\"Find primes.\",\"type\":\"reasoning.summary\"},{\"format\":\"openai-responses-v1\",\"index\":1,\"summary\":\"Count.\",\"type\":\"reasoning.summary\"},{\"data\":\"gAAAAABo\",\"format\":\"openai-responses-v1\",\"id\":\"rs_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+              "provider": "openrouter"
             }
           ],
           "finish_reason": {
@@ -1774,6 +1779,7 @@
           },
           {
             "encrypted": "[{\"format\":\"openai-responses-v1\",\"index\":0,\"summary\":\"Find primes.\",\"type\":\"reasoning.summary\"},{\"format\":\"openai-responses-v1\",\"index\":1,\"summary\":\"Count.\",\"type\":\"reasoning.summary\"},{\"data\":\"gAAAAABo\",\"format\":\"openai-responses-v1\",\"id\":\"rs_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+            "provider": "openrouter",
             "kind": "thinking_encrypted"
           },
           {
@@ -1914,12 +1920,14 @@
               {
                 "kind": "thinking",
                 "text": "Elsewhere.",
-                "signature": "sig-other"
+                "signature": "sig-other",
+                "provider": "anthropic"
               },
               {
                 "kind": "thinking",
                 "text": "",
-                "encrypted": "gAAAAother"
+                "encrypted": "gAAAAother",
+                "provider": "openai"
               },
               {
                 "kind": "redacted_thinking",
@@ -2230,7 +2238,7 @@
           {"kind": "tool_use_delta", "partial_args": "{\"ci"},
           {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-t"}},
-          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"},
+          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]", "provider": "openrouter"},
           {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}},
           {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-t"}},
@@ -2245,7 +2253,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+              "provider": "openrouter"
             }
           ],
           "finish_reason": {
@@ -2407,7 +2416,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]",
+              "provider": "openrouter"
             }
           ],
           "finish_reason": {

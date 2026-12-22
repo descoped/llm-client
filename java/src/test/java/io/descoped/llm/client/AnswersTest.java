@@ -456,7 +456,7 @@ class AnswersTest {
                                                                     .replaceAll(
                                                                             "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
                                                                             "*");
-                                            case ContentBlock.Thinking(var text, _, _)
+                                            case ContentBlock.Thinking(var text, _, _, _)
                                                     when text.contains("\n") ->
                                                     "thinking " + text.replace('\n', '|');
                                             case ContentBlock.Thinking _ -> "thinking";

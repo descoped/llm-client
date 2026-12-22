@@ -12,10 +12,11 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 16-variant streaming chunk sum type ({@code spec/v0.3.md} §4.1).
+ * Closed 17-variant streaming chunk sum type ({@code spec/v0.3.md} §4.1).
  */
 public sealed interface StreamingChunk
         permits StreamingChunk.TextDelta,
+                StreamingChunk.TextSignature,
                 StreamingChunk.TextStop,
                 StreamingChunk.CitationChunk,
                 StreamingChunk.ThinkingDelta,
@@ -68,6 +69,10 @@ public sealed interface StreamingChunk
                 yield new TextDelta(
                         reqString(obj, "text", kind), optString(obj, TextDelta.PHASE_KEY, kind));
             }
+            case "text_signature" -> {
+                rejectUnknown(obj, Set.of("kind", TextSignature.SIGNATURE_KEY), kind);
+                yield new TextSignature(reqString(obj, TextSignature.SIGNATURE_KEY, kind));
+            }
             case "text_stop" -> {
                 rejectUnknown(obj, Set.of("kind"), kind);
                 yield TEXT_STOP;
@@ -86,12 +91,22 @@ public sealed interface StreamingChunk
                 yield new ThinkingDelta(reqString(obj, "text", kind));
             }
             case "thinking_signature" -> {
-                rejectUnknown(obj, Set.of("kind", ThinkingSignature.SIGNATURE_KEY), kind);
-                yield new ThinkingSignature(reqString(obj, ThinkingSignature.SIGNATURE_KEY, kind));
+                rejectUnknown(
+                        obj,
+                        Set.of("kind", ProviderTool.PROVIDER_KEY, ThinkingSignature.SIGNATURE_KEY),
+                        kind);
+                yield new ThinkingSignature(
+                        reqProvider(obj, kind),
+                        reqString(obj, ThinkingSignature.SIGNATURE_KEY, kind));
             }
             case "thinking_encrypted" -> {
-                rejectUnknown(obj, Set.of("kind", ThinkingEncrypted.ENCRYPTED_KEY), kind);
-                yield new ThinkingEncrypted(reqString(obj, ThinkingEncrypted.ENCRYPTED_KEY, kind));
+                rejectUnknown(
+                        obj,
+                        Set.of("kind", ProviderTool.PROVIDER_KEY, ThinkingEncrypted.ENCRYPTED_KEY),
+                        kind);
+                yield new ThinkingEncrypted(
+                        reqProvider(obj, kind),
+                        reqString(obj, ThinkingEncrypted.ENCRYPTED_KEY, kind));
             }
             case "redacted_thinking" -> {
                 rejectUnknown(obj, Set.of("kind", "data"), kind);
@@ -99,15 +114,7 @@ public sealed interface StreamingChunk
             }
             case "provider_tool" -> {
                 rejectUnknown(obj, Set.of("kind", ProviderTool.PROVIDER_KEY, "data"), kind);
-                ProviderKind provider;
-                try {
-                    provider =
-                            ProviderKind.fromWireValue(
-                                    reqString(obj, ProviderTool.PROVIDER_KEY, kind));
-                } catch (IllegalArgumentException ex) {
-                    throw new LlmProviderError.Configuration(ex.getMessage()).toException();
-                }
-                yield new ProviderTool(provider, reqObject(obj, "data", kind));
+                yield new ProviderTool(reqProvider(obj, kind), reqObject(obj, "data", kind));
             }
             case "tool_use_start" -> {
                 rejectUnknown(
@@ -188,6 +195,14 @@ public sealed interface StreamingChunk
         }
     }
 
+    private static ProviderKind reqProvider(JsonValue.JsonObject obj, String ctx) {
+        try {
+            return ProviderKind.fromWireValue(reqString(obj, ProviderTool.PROVIDER_KEY, ctx));
+        } catch (IllegalArgumentException ex) {
+            throw new LlmProviderError.Configuration(ex.getMessage()).toException();
+        }
+    }
+
     private static JsonValue.JsonObject reqObject(
             JsonValue.JsonObject obj, String field, String ctx) {
         return obj.getObject(field)
@@ -246,6 +261,20 @@ public sealed interface StreamingChunk
         }
     }
 
+    /**
+     * The opaque signature of the current text block, which closes it (Gemini).
+     *
+     * @param signature opaque signature fragment
+     */
+    record TextSignature(String signature) implements StreamingChunk {
+        private static final String SIGNATURE_KEY = "signature";
+
+        /** Compact constructor checking non-null signature. */
+        public TextSignature {
+            Objects.requireNonNull(signature, TextSignature.SIGNATURE_KEY);
+        }
+    }
+
     /** Closes the current text block; sent only when another one follows directly. */
     record TextStop() implements StreamingChunk {}
 
@@ -281,13 +310,15 @@ public sealed interface StreamingChunk
     /**
      * Opaque signature delta for the active thinking block.
      *
+     * @param provider provider whose signature it is
      * @param signature opaque signature fragment
      */
-    record ThinkingSignature(String signature) implements StreamingChunk {
+    record ThinkingSignature(ProviderKind provider, String signature) implements StreamingChunk {
         private static final String SIGNATURE_KEY = "signature";
 
-        /** Compact constructor checking non-null signature. */
+        /** Compact constructor checking required fields. */
         public ThinkingSignature {
+            Objects.requireNonNull(provider, ProviderTool.PROVIDER_KEY);
             Objects.requireNonNull(signature, ThinkingSignature.SIGNATURE_KEY);
         }
     }
@@ -295,13 +326,15 @@ public sealed interface StreamingChunk
     /**
      * Opaque reasoning payload to replay (OpenAI Responses, OpenRouter).
      *
+     * @param provider provider whose payload it is
      * @param encrypted opaque payload
      */
-    record ThinkingEncrypted(String encrypted) implements StreamingChunk {
+    record ThinkingEncrypted(ProviderKind provider, String encrypted) implements StreamingChunk {
         private static final String ENCRYPTED_KEY = "encrypted";
 
-        /** Compact constructor checking non-null encrypted payload. */
+        /** Compact constructor checking required fields. */
         public ThinkingEncrypted {
+            Objects.requireNonNull(provider, ProviderTool.PROVIDER_KEY);
             Objects.requireNonNull(encrypted, ThinkingEncrypted.ENCRYPTED_KEY);
         }
     }

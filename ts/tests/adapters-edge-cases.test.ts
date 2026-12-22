@@ -400,7 +400,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const cred = ProviderCredential.apiKey("sk-ant-edge");
         using provider = createProvider(profile, cred);
 
-        // Missing signature on replayed thinking -> configuration error
+        // A signature without its provider -> configuration error
         await expect(
           provider.chat!.dispatch(
             parseLlmRequest({
@@ -408,7 +408,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               max_tokens: 64,
               messages: [
                 { role: "user", content: [{ kind: "text", text: "q" }] },
-                { role: "assistant", content: [{ kind: "thinking", text: "no sig" }] },
+                { role: "assistant", content: [{ kind: "thinking", text: "t", signature: "s" }] },
                 { role: "user", content: [{ kind: "text", text: "q2" }] },
               ],
             }),
@@ -560,6 +560,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             kind: "thinking",
             text: "",
             encrypted: '[{"text":"a","type":"reasoning.text"},{"text":"b","type":"reasoning.text"}]',
+            provider: "openrouter",
           },
         ]);
         const aggregator = new StreamAggregator();
@@ -567,7 +568,12 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           aggregator.push(chunk);
         }
         expect(aggregator.finalize().content).toEqual([
-          { kind: "thinking", text: "", encrypted: '[{"text":"ab","type":"reasoning.text"}]' },
+          {
+            kind: "thinking",
+            text: "",
+            encrypted: '[{"text":"ab","type":"reasoning.text"}]',
+            provider: "openrouter",
+          },
         ]);
       },
     );

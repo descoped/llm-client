@@ -1,4 +1,5 @@
 use crate::error::AggregatorError;
+use crate::profile::ProviderKind;
 use crate::types::{
     Citation, ContentBlock, FinishReason, LlmResponse, StreamingChunk, TokenUsage, UpstreamRoute,
 };
@@ -20,10 +21,12 @@ pub struct StreamAggregator {
     content: Vec<ContentBlock>,
     text_buf: Option<String>,
     text_phase_buf: Option<String>,
+    text_signature_buf: Option<String>,
     citations_buf: Vec<Citation>,
     thinking_buf: Option<String>,
     thinking_signature_buf: Option<String>,
     thinking_encrypted_buf: Option<String>,
+    thinking_provider_buf: Option<ProviderKind>,
     tool_use_buf: Option<ToolUseInFlight>,
     finish_reason: Option<FinishReason>,
     usage: Option<TokenUsage>,
@@ -41,13 +44,19 @@ impl StreamAggregator {
         match chunk {
             StreamingChunk::TextDelta { text, phase } => {
                 self.flush_thinking();
-                if phase != self.text_phase_buf {
+                if self.text_signature_buf.is_some() || phase != self.text_phase_buf {
                     self.flush_text();
                     self.text_phase_buf = phase;
                 }
                 self.text_buf
                     .get_or_insert_with(String::new)
                     .push_str(&text);
+            }
+            StreamingChunk::TextSignature { signature } => {
+                self.flush_thinking();
+                self.text_signature_buf
+                    .get_or_insert_with(String::new)
+                    .push_str(&signature);
             }
             StreamingChunk::TextStop => self.flush_text(),
             StreamingChunk::Citation { citation } => self.push_citation(citation),
@@ -60,14 +69,22 @@ impl StreamAggregator {
                     .get_or_insert_with(String::new)
                     .push_str(&text);
             }
-            StreamingChunk::ThinkingSignature { signature } => {
+            StreamingChunk::ThinkingSignature {
+                provider,
+                signature,
+            } => {
                 self.flush_text();
+                self.thinking_provider_buf = Some(provider);
                 self.thinking_signature_buf
                     .get_or_insert_with(String::new)
                     .push_str(&signature);
             }
-            StreamingChunk::ThinkingEncrypted { encrypted } => {
+            StreamingChunk::ThinkingEncrypted {
+                provider,
+                encrypted,
+            } => {
                 self.flush_text();
+                self.thinking_provider_buf = Some(provider);
                 self.thinking_encrypted_buf
                     .get_or_insert_with(String::new)
                     .push_str(&encrypted);
@@ -206,14 +223,15 @@ impl StreamAggregator {
 
     fn flush_text(&mut self) {
         let phase = self.text_phase_buf.take();
-        if let Some(text) = self.text_buf.take()
-            && !text.is_empty()
-        {
+        let signature = self.text_signature_buf.take();
+        let text = self.text_buf.take().unwrap_or_default();
+        if !text.is_empty() || signature.is_some() {
             let citations = std::mem::take(&mut self.citations_buf);
             self.content.push(ContentBlock::Text {
                 text,
                 citations,
                 phase,
+                signature,
             });
         }
     }
@@ -231,11 +249,13 @@ impl StreamAggregator {
         let text = self.thinking_buf.take().unwrap_or_default();
         let signature = self.thinking_signature_buf.take();
         let encrypted = self.thinking_encrypted_buf.take();
+        let provider = self.thinking_provider_buf.take();
         if !text.is_empty() || signature.is_some() || encrypted.is_some() {
             self.content.push(ContentBlock::Thinking {
                 text,
                 signature,
                 encrypted,
+                provider,
             });
         }
     }

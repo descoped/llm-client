@@ -60,6 +60,8 @@ export type ContentBlock =
       readonly citations?: readonly Citation[];
       /** What OpenAI says the text is, as it names it: `commentary`, a remark on the way to the answer, or `final_answer`. */
       readonly phase?: string;
+      /** Gemini's opaque signature of the text, which Google recommends to send back. */
+      readonly signature?: string;
     }
   | MediaBlock
   | {
@@ -94,6 +96,8 @@ export type ContentBlock =
       readonly text: string;
       readonly signature?: string;
       readonly encrypted?: string;
+      /** Whose `signature` or `encrypted` it is; there whenever one of them is. */
+      readonly provider?: ProviderKind;
     }
   | { readonly kind: "redacted_thinking"; readonly data: string }
   /**
@@ -115,17 +119,19 @@ export function textBlock(text: string): ContentBlock {
   return { kind: "text", text };
 }
 
-/** A text block with its sources and its phase; a field without a value is left out. */
+/** A text block with its sources, its phase and its signature; a field without a value is left out. */
 export function citedText(
   text: string,
   citations: readonly Citation[],
   phase?: string,
+  signature?: string,
 ): Extract<ContentBlock, { kind: "text" }> {
   return {
     kind: "text",
     text,
     ...(citations.length > 0 ? { citations } : {}),
     ...(phase !== undefined ? { phase } : {}),
+    ...(signature !== undefined ? { signature } : {}),
   };
 }
 
@@ -542,15 +548,16 @@ function blockContainerId(block: ContentBlock): string | undefined {
   if (block.kind !== "provider_tool") {
     return undefined;
   }
+  const { provider, data } = block;
   let id: JsonValue | undefined;
-  switch (block.provider) {
+  switch (provider) {
     case "anthropic": {
-      const container = block.data["container"];
+      const container = data["container"];
       id = isPlainObject(container) ? (container as JsonObject)["id"] : undefined;
       break;
     }
     case "openai":
-      id = block.data["container_id"];
+      id = data["container_id"];
       break;
     case "gemini":
     case "openrouter":
@@ -558,7 +565,7 @@ function blockContainerId(block: ContentBlock): string | undefined {
     case "system_one":
       return undefined;
     default:
-      return assertNever(block.provider, "unhandled ProviderKind");
+      return assertNever(provider, "unhandled ProviderKind");
   }
   return typeof id === "string" ? id : undefined;
 }
@@ -811,13 +818,23 @@ export interface ModelInfo {
 export type StreamingChunk =
   /** A piece of answer text, with the `phase` of its block. */
   | { readonly kind: "text_delta"; readonly text: string; readonly phase?: string }
+  /** The opaque signature of the current text block, which closes it (Gemini). */
+  | { readonly kind: "text_signature"; readonly signature: string }
   /** Closes the current text block; sent only when another one follows directly. */
   | { readonly kind: "text_stop" }
   /** A source of the current text block, or of the last one when none is open. */
   | { readonly kind: "citation"; readonly citation: Citation }
   | { readonly kind: "thinking_delta"; readonly text: string }
-  | { readonly kind: "thinking_signature"; readonly signature: string }
-  | { readonly kind: "thinking_encrypted"; readonly encrypted: string }
+  | {
+      readonly kind: "thinking_signature";
+      readonly provider: ProviderKind;
+      readonly signature: string;
+    }
+  | {
+      readonly kind: "thinking_encrypted";
+      readonly provider: ProviderKind;
+      readonly encrypted: string;
+    }
   /** Closes the current reasoning block; sent only when another one follows directly. */
   | { readonly kind: "thinking_stop" }
   | { readonly kind: "redacted_thinking"; readonly data: string }
@@ -1081,7 +1098,7 @@ export function parseChatCapability(value: unknown): ChatCapability {
   throw LlmClientError.configuration(`invalid capability '${String(value)}'`);
 }
 
-const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations", "phase"]);
+const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations", "phase", "signature"]);
 const CONTENT_PROVIDER_TOOL_KEYS = new Set(["kind", "provider", "data"]);
 const CITATION_KEYS = new Set([
   "url",
@@ -1115,7 +1132,7 @@ const CONTENT_TOOL_RESULT_KEYS = new Set([
   "media",
   "data",
 ]);
-const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted"]);
+const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted", "provider"]);
 const CONTENT_REDACTED_KEYS = new Set(["kind", "data"]);
 
 export function parseMediaSource(value: unknown): MediaSource {
@@ -1189,6 +1206,7 @@ export function parseContentBlock(value: unknown): ContentBlock {
         requireString(obj, "text", "ContentBlock.text"),
         (optionalArray(obj, "citations", "ContentBlock.text") ?? []).map(parseCitation),
         optionalString(obj, "phase", "ContentBlock.text"),
+        optionalString(obj, "signature", "ContentBlock.text"),
       );
     case "image":
       rejectUnknownKeys(obj, CONTENT_IMAGE_KEYS, "ContentBlock.image");
@@ -1229,11 +1247,13 @@ export function parseContentBlock(value: unknown): ContentBlock {
       rejectUnknownKeys(obj, CONTENT_THINKING_KEYS, "ContentBlock.thinking");
       const sig = optionalString(obj, "signature", "ContentBlock.thinking");
       const enc = optionalString(obj, "encrypted", "ContentBlock.thinking");
+      const provider = obj["provider"] ?? undefined;
       return {
         kind: "thinking",
         text: requireString(obj, "text", "ContentBlock.thinking"),
         ...(sig !== undefined ? { signature: sig } : {}),
         ...(enc !== undefined ? { encrypted: enc } : {}),
+        ...(provider !== undefined ? { provider: parseProviderKind(provider) } : {}),
       };
     }
     case "redacted_thinking":
@@ -2113,7 +2133,8 @@ export function textDelta(text: string, phase?: string): StreamingChunk {
 const CHUNK_TEXT_KEYS = new Set(["kind", "text"]);
 const CHUNK_TEXT_DELTA_KEYS = new Set(["kind", "text", "phase"]);
 const CHUNK_SIG_KEYS = new Set(["kind", "signature"]);
-const CHUNK_ENC_KEYS = new Set(["kind", "encrypted"]);
+const CHUNK_THINKING_SIG_KEYS = new Set(["kind", "provider", "signature"]);
+const CHUNK_ENC_KEYS = new Set(["kind", "provider", "encrypted"]);
 const CHUNK_DATA_KEYS = new Set(["kind", "data"]);
 const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name", "toolset", "namespace"]);
 const CHUNK_TU_DELTA_KEYS = new Set(["kind", "partial_args"]);
@@ -2133,6 +2154,12 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
         requireString(obj, "text", "StreamingChunk.text_delta"),
         optionalString(obj, "phase", "StreamingChunk.text_delta"),
       );
+    case "text_signature":
+      rejectUnknownKeys(obj, CHUNK_SIG_KEYS, "StreamingChunk.text_signature");
+      return {
+        kind: "text_signature",
+        signature: requireString(obj, "signature", "StreamingChunk.text_signature"),
+      };
     case "text_stop":
       rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.text_stop");
       return { kind: "text_stop" };
@@ -2149,15 +2176,17 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
         text: requireString(obj, "text", "StreamingChunk.thinking_delta"),
       };
     case "thinking_signature":
-      rejectUnknownKeys(obj, CHUNK_SIG_KEYS, "StreamingChunk.thinking_signature");
+      rejectUnknownKeys(obj, CHUNK_THINKING_SIG_KEYS, "StreamingChunk.thinking_signature");
       return {
         kind: "thinking_signature",
+        provider: parseProviderKind(obj["provider"]),
         signature: requireString(obj, "signature", "StreamingChunk.thinking_signature"),
       };
     case "thinking_encrypted":
       rejectUnknownKeys(obj, CHUNK_ENC_KEYS, "StreamingChunk.thinking_encrypted");
       return {
         kind: "thinking_encrypted",
+        provider: parseProviderKind(obj["provider"]),
         encrypted: requireString(obj, "encrypted", "StreamingChunk.thinking_encrypted"),
       };
     case "redacted_thinking":

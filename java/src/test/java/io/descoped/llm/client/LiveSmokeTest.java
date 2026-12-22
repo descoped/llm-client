@@ -388,7 +388,8 @@ final class LiveSmokeTest {
                 StreamingChunk chunk = item.get();
                 switch (chunk) {
                     case StreamingChunk.TextDelta _ -> textDeltaCount++;
-                    case StreamingChunk.TextStop _,
+                    case StreamingChunk.TextSignature _,
+                                    StreamingChunk.TextStop _,
                             StreamingChunk.CitationChunk _,
                             StreamingChunk.ProviderTool _,
                             StreamingChunk.ThinkingDelta _,
@@ -1071,7 +1072,7 @@ final class LiveSmokeTest {
     private static boolean checkCitations(LlmResponse resp, String targetName) {
         boolean cited = false;
         for (ContentBlock block : resp.content()) {
-            if (!(block instanceof ContentBlock.Text(var text, var citations, _))) {
+            if (!(block instanceof ContentBlock.Text(var text, var citations, _, _))) {
                 continue;
             }
             long length = text.codePoints().count();
@@ -1413,6 +1414,7 @@ final class LiveSmokeTest {
                             case StreamingChunk.ToolUseDelta _ -> "tool_use_delta";
                             case StreamingChunk.ToolUseSignature _ -> "tool_use_signature";
                             case StreamingChunk.TextDelta _,
+                                    StreamingChunk.TextSignature _,
                                     StreamingChunk.TextStop _,
                                     StreamingChunk.ThinkingStop _,
                                     StreamingChunk.CitationChunk _,
@@ -3098,7 +3100,7 @@ final class LiveSmokeTest {
         StringBuilder sb = new StringBuilder();
         for (ContentBlock block : blocks) {
             switch (block) {
-                case ContentBlock.Text(var text, _, _) -> sb.append(text);
+                case ContentBlock.Text(var text, _, _, _) -> sb.append(text);
                 case ContentBlock.Image _,
                         ContentBlock.Document _,
                         ContentBlock.ToolUse _,

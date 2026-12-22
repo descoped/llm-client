@@ -251,7 +251,7 @@ func isOutputChunk(chunk StreamingChunk) bool {
 	switch chunk.(type) {
 	case TextDeltaChunk, ThinkingDeltaChunk, ToolUseStartChunk, RedactedThinkingChunk, ProviderToolChunk:
 		return true
-	case TextStopChunk, ThinkingStopChunk, CitationChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk,
+	case TextSignatureChunk, TextStopChunk, ThinkingStopChunk, CitationChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk,
 		ToolUseDeltaChunk, ToolUseSignatureChunk, ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		return false
 	}

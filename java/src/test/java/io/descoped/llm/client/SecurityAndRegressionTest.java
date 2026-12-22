@@ -977,7 +977,7 @@ final class SecurityAndRegressionTest {
                         ContentBlock.document(MediaSource.base64("application/pdf", "JVBERg==")),
                         new ContentBlock.ToolUse("1", "n", JsonValue.emptyObject(), null),
                         new ContentBlock.ToolResult("1", "ok", false),
-                        new ContentBlock.Thinking("t", null, null),
+                        new ContentBlock.Thinking("t", null, null, null),
                         new ContentBlock.RedactedThinking("d"),
                         new ContentBlock.ProviderTool(
                                 ProviderKind.ANTHROPIC, JsonValue.emptyObject()));
@@ -1052,8 +1052,9 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.ProviderTool(
                                 ProviderKind.OPENAI, JsonValue.emptyObject()),
                         new StreamingChunk.ThinkingDelta("b"),
-                        new StreamingChunk.ThinkingSignature("s"),
-                        new StreamingChunk.ThinkingEncrypted("e"),
+                        new StreamingChunk.TextSignature("s"),
+                        new StreamingChunk.ThinkingSignature(ProviderKind.ANTHROPIC, "s"),
+                        new StreamingChunk.ThinkingEncrypted(ProviderKind.OPENAI, "e"),
                         StreamingChunk.THINKING_STOP,
                         new StreamingChunk.RedactedThinking("r"),
                         new StreamingChunk.ToolUseStart("1", "n"),
@@ -1063,7 +1064,7 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.MessageDelta(FinishReason.END_TURN, TokenUsage.ZERO),
                         new StreamingChunk.ModelId("m"),
                         new StreamingChunk.UpstreamRouteChunk(new UpstreamRoute("0.01", "id")));
-        assertEquals(16, chunks.size());
+        assertEquals(17, chunks.size());
     }
 
     @Test

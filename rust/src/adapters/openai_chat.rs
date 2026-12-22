@@ -1042,15 +1042,17 @@ fn assistant_message(
                     "function": { "name": name, "arguments": args },
                 }));
             }
-            // Never into the visible `content`. A block with another vendor's signature
-            // or encrypted value means nothing to this one, so it is left out.
+            // Never into the visible `content`. What another provider signed or encrypted is left
+            // out.
             ContentBlock::Thinking {
                 text,
                 signature: None,
                 encrypted: None,
+                ..
             } => reasoning.push_str(text),
             ContentBlock::Thinking {
                 encrypted: Some(encrypted),
+                provider: Some(ProviderKind::Openrouter),
                 ..
             } => {
                 if let Some(details) = parse_reasoning_details(encrypted) {
@@ -1455,6 +1457,7 @@ fn parse_chat_body(
                 text: text.to_string(),
                 signature: None,
                 encrypted: None,
+                provider: None,
             });
         }
         if let Some(refusal) = msg.get("refusal").and_then(Value::as_str)
@@ -1470,6 +1473,7 @@ fn parse_chat_body(
                 text: text.to_string(),
                 citations: annotations(msg).collect(),
                 phase: None,
+                signature: None,
             });
         }
         let calls = message_tool_calls(msg, is_cut_off)?;
@@ -1487,13 +1491,21 @@ fn parse_chat_body(
             .get("tool_calls")
             .and_then(Value::as_array)
             .is_some_and(|calls| calls.iter().any(is_named_call));
-        if !called && let Some(ContentBlock::Thinking { encrypted, .. }) = content.last_mut() {
+        if !called
+            && let Some(ContentBlock::Thinking {
+                encrypted,
+                provider,
+                ..
+            }) = content.last_mut()
+        {
             *encrypted = Some(replay);
+            *provider = Some(ProviderKind::Openrouter);
         } else {
             content.push(ContentBlock::Thinking {
                 text: String::new(),
                 signature: None,
                 encrypted: Some(replay),
+                provider: Some(ProviderKind::Openrouter),
             });
         }
     }
@@ -1631,7 +1643,10 @@ impl ChatStreamTranslator {
         chunks: &mut Vec<StreamingChunk>,
     ) -> Result<(), LlmProviderError> {
         if let Some(encrypted) = self.reasoning_details.take()? {
-            chunks.push(StreamingChunk::ThinkingEncrypted { encrypted });
+            chunks.push(StreamingChunk::ThinkingEncrypted {
+                provider: ProviderKind::Openrouter,
+                encrypted,
+            });
         }
         Ok(())
     }

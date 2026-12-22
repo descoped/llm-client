@@ -106,7 +106,7 @@
       "description": "Preserves empty-text thinking block when signature is present (Gemini thought part)",
       "chunks": [
         { "kind": "model_id", "model": "gemini-3.8-flash" },
-        { "kind": "thinking_signature", "signature": "sig-opaque-001" },
+        { "kind": "thinking_signature", "signature": "sig-opaque-001", "provider": "anthropic" },
         { "kind": "text_delta", "text": "Answer" },
         { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } }
       ],
@@ -114,7 +114,7 @@
         "ok": true,
         "response": {
           "content": [
-            { "kind": "thinking", "text": "", "signature": "sig-opaque-001" },
+            { "kind": "thinking", "text": "", "signature": "sig-opaque-001", "provider": "anthropic" },
             { "kind": "text", "text": "Answer" }
           ],
           "finish_reason": { "kind": "end_turn" },
@@ -176,7 +176,8 @@
         },
         {
           "kind": "thinking_signature",
-          "signature": "sig-1"
+          "signature": "sig-1",
+          "provider": "anthropic"
         },
         {
           "kind": "text_delta",
@@ -184,7 +185,8 @@
         },
         {
           "kind": "thinking_encrypted",
-          "encrypted": "enc-1"
+          "encrypted": "enc-1",
+          "provider": "openai"
         },
         {
           "kind": "text_delta",
@@ -208,7 +210,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "signature": "sig-1"
+              "signature": "sig-1",
+              "provider": "anthropic"
             },
             {
               "kind": "text",
@@ -217,7 +220,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "encrypted": "enc-1"
+              "encrypted": "enc-1",
+              "provider": "openai"
             },
             {
               "kind": "text",
@@ -242,9 +246,9 @@
       "chunks": [
         { "kind": "model_id", "model": "claude-sonnet-4-5" },
         { "kind": "thinking_delta", "text": "Step 1" },
-        { "kind": "thinking_signature", "signature": "sig-1" },
+        { "kind": "thinking_signature", "signature": "sig-1", "provider": "anthropic" },
         { "kind": "thinking_delta", "text": "Step 2" },
-        { "kind": "thinking_signature", "signature": "sig-2" },
+        { "kind": "thinking_signature", "signature": "sig-2", "provider": "anthropic" },
         { "kind": "redacted_thinking", "data": "cmVkYWN0ZWQ=" },
         { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } }
       ],
@@ -252,13 +256,123 @@
         "ok": true,
         "response": {
           "content": [
-            { "kind": "thinking", "text": "Step 1", "signature": "sig-1" },
-            { "kind": "thinking", "text": "Step 2", "signature": "sig-2" },
+            { "kind": "thinking", "text": "Step 1", "signature": "sig-1", "provider": "anthropic" },
+            { "kind": "thinking", "text": "Step 2", "signature": "sig-2", "provider": "anthropic" },
             { "kind": "redacted_thinking", "data": "cmVkYWN0ZWQ=" }
           ],
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/text-signature-closes-the-text",
+      "description": "A text delta after text_signature opens a new text block",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gemini-3.8-flash"
+        },
+        {
+          "kind": "text_delta",
+          "text": "Nine "
+        },
+        {
+          "kind": "text_delta",
+          "text": "sheep."
+        },
+        {
+          "kind": "text_signature",
+          "signature": "sig-"
+        },
+        {
+          "kind": "text_signature",
+          "signature": "1"
+        },
+        {
+          "kind": "text_delta",
+          "text": " All safe."
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Nine sheep.",
+              "signature": "sig-1"
+            },
+            {
+              "kind": "text",
+              "text": " All safe."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/text-signature-without-text",
+      "description": "A signature with no text open is a text block without text, after the thinking before it",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gemini-3.8-flash"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "Count."
+        },
+        {
+          "kind": "text_signature",
+          "signature": "sig-1"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Count."
+            },
+            {
+              "kind": "text",
+              "text": "",
+              "signature": "sig-1"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
         }
       }
     },
@@ -370,11 +484,13 @@
         },
         {
           "kind": "thinking_encrypted",
-          "encrypted": "enc-"
+          "encrypted": "enc-",
+          "provider": "openai"
         },
         {
           "kind": "thinking_encrypted",
-          "encrypted": "1"
+          "encrypted": "1",
+          "provider": "openai"
         },
         {
           "kind": "text_delta",
@@ -394,7 +510,8 @@
             {
               "kind": "thinking",
               "text": "",
-              "encrypted": "enc-1"
+              "encrypted": "enc-1",
+              "provider": "openai"
             },
             {
               "kind": "text",
@@ -427,11 +544,13 @@
         },
         {
           "kind": "thinking_signature",
-          "signature": "sig-"
+          "signature": "sig-",
+          "provider": "anthropic"
         },
         {
           "kind": "thinking_signature",
-          "signature": "1"
+          "signature": "1",
+          "provider": "anthropic"
         },
         {
           "kind": "text_delta",
@@ -451,7 +570,8 @@
             {
               "kind": "thinking",
               "text": "Step 1",
-              "signature": "sig-1"
+              "signature": "sig-1",
+              "provider": "anthropic"
             },
             {
               "kind": "text",
@@ -484,7 +604,8 @@
         },
         {
           "kind": "thinking_encrypted",
-          "encrypted": "enc-1"
+          "encrypted": "enc-1",
+          "provider": "openai"
         },
         {
           "kind": "thinking_delta",
@@ -492,7 +613,8 @@
         },
         {
           "kind": "thinking_encrypted",
-          "encrypted": "enc-2"
+          "encrypted": "enc-2",
+          "provider": "openai"
         },
         {
           "kind": "text_delta",
@@ -512,12 +634,14 @@
             {
               "kind": "thinking",
               "text": "Step 1",
-              "encrypted": "enc-1"
+              "encrypted": "enc-1",
+              "provider": "openai"
             },
             {
               "kind": "thinking",
               "text": "Step 2",
-              "encrypted": "enc-2"
+              "encrypted": "enc-2",
+              "provider": "openai"
             },
             {
               "kind": "text",
@@ -1320,11 +1444,11 @@
         { "kind": "thinking_delta", "text": "A" },
         { "kind": "thinking_stop" },
         { "kind": "thinking_delta", "text": "B" },
-        { "kind": "thinking_signature", "signature": "s1" },
+        { "kind": "thinking_signature", "signature": "s1", "provider": "anthropic" },
         { "kind": "thinking_stop" },
-        { "kind": "thinking_signature", "signature": "s2" },
+        { "kind": "thinking_signature", "signature": "s2", "provider": "anthropic" },
         { "kind": "thinking_stop" },
-        { "kind": "thinking_encrypted", "encrypted": "e1" },
+        { "kind": "thinking_encrypted", "encrypted": "e1", "provider": "openai" },
         {
           "kind": "message_delta",
           "finish_reason": { "kind": "end_turn" },
@@ -1336,9 +1460,9 @@
         "response": {
           "content": [
             { "kind": "thinking", "text": "A" },
-            { "kind": "thinking", "text": "B", "signature": "s1" },
-            { "kind": "thinking", "text": "", "signature": "s2" },
-            { "kind": "thinking", "text": "", "encrypted": "e1" }
+            { "kind": "thinking", "text": "B", "signature": "s1", "provider": "anthropic" },
+            { "kind": "thinking", "text": "", "signature": "s2", "provider": "anthropic" },
+            { "kind": "thinking", "text": "", "encrypted": "e1", "provider": "openai" }
           ],
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 5, "output_tokens": 2, "cached_tokens": 0 },

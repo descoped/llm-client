@@ -3056,6 +3056,7 @@ fn closed_vocabulary_exhaustive_canaries() {
             text: "t".into(),
             signature: None,
             encrypted: None,
+            provider: None,
         },
         ContentBlock::RedactedThinking { data: "d".into() },
     ];

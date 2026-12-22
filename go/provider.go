@@ -496,6 +496,9 @@ func PreflightCheck(ctx context.Context, chat Chat, kind ProviderKind, authMode 
 	if err := preflightSamplingAndReasoning(kind, req); err != nil {
 		return err
 	}
+	if err := preflightReasoningBlocks(req); err != nil {
+		return err
+	}
 	if err := preflightMedia(kind, authMode, req); err != nil {
 		return err
 	}
@@ -634,6 +637,23 @@ func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 			return NewConfigurationError("Anthropic's API has no temperature, top_p or top_k")
 		}
 	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindSystemOne:
+	}
+	return nil
+}
+
+// preflightReasoningBlocks refuses a signed or encrypted thinking block that does not say who can read it
+// (spec §2.5, step 7).
+func preflightReasoningBlocks(req LlmRequest) error {
+	for _, msg := range req.Messages {
+		for _, block := range msg.Content {
+			b, ok := block.(ThinkingBlock)
+			if !ok || b.Provider != "" {
+				continue
+			}
+			if (b.Signature != nil && *b.Signature != "") || (b.Encrypted != nil && *b.Encrypted != "") {
+				return NewConfigurationError("a thinking block with a signature or encrypted value needs its provider")
+			}
+		}
 	}
 	return nil
 }
