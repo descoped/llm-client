@@ -320,6 +320,9 @@ func readEmbeddingAnswer(raw []byte, listKey string) (list json.RawMessage, rest
 	malformed := func(err error) error {
 		return NewParseError(fmt.Sprintf("invalid embeddings JSON: %v", err))
 	}
+	if !rawJSONWellFormed(raw) {
+		return nil, nil, malformed(errIllFormedJSON)
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, nil, malformed(err)

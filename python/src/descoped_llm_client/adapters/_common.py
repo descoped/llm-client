@@ -203,18 +203,6 @@ def is_well_formed(text: str) -> bool:
     return True
 
 
-def require_well_formed_input(tool_input: dict[str, Any]) -> dict[str, Any]:
-    """Return the input of a tool call that a vendor sent as JSON; a lone surrogate in it is
-    ``parse`` (spec §7, "Text in vendor JSON")."""
-    try:
-        text = json.dumps(tool_input, ensure_ascii=False)
-    except RecursionError as exc:
-        raise LlmProviderError.parse("a tool call's input is nested too deep") from exc
-    if not is_well_formed(text):
-        raise LlmProviderError.parse("a tool call's input holds a lone surrogate")
-    return tool_input
-
-
 def require_well_formed(text: str) -> str:
     """Return ``text`` for a request URL; a lone surrogate in it is ``configuration``."""
     if not is_well_formed(text):

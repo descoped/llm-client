@@ -1,6 +1,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { ProfileValidationError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
+import { isAsciiOrPunycode } from "./punycode.js";
 import { isPlainObject, isReasoningEffort, type ReasoningEffort } from "./types.js";
 
 const IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -181,7 +182,10 @@ function isHost(host: string): boolean {
   if (/^(?:\d+|0[xX][\da-fA-F]*)$/.test(labels.at(-1)!)) {
     return isIPv4(host);
   }
-  return labels.every((label) => /^[\w-]+$/.test(label) && !label.startsWith("-") && !label.endsWith("-"));
+  return labels.every(
+    (label) =>
+      /^[\w-]+$/.test(label) && !label.startsWith("-") && !label.endsWith("-") && isAsciiOrPunycode(label),
+  );
 }
 
 /** The characters of an RFC 3986 path, each `%` with its two hex digits. */

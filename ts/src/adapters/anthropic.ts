@@ -55,13 +55,12 @@ import {
   extractSingleSystemText,
   jsonBody,
   nonNegIntField,
-  modelsPageJson,
+  parseVendorBody,
   parseVendorJson,
   mcpToken,
   providerToolBlock,
   publishedFacts,
   rateLimitReason,
-  requireWellFormedInput,
   setOptions,
   sumTokenCounts,
   TextBlocks,
@@ -174,7 +173,7 @@ export class AnthropicProvider implements Provider {
       }),
       (resp) => classifyAnthropicError(resp, request.model),
       (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Anthropic");
+        const val = parseVendorBody(raw, "Anthropic");
         return parseAnthropicBody(val, request.model);
       },
       (response) => response.usage,
@@ -256,7 +255,7 @@ export class AnthropicProvider implements Provider {
         headers: this.#buildAuthAndVersionHeaders(false),
       }),
       (resp) => classifyAnthropicError(resp, ""),
-      (raw) => modelsPageJson(raw, "Anthropic models"),
+      (raw) => parseVendorBody(raw, "Anthropic models"),
       () => undefined,
     );
     return asRecord(val);
@@ -347,16 +346,13 @@ function parseModelEntry(item: unknown): ModelInfo {
   };
 }
 
-/** The `last_id` that asks for the next page: present, well-formed and not seen before, then held as seen. */
+/** The `last_id` that asks for the next page: present and not seen before, then held as seen. */
 function nextPageCursor(root: Record<string, unknown> | undefined, seenCursors: Set<string>): string {
   const nextCursor = asNonEmptyString(root?.["last_id"]);
   if (nextCursor === undefined) {
     throw LlmClientError.parse(
       "Anthropic models response set has_more=true without non-empty last_id",
     );
-  }
-  if (!nextCursor.isWellFormed()) {
-    throw LlmClientError.parse("Anthropic models list last_id cursor is not well-formed Unicode");
   }
   if (seenCursors.has(nextCursor)) {
     throw LlmClientError.parse("Anthropic models list repeated last_id cursor");
@@ -901,7 +897,7 @@ function parseToolUse(b: Record<string, unknown>): ContentBlock {
   if (rawInput === undefined || rawInput === null) {
     input = {};
   } else if (isPlainObject(rawInput)) {
-    input = requireWellFormedInput(rawInput as JsonObject);
+    input = rawInput as JsonObject;
   } else {
     throw LlmClientError.parse("Anthropic tool_use.input must be a JSON object");
   }

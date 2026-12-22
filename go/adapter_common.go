@@ -716,12 +716,17 @@ func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode
 	return fmt.Sprintf("<provider id=%s kind=%s auth_mode=%s>", id, kind, authMode)
 }
 
+var errIllFormedJSON = errors.New("the text is not well-formed Unicode")
+
 // rawJSONWellFormed reports whether JSON text holds only well-formed Unicode: valid UTF-8 and no
-// \u escape of a lone surrogate. encoding/json decodes either into U+FFFD without a word, so a
-// vendor's pagination cursor is checked against the raw body it came in.
+// \u escape of a lone surrogate. encoding/json decodes either into U+FFFD without a word.
 func rawJSONWellFormed(b []byte) bool {
 	if !utf8.Valid(b) {
 		return false
+	}
+	// Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+	if !bytes.Contains(b, []byte(`\ud`)) && !bytes.Contains(b, []byte(`\uD`)) {
+		return true
 	}
 	for i := 0; i < len(b); i++ {
 		if b[i] != '\\' || i+1 >= len(b) {
@@ -881,23 +886,14 @@ func marshalJSONNoEscape(v any) ([]byte, error) {
 	return b, nil
 }
 
-// modelsPage is one decoded list_models page with the raw body it came from.
-type modelsPage struct {
-	raw []byte
-	val map[string]any
-}
-
-// parseModelsPage decodes a list_models page of vendor: the body must be UTF-8 and one JSON object.
-func parseModelsPage(vendor string) func([]byte) (modelsPage, error) {
-	return func(raw []byte) (modelsPage, error) {
-		if !utf8.Valid(raw) {
-			return modelsPage{}, NewParseError("invalid " + vendor + " models JSON: the body is not UTF-8")
-		}
+// parseModelsPage decodes a list_models page of vendor: one JSON object.
+func parseModelsPage(vendor string) func([]byte) (map[string]any, error) {
+	return func(raw []byte) (map[string]any, error) {
 		val, err := decodeJSONMap(raw)
 		if err != nil {
-			return modelsPage{}, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
+			return nil, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
 		}
-		return modelsPage{raw: raw, val: val}, nil
+		return val, nil
 	}
 }
 
@@ -907,65 +903,12 @@ func responseUsage(resp *LlmResponse) *TokenUsage {
 	return &u
 }
 
-// decodeToolArgs decodes the arguments of a tool call that a vendor sent as a string: a JSON object, in which a
-// lone surrogate written as an escape is refused, not replaced as encoding/json does (spec §7, "Text in vendor
-// JSON").
-func decodeToolArgs(args string) (map[string]any, error) {
-	if !rawJSONWellFormed([]byte(args)) {
-		return nil, errors.New("a string holds a lone surrogate")
-	}
-	return decodeJSONMap([]byte(args))
-}
-
-func replacedToolInputError() *LlmProviderError {
-	return NewParseError("a tool call's input holds a lone surrogate")
-}
-
-// refuseReplacedToolInput passes a response read from raw on, unless encoding/json replaced a lone surrogate in the
-// input of one of its tool calls (spec §7, "Text in vendor JSON").
-func refuseReplacedToolInput(raw []byte) func(*LlmResponse, error) (*LlmResponse, error) {
-	return func(resp *LlmResponse, err error) (*LlmResponse, error) {
-		if err != nil {
-			return nil, err
-		}
-		for _, use := range resp.ToolUses() {
-			if holdsReplacement(use.Input) && !rawJSONWellFormed(raw) {
-				return nil, replacedToolInputError()
-			}
-		}
-		return resp, nil
-	}
-}
-
-// refuseReplacedToolArgs is refuseReplacedToolInput for the chunks read from an event's data.
-func refuseReplacedToolArgs(data string, chunks []StreamingChunk) error {
-	for _, chunk := range chunks {
-		delta, ok := chunk.(ToolUseDeltaChunk)
-		if ok && strings.ContainsRune(delta.PartialArgs, utf8.RuneError) && !rawJSONWellFormed([]byte(data)) {
-			return replacedToolInputError()
-		}
-	}
-	return nil
-}
-
-// holdsReplacement reports whether a string or key of a decoded JSON value holds U+FFFD.
-func holdsReplacement(value any) bool {
-	switch v := value.(type) {
-	case string:
-		return strings.ContainsRune(v, utf8.RuneError)
-	case []any:
-		return slices.ContainsFunc(v, holdsReplacement)
-	case map[string]any:
-		for key, item := range v {
-			if holdsReplacement(key) || holdsReplacement(item) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
+// decodeJSONMap decodes a vendor's JSON object. The text must be well-formed Unicode, which encoding/json does not
+// check: it would put U+FFFD in place of what is not (spec §7, "Encoding of vendor JSON", "Text in vendor JSON").
 func decodeJSONMap(data []byte) (map[string]any, error) {
+	if !rawJSONWellFormed(data) {
+		return nil, errIllFormedJSON
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var m map[string]any

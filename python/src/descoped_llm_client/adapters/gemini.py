@@ -14,13 +14,11 @@ from descoped_llm_client.adapters._common import (
     encode_path_segment,
     extract_single_system_text,
     has_mcp,
-    is_well_formed,
     json_body,
     json_in_string,
     mcp_token,
     non_empty_str,
     read_answer,
-    require_well_formed_input,
     set_options,
     sum_token_counts,
 )
@@ -496,13 +494,11 @@ def _gemini_model_info(item: Any) -> ModelInfo:
 
 
 def _next_page_token(raw_next: Any, seen_tokens: set[str]) -> str | None:
-    """The cursor of the next page, None on the last; a cursor that is not well-formed or that
-    came before fails (spec §7.1)."""
+    """The cursor of the next page, None on the last; a cursor that came before fails
+    (spec §7.1)."""
     next_token = non_empty_str(raw_next)
     if next_token is None:
         return None
-    if not is_well_formed(next_token):
-        raise LlmProviderError.parse("Gemini models list nextPageToken is not well-formed Unicode")
     if next_token in seen_tokens:
         raise LlmProviderError.parse("Gemini models list repeated nextPageToken")
     seen_tokens.add(next_token)
@@ -1092,7 +1088,7 @@ def _tool_use_block(fc: dict[str, Any], sig: str | None) -> ToolUseBlock:
     if raw_args is None:
         inp: dict[str, Any] = {}
     elif isinstance(raw_args, dict):
-        inp = require_well_formed_input(raw_args)
+        inp = raw_args
     else:
         raise LlmProviderError.parse("Gemini functionCall.args must be a JSON object")
     return ToolUseBlock(id=call_id, name=name, input=inp, signature=sig)
@@ -1173,7 +1169,10 @@ class _GeminiStreamTranslator:
         """A whole function call: Gemini sends each call in one part."""
         call_id, name = _call_identity(fc)
         raw_args = fc.get("args")
-        args_str = json_in_string({} if raw_args is None else require_well_formed_input(raw_args))
+        try:
+            args_str = json_in_string({} if raw_args is None else raw_args)
+        except RecursionError as exc:
+            raise LlmProviderError.parse("a tool call's input is nested too deep") from exc
         self._grounding.close_text()
         chunks: list[StreamingChunk] = [
             ToolUseStartChunk(id=call_id, name=name),

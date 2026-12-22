@@ -111,16 +111,23 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
 - An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
   event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.
-- **All five languages:** a lone surrogate that a model writes into a tool call's input as an escape (`"\ud800"`) is an
-  error, `invalid_tool_args` in the stream aggregator and `parse` in an answer, and `parse_json` refuses it too. Go put
-  U+FFFD in its place without a word, and TypeScript, Python and Java handed over a string that no UTF-8 text can hold.
+- **TypeScript, Python, Java and Go:** a vendor's JSON that writes a lone surrogate as an escape (`"\ud800"`) anywhere
+  is malformed, as in Rust: an answer or a stream event is `parse`, a tool call's arguments are `invalid_tool_args` or
+  `parse`, `parse_json` refuses it, and an error body is taken as text
+  ([the specification](spec/v0.1.md#common-response-rules)). Go put U+FFFD in its place without a word, and the others
+  handed over a string that no UTF-8 text can hold. The halves of a pair split over two events are no longer joined.
+- **TypeScript, Python, Java and Go:** the body of an answer read as JSON must be UTF-8 without a byte order mark, on
+  every operation; any other is `parse`, as in Rust. TypeScript and Go replaced the bytes that are not UTF-8, Python and
+  Java read UTF-16 and UTF-32 too, and TypeScript, Python and Java skipped a byte order mark.
+- **All five languages:** an error body with bytes that are not UTF-8 is read with those bytes replaced. Rust, Python
+  and Java did not find `insufficient_quota` or a delay hint in it, and in Go the message kept the raw bytes.
 - **All five languages:** `max_tokens`, `top_k`, `max_uses`, `max_content_tokens` and `max_results` have one upper
   bound, 2147483647, and a larger value is `configuration`, read from JSON or set in code. Each language had its own
   bound or none.
 - **All five languages:** a `base_url` is judged as written, by the same rules everywhere
   ([the specification](spec/v0.1.md#23-providerprofile-and-profileerror)). Port 0, a host that looks like an IPv4
   address and is none (`1.2.3.999`), an empty label (`gw..example`), a label that starts or ends with `-`, a character
-  no host name has, and a path with a broken percent escape or a character that must be percent-encoded are
+  no host name has, an `xn--` label that is not the Punycode of a name (`xn--a`), and a path with a broken percent escape or a character that must be percent-encoded are
   `invalid_base_url`. Each was accepted in some languages and refused in others.
 - **Go and Java:** bytes in a stream that are not UTF-8 are replaced as the WHATWG decoder replaces them, as in the
   other languages: Go wrote one U+FFFD for a whole run of them, and Java one for an encoded surrogate instead of three.

@@ -921,6 +921,9 @@ func (e *httpEgress) classifyErrorResponse(
 		f.err = readErr
 		return f
 	}
+	// The status decides the error: bytes that are not UTF-8 are replaced, so that the rest stays readable (spec §7,
+	// "Encoding of vendor JSON").
+	body = []byte(decodeUTF8(body))
 	if f.retryAfter == nil && status == http.StatusTooManyRequests {
 		if ms, ok := BodyDelayHint(e.kind, body, time.Now()); ok {
 			hint := saturatingDuration(uint64(ms), time.Millisecond)
@@ -1216,17 +1219,7 @@ func (e *httpEgress) spawnSSEStream(
 	initialChunks []StreamingChunk,
 	translate func(SSEEvent) ([]StreamingChunk, error),
 ) *ChunkStream {
-	decoder := newSSEDecoder(func(ev SSEEvent) ([]StreamingChunk, error) {
-		chunks, err := translate(ev)
-		if err != nil {
-			return chunks, err
-		}
-		if err := refuseReplacedToolArgs(ev.Data, chunks); err != nil {
-			return nil, err
-		}
-		return chunks, nil
-	})
-	return &ChunkStream{r: spawnStream(e, ctx, head, initialChunks, decoder, chatChunks)}
+	return &ChunkStream{r: spawnStream(e, ctx, head, initialChunks, newSSEDecoder(translate), chatChunks)}
 }
 
 // spawnStream drives a response stream whose body decoder reads, with raw-byte stream_idle liveness, biased

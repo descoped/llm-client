@@ -13908,6 +13908,185 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/err-unary-body-not-utf8",
+      "description": "A unary answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Long limit"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJtb2RlbCI6ICJncHQtNi4yLXNvbCIsICJzdGF0dXMiOiAiY29tcGxldGVkIiwgIm91dHB1dCI6IFt7InR5cGUiOiAibWVzc2FnZSIsICJyb2xlIjogImFzc2lzdGFudCIsICJjb250ZW50IjogW3sidHlwZSI6ICJvdXRwdXRfdGV4dCIsICJ0ZXh0IjogImNhZukifV19XSwgInVzYWdlIjogeyJpbnB1dF90b2tlbnMiOiAzLCAib3V0cHV0X3Rva2VucyI6IDJ9fQ=="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-unary-text-lone-surrogate",
+      "description": "An answer text that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Long limit"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"model\": \"gpt-6.2-sol\", \"status\": \"completed\", \"output\": [{\"type\": \"message\", \"role\": \"assistant\", \"content\": [{\"type\": \"output_text\", \"text\": \"a\\ud800b\"}]}], \"usage\": {\"input_tokens\": 3, \"output_tokens\": 2}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-text-lone-surrogate",
+      "description": "A text delta that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "awaiting_response_ms": 2000,
+        "stream_idle_ms": 200
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Slow"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\"a\\ud800b\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.2-sol\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          }
+        ]
+      }
     }
   ]
 }

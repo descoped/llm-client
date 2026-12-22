@@ -1138,7 +1138,9 @@ class HttpEgress:
 
     async def _read_error_body(self, resp: httpx.Response, timeout_s: float) -> bytes:
         """A non-2xx body, truncated at `MAX_ERROR_BODY_BYTES`. The status has already decided the
-        error, so one that breaks off or is not there in time is what arrived of it (§6.1)."""
+        error, so one that breaks off or is not there in time is what arrived of it (§6.1).
+        Bytes that are not UTF-8 are replaced, so that the rest stays readable (§7, "Encoding of
+        vendor JSON")."""
         buf = bytearray()
         with contextlib.suppress(TimeoutError, httpx.HTTPError):
             async with asyncio.timeout(max(timeout_s, 0.0)):
@@ -1146,7 +1148,7 @@ class HttpEgress:
                     buf.extend(chunk[: MAX_ERROR_BODY_BYTES - len(buf)])
                     if len(buf) >= MAX_ERROR_BODY_BYTES:
                         break
-        return bytes(buf)
+        return buf.decode(errors="replace").encode()
 
     def iter_sse_stream(
         self,

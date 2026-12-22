@@ -1,4 +1,5 @@
 use crate::error::ProfileError;
+use crate::punycode::is_ascii_or_punycode;
 use crate::types::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -456,6 +457,7 @@ fn is_host(host: &str) -> bool {
     }
     name.split('.').all(|label| {
         !label.is_empty()
+            && is_ascii_or_punycode(label)
             && !label.starts_with('-')
             && !label.ends_with('-')
             && label

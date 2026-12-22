@@ -49,7 +49,7 @@ import {
   asRecord,
   decodeUtf8Lossy,
   jsonInString,
-  modelsPageJson,
+  parseVendorBody,
   nonNegIntField,
   parseVendorJson,
   requireWellFormedJson,
@@ -712,7 +712,7 @@ export function requireSumOfOne(
 
 /** `GET /v1/models` in TypeSafe's shape: `models[].name`, read for the id alone (spec §7.1). */
 export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
-  const models = asRecord(modelsPageJson(raw, "models list"))?.["models"];
+  const models = asRecord(parseVendorBody(raw, "models list"))?.["models"];
   if (!Array.isArray(models)) {
     throw LlmClientError.parse("models list response missing 'models' array");
   }
@@ -752,7 +752,7 @@ export function systemOneContextExceeded(
 export function errorText(body: Uint8Array): string {
   let fields: Record<string, unknown> | undefined;
   try {
-    fields = asRecord(parseWireJson(strictDecoder.decode(body)));
+    fields = asRecord(parseWireJson(decodeUtf8Lossy(body)));
   } catch {
     fields = undefined;
   }

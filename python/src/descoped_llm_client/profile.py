@@ -72,7 +72,25 @@ def _is_host(host: str) -> bool:
     labels = host.removesuffix(".").split(".")
     if _NUMBER_RE.fullmatch(labels[-1]):
         return _is_address(IPv4Address, host)
-    return all(_LABEL_RE.fullmatch(label) for label in labels)
+    return all(_LABEL_RE.fullmatch(label) and _is_ascii_or_punycode(label) for label in labels)
+
+
+def _is_ascii_or_punycode(label: str) -> bool:
+    """Whether a host's label is what it says it is (spec §2.3): one that starts with ``xn--`` in
+    any case holds the Punycode (RFC 3492) of code points beyond ASCII, none of them a control. Any
+    other label is as it is."""
+    if label[:4].lower() != "xn--":
+        return True
+    encoded = label[4:]
+    # A ``-`` with nothing before it separates nothing, and it is no digit.
+    if encoded.rfind("-") == 0:
+        return False
+    try:
+        text = encoded.encode().decode("punycode")
+        text.encode()
+    except ValueError:
+        return False
+    return not text.isascii() and not any("\x80" <= ch <= "\x9f" for ch in text)
 
 
 def _is_address(address: type[IPv4Address | IPv6Address], text: str) -> bool:

@@ -426,20 +426,11 @@ public final class AdapterSupport {
      * @throws IllegalArgumentException if the text is not valid JSON or holds a lone surrogate
      */
     public static JsonValue parseModelJson(String json) {
-        JsonValue value = JsonCodec.parse(json);
-        if (!isWellFormed(JsonCodec.stringify(value))) {
+        // An escape of one is refused by the parser; the text itself may hold one too.
+        if (!isWellFormed(json)) {
             throw new IllegalArgumentException("a JSON string holds a lone surrogate");
         }
-        return value;
-    }
-
-    /** The input of a tool call that a vendor sent as JSON; a lone surrogate in it is parse. */
-    static JsonValue.JsonObject requireWellFormedInput(JsonValue.JsonObject input) {
-        if (!isWellFormed(JsonCodec.stringify(input))) {
-            throw new LlmProviderError.Parse("a tool call's input holds a lone surrogate")
-                    .toException();
-        }
-        return input;
+        return JsonCodec.parse(json);
     }
 
     static String requireWellFormed(String text) {

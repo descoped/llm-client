@@ -21,7 +21,6 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import java.net.URI;
 import java.net.http.HttpRequest;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -472,7 +471,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     /** The body as a JSON object, or empty when it is not one. */
     private static Optional<JsonValue.JsonObject> jsonObject(byte[] body) {
         try {
-            return JsonCodec.parse(new String(body, StandardCharsets.UTF_8)).asObject();
+            return JsonCodec.parse(body).asObject();
         } catch (IllegalArgumentException _) {
             // Not JSON.
             return Optional.empty();

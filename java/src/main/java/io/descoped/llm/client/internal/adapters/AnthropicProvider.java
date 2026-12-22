@@ -333,11 +333,6 @@ public final class AnthropicProvider implements Provider {
                                             new LlmProviderError.Parse(
                                                             "Anthropic models response set has_more=true without non-empty last_id")
                                                     .toException());
-            if (!AdapterSupport.isWellFormed(nextCursor)) {
-                throw new LlmProviderError.Parse(
-                                "Anthropic models list last_id cursor is not well-formed Unicode")
-                        .toException();
-            }
             if (!seenCursors.add(nextCursor)) {
                 throw new LlmProviderError.Parse("Anthropic models list repeated last_id cursor")
                         .toException();
@@ -982,7 +977,7 @@ public final class AnthropicProvider implements Provider {
             return JsonValue.emptyObject();
         }
         if (inVal instanceof JsonValue.JsonObject m) {
-            return AdapterSupport.requireWellFormedInput(m);
+            return m;
         }
         throw new LlmProviderError.Parse("Anthropic tool_use.input must be a JSON object")
                 .toException();

@@ -553,16 +553,42 @@ export function toAssistantMessage(resp: LlmResponse): Message {
 }
 
 /**
+ * Each escape of JSON text, read from the left: a backslash and what it escapes, so an escaped backslash is passed
+ * whole and never starts a `\u`, and a surrogate pair is passed whole. Group 1 is the hex digits of a lone surrogate.
+ */
+export const JSON_ESCAPES =
+  /\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|u([dD][89a-fA-F][0-9a-fA-F]{2})|[^])/g;
+
+/** Whether JSON text writes a lone surrogate as an escape in a string or key. */
+export function hasLoneSurrogate(json: string): boolean {
+  // Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+  if (!/\\u[dD][89a-fA-F]/.test(json)) {
+    return false;
+  }
+  for (const [, hex] of json.matchAll(JSON_ESCAPES)) {
+    if (hex !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Refuses JSON text with a lone surrogate, which no UTF-8 text can hold (spec §7, "Text in vendor JSON"). */
+function requireNoLoneSurrogate(json: string): void {
+  if (!json.isWellFormed() || hasLoneSurrogate(json)) {
+    throw new SyntaxError("JSON string with a lone surrogate");
+  }
+}
+
+/**
  * Parses JSON that is the caller's data: tool arguments, or the response text `responseParseJson`
  * reads. A number no finite double can hold (`1e400`, which `JSON.parse` turns into `Infinity`)
  * and a string or key with a lone surrogate throw, so callers fail them as malformed JSON (spec §7,
  * common response rules).
  */
 export function parseJson(text: string): unknown {
-  return JSON.parse(text, (key: string, value: unknown): unknown => {
-    if (!key.isWellFormed() || (typeof value === "string" && !value.isWellFormed())) {
-      throw new SyntaxError("JSON string with a lone surrogate");
-    }
+  requireNoLoneSurrogate(text);
+  return JSON.parse(text, (_key: string, value: unknown): unknown => {
     if (typeof value === "number" && !Number.isFinite(value)) {
       throw new SyntaxError("JSON number out of range for a double");
     }
@@ -576,6 +602,7 @@ export function parseJson(text: string): unknown {
  * count (spec §7).
  */
 export function parseWireJson(text: string): unknown {
+  requireNoLoneSurrogate(text);
   return JSON.parse(
     text,
     function (this: unknown, key: string, value: unknown, context?: { source?: string }): unknown {

@@ -315,11 +315,6 @@ public final class GeminiProvider implements Provider {
             if (next == null) {
                 return List.copyOf(models);
             }
-            if (!AdapterSupport.isWellFormed(next)) {
-                throw new LlmProviderError.Parse(
-                                "Gemini models list nextPageToken is not well-formed Unicode")
-                        .toException();
-            }
             if (!seenTokens.add(next)) {
                 throw new LlmProviderError.Parse("Gemini models list repeated nextPageToken")
                         .toException();
@@ -1114,7 +1109,7 @@ public final class GeminiProvider implements Provider {
             return JsonValue.emptyObject();
         }
         if (argsVal instanceof JsonValue.JsonObject m) {
-            return AdapterSupport.requireWellFormedInput(m);
+            return m;
         }
         throw new LlmProviderError.Parse("Gemini functionCall.args must be a JSON object")
                 .toException();

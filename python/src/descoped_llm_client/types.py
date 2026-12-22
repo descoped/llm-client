@@ -125,32 +125,40 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
-def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
-    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity`` and numbers that overflow a double, and
-    with ``unique_keys`` an object anywhere that holds a key twice.
+#: An escape in JSON text, read from the left: a surrogate pair, a lone surrogate (group 1), or a
+#: backslash and the character it escapes, so that an escaped backslash never starts a ``\\u``.
+_JSON_ESCAPE = re.compile(
+    r"\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(u[dD][89a-fA-F])|.)",
+    re.DOTALL,
+)
 
-    The stdlib accepts those tokens, turns ``1e400`` into ``inf`` and keeps the last of a repeated
-    key; here they raise ValueError.
+
+def _refuse_lone_surrogates(text: str) -> None:
+    """Raise ValueError when JSON text holds a lone surrogate, itself or as an escape: no UTF-8
+    text can carry it (spec §7, "Text in vendor JSON")."""
+    text.encode()
+    # Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+    if ("\\ud" in text or "\\uD" in text) and any(m[1] for m in _JSON_ESCAPE.finditer(text)):
+        raise ValueError("a JSON string holds a lone surrogate")
+
+
+def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
+    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity``, numbers that overflow a double, lone
+    surrogates and bytes that are not UTF-8 or start with a byte order mark, and with
+    ``unique_keys`` an object anywhere that holds a key twice.
+
+    The stdlib accepts them, UTF-16 and UTF-32 bytes included, turns ``1e400`` into ``inf`` and
+    keeps the last of a repeated key; here they raise ValueError.
     """
+    text = raw if isinstance(raw, str) else raw.decode()
+    _refuse_lone_surrogates(text)
     return json.loads(
-        raw,
+        text,
         parse_constant=_reject_non_finite_json_constant,
         parse_float=_finite_json_float,
         parse_int=_finite_json_int,
         object_pairs_hook=_unique_keys if unique_keys else None,
     )
-
-
-def _loads_model_json(raw: str) -> Any:
-    """Parse JSON text that the model wrote, a tool call's arguments or an answer read with
-    ``parse_json``, like ``_loads_strict_json``. A string or key that holds a lone surrogate raises
-    ValueError too: no UTF-8 text can carry it (spec §7, "Text in vendor JSON")."""
-    value = _loads_strict_json(raw)
-    # A surrogate is in the text itself, or an escape writes it into a string.
-    raw.encode()
-    if "\\u" in raw:
-        json.dumps(value, ensure_ascii=False).encode()
-    return value
 
 
 def _check_unknown_keys(data: Mapping[str, Any], allowed: frozenset[str], context: str) -> None:
@@ -2126,7 +2134,7 @@ class LlmResponse:
         """Parse response text strictly as JSON (no markdown-fence stripping)."""
         raw = self.text
         try:
-            return _loads_model_json(raw)
+            return _loads_strict_json(raw)
         except (ValueError, RecursionError) as exc:
             raise _parse_error(f"response text is not valid JSON: {exc}") from exc
 

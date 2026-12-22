@@ -565,7 +565,7 @@ public final class OpenAiResponsesProvider implements Provider {
         item.optional("pending_safety_checks")
                 .filter(checks -> !checks.isNull())
                 .ifPresent(checks -> input.put("pending_safety_checks", checks));
-        return Optional.of(AdapterSupport.requireWellFormedInput(input.build()));
+        return Optional.of(input.build());
     }
 
     /** The answer to a computer call; pre-flight has checked that it is one image. */

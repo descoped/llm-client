@@ -10138,6 +10138,114 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/gemini/err-unary-body-not-utf8",
+      "description": "A unary answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Trigger"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJtb2RlbFZlcnNpb24iOiAiZ2VtaW5pLTMuOC1mbGFzaCIsICJjYW5kaWRhdGVzIjogW3siY29udGVudCI6IHsicm9sZSI6ICJtb2RlbCIsICJwYXJ0cyI6IFt7InRleHQiOiAiY2Fm6SJ9XX0sICJmaW5pc2hSZWFzb24iOiAiU1BJSSJ9XSwgInVzYWdlTWV0YWRhdGEiOiB7InByb21wdFRva2VuQ291bnQiOiA1LCAiY2FuZGlkYXRlc1Rva2VuQ291bnQiOiAwfX0="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-unary-text-lone-surrogate",
+      "description": "An answer text that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Trigger"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"modelVersion\": \"gemini-3.8-flash\", \"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"a\\ud800b\"}]}, \"finishReason\": \"SPII\"}], \"usageMetadata\": {\"promptTokenCount\": 5, \"candidatesTokenCount\": 0}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

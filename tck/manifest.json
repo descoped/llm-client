@@ -266,7 +266,12 @@
         "vectors/profile/err-invalid-base-url-path-backslash",
         "vectors/profile/err-invalid-base-url-path-braces",
         "vectors/profile/err-invalid-base-url-path-quote",
-        "vectors/profile/err-invalid-base-url-path-non-ascii"
+        "vectors/profile/err-invalid-base-url-path-non-ascii",
+        "vectors/profile/err-invalid-base-url-idna-label-control",
+        "vectors/profile/err-invalid-base-url-idna-label-cut-short",
+        "vectors/profile/err-invalid-base-url-idna-label-out-of-range",
+        "vectors/profile/err-invalid-base-url-idna-label-not-a-digit",
+        "vectors/profile/valid-idna-labels"
       ]
     },
     {
@@ -944,7 +949,11 @@
         "wire/anthropic/tool-search-stream",
         "wire/anthropic/tool-use-namespace-left-out",
         "wire/anthropic/err-provider-options-before-admission",
-        "wire/anthropic/err-unary-tool-input-lone-surrogate"
+        "wire/anthropic/err-unary-tool-input-lone-surrogate",
+        "wire/anthropic/err-stream-text-lone-surrogate",
+        "wire/anthropic/err-stream-server-tool-input-lone-surrogate",
+        "wire/anthropic/err-unary-body-not-utf8",
+        "wire/anthropic/err-unary-text-lone-surrogate"
       ]
     },
     {
@@ -1023,7 +1032,12 @@
         "wire/decisions/err-openai-over-context",
         "wire/decisions/err-openai-model-not-found",
         "wire/decisions/err-openai-unknown-parameter",
-        "wire/decisions/err-openai-rate-limited"
+        "wire/decisions/err-openai-rate-limited",
+        "wire/decisions/err-system-one-body-not-utf8",
+        "wire/decisions/err-system-one-lone-surrogate",
+        "wire/decisions/err-openai-body-not-utf8",
+        "wire/decisions/err-openai-lone-surrogate",
+        "wire/decisions/err-list-models-body-not-utf8"
       ]
     },
     {
@@ -1081,7 +1095,10 @@
         "wire/embeddings/compat-provider-options",
         "wire/embeddings/gemini-provider-options",
         "wire/embeddings/err-provider-options-gemini",
-        "wire/embeddings/err-provider-options-stream"
+        "wire/embeddings/err-provider-options-stream",
+        "wire/embeddings/err-body-not-utf8",
+        "wire/embeddings/err-lone-surrogate",
+        "wire/embeddings/err-lone-surrogate-in-a-vector-entry"
       ]
     },
     {
@@ -1179,7 +1196,9 @@
         "wire/gemini/err-mcp-authorization-closed-before-retry",
         "wire/gemini/err-mcp-authorization-closed-before-retry-stream",
         "wire/gemini/err-stream-function-args-lone-surrogate",
-        "wire/gemini/err-unary-function-args-lone-surrogate"
+        "wire/gemini/err-unary-function-args-lone-surrogate",
+        "wire/gemini/err-unary-body-not-utf8",
+        "wire/gemini/err-unary-text-lone-surrogate"
       ]
     },
     {
@@ -1207,7 +1226,13 @@
         "wire/list-models/err-redirect-302-not-followed",
         "wire/list-models/err-gemini-pagination-cap",
         "wire/list-models/anthropic-published-facts",
-        "wire/list-models/openrouter-published-facts"
+        "wire/list-models/openrouter-published-facts",
+        "wire/list-models/err-openai-compat-body-not-utf8",
+        "wire/list-models/err-openai-compat-lone-surrogate",
+        "wire/list-models/err-gemini-body-not-utf8",
+        "wire/list-models/err-gemini-lone-surrogate",
+        "wire/list-models/err-anthropic-body-not-utf8",
+        "wire/list-models/err-anthropic-lone-surrogate"
       ]
     },
     {
@@ -1284,7 +1309,18 @@
         "wire/openai-chat/provider-options-stream",
         "wire/openai-chat/err-unary-tool-args-lone-surrogate",
         "wire/openai-chat/streaming-invalid-utf8-replaced-per-maximal-subpart",
-        "wire/openai-chat/err-unary-tool-args-lone-surrogate-in-body"
+        "wire/openai-chat/err-unary-tool-args-lone-surrogate-in-body",
+        "wire/openai-chat/err-unary-body-not-utf8",
+        "wire/openai-chat/err-unary-body-byte-order-mark",
+        "wire/openai-chat/err-unary-text-lone-surrogate",
+        "wire/openai-chat/err-unary-unread-key-lone-surrogate",
+        "wire/openai-chat/unary-text-escaped-pair-and-backslash",
+        "wire/openai-chat/err-stream-text-pair-split-over-events",
+        "wire/openai-chat/err-400-body-not-utf8",
+        "wire/openai-chat/err-400-text-not-utf8",
+        "wire/openai-chat/err-429-insufficient-quota-body-not-utf8",
+        "wire/openai-chat/err-400-lone-surrogate-body-is-text",
+        "wire/openai-chat/err-stream-error-event-lone-surrogate"
       ]
     },
     {
@@ -1416,7 +1452,10 @@
         "wire/openai-responses/tool-search-stream",
         "wire/openai-responses/tool-search-replayed",
         "wire/openai-responses/err-unary-tool-args-lone-surrogate",
-        "wire/openai-responses/err-computer-use-lone-surrogate-unary"
+        "wire/openai-responses/err-computer-use-lone-surrogate-unary",
+        "wire/openai-responses/err-unary-body-not-utf8",
+        "wire/openai-responses/err-unary-text-lone-surrogate",
+        "wire/openai-responses/err-stream-text-lone-surrogate"
       ]
     },
     {
@@ -1694,7 +1733,10 @@
         "wire/speech/err-stream-already-cancelled",
         "wire/speech/err-stream-compat-not-audio-slow",
         "wire/speech/err-stream-gemini-error-event",
-        "wire/speech/err-stream-closed"
+        "wire/speech/err-stream-closed",
+        "wire/speech/err-gemini-body-not-utf8",
+        "wire/speech/err-gemini-lone-surrogate",
+        "wire/speech/err-stream-gemini-lone-surrogate"
       ]
     },
     {
@@ -1779,7 +1821,9 @@
         "wire/transcription/err-provider-options-stream",
         "wire/transcription/err-provider-options-quote-in-name",
         "wire/transcription/err-provider-options-line-break-in-name",
-        "wire/transcription/err-provider-options-empty-name"
+        "wire/transcription/err-provider-options-empty-name",
+        "wire/transcription/err-body-not-utf8",
+        "wire/transcription/err-lone-surrogate"
       ]
     },
     {
@@ -1859,7 +1903,9 @@
         "wire/images/err-gemini-seed",
         "wire/images/err-seed-too-large",
         "wire/images/err-compat-image-url",
-        "wire/images/err-compat-edit-provider-options-replace-the-image"
+        "wire/images/err-compat-edit-provider-options-replace-the-image",
+        "wire/images/err-body-not-utf8",
+        "wire/images/err-lone-surrogate"
       ]
     }
   ],

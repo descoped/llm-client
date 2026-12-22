@@ -55,14 +55,13 @@ import {
   asNonEmptyString,
   asRecord,
   asString,
-  decodeUtf8Lossy,
   extractSingleSystemText,
   isOpenAiContextOverflow,
   isOpenAiQuotaCode,
   jsonBody,
   jsonInString,
-  requireWellFormedInput,
   nonNegIntField,
+  parseVendorBody,
   parseVendorJson,
   parseOpenAiError,
   parseOpenAiModelsList,
@@ -228,7 +227,7 @@ export class OpenAiResponsesProvider implements Provider {
       }),
       (resp) => classifyResponsesError(resp, request.model),
       (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Responses");
+        const val = parseVendorBody(raw, "Responses");
         return parseResponsesBody(val, request.model);
       },
       (response) => response.usage,
@@ -763,11 +762,11 @@ function computerInput(item: Record<string, unknown>): JsonObject | undefined {
     return undefined;
   }
   const checks = item["pending_safety_checks"] ?? undefined;
-  return requireWellFormedInput({
+  return {
     // OpenAI sends a finished call without actions at times, and refuses it back without the list.
     actions: (item["actions"] ?? []) as JsonValue,
     ...(checks !== undefined ? { pending_safety_checks: checks as JsonValue } : {}),
-  });
+  };
 }
 
 /** The answer to a computer call; pre-flight has checked that it is one image. */

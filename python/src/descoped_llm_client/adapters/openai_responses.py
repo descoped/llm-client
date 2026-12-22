@@ -24,7 +24,6 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
     parse_openai_error,
     parse_openai_models_list,
-    require_well_formed_input,
     set_options,
     tool_result_output,
     url_citation,
@@ -151,7 +150,6 @@ from descoped_llm_client.types import (
     UrlSource,
     WebFetch,
     WebSearch,
-    _loads_model_json,
     _loads_strict_json,
 )
 
@@ -582,7 +580,7 @@ def _computer_input(item: Mapping[str, Any]) -> dict[str, Any] | None:
     out: dict[str, Any] = {"actions": [] if actions is None else actions}
     if checks is not None:
         out["pending_safety_checks"] = checks
-    return require_well_formed_input(out)
+    return out
 
 
 def _computer_screenshot(media: tuple[ImageBlock | DocumentBlock, ...]) -> dict[str, Any]:
@@ -1013,7 +1011,7 @@ def _tool_args_object(args: str) -> dict[str, Any] | None:
     if not args:
         return {}
     try:
-        parsed = _loads_model_json(args)
+        parsed = _loads_strict_json(args)
     except (ValueError, RecursionError):
         return None
     if parsed is None:

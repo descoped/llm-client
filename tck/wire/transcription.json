@@ -5852,6 +5852,108 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/transcription/err-body-not-utf8",
+      "description": "A transcript whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJ0ZXh0IjogImNhZukifQ=="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-lone-surrogate",
+      "description": "A transcript that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"text\": \"a\\ud800b\"}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

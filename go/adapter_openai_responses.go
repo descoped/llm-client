@@ -225,7 +225,7 @@ func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 			if err != nil {
 				return nil, NewParseError(fmt.Sprintf("invalid Responses JSON: %v", err))
 			}
-			return refuseReplacedToolInput(rawBody)(parseResponsesBody(val, req.Model))
+			return parseResponsesBody(val, req.Model)
 		},
 		responseUsage,
 	)
@@ -1099,7 +1099,7 @@ func toolArgsObject(args string) (map[string]any, bool) {
 	if args == "" || strings.Trim(args, " \t\r\n") == "null" {
 		return map[string]any{}, true
 	}
-	input, err := decodeToolArgs(args)
+	input, err := decodeJSONMap([]byte(args))
 	return input, err == nil
 }
 

@@ -582,7 +582,11 @@ public final class ProviderProfile {
         if (NUMBER.matcher(labels.getLast()).matches()) {
             return IPV4.matcher(host).matches();
         }
-        return labels.stream().allMatch(label -> LABEL.matcher(label).matches());
+        return labels.stream()
+                .allMatch(
+                        label ->
+                                LABEL.matcher(label).matches()
+                                        && Punycode.isAsciiOrPunycode(label));
     }
 
     private static boolean isValidIdentifier(String s) {

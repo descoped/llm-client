@@ -205,31 +205,6 @@ func TestCyclicToolSchemaIsAnError(t *testing.T) {
 	}
 }
 
-// encoding/json replaces a lone surrogate that the body or the event writes as an escape, so a tool call's input
-// that came with one is refused (spec §7, "Text in vendor JSON"); U+FFFD that the vendor sent stays.
-func TestReplacedToolInputIsRefused(t *testing.T) {
-	for text, refused := range map[string]bool{`a\ud800b`: true, "a\uFFFDb": false, `a\ufffdb`: false, `\ud83d\ude00`: false} {
-		raw := `{"input":{"k":["` + text + `"]}}`
-		val, err := decodeJSONMap([]byte(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		input := val["input"].(map[string]any)
-		_, err = refuseReplacedToolInput([]byte(raw))(&LlmResponse{Content: []ContentBlock{ToolUseBlock{Input: input}}}, nil)
-		if (err != nil) != refused {
-			t.Errorf("input %q: got %v", text, err)
-		}
-		args, err := jsonInString(input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = refuseReplacedToolArgs(raw, []StreamingChunk{ToolUseDeltaChunk{PartialArgs: string(args)}})
-		if (err != nil) != refused {
-			t.Errorf("args %q: got %v", text, err)
-		}
-	}
-}
-
 // The integers of a request are bounded alike in every language (spec §2.4), also when code sets them; the shared
 // cases read them from JSON.
 func TestPreflightRefusesACountAboveTheBound(t *testing.T) {

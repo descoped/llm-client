@@ -60,9 +60,8 @@ import {
   extractSingleSystemText,
   jsonBody,
   jsonInString,
-  requireWellFormedInput,
   nonNegIntField,
-  modelsPageJson,
+  parseVendorBody,
   parseVendorJson,
   publishedFacts,
   sumTokenCounts,
@@ -239,7 +238,7 @@ export class GeminiProvider implements Provider {
       }),
       (resp) => classifyGeminiError(resp, request.model),
       (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Gemini");
+        const val = parseVendorBody(raw, "Gemini");
         return parseGeminiBody(val, request.model);
       },
       (response) => response.usage,
@@ -325,7 +324,7 @@ export class GeminiProvider implements Provider {
         headers: this.#buildAuthHeaders(),
       }),
       (resp) => classifyGeminiError(resp, ""),
-      (raw) => modelsPageJson(raw, "Gemini models"),
+      (raw) => parseVendorBody(raw, "Gemini models"),
       () => undefined,
     );
     return asRecord(val);
@@ -439,11 +438,8 @@ function parseModelEntry(item: unknown): ModelInfo {
   };
 }
 
-/** Refuses a `nextPageToken` that is not well-formed or was seen before, then holds it as seen. */
+/** Refuses a `nextPageToken` that was seen before, then holds it as seen. */
 function checkPageToken(nextToken: string, seenTokens: Set<string>): void {
-  if (!nextToken.isWellFormed()) {
-    throw LlmClientError.parse("Gemini models list nextPageToken is not well-formed Unicode");
-  }
   if (seenTokens.has(nextToken)) {
     throw LlmClientError.parse("Gemini models list repeated nextPageToken");
   }
@@ -1021,7 +1017,7 @@ function parseFunctionCall(fc: Record<string, unknown>, sig: string | undefined)
   if (rawArgs === undefined || rawArgs === null) {
     input = {};
   } else if (isPlainObject(rawArgs)) {
-    input = requireWellFormedInput(rawArgs as JsonObject);
+    input = rawArgs as JsonObject;
   } else {
     throw LlmClientError.parse("Gemini functionCall.args must be a JSON object");
   }
@@ -1232,7 +1228,7 @@ class GeminiStreamTranslator {
     const name = asString(fc["name"]) ?? "";
     const id = callId(fc, name);
     const rawArgs = fc["args"];
-    const argsStr = rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(requireWellFormedInput(rawArgs));
+    const argsStr = rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
     this.#grounding.closeText();
     chunks.push(
       { kind: "tool_use_start", id, name },

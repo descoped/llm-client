@@ -615,7 +615,7 @@ func isURLHost(host string) bool {
 		addr, err := netip.ParseAddr(host)
 		return err == nil && addr.Is4()
 	}
-	return !slices.ContainsFunc(labels, func(label string) bool { return !urlLabel.MatchString(label) })
+	return !slices.ContainsFunc(labels, func(label string) bool { return !urlLabel.MatchString(label) || !isASCIIOrPunycode(label) })
 }
 
 func isValidIdentifier(s string) bool {

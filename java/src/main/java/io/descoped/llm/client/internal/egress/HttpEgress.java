@@ -15,6 +15,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
+import io.descoped.llm.client.internal.json.Utf8;
 import io.descoped.llm.client.internal.observer.CallObservation;
 import io.descoped.llm.client.limiter.AttemptOutcome;
 import io.descoped.llm.client.limiter.CallInfo;
@@ -38,6 +39,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -768,7 +770,11 @@ public final class HttpEgress implements AutoCloseable {
                 deadline != null ? deadline : System.nanoTime() + options.awaitingResponse().toNanos();
         LlmProviderError error;
         try {
-            byte[] body = drainErrorBody(resp.body(), cancel, bodyDeadline);
+            byte[] received = drainErrorBody(resp.body(), cancel, bodyDeadline);
+            // The status decides the error: bytes that are not UTF-8 are replaced, so that the rest
+            // stays readable (spec §7, "Encoding of vendor JSON").
+            byte[] body =
+                    Utf8.decodeReplacing(received, received.length).getBytes(StandardCharsets.UTF_8);
             // A header hint wins; a 429's body may give one (spec §6.2.4).
             if (retryAfter == null && status == 429) {
                 retryAfter = RetryPolicy.bodyDelayHint(kind, body, Instant.now()).orElse(null);

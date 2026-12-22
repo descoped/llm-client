@@ -208,7 +208,7 @@ func parseSystemOneModels(raw []byte) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, ok := jsonSlice(page.val, "models")
+	entries, ok := jsonSlice(page, "models")
 	if !ok {
 		return nil, NewParseError("models list response missing 'models' array")
 	}
@@ -750,7 +750,7 @@ func numberOf(value any) (float64, bool) {
 // well-formed Unicode, numbers keep their digits and must fit a double, and nothing may follow the value.
 func decodeUniqueKeys(raw []byte) (any, error) {
 	if !rawJSONWellFormed(raw) {
-		return nil, errors.New("the body is not well-formed Unicode")
+		return nil, errIllFormedJSON
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
