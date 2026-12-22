@@ -38,7 +38,7 @@ values.
 
 | Block kind | Fields | Typical use |
 |---|---|---|
-| `text` | `text`, optional `citations` | Plain text in `system`, `user`, or `assistant` turns |
+| `text` | `text`, optional `citations`, optional [`phase`](responses.md#commentary-and-final-answer) | Plain text in `system`, `user`, or `assistant` turns |
 | `image` | `source` | Image input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `document` | `source`, optional `filename` | PDF document input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `tool_use` | `id`, `name`, `input`, optional `toolset`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |

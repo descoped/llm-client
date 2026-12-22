@@ -16,12 +16,17 @@ final class StreamBlocks<K> {
 
     /** Adds text of the block {@code key}, after a {@code text_stop} when another one is open. */
     void push(List<StreamingChunk> chunks, K key, String delta) {
+        push(chunks, key, delta, null);
+    }
+
+    /** Adds text as the other {@code push} does, with the {@code phase} of its block. */
+    void push(List<StreamingChunk> chunks, K key, String delta, @Nullable String phase) {
         closeText(chunks);
         if (text != null && !text.equals(key)) {
             chunks.add(StreamingChunk.TEXT_STOP);
         }
         text = key;
-        chunks.add(new StreamingChunk.TextDelta(delta));
+        chunks.add(new StreamingChunk.TextDelta(delta, phase));
     }
 
     boolean isOpen(K key) {

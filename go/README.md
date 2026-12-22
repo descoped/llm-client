@@ -186,7 +186,7 @@ if err := resp.DecodeJSON(&loc); err != nil {
 fmt.Printf("%s, %s\n", loc.City, loc.Country)
 ```
 
-`DecodeJSON` is strict about the text (empty, markdown-fenced or malformed JSON fails with a `parse` error; fences are never stripped) and then decodes into your value with `encoding/json`, so unknown fields are ignored and keys match case-insensitively. Constrain the shape with `additionalProperties: false` in the schema.
+`DecodeJSON` reads the text of the final answer and is strict about it (empty, markdown-fenced or malformed JSON fails with a `parse` error; fences are never stripped) and then decodes into your value with `encoding/json`, so unknown fields are ignored and keys match case-insensitively. Constrain the shape with `additionalProperties: false` in the schema.
 
 ### Listing available models (`ListModels`)
 

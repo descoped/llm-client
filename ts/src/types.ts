@@ -58,6 +58,8 @@ export type ContentBlock =
       readonly text: string;
       /** The sources a provider gives for this text. */
       readonly citations?: readonly Citation[];
+      /** What OpenAI says the text is, as it names it: `commentary`, a remark on the way to the answer, or `final_answer`. */
+      readonly phase?: string;
     }
   | MediaBlock
   | {
@@ -113,12 +115,18 @@ export function textBlock(text: string): ContentBlock {
   return { kind: "text", text };
 }
 
-/** A text block with its sources; without any, the field is left out. */
+/** A text block with its sources and its phase; a field without a value is left out. */
 export function citedText(
   text: string,
   citations: readonly Citation[],
+  phase?: string,
 ): Extract<ContentBlock, { kind: "text" }> {
-  return { kind: "text", text, ...(citations.length > 0 ? { citations } : {}) };
+  return {
+    kind: "text",
+    text,
+    ...(citations.length > 0 ? { citations } : {}),
+    ...(phase !== undefined ? { phase } : {}),
+  };
 }
 
 export function imageBlock(source: MediaSource): MediaBlock {
@@ -685,11 +693,43 @@ export function writtenAsInteger(holder: object, key: string): boolean {
 }
 
 /**
- * Strictly parses `responseText(resp)` as JSON (NO markdown-fence stripping).
+ * The text of the final answer: without what a model wrote between the calls of a provider's tools before it
+ * (`spec/v0.3.md` §4.3).
+ */
+function finalText(resp: LlmResponse): string {
+  let out = "";
+  let afterTool = false;
+  for (const block of resp.content) {
+    switch (block.kind) {
+      case "text":
+        if (block.phase !== "commentary") {
+          out = afterTool ? block.text : out + block.text;
+          afterTool = false;
+        }
+        break;
+      case "provider_tool":
+        afterTool = true;
+        break;
+      case "image":
+      case "document":
+      case "tool_use":
+      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+        break;
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  return out;
+}
+
+/**
+ * Strictly parses the text of the final answer as JSON (NO markdown-fence stripping).
  * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON.
  */
 export function responseParseJson(resp: LlmResponse): JsonValue {
-  const raw = responseText(resp);
+  const raw = finalText(resp);
   if (raw.trim().length === 0) {
     throw LlmClientError.parse("response contains no JSON text");
   }
@@ -769,7 +809,8 @@ export interface ModelInfo {
 }
 
 export type StreamingChunk =
-  | { readonly kind: "text_delta"; readonly text: string }
+  /** A piece of answer text, with the `phase` of its block. */
+  | { readonly kind: "text_delta"; readonly text: string; readonly phase?: string }
   /** Closes the current text block; sent only when another one follows directly. */
   | { readonly kind: "text_stop" }
   /** A source of the current text block, or of the last one when none is open. */
@@ -1040,7 +1081,7 @@ export function parseChatCapability(value: unknown): ChatCapability {
   throw LlmClientError.configuration(`invalid capability '${String(value)}'`);
 }
 
-const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations"]);
+const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations", "phase"]);
 const CONTENT_PROVIDER_TOOL_KEYS = new Set(["kind", "provider", "data"]);
 const CITATION_KEYS = new Set([
   "url",
@@ -1147,6 +1188,7 @@ export function parseContentBlock(value: unknown): ContentBlock {
       return citedText(
         requireString(obj, "text", "ContentBlock.text"),
         (optionalArray(obj, "citations", "ContentBlock.text") ?? []).map(parseCitation),
+        optionalString(obj, "phase", "ContentBlock.text"),
       );
     case "image":
       rejectUnknownKeys(obj, CONTENT_IMAGE_KEYS, "ContentBlock.image");
@@ -2063,7 +2105,13 @@ export function parseModelSpec(value: unknown): ModelSpec {
   };
 }
 
+/** A `text_delta` chunk; without a phase, the field is left out. */
+export function textDelta(text: string, phase?: string): StreamingChunk {
+  return { kind: "text_delta", text, ...(phase !== undefined ? { phase } : {}) };
+}
+
 const CHUNK_TEXT_KEYS = new Set(["kind", "text"]);
+const CHUNK_TEXT_DELTA_KEYS = new Set(["kind", "text", "phase"]);
 const CHUNK_SIG_KEYS = new Set(["kind", "signature"]);
 const CHUNK_ENC_KEYS = new Set(["kind", "encrypted"]);
 const CHUNK_DATA_KEYS = new Set(["kind", "data"]);
@@ -2080,8 +2128,11 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
   const kind = requireString(obj, "kind", "StreamingChunk");
   switch (kind) {
     case "text_delta":
-      rejectUnknownKeys(obj, CHUNK_TEXT_KEYS, "StreamingChunk.text_delta");
-      return { kind: "text_delta", text: requireString(obj, "text", "StreamingChunk.text_delta") };
+      rejectUnknownKeys(obj, CHUNK_TEXT_DELTA_KEYS, "StreamingChunk.text_delta");
+      return textDelta(
+        requireString(obj, "text", "StreamingChunk.text_delta"),
+        optionalString(obj, "phase", "StreamingChunk.text_delta"),
+      );
     case "text_stop":
       rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.text_stop");
       return { kind: "text_stop" };

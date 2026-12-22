@@ -863,6 +863,131 @@
       }
     },
     {
+      "id": "wire/openai-responses/streaming-phase-without-deltas",
+      "description": "The phase of a message whose text no delta brought comes from the item that ends it",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is 2 + 2?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"in_progress\", \"output\": [], \"usage\": null}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\": \"response.output_item.done\", \"output_index\": 0, \"item\": {\"id\": \"msg_com\", \"type\": \"message\", \"status\": \"completed\", \"role\": \"assistant\", \"phase\": \"commentary\", \"content\": [{\"type\": \"output_text\", \"annotations\": [], \"text\": \"I will add them.\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\": \"response.output_item.done\", \"output_index\": 1, \"item\": {\"id\": \"msg_fin\", \"type\": \"message\", \"status\": \"completed\", \"role\": \"assistant\", \"phase\": \"final_answer\", \"content\": [{\"type\": \"output_text\", \"annotations\": [], \"text\": \"The sum is 4.\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"id\": \"resp_1\", \"object\": \"response\", \"model\": \"gpt-6-luna\", \"status\": \"completed\", \"output\": [], \"usage\": {\"input_tokens\": 12, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 0}, \"output_tokens_details\": {\"reasoning_tokens\": 0}, \"total_tokens\": 21}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I will add them.",
+              "phase": "commentary"
+            },
+            {
+              "kind": "text",
+              "text": "The sum is 4.",
+              "phase": "final_answer"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "I will add them.",
+            "phase": "commentary"
+          },
+          {
+            "kind": "text_stop"
+          },
+          {
+            "kind": "text_delta",
+            "text": "The sum is 4.",
+            "phase": "final_answer"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/openai-responses/streaming-done-after-completed",
       "description": "OpenRouter ends a Responses stream with data: [DONE], after the event that ends the answer: it is passed over",
       "mode": "stream",
@@ -12972,10 +13097,11 @@
                 "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
               }
             },
-            { "kind": "text", "text": "🦀 Searching done." },
+            { "kind": "text", "text": "🦀 Searching done.", "phase": "commentary" },
             {
               "kind": "text",
               "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+              "phase": "final_answer",
               "citations": [{ "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }]
             }
           ],
@@ -13097,9 +13223,9 @@
               "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
             }
           },
-          { "kind": "text_delta", "text": "🦀 Searching done." },
+          { "kind": "text_delta", "text": "🦀 Searching done.", "phase": "commentary" },
           { "kind": "text_stop" },
-          { "kind": "text_delta", "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))" },
+          { "kind": "text_delta", "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))", "phase": "final_answer" },
           {
             "kind": "citation",
             "citation": { "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }
@@ -13123,10 +13249,11 @@
                 "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
               }
             },
-            { "kind": "text", "text": "🦀 Searching done." },
+            { "kind": "text", "text": "🦀 Searching done.", "phase": "commentary" },
             {
               "kind": "text",
               "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+              "phase": "final_answer",
               "citations": [{ "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }]
             }
           ],
@@ -13257,10 +13384,258 @@
       "expected": {
         "outcome": "ok",
         "response": {
-          "content": [{ "kind": "text", "text": "Any time." }],
+          "content": [{ "kind": "text", "text": "Any time.", "phase": "final_answer" }],
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 },
           "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/message-phase-replayed",
+      "description": "Each run of assistant text with the same phase goes back as a message that states it; a text a user quotes goes without",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the newest stable Rust?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will look it up.",
+                "phase": "commentary"
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "openai",
+                "data": {
+                  "id": "ws_1",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": {
+                    "type": "search",
+                    "queries": [
+                      "latest stable Rust"
+                    ],
+                    "query": "latest stable Rust"
+                  }
+                }
+              },
+              {
+                "kind": "text",
+                "text": "The Rust blog has it.",
+                "phase": "commentary"
+              },
+              {
+                "kind": "text",
+                "text": "Rust 1.100.1.",
+                "phase": "final_answer"
+              },
+              {
+                "kind": "text",
+                "text": "It came out in November.",
+                "phase": "final_answer"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Rust 1.100.1.",
+                "phase": "final_answer"
+              },
+              {
+                "kind": "text",
+                "text": "Is that right?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the newest stable Rust?"
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "I will look it up."
+                    }
+                  ],
+                  "phase": "commentary"
+                },
+                {
+                  "id": "ws_1",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": {
+                    "type": "search",
+                    "queries": [
+                      "latest stable Rust"
+                    ],
+                    "query": "latest stable Rust"
+                  }
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "The Rust blog has it."
+                    }
+                  ],
+                  "phase": "commentary"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Rust 1.100.1."
+                    },
+                    {
+                      "type": "output_text",
+                      "text": "It came out in November."
+                    }
+                  ],
+                  "phase": "final_answer"
+                },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Rust 1.100.1."
+                    },
+                    {
+                      "type": "input_text",
+                      "text": "Is that right?"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "web_search"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_ws",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6.2-sol",
+              "output": [
+                {
+                  "id": "msg_fin",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "phase": "final_answer",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "logprobs": [],
+                      "text": "Any time."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 8144,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 96,
+                "output_tokens_details": {
+                  "reasoning_tokens": 58
+                },
+                "total_tokens": 8240
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Any time.",
+              "phase": "final_answer"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8144,
+            "output_tokens": 96,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
         }
       }
     },
@@ -15791,7 +16166,8 @@
             },
             {
               "kind": "text",
-              "text": "The Responses API is OpenAI's interface for model responses."
+              "text": "The Responses API is OpenAI's interface for model responses.",
+              "phase": "final_answer"
             }
           ],
           "finish_reason": {
@@ -16034,7 +16410,8 @@
             },
             {
               "kind": "text",
-              "text": "The Responses API is OpenAI's interface for model responses."
+              "text": "The Responses API is OpenAI's interface for model responses.",
+              "phase": "final_answer"
             }
           ],
           "finish_reason": {
@@ -16267,7 +16644,8 @@
           },
           {
             "kind": "text_delta",
-            "text": "The Responses API is OpenAI's interface for model responses."
+            "text": "The Responses API is OpenAI's interface for model responses.",
+            "phase": "final_answer"
           },
           {
             "kind": "model_id",
@@ -16333,7 +16711,8 @@
             },
             {
               "kind": "text",
-              "text": "The Responses API is OpenAI's interface for model responses."
+              "text": "The Responses API is OpenAI's interface for model responses.",
+              "phase": "final_answer"
             }
           ],
           "finish_reason": {

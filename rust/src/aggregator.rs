@@ -19,6 +19,7 @@ struct ToolUseInFlight {
 pub struct StreamAggregator {
     content: Vec<ContentBlock>,
     text_buf: Option<String>,
+    text_phase_buf: Option<String>,
     citations_buf: Vec<Citation>,
     thinking_buf: Option<String>,
     thinking_signature_buf: Option<String>,
@@ -38,8 +39,12 @@ impl StreamAggregator {
 
     pub fn push(&mut self, chunk: StreamingChunk) -> Result<(), AggregatorError> {
         match chunk {
-            StreamingChunk::TextDelta { text } => {
+            StreamingChunk::TextDelta { text, phase } => {
                 self.flush_thinking();
+                if phase != self.text_phase_buf {
+                    self.flush_text();
+                    self.text_phase_buf = phase;
+                }
                 self.text_buf
                     .get_or_insert_with(String::new)
                     .push_str(&text);
@@ -200,11 +205,16 @@ impl StreamAggregator {
     }
 
     fn flush_text(&mut self) {
+        let phase = self.text_phase_buf.take();
         if let Some(text) = self.text_buf.take()
             && !text.is_empty()
         {
             let citations = std::mem::take(&mut self.citations_buf);
-            self.content.push(ContentBlock::Text { text, citations });
+            self.content.push(ContentBlock::Text {
+                text,
+                citations,
+                phase,
+            });
         }
     }
 

@@ -113,6 +113,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         ...(block.citations !== undefined && block.citations.length > 0
           ? { citations: block.citations.map(serializeCitation) }
           : {}),
+        ...defined("phase", block.phase),
       };
     case "image":
       return { kind: "image", source: serializeMediaSource(block.source) };

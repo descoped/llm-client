@@ -234,7 +234,7 @@
     },
     {
       "id": "vectors/response-helpers/to-assistant-message-citations-toolset-and-namespace",
-      "description": "to_assistant_message() keeps the citations of a text, a provider_tool block, and the toolset and namespace of a tool_use",
+      "description": "to_assistant_message() keeps the citations and the phase of a text, a provider_tool block, and the toolset and namespace of a tool_use",
       "response": {
         "content": [
           {
@@ -258,7 +258,8 @@
                 "end": 5,
                 "encrypted": "Eo8B"
               }
-            ]
+            ],
+            "phase": "final_answer"
           },
           {
             "kind": "tool_use",
@@ -314,7 +315,8 @@
                   "end": 5,
                   "encrypted": "Eo8B"
                 }
-              ]
+              ],
+              "phase": "final_answer"
             },
             {
               "kind": "tool_use",
@@ -373,6 +375,155 @@
         "parse_json": {
           "outcome": "ok",
           "value": [1, "two", true, null]
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-after-commentary",
+      "description": "parse_json() leaves out commentary, also when no provider_tool block parts it from the answer",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "I will look it up.",
+            "phase": "commentary"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "ws_1",
+              "type": "web_search_call",
+              "status": "completed",
+              "action": {
+                "type": "search",
+                "queries": [
+                  "latest stable Rust"
+                ],
+                "query": "latest stable Rust"
+              }
+            }
+          },
+          {
+            "kind": "text",
+            "text": "The Rust blog has it.",
+            "phase": "commentary"
+          },
+          {
+            "kind": "text",
+            "text": "{\"version\":\"1.100.1\"}",
+            "phase": "final_answer"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 8,
+          "output_tokens": 9,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "ok",
+          "value": {
+            "version": "1.100.1"
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-after-provider-tool",
+      "description": "parse_json() reads the text after the last provider_tool block, not what the model wrote before the search",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "I will look it up."
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "server_tool_use",
+              "id": "srvtoolu_01",
+              "name": "web_search",
+              "input": {
+                "query": "latest stable Rust"
+              }
+            }
+          },
+          {
+            "kind": "text",
+            "text": "{\"version\":"
+          },
+          {
+            "kind": "text",
+            "text": "\"1.100.1\"}"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 8,
+          "output_tokens": 9,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "ok",
+          "value": {
+            "version": "1.100.1"
+          }
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-before-grounding",
+      "description": "A provider_tool block after the answer, Gemini's grounding metadata, does not hide the JSON before it",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "{\"version\":"
+          },
+          {
+            "kind": "text",
+            "text": "\"1.100.1\"}"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": {
+              "groundingMetadata": {
+                "webSearchQueries": [
+                  "latest stable Rust"
+                ]
+              }
+            }
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 8,
+          "output_tokens": 9,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "ok",
+          "value": {
+            "version": "1.100.1"
+          }
         }
       }
     },

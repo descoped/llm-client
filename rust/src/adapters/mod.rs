@@ -533,6 +533,17 @@ impl<K> Default for StreamBlocks<K> {
 impl<K: PartialEq> StreamBlocks<K> {
     /// Adds text of the block `key`, after a `text_stop` when another text block is still open.
     pub(crate) fn push(&mut self, chunks: &mut Vec<StreamingChunk>, key: K, text: &str) {
+        self.push_in_phase(chunks, key, text, None);
+    }
+
+    /// Adds text as `push` does, with the `phase` of its block.
+    pub(crate) fn push_in_phase(
+        &mut self,
+        chunks: &mut Vec<StreamingChunk>,
+        key: K,
+        text: &str,
+        phase: Option<String>,
+    ) {
         self.close_text(chunks);
         if self.text.as_ref().is_some_and(|open| *open != key) {
             chunks.push(StreamingChunk::TextStop);
@@ -540,6 +551,7 @@ impl<K: PartialEq> StreamBlocks<K> {
         self.text = Some(key);
         chunks.push(StreamingChunk::TextDelta {
             text: text.to_string(),
+            phase,
         });
     }
 

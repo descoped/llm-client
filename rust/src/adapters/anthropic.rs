@@ -622,7 +622,9 @@ fn wire_block(
     toolsets: &HashMap<&str, &str>,
 ) -> Result<Option<Value>, LlmProviderError> {
     Ok(match block {
-        ContentBlock::Text { text, citations } => {
+        ContentBlock::Text {
+            text, citations, ..
+        } => {
             let mut wire = json!({ "type": "text", "text": text });
             let citations = wire_citations(citations);
             // Anthropic refuses citations in a user message (spec §7).
@@ -934,6 +936,7 @@ fn parse_anthropic_body(
                     content.push(ContentBlock::Text {
                         text: t.to_string(),
                         citations,
+                        phase: None,
                     });
                 }
             }

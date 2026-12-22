@@ -4218,6 +4218,152 @@
       }
     },
     {
+      "id": "wire/anthropic/message-phase-left-out",
+      "description": "An answer of OpenAI goes to another provider without its phase",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is 2 + 2?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will add them.",
+                "phase": "commentary"
+              },
+              {
+                "kind": "text",
+                "text": "The sum is 4.",
+                "phase": "final_answer"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is 2 + 2?"
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "I will add them."
+                    },
+                    {
+                      "type": "text",
+                      "text": "The sum is 4."
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Thanks"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Any time."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 20,
+                "output_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Any time."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/unary-thinking-and-redacted-thinking",
       "description": "thinking keeps its signature, redacted_thinking its data",
       "mode": "unary",

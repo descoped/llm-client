@@ -33,12 +33,22 @@ method, and free-function names are listed in [Names across languages](names.md#
 | `tool_uses` | Returns all `tool_use` blocks in wire order; see [Tool use](tool-use.md) |
 | `container_id` | ID of the provider code-execution container when present on a block; see [Provider tools](provider-tools.md#code-execution) |
 | `to_assistant_message()` | Wraps `content` verbatim in an assistant `Message` for multi-turn replay |
-| `parse_json()` | Parses `text` strictly as JSON without stripping markdown fences; see [Structured output](structured-output.md) |
+| `parse_json()` | Parses the text of the final answer strictly as JSON without stripping markdown fences; see [Structured output](structured-output.md) |
 
 Use `to_assistant_message()` when appending an assistant turn to conversation history. Vendors such as Anthropic,
 Gemini, and OpenAI Responses require opaque tokens (`thinking.signature`, `thinking.encrypted`, `tool_use.signature`,
 and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message from `text` drops them. See
 [Reasoning](reasoning.md).
+
+### Commentary and final answer
+
+An OpenAI model can write remarks on the way to its answer, for example between two web searches. A `text` block has
+the `phase` OpenAI gives it: `commentary` for a remark, `final_answer` for the answer. It is absent when the provider
+gives none, and only OpenAI does. A stream has the same `phase` on each `text_delta`, so an application can show
+remarks apart from the answer.
+
+`text` has both. `to_assistant_message()` keeps the `phase`, which OpenAI asks to have back: a model that does not get
+it can take a remark for its answer and stop early.
 
 ## Finish reasons and safety categories
 

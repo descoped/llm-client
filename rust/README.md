@@ -53,7 +53,7 @@ async fn quickstart_unary_and_streaming() -> Result<(), Box<dyn std::error::Erro
     // Streaming with live callback + full LlmResponse
     let stream = chat.dispatch_stream(req, &cancel).await?;
     let streamed = collect_stream(stream, |chunk| {
-        if let StreamingChunk::TextDelta { text } = chunk {
+        if let StreamingChunk::TextDelta { text, .. } = chunk {
             print!("{text}");
         }
     })
@@ -124,7 +124,7 @@ where
 
 ### Structured outputs (`parse_json`)
 
-`reply.parse_json()` parses `reply.text()` strictly as JSON (no markdown-fence stripping) and fails closed with `LlmProviderError::Parse` on invalid output.
+`reply.parse_json()` parses the text of the final answer strictly as JSON (no markdown-fence stripping) and fails closed with `LlmProviderError::Parse` on invalid output.
 
 ```rust
 use descoped_llm_client::{CancellationToken, Chat, LlmRequest, Message, ResponseFormat};

@@ -834,7 +834,7 @@ public final class OpenAiChatProvider implements Provider {
                     StringBuilder text = new StringBuilder();
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
-                            case ContentBlock.Text(var t, _) -> text.append(t);
+                            case ContentBlock.Text(var t, _, _) -> text.append(t);
                             case ContentBlock.Image _,
                                     ContentBlock.Document _,
                                     ContentBlock.ToolUse _,
@@ -880,7 +880,7 @@ public final class OpenAiChatProvider implements Provider {
                                                 .put("content", content)
                                                 .build());
                             }
-                            case ContentBlock.Text(var text, _) -> {
+                            case ContentBlock.Text(var text, _, _) -> {
                                 textParts.append(text);
                                 parts.add(
                                         JsonValue.objectBuilder()
@@ -922,7 +922,7 @@ public final class OpenAiChatProvider implements Provider {
                     List<JsonValue> reasoningDetails = new ArrayList<>();
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
-                            case ContentBlock.Text(var text, _) -> textParts.append(text);
+                            case ContentBlock.Text(var text, _, _) -> textParts.append(text);
                             case ContentBlock.ToolUse(var id, var name, var input, _, _, _) -> {
                                 String args = AdapterSupport.jsonInString(input);
                                 toolCalls.add(
@@ -1260,7 +1260,7 @@ public final class OpenAiChatProvider implements Provider {
                 }
                 String text = msg.getString("content").orElse("");
                 if (!text.isEmpty()) {
-                    content.add(new ContentBlock.Text(text, annotationCitations(msg)));
+                    content.add(new ContentBlock.Text(text, annotationCitations(msg), null));
                 }
                 Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
                 if (tcsOpt.isPresent()) {

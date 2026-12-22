@@ -137,7 +137,7 @@ final class ReadmeQuickstartTest {
                 chat.dispatchStream(request, cancel)
                         .collect(
                                 chunk -> {
-                                    if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
+                                    if (chunk instanceof StreamingChunk.TextDelta(var delta, _)) {
                                         printed.append(delta);
                                     }
                                 });

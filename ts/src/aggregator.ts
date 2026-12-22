@@ -30,7 +30,7 @@ export function citeLastText(content: ContentBlock[], citation: Citation): void 
   const at = content.findLastIndex((block) => block.kind === "text");
   const block = content[at];
   if (block?.kind === "text") {
-    content[at] = citedText(block.text, [...(block.citations ?? []), citation]);
+    content[at] = citedText(block.text, [...(block.citations ?? []), citation], block.phase);
   }
 }
 
@@ -62,6 +62,7 @@ function toolInput(args: string): JsonObject {
 export class StreamAggregator {
   readonly #content: ContentBlock[] = [];
   #textBuf: string | undefined;
+  #textPhaseBuf: string | undefined;
   #citationsBuf: Citation[] = [];
   #thinkingBuf: string | undefined;
   #thinkingSignatureBuf: string | undefined;
@@ -77,6 +78,10 @@ export class StreamAggregator {
     switch (chunk.kind) {
       case "text_delta":
         this.#flushThinking();
+        if (chunk.phase !== this.#textPhaseBuf) {
+          this.#flushText();
+          this.#textPhaseBuf = chunk.phase;
+        }
         this.#textBuf = (this.#textBuf ?? "") + chunk.text;
         break;
       case "text_stop":
@@ -239,10 +244,12 @@ export class StreamAggregator {
   #flushText(): void {
     const text = this.#textBuf;
     const citations = this.#citationsBuf;
+    const phase = this.#textPhaseBuf;
     this.#textBuf = undefined;
     this.#citationsBuf = [];
+    this.#textPhaseBuf = undefined;
     if (text !== undefined && text.length > 0) {
-      this.#content.push(citedText(text, citations));
+      this.#content.push(citedText(text, citations, phase));
     }
   }
 

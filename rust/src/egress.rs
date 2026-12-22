@@ -1542,6 +1542,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(4);
         tx.send(Ok(StreamingChunk::TextDelta {
             text: "stale".into(),
+            phase: None,
         }))
         .await
         .unwrap();

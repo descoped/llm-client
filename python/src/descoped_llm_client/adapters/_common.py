@@ -571,13 +571,16 @@ class StreamBlocks:
         self._text: object = None
         self._thinking: int | None = None
 
-    def push(self, chunks: list[StreamingChunk], key: object, text: str) -> None:
-        """Add text of the block ``key``, after a ``text_stop`` when another one is still open."""
+    def push(
+        self, chunks: list[StreamingChunk], key: object, text: str, phase: str | None = None
+    ) -> None:
+        """Add text of the block ``key``, with its ``phase``, after a ``text_stop`` when another
+        one is still open."""
         self._close_text(chunks)
         if self._text is not None and self._text != key:
             chunks.append(TextStopChunk())
         self._text = key
-        chunks.append(TextDeltaChunk(text=text))
+        chunks.append(TextDeltaChunk(text=text, phase=phase))
 
     def is_open(self, key: object) -> bool:
         return self._text == key

@@ -392,6 +392,9 @@ type TextBlock struct {
 	Text string
 	// Citations are the sources the provider gives for this text; omitted from the JSON form when empty.
 	Citations []Citation
+	// Phase is what OpenAI says the text is, as it names it: "commentary", a remark on the way to the
+	// answer, or "final_answer".
+	Phase *string
 }
 
 func (TextBlock) isContentBlock()          { /* seals the ContentBlock union */ }
@@ -402,7 +405,8 @@ func (b TextBlock) MarshalJSON() ([]byte, error) {
 		Kind      string     `json:"kind"`
 		Text      string     `json:"text"`
 		Citations []Citation `json:"citations,omitempty"`
-	}{Kind: "text", Text: b.Text, Citations: b.Citations})
+		Phase     *string    `json:"phase,omitempty"`
+	}{Kind: "text", Text: b.Text, Citations: b.Citations, Phase: b.Phase})
 }
 
 // MediaSource is where the bytes of an ImageBlock or a DocumentBlock come from: a closed sum type
@@ -708,7 +712,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 
 // unmarshalTextBlock decodes the fields of a text block.
 func unmarshalTextBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
-	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "citations")); err != nil {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "citations", "phase")); err != nil {
 		return nil, err
 	}
 	textRaw, ok := raw["text"]
@@ -723,10 +727,14 @@ func unmarshalTextBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
 	if err != nil {
 		return nil, err
 	}
-	if citations == nil || len(*citations) == 0 {
-		return TextBlock{Text: text}, nil
+	phase, err := decodeOptional[string](raw, "phase")
+	if err != nil {
+		return nil, err
 	}
-	return TextBlock{Text: text, Citations: *citations}, nil
+	if citations == nil || len(*citations) == 0 {
+		return TextBlock{Text: text, Phase: phase}, nil
+	}
+	return TextBlock{Text: text, Citations: *citations, Phase: phase}, nil
 }
 
 // unmarshalImageBlock decodes the fields of an image block.
@@ -1905,10 +1913,34 @@ func (r LlmResponse) ToAssistantMessage() Message {
 	}
 }
 
-// DecodeJSON strictly decodes r.Text() into dst with json.Unmarshal (no markdown-fence stripping).
+// finalText is the text of the final answer: without what a model wrote between the calls of a provider's
+// tools before it (spec §4.3).
+func (r LlmResponse) finalText() string {
+	var out strings.Builder
+	afterTool := false
+	for _, block := range r.Content {
+		switch b := block.(type) {
+		case TextBlock:
+			if b.Phase != nil && *b.Phase == "commentary" {
+				continue
+			}
+			if afterTool {
+				out.Reset()
+				afterTool = false
+			}
+			out.WriteString(b.Text)
+		case ProviderToolBlock:
+			afterTool = true
+		case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		}
+	}
+	return out.String()
+}
+
+// DecodeJSON strictly decodes the text of the final answer into dst with json.Unmarshal (no markdown-fence stripping).
 // Fails closed with ErrKindParse on empty, fenced, or malformed JSON.
 func (r LlmResponse) DecodeJSON(dst any) error {
-	text := r.Text()
+	text := r.finalText()
 	if !rawJSONWellFormed([]byte(text)) {
 		return NewParseError("response text is not valid JSON: a string holds a lone surrogate")
 	}
@@ -2158,6 +2190,8 @@ type StreamingChunk interface {
 
 type TextDeltaChunk struct {
 	Text string
+	// Phase is the phase of the text block.
+	Phase *string
 }
 
 // TextStopChunk closes the current text block; sent only when another one follows directly.
@@ -2252,9 +2286,10 @@ func (UpstreamRouteChunk) StreamingChunkKind() string     { return "upstream_rou
 
 func (c TextDeltaChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind string `json:"kind"`
-		Text string `json:"text"`
-	}{Kind: "text_delta", Text: c.Text})
+		Kind  string  `json:"kind"`
+		Text  string  `json:"text"`
+		Phase *string `json:"phase,omitempty"`
+	}{Kind: "text_delta", Text: c.Text, Phase: c.Phase})
 }
 
 func (TextStopChunk) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"text_stop"}`), nil }
@@ -2359,11 +2394,16 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 	}
 	switch kind {
 	case "text_delta":
+		phase, err := decodeOptional[string](raw, "phase")
+		if err != nil {
+			return nil, err
+		}
+		delete(raw, "phase")
 		s, err := decodeChunkString(raw, kind, "text")
 		if err != nil {
 			return nil, err
 		}
-		return TextDeltaChunk{Text: s}, nil
+		return TextDeltaChunk{Text: s, Phase: phase}, nil
 	case "text_stop":
 		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err

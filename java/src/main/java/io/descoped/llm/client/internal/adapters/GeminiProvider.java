@@ -686,7 +686,7 @@ public final class GeminiProvider implements Provider {
     private static Optional<JsonValue> wirePart(
             ContentBlock block, Map<String, String> callNames) {
         return switch (block) {
-            case ContentBlock.Text(var text, _) ->
+            case ContentBlock.Text(var text, _, _) ->
                     Optional.of(JsonValue.objectBuilder().put("text", text).build());
             case ContentBlock.Media media -> Optional.of(blockMedia(media));
             case ContentBlock.Thinking(var text, var signature, _) ->
@@ -1077,8 +1077,8 @@ public final class GeminiProvider implements Provider {
     private static void addPiece(
             List<ContentBlock> content, ContentBlock block, GeminiGrounding grounding) {
         ContentBlock last = content.isEmpty() ? null : content.getLast();
-        if (block instanceof ContentBlock.Text(var text, _)) {
-            if (last instanceof ContentBlock.Text(var open, _)) {
+        if (block instanceof ContentBlock.Text(var text, _, _)) {
+            if (last instanceof ContentBlock.Text(var open, _, _)) {
                 content.set(content.size() - 1, ContentBlock.text(open + text));
                 return;
             }

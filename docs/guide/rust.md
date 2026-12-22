@@ -255,7 +255,7 @@ async fn web_search_example(
             ContentBlock::ProviderTool { data, .. } => {
                 println!("tool: {}", data.get("type").and_then(Value::as_str).unwrap_or("?"));
             }
-            ContentBlock::Text { text, citations } => {
+            ContentBlock::Text { text, citations, .. } => {
                 for source in citations {
                     let (Some(start), Some(end)) = (source.start, source.end) else {
                         continue;
@@ -640,7 +640,7 @@ async fn streaming_example(
     let stream = chat.dispatch_stream(req, cancel).await?;
     let mut deltas = Vec::new();
     let final_reply = collect_stream(stream, |chunk| {
-        if let StreamingChunk::TextDelta { text } = chunk {
+        if let StreamingChunk::TextDelta { text, .. } = chunk {
             deltas.push(text.clone());
         }
     })

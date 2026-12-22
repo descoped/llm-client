@@ -488,18 +488,31 @@ function messageItems(
   const inputItems: unknown[] = [];
   const textPartType = role === "user" ? "input_text" : "output_text";
   let pendingParts: unknown[] = [];
+  let pendingPhase: string | undefined;
   const flushParts = (): void => {
     if (pendingParts.length > 0) {
-      inputItems.push({ type: "message", role, content: pendingParts });
+      inputItems.push({
+        type: "message",
+        role,
+        content: pendingParts,
+        ...(pendingPhase !== undefined ? { phase: pendingPhase } : {}),
+      });
       pendingParts = [];
     }
   };
 
   for (const block of content) {
     switch (block.kind) {
-      case "text":
+      case "text": {
+        // OpenAI asks for the phase of every assistant message back (spec §7).
+        const phase = role === "assistant" ? block.phase : undefined;
+        if (phase !== pendingPhase) {
+          flushParts();
+          pendingPhase = phase;
+        }
         pendingParts.push({ type: textPartType, text: block.text });
         break;
+      }
       case "image":
       case "document":
         pendingParts.push(mediaPart(block));
@@ -822,6 +835,7 @@ class ResponsesOutput {
     if (!Array.isArray(parts)) {
       return;
     }
+    const phase = asNonEmptyString(item["phase"]);
     for (const rawPart of parts) {
       const p = asRecord(rawPart);
       if (p === undefined) {
@@ -831,20 +845,20 @@ class ResponsesOutput {
       if (pType === "output_text") {
         const t = asNonEmptyString(p["text"]);
         if (t !== undefined) {
-          this.content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation)));
+          this.content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation), phase));
         }
       } else if (pType === "refusal") {
-        this.#refusal(p);
+        this.#refusal(p, phase);
       }
     }
   }
 
   /** A refusal, as an item or a message part: its text, and the answer counts as refused. */
-  #refusal(obj: Record<string, unknown>): void {
+  #refusal(obj: Record<string, unknown>, phase?: string): void {
     this.sawRefusal = true;
     const t = asNonEmptyString(obj["refusal"]);
     if (t !== undefined) {
-      this.content.push({ kind: "text", text: t });
+      this.content.push(citedText(t, [], phase));
     }
   }
 
@@ -1026,7 +1040,7 @@ function functionCallStart(item: Record<string, unknown>): StreamingChunk {
 
 class ResponsesStreamTranslator {
   readonly #model: string;
-  readonly #openItems = new Map<number, { kind: string; args: string }>();
+  readonly #openItems = new Map<number, { kind: string; args: string; phase: string | undefined }>();
   /** The output indexes of the open items whose text or summary came in deltas. */
   readonly #streamed = new Set<number>();
   /**
@@ -1128,7 +1142,7 @@ class ResponsesStreamTranslator {
       toolArguments(item["arguments"]);
       chunks.push(functionCallStart(item));
     }
-    this.#openItems.set(idx, { kind: ty, args: "" });
+    this.#openItems.set(idx, { kind: ty, args: "", phase: asNonEmptyString(item["phase"]) });
   }
 
   /**
@@ -1194,7 +1208,7 @@ class ResponsesStreamTranslator {
     this.#sawRefusal ||= whole.sawRefusal;
     for (const [part, block] of whole.content.entries()) {
       if (block.kind === "text" && !isStreamed) {
-        this.#blocks.push(chunks, `${idx}:${part}`, block.text);
+        this.#blocks.push(chunks, `${idx}:${part}`, block.text, block.phase);
         for (const found of block.citations ?? []) {
           chunks.push({ kind: "citation", citation: found });
         }
@@ -1232,7 +1246,8 @@ class ResponsesStreamTranslator {
     const delta = asNonEmptyString(root["delta"]);
     if (delta !== undefined) {
       this.#streamed.add(nonNegIntField(root, "output_index") ?? 0);
-      this.#blocks.push(chunks, partKey(root), delta);
+      const phase = this.#openItems.get(nonNegIntField(root, "output_index") ?? 0)?.phase;
+      this.#blocks.push(chunks, partKey(root), delta, phase);
     }
   }
 

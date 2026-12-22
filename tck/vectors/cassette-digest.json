@@ -1341,6 +1341,56 @@
       "expected_sha256_hex": "20ef784d03ee13e070ae3ddddfc16191a467f476fd714191424e1926d628a071"
     },
     {
+      "id": "vectors/cassette/jcs-text-phase-request",
+      "description": "The phase of a text is part of the digest",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is 2 + 2?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will add them.",
+                "phase": "commentary"
+              },
+              {
+                "kind": "text",
+                "text": "The sum is 4.",
+                "phase": "final_answer"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"What is 2 + 2?\"}],\"role\":\"user\"},{\"content\":[{\"kind\":\"text\",\"phase\":\"commentary\",\"text\":\"I will add them.\"},{\"kind\":\"text\",\"phase\":\"final_answer\",\"text\":\"The sum is 4.\"}],\"role\":\"assistant\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Thanks\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "a26e8841fac55b73d3958ca195748c081da6ff5b25d555b2a6ac3b36311b0ce7"
+    },
+    {
       "id": "vectors/cassette/jcs-tool-result-media-request",
       "description": "The media of a tool result is part of the digest",
       "request": {

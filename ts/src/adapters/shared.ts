@@ -16,6 +16,7 @@ import {
   jsonProblem,
   parseWireJson,
   type StreamingChunk,
+  textDelta,
   type UserLocation,
   writtenAsInteger,
   type ContentBlock,
@@ -420,14 +421,14 @@ export class StreamBlocks {
   #text: string | undefined;
   #thinking: number | undefined;
 
-  /** Adds text of the block `key`, after a `text_stop` when another text block is still open. */
-  push(chunks: StreamingChunk[], key: string, text: string): void {
+  /** Adds text of the block `key`, with its `phase`, after a `text_stop` when another text block is still open. */
+  push(chunks: StreamingChunk[], key: string, text: string, phase?: string): void {
     this.#closeText(chunks);
     if (this.#text !== undefined && this.#text !== key) {
       chunks.push({ kind: "text_stop" });
     }
     this.#text = key;
-    chunks.push({ kind: "text_delta", text });
+    chunks.push(textDelta(text, phase));
   }
 
   isOpen(key: string): boolean {

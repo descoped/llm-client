@@ -1396,6 +1396,7 @@ impl GeminiStreamTranslator {
             self.grounding.add_text(text);
             chunks.push(StreamingChunk::TextDelta {
                 text: text.to_string(),
+                phase: None,
             });
         } else if let Some(part) = p.as_object()
             && is_provider_tool_part(part)

@@ -98,7 +98,7 @@ LlmResponse assembled =
         chat.dispatchStream(request, cancel)
                 .collect(
                         chunk -> {
-                            if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
+                            if (chunk instanceof StreamingChunk.TextDelta(var delta, _)) {
                                 System.out.print(delta);
                             }
                         });

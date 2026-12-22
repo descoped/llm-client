@@ -61,6 +61,13 @@ All notable changes to `descoped/llm-client` are documented here.
   `start` and an `end` ([the specification](spec/v0.3.md#24-canonical-requests--messages)). Only the Gemini API has a
   field for it, so the other providers and Vertex AI refuse it before the call.
 
+- **All five languages:** a `text` block and a `text_delta` chunk have an optional `phase`, which is what OpenAI says
+  the text is: `commentary`, a remark on the way to the answer, or `final_answer`
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). It goes back to OpenAI with the message, as
+  OpenAI asks. It was dropped, and a model that does not get it back can stop early. A Rust pattern or literal of
+  `ContentBlock::Text` and `StreamingChunk::TextDelta` has the new field, and the Java records `ContentBlock.Text` and
+  `StreamingChunk.TextDelta` have one more component.
+
 ### Changed
 
 - **All five languages:** the `anthropic` provider uses Anthropic's API version `2026-10-21`
@@ -115,6 +122,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** `parse_json` reads the JSON of an answer that comes after other text, as it does when a model
+  searches the web first. It joined every text of the response and failed with `parse`. It now leaves out OpenAI's
+  commentary and the text before the last call of a provider's tool
+  ([the specification](spec/v0.3.md#43-llmresponse-projections-message-tool-helpers-direct-factories--collect_stream)).
 - **All five languages:** `validate_dialect` takes what OpenAI, Anthropic and Gemini all take. Checked against
   the three APIs.
   - `type` may be a list, such as `["string", "null"]`, and `minLength`, `maxLength` and a `pattern` without a

@@ -558,6 +558,7 @@ public final class OpenAiResponsesProvider implements Provider {
     private static final String COMPUTER = "computer";
     private static final String FUNCTION_CALL = "function_call";
     private static final String ARGUMENTS = "arguments";
+    private static final String PHASE = "phase";
 
     /** What a {@code computer_call} item asks for, empty when it was cut off. */
     private static Optional<JsonValue.JsonObject> computerInput(JsonValue.JsonObject item) {
@@ -606,19 +607,27 @@ public final class OpenAiResponsesProvider implements Provider {
                     };
             String textPartType = msg.role() == Role.USER ? "input_text" : "output_text";
             List<JsonValue> pendingParts = new ArrayList<>();
+            String pendingPhase = null;
 
             for (ContentBlock block : msg.content()) {
                 switch (block) {
-                    case ContentBlock.Text(var text, _) ->
-                            pendingParts.add(
-                                    JsonValue.objectBuilder()
-                                            .put("type", textPartType)
-                                            .put("text", text)
-                                            .build());
+                    case ContentBlock.Text(var text, _, var blockPhase) -> {
+                        // OpenAI asks for the phase of every assistant message back (spec §7).
+                        String phase = msg.role() == Role.ASSISTANT ? blockPhase : null;
+                        if (!Objects.equals(phase, pendingPhase)) {
+                            flushParts(roleStr, pendingPhase, pendingParts, inputItems);
+                            pendingPhase = phase;
+                        }
+                        pendingParts.add(
+                                JsonValue.objectBuilder()
+                                        .put("type", textPartType)
+                                        .put("text", text)
+                                        .build());
+                    }
                     case ContentBlock.Media media -> pendingParts.add(mediaPart(media));
                     case ContentBlock.ToolUse(var id, _, var input, _, var toolset, _)
                             when AdapterSupport.OPENAI_COMPUTER_CALL.equals(toolset) -> {
-                        flushParts(roleStr, pendingParts, inputItems);
+                        flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                         inputItems.add(
                                 AdapterSupport.startingWith(input)
                                         .put("type", AdapterSupport.OPENAI_COMPUTER_CALL)
@@ -626,7 +635,7 @@ public final class OpenAiResponsesProvider implements Provider {
                                         .build());
                     }
                     case ContentBlock.ToolUse(var id, var name, var input, _, _, var namespace) -> {
-                        flushParts(roleStr, pendingParts, inputItems);
+                        flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                         String args = AdapterSupport.jsonInString(input);
                         JsonValue.JsonObject.Builder item =
                                 JsonValue.objectBuilder()
@@ -643,7 +652,7 @@ public final class OpenAiResponsesProvider implements Provider {
                     case ContentBlock.ToolResult(var toolUseId, _, _, var media, var data)
                             when AdapterSupport.OPENAI_COMPUTER_CALL.equals(
                                     toolsets.get(toolUseId)) -> {
-                        flushParts(roleStr, pendingParts, inputItems);
+                        flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                         inputItems.add(
                                 AdapterSupport.startingWith(data)
                                         .put("type", "computer_call_output")
@@ -653,7 +662,7 @@ public final class OpenAiResponsesProvider implements Provider {
                     }
                     case ContentBlock.ToolResult(
                                     var toolUseId, var output, var isError, var media, var data) -> {
-                        flushParts(roleStr, pendingParts, inputItems);
+                        flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                         JsonValue wireOut =
                                 AdapterSupport.toolResultOutput(
                                         output,
@@ -670,7 +679,7 @@ public final class OpenAiResponsesProvider implements Provider {
                                         .build());
                     }
                     case ContentBlock.Thinking(var text, _, var encrypted) -> {
-                        flushParts(roleStr, pendingParts, inputItems);
+                        flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                         if (text.isEmpty() && encrypted == null) {
                             continue;
                         }
@@ -695,13 +704,13 @@ public final class OpenAiResponsesProvider implements Provider {
                     case ContentBlock.RedactedThinking _ -> {}
                     case ContentBlock.ProviderTool(var provider, var data) -> {
                         if (provider == ProviderKind.OPENAI) {
-                            flushParts(roleStr, pendingParts, inputItems);
+                            flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                             inputItems.add(data);
                         }
                     }
                 }
             }
-            flushParts(roleStr, pendingParts, inputItems);
+            flushParts(roleStr, pendingPhase, pendingParts, inputItems);
         }
 
         JsonValue.JsonObject.Builder body =
@@ -830,14 +839,20 @@ public final class OpenAiResponsesProvider implements Provider {
     }
 
     private static void flushParts(
-            String roleStr, List<JsonValue> parts, List<JsonValue> inputItems) {
+            String roleStr,
+            @Nullable String phase,
+            List<JsonValue> parts,
+            List<JsonValue> inputItems) {
         if (!parts.isEmpty()) {
-            inputItems.add(
+            JsonValue.JsonObject.Builder item =
                     JsonValue.objectBuilder()
                             .put("type", "message")
                             .put("role", roleStr)
-                            .put("content", JsonValue.array(List.copyOf(parts)))
-                            .build());
+                            .put("content", JsonValue.array(List.copyOf(parts)));
+            if (phase != null) {
+                item.put(PHASE, phase);
+            }
+            inputItems.add(item.build());
             parts.clear();
         }
     }
@@ -880,6 +895,7 @@ public final class OpenAiResponsesProvider implements Provider {
     /** Adds a message item's text and refusal parts, and tells whether it has a refusal. */
     private static boolean addMessage(JsonValue.JsonObject item, List<ContentBlock> content) {
         boolean refused = false;
+        String phase = AdapterSupport.nonEmpty(item, PHASE).orElse(null);
         for (JsonValue value : item.getArray("content").map(JsonValue.JsonArray::elements).orElse(List.of())) {
             JsonValue.JsonObject part = value.asObject().orElseGet(JsonValue::emptyObject);
             switch (part.getString("type").orElse("")) {
@@ -894,10 +910,11 @@ public final class OpenAiResponsesProvider implements Provider {
                                                                         part,
                                                                         "annotations",
                                                                         OpenAiResponsesProvider
-                                                                                ::parseAnnotation))));
+                                                                                ::parseAnnotation),
+                                                                phase)));
                 case "refusal" -> {
                     refused = true;
-                    addRefusal(part, content);
+                    addRefusal(part, phase, content);
                 }
                 default -> {
                     // Another kind of part has no text.
@@ -908,9 +925,10 @@ public final class OpenAiResponsesProvider implements Provider {
     }
 
     /** Adds the text of a refusal, an item or a message part, when it has one. */
-    private static void addRefusal(JsonValue.JsonObject refusal, List<ContentBlock> content) {
+    private static void addRefusal(
+            JsonValue.JsonObject refusal, @Nullable String phase, List<ContentBlock> content) {
         AdapterSupport.nonEmpty(refusal, "refusal")
-                .ifPresent(text -> content.add(ContentBlock.text(text)));
+                .ifPresent(text -> content.add(new ContentBlock.Text(text, List.of(), phase)));
     }
 
     /**
@@ -1012,7 +1030,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 }
                 case "refusal" -> {
                     sawRefusal = true;
-                    addRefusal(item, content);
+                    addRefusal(item, null, content);
                 }
                 default -> {
                     if (isProviderToolItem(ty)) {
@@ -1127,6 +1145,9 @@ public final class OpenAiResponsesProvider implements Provider {
         private final Map<Long, String> openItems = new HashMap<>();
         /** The joined argument deltas of each open {@code function_call}, by output index. */
         private final Map<Long, StringBuilder> callArgs = new HashMap<>();
+        /** The {@code phase} of each open message, by output index. */
+        private final Map<Long, String> phases = new HashMap<>();
+
         /** The output indexes of the open items whose text or summary came in deltas. */
         private final Set<Long> streamed = new HashSet<>();
 
@@ -1264,6 +1285,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 long idx, JsonValue.JsonObject item, List<StreamingChunk> chunks) {
             String type = item.getString("type").orElse("");
             openItems.put(idx, type);
+            AdapterSupport.nonEmpty(item, PHASE).ifPresent(phase -> phases.put(idx, phase));
             if (FUNCTION_CALL.equals(type)) {
                 AdapterSupport.toolArguments(item.get(ARGUMENTS));
                 callArgs.put(idx, new StringBuilder());
@@ -1286,6 +1308,7 @@ public final class OpenAiResponsesProvider implements Provider {
         private void itemDone(long idx, JsonValue.JsonObject item, List<StreamingChunk> chunks) {
             String opened = openItems.remove(idx);
             boolean isStreamed = streamed.remove(idx);
+            phases.remove(idx);
             if (isStreamed) {
                 sendBreaks(idx, chunks);
             }
@@ -1312,7 +1335,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 case "refusal" -> {
                     List<ContentBlock> content = new ArrayList<>();
                     sawRefusal = true;
-                    addRefusal(item, content);
+                    addRefusal(item, null, content);
                     textDone(idx, content, isStreamed, chunks);
                 }
                 default -> {
@@ -1391,8 +1414,9 @@ public final class OpenAiResponsesProvider implements Provider {
                 return;
             }
             for (int part = 0; part < content.size(); part++) {
-                if (content.get(part) instanceof ContentBlock.Text(var text, var citations)) {
-                    blocks.push(chunks, new Part(idx, part), text);
+                if (content.get(part) instanceof ContentBlock.Text(
+                        var text, var citations, var phase)) {
+                    blocks.push(chunks, new Part(idx, part), text, phase);
                     for (Citation citation : citations) {
                         chunks.add(new StreamingChunk.CitationChunk(citation));
                     }
@@ -1405,8 +1429,9 @@ public final class OpenAiResponsesProvider implements Provider {
             AdapterSupport.nonEmpty(val, "delta")
                     .ifPresent(
                             delta -> {
-                                streamed.add(outputIndex(val));
-                                blocks.push(chunks, Part.of(val), delta);
+                                long idx = outputIndex(val);
+                                streamed.add(idx);
+                                blocks.push(chunks, Part.of(val), delta, phases.get(idx));
                             });
         }
 

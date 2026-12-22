@@ -357,6 +357,29 @@
       }
     },
     {
+      "id": "vectors/request/err-text-phase-not-a-string",
+      "description": "A phase that is not a string is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "A",
+                "phase": 1
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/err-unknown-key-on-provider-tool-block",
       "description": "A key the provider tool block does not have is refused",
       "request": {
@@ -991,7 +1014,8 @@
                     "end": null,
                     "encrypted": null
                   }
-                ]
+                ],
+                "phase": null
               },
               {
                 "kind": "tool_use",

@@ -644,7 +644,7 @@ public final class AnthropicProvider implements Provider {
     private static Optional<JsonValue> wireBlock(
             Role role, ContentBlock block, Map<String, String> toolsets) {
         return switch (block) {
-            case ContentBlock.Text(var text, var citations) -> {
+            case ContentBlock.Text(var text, var citations, _) -> {
                 JsonValue.JsonObject.Builder wire =
                         JsonValue.objectBuilder().put("type", "text").put("text", text);
                 List<JsonValue> wireCitations = wireCitations(citations);
@@ -943,7 +943,8 @@ public final class AnthropicProvider implements Provider {
                                 new ContentBlock.Text(
                                         t,
                                         AdapterSupport.citations(
-                                                b, "citations", AnthropicProvider::parseCitation)));
+                                                b, "citations", AnthropicProvider::parseCitation),
+                                        null));
             }
             case THINKING -> {
                 String text = b.getString(THINKING).orElse("");

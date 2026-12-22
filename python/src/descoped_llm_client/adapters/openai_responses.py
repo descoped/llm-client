@@ -670,15 +670,25 @@ def _message_items(msg: Message, toolsets: Mapping[str, str]) -> list[dict[str, 
     role, text_part_type = wire_role
     items: list[dict[str, Any]] = []
     pending_parts: list[dict[str, Any]] = []
+    pending_phase: str | None = None
 
     def flush_parts() -> None:
         if pending_parts:
-            items.append({"type": "message", "role": role, "content": list(pending_parts)})
+            items.append(
+                set_options(
+                    type="message", role=role, content=list(pending_parts), phase=pending_phase
+                )
+            )
             pending_parts.clear()
 
     for block in msg.content:
         match block:
             case TextBlock(text=text):
+                # OpenAI asks for the phase of every assistant message back (spec §7).
+                phase = block.phase if msg.role is Role.ASSISTANT else None
+                if phase != pending_phase:
+                    flush_parts()
+                    pending_phase = phase
                 pending_parts.append({"type": text_part_type, "text": text})
             case ImageBlock() | DocumentBlock():
                 pending_parts.append(_media_part(block))
@@ -885,21 +895,22 @@ class _ResponseOutput:
             self._refusal(item)
 
     def _message(self, item: dict[str, Any]) -> None:
+        phase = non_empty_str(item.get("phase"))
         for part in entries(item.get("content")):
             part_type = part.get("type")
             text = part.get("text")
             if part_type == "output_text" and isinstance(text, str) and text:
                 citations = citations_in(part.get("annotations"), _parse_annotation)
-                self.content.append(TextBlock(text=text, citations=citations))
+                self.content.append(TextBlock(text=text, citations=citations, phase=phase))
             elif part_type == "refusal":
-                self._refusal(part)
+                self._refusal(part, phase)
 
-    def _refusal(self, refusal: dict[str, Any]) -> None:
+    def _refusal(self, refusal: dict[str, Any], phase: str | None = None) -> None:
         """A refusal, as a message part or an item of its own."""
         self.saw_refusal = True
         text = non_empty_str(refusal.get("refusal"))
         if text is not None:
-            self.content.append(TextBlock(text=text))
+            self.content.append(TextBlock(text=text, phase=phase))
 
     def _reasoning(self, item: dict[str, Any]) -> None:
         summary_text = "\n".join(
@@ -1040,6 +1051,8 @@ class _ResponsesStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         self._open_items: dict[int, str] = {}
+        # The phase of each open message, by output index.
+        self._phases: dict[int, str | None] = {}
         # The joined argument deltas of each open function_call, by output index.
         self._call_args: dict[int, list[str]] = {}
         # The output indexes of the open items whose text or summary came in deltas.
@@ -1122,6 +1135,7 @@ class _ResponsesStreamTranslator:
         ty = item.get("type")
         ty_str = ty if isinstance(ty, str) else ""
         self._open_items[idx] = ty_str
+        self._phases[idx] = non_empty_str(item.get("phase"))
         if ty_str != "function_call":
             return
         tool_arguments(item.get("arguments"))
@@ -1137,6 +1151,7 @@ class _ResponsesStreamTranslator:
         kind = self._open_items.pop(idx, None) or item.get("type")
         is_streamed = idx in self._streamed
         self._streamed.discard(idx)
+        self._phases.pop(idx, None)
         breaks = self._held_breaks.pop(idx, [])
         if is_streamed:
             chunks.extend(breaks)
@@ -1179,7 +1194,7 @@ class _ResponsesStreamTranslator:
         self._saw_refusal = self._saw_refusal or whole.saw_refusal
         for part, block in enumerate(whole.content):
             if isinstance(block, TextBlock) and not is_streamed:
-                self._blocks.push(chunks, (idx, part), block.text)
+                self._blocks.push(chunks, (idx, part), block.text, block.phase)
                 chunks.extend(CitationChunk(citation=c) for c in block.citations)
             elif isinstance(block, ThinkingBlock):
                 if block.text and not is_streamed:
@@ -1210,8 +1225,9 @@ class _ResponsesStreamTranslator:
         """Text of an answer or of a refusal, in the text block of its part."""
         delta = non_empty_str(val.get("delta"))
         if delta is not None:
-            self._streamed.add(as_nonneg_int(val.get("output_index")))
-            self._blocks.push(chunks, _part_key(val), delta)
+            idx = as_nonneg_int(val.get("output_index"))
+            self._streamed.add(idx)
+            self._blocks.push(chunks, _part_key(val), delta, self._phases.get(idx))
 
     def _function_call_arguments_delta(
         self, val: dict[str, Any], chunks: list[StreamingChunk]

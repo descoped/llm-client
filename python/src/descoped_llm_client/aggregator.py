@@ -114,6 +114,7 @@ class StreamAggregator:
     def __init__(self) -> None:
         self._content: list[ContentBlock] = []
         self._text_buf: list[str] | None = None
+        self._text_phase_buf: str | None = None
         self._citations_buf: list[Citation] = []
         self._thinking_buf: list[str] | None = None
         self._thinking_signature_buf: list[str] | None = None
@@ -127,8 +128,11 @@ class StreamAggregator:
 
     def push(self, chunk: StreamingChunk) -> None:
         match chunk:
-            case TextDeltaChunk(text=text):
+            case TextDeltaChunk(text=text, phase=phase):
                 self._flush_thinking()
+                if phase != self._text_phase_buf:
+                    self._flush_text()
+                    self._text_phase_buf = phase
                 self._text_buf = _extended(self._text_buf, text)
             case TextStopChunk():
                 self._flush_text()
@@ -232,13 +236,15 @@ class StreamAggregator:
         )
 
     def _flush_text(self) -> None:
+        phase = self._text_phase_buf
+        self._text_phase_buf = None
         if self._text_buf is not None:
             text = "".join(self._text_buf)
             citations = tuple(self._citations_buf)
             self._text_buf = None
             self._citations_buf = []
             if text:
-                self._content.append(TextBlock(text=text, citations=citations))
+                self._content.append(TextBlock(text=text, citations=citations, phase=phase))
 
     def _flush_thinking(self) -> None:
         text = "" if self._thinking_buf is None else "".join(self._thinking_buf)

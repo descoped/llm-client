@@ -272,6 +272,7 @@ func (c responsesChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 	translator := &responsesStreamTranslator{
 		model:     req.Model,
 		openItems: make(map[uint64]string),
+		phases:    make(map[uint64]*string),
 		callArgs:  make(map[uint64]*strings.Builder),
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
@@ -596,19 +597,29 @@ func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, erro
 	}
 	var items []any
 	var pendingParts []any
+	var pendingPhase *string
 	flushParts := func() {
 		if len(pendingParts) > 0 {
-			items = append(items, map[string]any{
+			item := map[string]any{
 				"type":    "message",
 				"role":    roleStr,
 				"content": pendingParts,
-			})
+			}
+			if pendingPhase != nil {
+				item["phase"] = *pendingPhase
+			}
+			items = append(items, item)
 			pendingParts = nil
 		}
 	}
 	for _, block := range msg.Content {
 		switch b := block.(type) {
 		case TextBlock:
+			// OpenAI asks for the phase of every assistant message back (spec §7).
+			if msg.Role == RoleAssistant && !equalStrings(b.Phase, pendingPhase) {
+				flushParts()
+				pendingPhase = b.Phase
+			}
 			pendingParts = append(pendingParts, map[string]any{
 				"type": textPartType,
 				"text": b.Text,
@@ -880,7 +891,7 @@ func (o *responsesOutput) addItem(item map[string]any) error {
 	case openAIComputerCall:
 		return o.addComputerCall(item)
 	case "refusal":
-		o.addRefusal(item)
+		o.addRefusal(item, nil)
 	default:
 		if isResponsesProviderTool(ty) {
 			o.content = append(o.content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
@@ -891,6 +902,7 @@ func (o *responsesOutput) addItem(item map[string]any) error {
 
 // addMessage adds a message item's text and refusal parts.
 func (o *responsesOutput) addMessage(item map[string]any) {
+	phase := nonEmptyString(item, "phase")
 	parts, _ := jsonSlice(item, "content")
 	for _, rawPart := range parts {
 		p, ok := rawPart.(map[string]any)
@@ -904,20 +916,21 @@ func (o *responsesOutput) addMessage(item map[string]any) {
 				o.content = append(o.content, TextBlock{
 					Text:      t,
 					Citations: citationsIn(p, "annotations", parseResponsesAnnotation),
+					Phase:     phase,
 				})
 			}
 		case "refusal":
-			o.addRefusal(p)
+			o.addRefusal(p, phase)
 		}
 	}
 }
 
 // addRefusal adds a refusal, an item or a message part; it makes the answer filtered even when its
 // text is empty.
-func (o *responsesOutput) addRefusal(refusal map[string]any) {
+func (o *responsesOutput) addRefusal(refusal map[string]any, phase *string) {
 	o.refused = true
 	if t, ok := jsonString(refusal, "refusal"); ok && t != "" {
-		o.content = append(o.content, TextBlock{Text: t})
+		o.content = append(o.content, TextBlock{Text: t, Phase: phase})
 	}
 }
 
@@ -1098,6 +1111,8 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 type responsesStreamTranslator struct {
 	model     string
 	openItems map[uint64]string
+	// phases holds the phase of each open message, by output index.
+	phases map[uint64]*string
 	// callArgs holds the joined argument deltas of each open function_call, by output index.
 	callArgs map[uint64]*strings.Builder
 	// streamed holds the output indexes of the open items whose text or summary came in deltas.
@@ -1222,6 +1237,7 @@ func (t *responsesStreamTranslator) outputItemAdded(val map[string]any) ([]Strea
 	}
 	ty, _ := jsonString(item, "type")
 	t.openItems[idx] = ty
+	t.phases[idx] = nonEmptyString(item, "phase")
 	if ty != "function_call" {
 		return nil, nil
 	}
@@ -1258,6 +1274,7 @@ func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]Stream
 	}
 	streamed := t.streamed[idx]
 	delete(t.openItems, idx)
+	delete(t.phases, idx)
 	delete(t.streamed, idx)
 	var breaks []StreamingChunk
 	if streamed {
@@ -1279,7 +1296,7 @@ func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]Stream
 	case "message":
 		whole.addMessage(item)
 	case "refusal":
-		whole.addRefusal(item)
+		whole.addRefusal(item, nil)
 	case "reasoning":
 		whole.addReasoning(item)
 	}
@@ -1294,7 +1311,7 @@ func (t *responsesStreamTranslator) contentDone(idx uint64, content []ContentBlo
 	part := uint64(0)
 	for _, block := range content {
 		if text, ok := block.(TextBlock); ok && !streamed {
-			chunks = t.blocks.push(chunks, textBlockKey{idx, part}, text.Text)
+			chunks = t.blocks.pushInPhase(chunks, textBlockKey{idx, part}, text.Text, text.Phase)
 			for _, citation := range text.Citations {
 				chunks = append(chunks, CitationChunk{Citation: citation})
 			}
@@ -1363,7 +1380,8 @@ func (t *responsesStreamTranslator) textDelta(val map[string]any) []StreamingChu
 		return nil
 	}
 	t.markStreamed(val)
-	return t.blocks.push(nil, responsesPart(val), delta)
+	idx, _ := jsonUint64(val, "output_index")
+	return t.blocks.pushInPhase(nil, responsesPart(val), delta, t.phases[idx])
 }
 
 // annotationAdded is the citation of an annotation on a text part that is still open.

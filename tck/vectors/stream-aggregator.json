@@ -1065,6 +1065,77 @@
       }
     },
     {
+      "id": "vectors/aggregator/text-phase",
+      "description": "Deltas of the same phase are one text block, and a change of phase starts another",
+      "chunks": [
+        {
+          "kind": "text_delta",
+          "text": "I will ",
+          "phase": "commentary"
+        },
+        {
+          "kind": "text_delta",
+          "text": "look.",
+          "phase": "commentary"
+        },
+        {
+          "kind": "text_delta",
+          "text": "1.100",
+          "phase": "final_answer"
+        },
+        {
+          "kind": "text_delta",
+          "text": ".1",
+          "phase": "final_answer"
+        },
+        {
+          "kind": "text_delta",
+          "text": " Done."
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 6,
+            "cached_tokens": 0
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I will look.",
+              "phase": "commentary"
+            },
+            {
+              "kind": "text",
+              "text": "1.100.1",
+              "phase": "final_answer"
+            },
+            {
+              "kind": "text",
+              "text": " Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 6,
+            "cached_tokens": 0
+          },
+          "model_id": ""
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/unsigned-thinking-before-provider-tool-and-redacted-thinking",
       "description": "A provider_tool block and a redacted_thinking block come after the text and reasoning received before them",
       "chunks": [
