@@ -143,7 +143,8 @@ public final class StreamAggregator {
                     }
                     if (!(parsed instanceof JsonValue.JsonObject obj)) {
                         throw new AggregatorError.InvalidToolArgs(
-                                        "tool input must be a JSON object, got " + parsed)
+                                        "tool input must be a JSON object, got "
+                                                + parsed.getClass().getSimpleName())
                                 .toException();
                     }
                     input = obj;

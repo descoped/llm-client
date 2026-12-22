@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import assert_never
 
 from descoped_llm_client.credential import (
@@ -27,6 +28,16 @@ from descoped_llm_client.error import (
     TransientErrorDetail,
     UpstreamTimeoutErrorDetail,
 )
+
+
+@dataclass(slots=True)
+class _Place:
+    """The next occurrence of a secret in a text, ``-1`` when there is none."""
+
+    at: int
+    length: int
+    secret: bytearray = field(repr=False)
+    redacted: bytes
 
 
 class Secrets:
@@ -108,20 +119,21 @@ class Secrets:
         data = text.encode("utf-8", "surrogatepass")
         out = bytearray()
         kept = 0
-        while True:
-            # The first occurrence of any secret, and of those that start there the longest.
-            found: tuple[int, int, bytes] | None = None
-            for secret, redacted in self._secrets:
-                if not secret:
-                    continue  # wiped just now, by a close from another thread
-                at = data.find(secret, kept)
-                if at >= 0 and (found is None or at < found[0]):
-                    found = (at, at + len(secret), redacted)
-            if found is None:
-                break
-            start, end, redacted = found
-            out += data[kept:start] + redacted
-            kept = end
+        # Where each secret is next; one is searched again only once the text up to there is done.
+        ahead = [
+            _Place(data.find(secret), len(secret), secret, redacted)
+            for secret, redacted in self._secrets
+            if secret
+        ]
+        while ahead := [place for place in ahead if place.at >= 0]:
+            # The first, and of those that start there the longest: the secrets are in that order.
+            first = min(ahead, key=lambda place: place.at)
+            out += data[kept : first.at] + first.redacted
+            kept = first.at + first.length
+            for place in ahead:
+                if place.at < kept:
+                    # A close from another thread can have emptied the secret just now.
+                    place.at = data.find(place.secret, kept) if place.secret else -1
         if kept == 0:
             return text
         return (out + data[kept:]).decode("utf-8", "surrogatepass")

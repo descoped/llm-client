@@ -216,7 +216,7 @@ async def test_transport_failure_keeps_no_request_in_the_chain(
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_a_speech_answer_nested_too_deep_for_the_parser_is_parse(streaming: bool) -> None:
     async def nested(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        await reader.readuntil(b"\r\n\r\n")
+        await _read_request(reader)
         body = b"[" * 200_000 + b"]" * 200_000
         head = f"content-type: application/json\r\ncontent-length: {len(body)}\r\n\r\n"
         writer.write(b"HTTP/1.1 200 OK\r\n" + head.encode() + body)

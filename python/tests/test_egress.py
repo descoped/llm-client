@@ -19,8 +19,11 @@ import httpx
 import pytest
 
 from descoped_llm_client import (
+    AttemptEndEvent,
     AttemptOutcome,
+    CallEndEvent,
     CallInfo,
+    CallOutcome,
     CancellationToken,
     Chat,
     ClientOptions,
@@ -34,6 +37,7 @@ from descoped_llm_client import (
     request_digest,
 )
 from descoped_llm_client.egress import PermitGuard, ResponseStream, StreamHead, cancel_or
+from descoped_llm_client.observed import ObservedStream
 
 ANSWER = json.dumps(
     {
@@ -391,3 +395,40 @@ async def test_a_recorder_digests_the_request_as_it_was_when_the_call_began() ->
             assert [entry.request_digest for entry in recorder.into_cassette("s").entries] == [
                 digest
             ]
+
+
+class _Outcomes:
+    def __init__(self) -> None:
+        self.ended: list[CallOutcome] = []
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        pass
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        self.ended.append(event.outcome)
+
+
+async def test_a_read_that_starts_while_the_stream_closes_leaves_the_call_abandoned() -> None:
+    def handle(conn: socket.socket) -> None:
+        _read_request(conn)
+        conn.sendall(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+            + FIRST_CHUNK
+        )
+        conn.recv(1)  # Silent until the client closes the connection.
+
+    observer = _Outcomes()
+    with _server(handle) as base_url:
+        async with openai_compatible(
+            base_url, options=ClientOptions(observer=observer)
+        ) as provider:
+            chat = provider.chat()
+            assert chat is not None
+            stream = await chat.dispatch_stream(REQUEST)
+            assert isinstance(stream, ObservedStream)
+            async for chunk in stream:
+                if chunk.kind == "text_delta":
+                    break
+            _, read = await asyncio.gather(stream.aclose(), anext(stream), return_exceptions=True)
+    assert isinstance(read, StopAsyncIteration)
+    assert observer.ended == [CallOutcome.ABANDONED]

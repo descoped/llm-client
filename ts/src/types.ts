@@ -597,6 +597,17 @@ export function parseJson(text: string): unknown {
 }
 
 /**
+ * What `parseJson` and `parseWireJson` refused, in words. The message of a `SyntaxError` quotes a piece of the text,
+ * which can be a part of a key the vendor repeats (spec §2.6): it is left out.
+ */
+export function jsonProblem(err: unknown): string {
+  if (err instanceof SyntaxError) {
+    return "the text is not valid JSON";
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
  * Parses a vendor body or an SSE event's data like `parseJson`, and also records each whole number
  * written with a fraction or an exponent (`12.0`, `1e2`), so `writtenAsInteger` can refuse it as a
  * count (spec §7).
@@ -674,9 +685,7 @@ export function responseParseJson(resp: LlmResponse): JsonValue {
   try {
     return parseJson(raw) as JsonValue;
   } catch (err) {
-    throw LlmClientError.parse(
-      `invalid JSON in response text: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw LlmClientError.parse(`invalid JSON in response text: ${jsonProblem(err)}`);
   }
 }
 

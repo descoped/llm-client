@@ -52,8 +52,11 @@ abstract class ObservedStream<C> {
             throw ex;
         }
         if (item.isEmpty()) {
-            finished = true;
-            call.endOk(usage);
+            // The end a read finds because the stream is being closed is not the answer's.
+            if (!closing) {
+                finished = true;
+                call.endOk(usage);
+            }
             return item;
         }
         C chunk = item.get();

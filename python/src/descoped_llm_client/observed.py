@@ -200,7 +200,9 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         try:
             chunk = await self._inner.__anext__()
         except StopAsyncIteration:
-            self._call.finish(CallOutcome.OK, ttft=self._ttft, usage=self._usage)
+            # The end a read finds because the stream is being closed is not the answer's.
+            if not self._closing:
+                self._call.finish(CallOutcome.OK, ttft=self._ttft, usage=self._usage)
             raise
         except BaseException as exc:
             # A read that ends because another task closed the stream does not report an error.

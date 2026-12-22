@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.descoped.llm.client.egress.RetryContext;
 import io.descoped.llm.client.egress.RetryDecision;
 import io.descoped.llm.client.egress.RetryPolicy;
+import io.descoped.llm.client.error.AggregatorException;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
@@ -21,6 +22,7 @@ import io.descoped.llm.client.limiter.CallInfo;
 import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.limiter.Permit;
 import io.descoped.llm.client.streaming.ChunkStream;
+import io.descoped.llm.client.streaming.StreamAggregator;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.io.EOFException;
 import java.io.IOException;
@@ -493,6 +495,29 @@ class RepeatedSecretTest {
             assertEquals(
                     new LlmProviderError.Cancelled(),
                     secrets.clean(new LlmProviderError.Parse("sent " + KEY)));
+        }
+    }
+
+    /** The aggregator knows no secret, so its error quotes nothing of the arguments (spec §4.2). */
+    @Test
+    void anErrorAboutToolArgumentsQuotesNoneOfThem() {
+        for (String args :
+                List.of(
+                        "\"" + KEY + "\"",
+                        "[\"" + KEY + "\"]",
+                        KEY,
+                        "{\"a\":" + KEY + "}",
+                        "{\"a\":\"" + KEY,
+                        "{}" + KEY,
+                        "\"4711\"")) {
+            StreamAggregator aggregator = new StreamAggregator();
+            aggregator.push(new StreamingChunk.ToolUseStart("t", "f", null, null));
+            aggregator.push(new StreamingChunk.ToolUseDelta(args));
+            StreamingChunk stop = new StreamingChunk.ToolUseStop();
+            AggregatorException ex = assertThrows(AggregatorException.class, () -> aggregator.push(stop));
+            for (String piece : List.of(KEY.substring(0, 4), "key-", "4711")) {
+                assertFalse(ex.getMessage().contains(piece), () -> args + ": " + ex.getMessage());
+            }
         }
     }
 }

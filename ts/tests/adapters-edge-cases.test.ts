@@ -796,6 +796,38 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     );
   }, 5_000);
 
+  it("reports a stream closed while two reads wait as abandoned, once", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n');
+      },
+      async (baseUrl) => {
+        const outcomes: string[] = [];
+        const profile = ProviderProfile.create({
+          id: "local",
+          kind: "openai_compatible",
+          base_url: baseUrl,
+        });
+        using provider = createProvider(profile, null, {
+          observer: { onAttemptEnd: () => {}, onCallEnd: (event) => outcomes.push(event.outcome) },
+        });
+        const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] });
+        const iterator = (await provider.chat!.dispatchStream(request))[Symbol.asyncIterator]();
+        for (let chunk = await iterator.next(); chunk.value?.kind !== "text_delta"; chunk = await iterator.next()) {
+          // Up to the text, after which the server is silent.
+        }
+        const reads = Promise.allSettled([iterator.next(), iterator.next()]);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await iterator.return!();
+        const [first, second] = await reads;
+        expect(first.status).toBe("rejected");
+        expect(second).toEqual({ status: "fulfilled", value: { done: true, value: undefined } });
+        expect(outcomes).toEqual(["abandoned"]);
+      },
+    );
+  }, 5_000);
+
   it("reads the first of repeated headers as the delay hint", () => {
     expect(parseDelayHint({ "retry-after": ["3", "60"] }, 0)).toBe(3_000);
     expect(parseDelayHint({ "Retry-After-Ms": ["250", "9"], "Retry-After": "1" }, 0)).toBe(250);
