@@ -169,6 +169,10 @@ function nodeViolation(
   if (isRoot && node["type"] !== "object") {
     return "the root must be an object schema with type 'object'";
   }
+  const invalid = (isRoot ? rootViolation(node) : undefined) ?? annotationViolation(node);
+  if (invalid !== undefined) {
+    return invalid;
+  }
   const keys = Object.keys(node)
     .filter((key) => !(isRoot && DIALECT_ROOT_KEYS.has(key)))
     .sort(compareCodePoints);
@@ -200,6 +204,31 @@ function nodeViolation(
     return "a schema node must have a type, an enum, an anyOf or a $ref";
   }
   return valuesViolation(node, types) ?? typedViolation(node, types);
+}
+
+/** The values of the keywords that only the root has. */
+function rootViolation(root: SchemaNode): string | undefined {
+  for (const key of ["$defs", "definitions"]) {
+    if (Object.hasOwn(root, key) && !isPlainObject(root[key])) {
+      return `${key} must be a JSON object of schemas`;
+    }
+  }
+  for (const key of ["$schema", "$id"]) {
+    if (Object.hasOwn(root, key) && typeof root[key] !== "string") {
+      return `${key} must be a string`;
+    }
+  }
+  return undefined;
+}
+
+/** The values of the annotations; a `default` is any value. */
+function annotationViolation(node: SchemaNode): string | undefined {
+  for (const key of ["title", "description"]) {
+    if (Object.hasOwn(node, key) && typeof node[key] !== "string") {
+      return `${key} must be a string`;
+    }
+  }
+  return Object.hasOwn(node, "examples") && !Array.isArray(node["examples"]) ? "examples must be a list" : undefined;
 }
 
 function isDialectKeyword(types: readonly string[], key: string): boolean {
@@ -258,6 +287,12 @@ function typedViolation(node: SchemaNode, types: readonly string[]): string | un
   if (Object.hasOwn(node, "minItems") && node["minItems"] !== 0 && node["minItems"] !== 1) {
     return "minItems must be 0 or 1 in cross-provider dialect";
   }
+  for (const key of ["minLength", "maxLength"]) {
+    const length = node[key];
+    if (Object.hasOwn(node, key) && !(Number.isSafeInteger(length) && Number(length) >= 0)) {
+      return `${key} must be a whole number of 0 or more`;
+    }
+  }
   const format = node["format"];
   if (Object.hasOwn(node, "format") && !(typeof format === "string" && ALLOWED_FORMATS.has(format))) {
     return `unsupported string format ${JSON.stringify(format)}`;
@@ -297,12 +332,15 @@ function isPlainValue(value: unknown, types: readonly string[]): boolean {
   if (value !== null && typeof value === "object") {
     return false;
   }
-  return (
-    types.length === 0 ||
-    types.some((type) =>
-      type === "null" ? value === null : type === "integer" ? Number.isInteger(value) : typeof value === type,
-    )
-  );
+  return types.length === 0 || types.some((type) => isOfType(value, type));
+}
+
+/** Whether a plain value is of a JSON Schema type. JavaScript's `typeof null` is `"object"`. */
+function isOfType(value: unknown, type: string): boolean {
+  if (value === null) {
+    return type === "null";
+  }
+  return type === "integer" ? Number.isInteger(value) : typeof value === type;
 }
 
 function isPlainEnum(values: unknown, types: readonly string[]): boolean {

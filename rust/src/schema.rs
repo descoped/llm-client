@@ -159,6 +159,22 @@ fn is_dialect_keyword(types: &[&str], key: &str) -> bool {
         })
 }
 
+/// The values of the keywords that only the root has.
+fn check_dialect_root(root: &Map<String, Value>) -> Result<(), DialectViolation> {
+    let refuse = |reason: String| Err(DialectViolation::new("", reason));
+    for key in ["$defs", "definitions"] {
+        if root.get(key).is_some_and(|value| !value.is_object()) {
+            return refuse(format!("{key} must be a JSON object of schemas"));
+        }
+    }
+    for key in ["$schema", "$id"] {
+        if root.get(key).is_some_and(|value| !value.is_string()) {
+            return refuse(format!("{key} must be a string"));
+        }
+    }
+    Ok(())
+}
+
 /// A node's own keywords, which the traversal checks before it walks the node's children (`spec/v0.3.md` §5.2).
 fn check_dialect_node(
     obj: &Map<String, Value>,
@@ -176,11 +192,23 @@ fn check_dialect_node(
         })
     };
 
+    if is_root {
+        check_dialect_root(obj)?;
+    }
+
     if let Some(target) = obj.get("$ref") {
         if let Some(key) = keys().find(|key| *key != "$ref") {
             return refuse(format!("keyword '{key}' is not allowed beside $ref"));
         }
         return check_dialect_ref(target, path, defs);
+    }
+    for key in ["title", "description"] {
+        if obj.get(key).is_some_and(|value| !value.is_string()) {
+            return refuse(format!("{key} must be a string"));
+        }
+    }
+    if obj.get("examples").is_some_and(|value| !value.is_array()) {
+        return refuse("examples must be a list".into());
     }
 
     if let Some(branches) = obj.get("anyOf") {
@@ -221,6 +249,11 @@ fn check_dialect_node(
         .is_some_and(|n| !matches!(n.as_u64(), Some(0 | 1)))
     {
         return refuse("minItems must be 0 or 1 in cross-provider dialect".into());
+    }
+    for key in ["minLength", "maxLength"] {
+        if obj.get(key).is_some_and(|value| !value.is_u64()) {
+            return refuse(format!("{key} must be a whole number of 0 or more"));
+        }
     }
     if let Some(format) = obj.get("format")
         && !format

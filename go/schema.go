@@ -184,6 +184,14 @@ func (w *dialectWalk) nodeViolation(obj map[string]any, isRoot bool) string {
 	if ty, _ := obj["type"].(string); isRoot && ty != "object" {
 		return "the root must be an object schema with type \"object\""
 	}
+	if isRoot {
+		if reason := rootViolation(obj); reason != "" {
+			return reason
+		}
+	}
+	if reason := annotationViolation(obj); reason != "" {
+		return reason
+	}
 	// keyOutside is the node's first keyword in code-point order that allowed does not take.
 	keyOutside := func(allowed func(key string) bool) (string, bool) {
 		for _, key := range sortedMapKeys(obj) {
@@ -222,6 +230,40 @@ func (w *dialectWalk) nodeViolation(obj map[string]any, isRoot bool) string {
 		return reason
 	}
 	return typedViolation(obj, types)
+}
+
+// rootViolation checks the values of the keywords that only the root has.
+func rootViolation(root map[string]any) string {
+	for _, key := range []string{"$defs", "definitions"} {
+		if value, exists := root[key]; exists {
+			if _, ok := value.(map[string]any); !ok {
+				return key + " must be a JSON object of schemas"
+			}
+		}
+	}
+	return firstNotString(root, "$schema", "$id")
+}
+
+// annotationViolation checks the values of the annotations; a default is any value.
+func annotationViolation(obj map[string]any) string {
+	if examples, exists := obj["examples"]; exists {
+		if _, ok := examples.([]any); !ok {
+			return "examples must be a list"
+		}
+	}
+	return firstNotString(obj, "title", "description")
+}
+
+// firstNotString says which of the keys has a value that is not a string; "" when none.
+func firstNotString(obj map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, exists := obj[key]; exists {
+			if _, ok := value.(string); !ok {
+				return key + " must be a string"
+			}
+		}
+	}
+	return ""
 }
 
 func isAnnotation(key string) bool {
@@ -308,6 +350,13 @@ func typedViolation(obj map[string]any, types []string) string {
 	if minItems, exists := obj["minItems"]; exists {
 		if n, ok := asNonNegInt(minItems); !ok || n > 1 {
 			return "minItems must be 0 or 1 in cross-provider dialect"
+		}
+	}
+	for _, key := range []string{"minLength", "maxLength"} {
+		if length, exists := obj[key]; exists {
+			if _, ok := asNonNegInt(length); !ok {
+				return key + " must be a whole number of 0 or more"
+			}
 		}
 	}
 	if format, exists := obj["format"]; exists && !isAllowedFormat(format) {

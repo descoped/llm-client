@@ -65,8 +65,9 @@ of types:
 }
 ```
 
-How large a schema may be is left to the vendor, since it differs between the models of one vendor. One that refuses the
-size answers with a `400`, which is a `status` error.
+The function does not check the size of a schema, because the limit differs between the models of one vendor. It also
+does not check whether a `pattern` is a valid regular expression, or whether any value can meet all the keywords of a
+node. A vendor that refuses such a schema answers with a `status` error.
 
 On failure, `validate_dialect` reports the first depth-first `DialectViolation` with `path` (an RFC 6901 JSON Pointer,
 or `""` for the root) and `reason`. Properties and root `$defs` entries are walked in code-point order of their names,

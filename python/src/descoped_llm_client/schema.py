@@ -196,6 +196,9 @@ def _node_violation(node: Mapping[str, Any], is_root: bool, defs: dict[str, Any]
     """What the dialect refuses in a node's own keywords, without the schemas below it."""
     if is_root and node.get("type") != "object":
         return "the root must be an object schema with type 'object'"
+    invalid = (_root_violation(node) if is_root else None) or _annotation_violation(node)
+    if invalid is not None:
+        return invalid
     keys = sorted(str(key) for key in node if not (is_root and key in _DIALECT_ROOT_KEYS))
     if "$ref" in node:
         beside = next((key for key in keys if key != "$ref"), None)
@@ -220,6 +223,27 @@ def _node_violation(node: Mapping[str, Any], is_root: bool, defs: dict[str, Any]
     if not types and "enum" not in node:
         return "a schema node must have a type, an enum, an anyOf or a $ref"
     return _values_violation(node, types) or _typed_violation(node, types)
+
+
+def _root_violation(root: Mapping[str, Any]) -> str | None:
+    """The values of the keywords that only the root has."""
+    for key in _DEFINITION_CONTAINERS:
+        if key in root and not isinstance(root[key], Mapping):
+            return f"{key} must be a JSON object of schemas"
+    for key in ("$schema", "$id"):
+        if key in root and not isinstance(root[key], str):
+            return f"{key} must be a string"
+    return None
+
+
+def _annotation_violation(node: Mapping[str, Any]) -> str | None:
+    """The values of the annotations; a `default` is any value."""
+    for key in ("title", "description"):
+        if key in node and not isinstance(node[key], str):
+            return f"{key} must be a string"
+    if "examples" in node and not isinstance(node["examples"], list):
+        return "examples must be a list"
+    return None
 
 
 def _ref_violation(target: Any, defs: dict[str, Any]) -> str | None:
@@ -265,8 +289,11 @@ def _typed_violation(node: Mapping[str, Any], types: list[str]) -> str | None:
         )
     if "array" in types and "items" not in node:
         return "array schema must have items"
-    if "minItems" in node and not _is_zero_or_one(node["minItems"]):
+    if "minItems" in node and not (_is_count(node["minItems"]) and node["minItems"] <= 1):
         return "minItems must be 0 or 1 in cross-provider dialect"
+    for key in ("minLength", "maxLength"):
+        if key in node and not _is_count(node[key]):
+            return f"{key} must be a whole number of 0 or more"
     fmt = node.get("format")
     if "format" in node and not (isinstance(fmt, str) and fmt in _ALLOWED_FORMATS):
         return f"unsupported string format {fmt!r}"
@@ -278,8 +305,8 @@ def _typed_violation(node: Mapping[str, Any], types: list[str]) -> str | None:
     return None
 
 
-def _is_zero_or_one(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value in (0, 1)
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _read_pattern(pattern: str) -> tuple[set[str], str]:

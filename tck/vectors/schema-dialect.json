@@ -2050,6 +2050,129 @@
       "expected": { "ok": true }
     },
     {
+      "id": "vectors/schema/dialect-err-cycle-through-a-default",
+      "description": "Anthropic follows a $ref in a default: one to the definition that holds it is a cycle",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "$ref": "#/$defs/link" } },
+        "$defs": { "link": { "type": "string", "default": { "$ref": "#/$defs/link" } } }
+      },
+      "expected": { "ok": false, "path": "/$defs/link" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-defs-not-an-object",
+      "description": "OpenAI and Gemini refuse $defs that is a list",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string" } },
+        "$defs": []
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-schema-uri-not-a-string",
+      "description": "Anthropic refuses a $schema that is no string",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string" } },
+        "$schema": 2020
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-min-length-string",
+      "description": "Every vendor refuses a minLength written as a string",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string", "minLength": "1" } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-max-length-negative",
+      "description": "Every vendor refuses a length below 0",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string", "maxLength": -1 } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-title-not-a-string",
+      "description": "Every vendor refuses a title that is no string",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string", "title": 5 } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-description-beside-any-of-not-a-string",
+      "description": "An annotation keeps its type beside an anyOf too",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "description": 5, "anyOf": [{ "type": "string" }, { "type": "null" }] } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-examples-not-a-list",
+      "description": "OpenAI and Anthropic refuse examples that is no list",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string", "examples": "Oslo" } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-enum-null-on-object",
+      "description": "null is not of type object",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "object", "additionalProperties": false, "properties": {}, "enum": [null] } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-const-null-on-object",
+      "description": "null is not of type object",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "object", "additionalProperties": false, "properties": {}, "const": null } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
       "id": "vectors/schema/openai-strict-conformant-true",
       "description": "Strict OpenAI tool schema with all properties required and additionalProperties: false returns true",
       "operation": "is_strict_conformant",
@@ -3368,6 +3491,18 @@
         "additionalProperties": false,
         "required": ["kind"],
         "properties": { "kind": { "type": "string", "const": 1 } }
+      },
+      "expected": { "strict": false }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-const-null-on-object",
+      "description": "null is not of type object",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "object", "additionalProperties": false, "properties": {}, "const": null } }
       },
       "expected": { "strict": false }
     },

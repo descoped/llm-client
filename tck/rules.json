@@ -1461,7 +1461,7 @@
     { "section": "5.1.1", "digest": "ed73b6780afa", "text": "- Both lists MUST be deduplicated and sorted by Unicode code point.", "rules": [
       {"rule": "Both lists MUST be deduplicated and sorted by Unicode code", "cases": ["vectors/reconcile/sorted-and-deduplicated", "vectors/reconcile/sorted-by-code-point"]}
     ] },
-    { "section": "5.2", "digest": "15ddc9112dbf", "text": "`validate_dialect(schema)` checks a schema meant for several providers against t", "rules": [
+    { "section": "5.2", "digest": "b07dadad535b", "text": "`validate_dialect(schema)` checks a schema meant for several providers against t", "rules": [
       {"rule": "The schema of a `json_schema` goes out as the caller wrote it", "cases": ["wire/openai-responses/json-schema-outside-the-dialect", "wire/gemini/json-schema-outside-the-dialect", "wire/openai-chat/json-schema-outside-the-dialect", "wire/openrouter/json-schema-outside-the-dialect"]},
       {"rule": "and a provider that does not take it answers with its own `400`, a `status` error", "cases": ["wire/anthropic/err-400-schema-keyword"]},
       {"rule": "The function never mutates or polyfills schemas.", "cases": ["wire/anthropic/schema-keys-in-the-given-order", "wire/openai-chat/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order", "wire/openai-responses/schema-keys-in-the-given-order", "wire/openrouter/schema-keys-in-the-given-order"]},
@@ -1469,14 +1469,16 @@
       {"rule": "The traversal checks a node's own keywords, then walks its", "cases": ["vectors/schema/dialect-err-own-keywords-before-properties", "vectors/schema/dialect-err-properties-before-defs", "vectors/schema/dialect-err-first-violation-in-code-point-order", "vectors/schema/dialect-err-first-violation-in-defs-name-order", "vectors/schema/dialect-err-first-violation-in-property-name-order"]},
       {"rule": "Recursive `$ref` cycles are checked before the traversal: the root's", "cases": ["vectors/schema/dialect-err-cycle-before-traversal", "vectors/schema/dialect-err-cycle-reported-in-code-point-order", "vectors/schema/dialect-err-recursive-ref-cycle", "vectors/schema/dialect-err-recursive-ref-through-property-named-definitions", "vectors/schema/dialect-err-recursive-ref-through-property-named-defs"]},
       {"rule": "The traversal checks a node's own keywords, then walks its `properties` entries in code-point order", "cases": ["vectors/schema/dialect-err-own-keywords-before-properties", "vectors/schema/dialect-err-first-violation-in-code-point-order", "vectors/schema/dialect-err-first-violation-in-defs-name-order", "vectors/schema/dialect-err-first-violation-in-property-name-order", "vectors/schema/dialect-err-properties-before-defs"]},
-      {"rule": "Recursive `$ref` cycles are checked before the traversal", "cases": ["vectors/schema/dialect-err-cycle-before-traversal", "vectors/schema/dialect-err-cycle-reported-in-code-point-order"]}
+      {"rule": "Recursive `$ref` cycles are checked before the traversal", "cases": ["vectors/schema/dialect-err-cycle-before-traversal", "vectors/schema/dialect-err-cycle-reported-in-code-point-order"]},
+      {"rule": "A `$ref` in a value, such as a `default`, counts too, because Anthropic follows it.", "cases": ["vectors/schema/dialect-err-cycle-through-a-default"]}
     ] },
     { "section": "5.2", "digest": "e9c08a8d66d0", "text": "A schema passes when it is built from the following and nothing else:", "rules": [
       {"rule": "A schema passes when it is built from the following and nothing else", "cases": ["vectors/schema/dialect-valid-nested-object", "vectors/schema/dialect-err-keyword-nullable"]}
     ] },
-    { "section": "5.2", "digest": "3e59f75e2072", "text": "- **The root** is an object schema: its `type` is `\"object\"`. It alone may also ", "rules": [
+    { "section": "5.2", "digest": "7ac59347fdd2", "text": "- **The root** is an object schema: its `type` is `\"object\"`. It alone may also ", "rules": [
       {"rule": "its `type` is `\"object\"`", "cases": ["vectors/schema/dialect-err-root-array", "vectors/schema/dialect-err-root-any-of"]},
-      {"rule": "It alone may also have `$defs`, `definitions`, `$schema` and `$id`.", "cases": ["vectors/schema/dialect-valid-root-schema-and-id", "vectors/schema/dialect-valid-ref-into-definitions", "vectors/schema/dialect-err-defs-below-the-root", "vectors/schema/dialect-err-disallowed-keyword-in-definitions"]}
+      {"rule": "It alone may also have `$defs`, `definitions`, `$schema` and `$id`.", "cases": ["vectors/schema/dialect-valid-root-schema-and-id", "vectors/schema/dialect-valid-ref-into-definitions", "vectors/schema/dialect-err-defs-below-the-root", "vectors/schema/dialect-err-disallowed-keyword-in-definitions"]},
+      {"rule": "The first two are JSON objects of schemas, the other two strings.", "cases": ["vectors/schema/dialect-err-defs-not-an-object", "vectors/schema/dialect-err-schema-uri-not-a-string"]}
     ] },
     { "section": "5.2", "digest": "4094ace78ad8", "text": "- **Every schema node** is a JSON object that says what it holds: it has a `$ref", "rules": [
       {"rule": "is a JSON object that says what it holds", "cases": ["vectors/schema/dialect-err-boolean-schema", "vectors/schema/dialect-err-node-without-type", "vectors/schema/dialect-err-node-of-annotations"]}
@@ -1499,10 +1501,10 @@
     { "section": "5.2", "digest": "4d16bf7d04af", "text": "- **`enum`** is a non-empty list of strings, numbers, booleans and `null`. A `ty", "rules": [
       {"rule": "is a non-empty list of strings, numbers, booleans and `null`", "cases": ["vectors/schema/dialect-err-enum-empty", "vectors/schema/dialect-err-enum-of-objects", "vectors/schema/dialect-valid-enum-values"]},
       {"rule": "A `type` beside it is one name and not a list", "cases": ["vectors/schema/dialect-err-enum-beside-type-list", "vectors/schema/dialect-valid-nullable-choice"]},
-      {"rule": "every value is of that type", "cases": ["vectors/schema/dialect-err-enum-value-of-other-type", "vectors/schema/dialect-err-enum-fraction-in-integer", "vectors/schema/dialect-valid-enum-numbers"]}
+      {"rule": "every value is of that type", "cases": ["vectors/schema/dialect-err-enum-value-of-other-type", "vectors/schema/dialect-err-enum-null-on-object", "vectors/schema/dialect-err-enum-fraction-in-integer", "vectors/schema/dialect-valid-enum-numbers"]}
     ] },
     { "section": "5.2", "digest": "07309de89a88", "text": "- **`const`** is one such value. It needs a `type` beside it, which is one name,", "rules": [
-      {"rule": "It needs a `type` beside it, which is one name, and the value is of that type.", "cases": ["vectors/schema/dialect-err-const-without-type", "vectors/schema/dialect-err-const-beside-type-list", "vectors/schema/dialect-err-const-value-of-other-type", "vectors/schema/dialect-valid-annotations-and-values"]}
+      {"rule": "It needs a `type` beside it, which is one name, and the value is of that type.", "cases": ["vectors/schema/dialect-err-const-without-type", "vectors/schema/dialect-err-const-beside-type-list", "vectors/schema/dialect-err-const-value-of-other-type", "vectors/schema/dialect-err-const-null-on-object", "vectors/schema/dialect-valid-annotations-and-values"]}
     ] },
     { "section": "5.2", "digest": "877181d86f27", "text": "- **An object** (a `type` that is or lists `object`) has `additionalProperties: ", "rules": [
       {"rule": "has `additionalProperties: false`", "cases": ["vectors/schema/dialect-err-missing-additional-properties", "vectors/schema/dialect-err-additional-properties-schema", "vectors/schema/dialect-err-additional-properties-true", "vectors/schema/dialect-err-type-list-open-object", "vectors/schema/dialect-valid-type-list-closed-object"]},
@@ -1512,24 +1514,26 @@
     { "section": "5.2", "digest": "4d51b0e5003d", "text": "- **An array** has `items`, one schema, and may have `minItems`, `0` or `1`.", "rules": [
       {"rule": "has `items`, one schema, and may have `minItems`, `0` or `1`.", "cases": ["vectors/schema/dialect-err-array-without-items", "vectors/schema/dialect-err-min-items-two", "vectors/schema/dialect-valid-annotations-and-values"]}
     ] },
-    { "section": "5.2", "digest": "f38a50dc2a3b", "text": "- **A string** may have `minLength`, `maxLength`, `pattern`, and a `format` in `", "rules": [
+    { "section": "5.2", "digest": "02cabad40433", "text": "- **A string** may have `minLength`, `maxLength`, `pattern`, and a `format` in `", "rules": [
       {"rule": "may have `minLength`, `maxLength`, `pattern`", "cases": ["vectors/schema/dialect-valid-min-length", "vectors/schema/dialect-valid-max-length", "vectors/schema/dialect-valid-pattern"]},
-      {"rule": "a `format` in `{ date-time, time, date, duration, email, hostname, ipv4, ipv6, uuid }`", "cases": ["vectors/schema/dialect-valid-every-format", "vectors/schema/dialect-err-format-uri", "vectors/schema/dialect-err-unsupported-format"]}
+      {"rule": "a `format` in `{ date-time, time, date, duration, email, hostname, ipv4, ipv6, uuid }`", "cases": ["vectors/schema/dialect-valid-every-format", "vectors/schema/dialect-err-format-uri", "vectors/schema/dialect-err-unsupported-format"]},
+      {"rule": "`minLength` and `maxLength` are whole numbers of 0 or more.", "cases": ["vectors/schema/dialect-err-min-length-string", "vectors/schema/dialect-err-max-length-negative"]}
     ] },
     { "section": "5.2", "digest": "3fa76f587b4b", "text": "- **A `pattern`** is a string without a word boundary (`\\b`, `\\B`), a backrefere", "rules": [
       {"rule": "is a string without a word boundary", "cases": ["vectors/schema/dialect-err-pattern-word-boundary", "vectors/schema/dialect-err-pattern-backreference", "vectors/schema/dialect-err-pattern-unicode-property", "vectors/schema/dialect-valid-pattern-escaped-backslash"]},
       {"rule": "a group that starts with `(?`, other than `(?:`", "cases": ["vectors/schema/dialect-err-pattern-named-group", "vectors/schema/dialect-err-pattern-flags", "vectors/schema/dialect-err-pattern-lookahead", "vectors/schema/dialect-err-pattern-negative-lookbehind", "vectors/schema/dialect-valid-pattern-group"]},
       {"rule": "A `(` that is escaped or in a character class starts no group.", "cases": ["vectors/schema/dialect-valid-pattern-escaped-parenthesis", "vectors/schema/dialect-valid-pattern-parenthesis-in-class"]}
     ] },
-    { "section": "5.2", "digest": "c3791050e2bf", "text": "- **Annotations** are `title`, `description`, `default` and `examples`, on every", "rules": [
-      {"rule": "are `title`, `description`, `default` and `examples`", "cases": ["vectors/schema/dialect-valid-annotations-and-values", "vectors/schema/dialect-valid-examples", "vectors/schema/dialect-err-ref-with-description"]}
+    { "section": "5.2", "digest": "1eb8cc0dff9a", "text": "- **Annotations** are `title`, `description`, `default` and `examples`, on every", "rules": [
+      {"rule": "are `title`, `description`, `default` and `examples`", "cases": ["vectors/schema/dialect-valid-annotations-and-values", "vectors/schema/dialect-valid-examples", "vectors/schema/dialect-err-ref-with-description"]},
+      {"rule": "A `title` and a `description` are strings, and `examples` is a list.", "cases": ["vectors/schema/dialect-err-title-not-a-string", "vectors/schema/dialect-err-description-beside-any-of-not-a-string", "vectors/schema/dialect-err-examples-not-a-list"]}
     ] },
     { "section": "5.2", "digest": "f64c17bac203", "text": "- **Any other keyword is refused**, whether JSON Schema has it (`oneOf`, `allOf`", "rules": [
       {"rule": "whether JSON Schema has it", "cases": ["vectors/schema/dialect-err-disallowed-keyword-one-of", "vectors/schema/dialect-err-keyword-all-of", "vectors/schema/dialect-err-keyword-not", "vectors/schema/dialect-err-disallowed-keyword-minimum", "vectors/schema/dialect-err-disallowed-keyword-maximum", "vectors/schema/dialect-err-disallowed-keyword-exclusive-minimum", "vectors/schema/dialect-err-disallowed-keyword-exclusive-maximum", "vectors/schema/dialect-err-disallowed-keyword-multiple-of", "vectors/schema/dialect-err-disallowed-keyword-max-items", "vectors/schema/dialect-err-disallowed-keyword-unique-items", "vectors/schema/dialect-err-keyword-pattern-properties"]},
       {"rule": "or not (`nullable`)", "cases": ["vectors/schema/dialect-err-keyword-nullable"]},
       {"rule": "so is a keyword of a type the node does not have", "cases": ["vectors/schema/dialect-err-keyword-of-another-type"]}
     ] },
-    { "section": "5.2", "digest": "b0e941585649", "text": "The limits on the size of a schema are not checked. They differ between the mode", "rules": [
+    { "section": "5.2", "digest": "6ae7a9721397", "text": "The limits on the size of a schema are not checked. They differ between the mode", "rules": [
       {"rule": "The limits on the size of a schema are not checked.", "cases": ["vectors/schema/dialect-valid-17-any-of-properties"]}
     ] },
     { "section": "5.3", "digest": "fe352ef6bc8c", "text": "A tool's `strict` is the caller's choice, and an adapter sends a set value as it", "rules": [
@@ -1566,7 +1570,7 @@
     ] },
     { "section": "5.3", "digest": "31656640ec7f", "text": "- `anyOf` is a non-empty list of schemas. The values of an `enum`, and a `const`", "rules": [
       {"rule": "`anyOf` is a non-empty list of schemas.", "cases": ["vectors/schema/openai-strict-conformant-false-empty-any-of"]},
-      {"rule": "each of one of the node's types when it has a `type`", "cases": ["vectors/schema/openai-strict-conformant-false-enum-of-objects", "vectors/schema/openai-strict-conformant-false-enum-value-of-other-type", "vectors/schema/openai-strict-conformant-false-const-value-of-other-type"]}
+      {"rule": "each of one of the node's types when it has a `type`", "cases": ["vectors/schema/openai-strict-conformant-false-enum-of-objects", "vectors/schema/openai-strict-conformant-false-enum-value-of-other-type", "vectors/schema/openai-strict-conformant-false-const-value-of-other-type", "vectors/schema/openai-strict-conformant-false-const-null-on-object"]}
     ] },
     { "section": "5.3", "digest": "0e91a67960f9", "text": "- A `$ref` is the only keyword of its node, and is `#` or `#/$defs/<name>` with ", "rules": [
       {"rule": "A `$ref` is the only keyword of its node, and is `#` or `#/$defs/<name>`", "cases": ["vectors/schema/openai-strict-conformant-false-ref-into-definition", "vectors/schema/openai-strict-conformant-false-ref-missing-definition", "vectors/schema/openai-strict-conformant-false-ref-nested-definition", "vectors/schema/openai-strict-conformant-false-ref-to-property", "vectors/schema/openai-strict-conformant-false-ref-with-description", "vectors/schema/openai-strict-conformant-false-ref-name-with-space", "vectors/schema/openai-strict-conformant-true-recursive-ref"]}

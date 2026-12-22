@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Cross-provider JSON Schema dialect validator ({@code spec/v0.3.md} §5.2) and OpenAI strict tool
@@ -371,6 +372,11 @@ public final class SchemaValidator {
         if (isRoot && !"object".equals(obj.getString("type").orElse(null))) {
             return Optional.of("the root must be an object schema with type 'object'");
         }
+        Optional<String> invalid =
+                (isRoot ? rootViolation(obj) : Optional.<String>empty()).or(() -> annotationViolation(obj));
+        if (invalid.isPresent()) {
+            return invalid;
+        }
         List<String> keys =
                 byCodePoint(obj).keySet().stream()
                         .filter(key -> !(isRoot && DIALECT_ROOT_KEYS.contains(key)))
@@ -406,6 +412,30 @@ public final class SchemaValidator {
                         "a schema node must have a type, an enum, an anyOf or a $ref"))
                 .or(() -> valuesViolation(obj, types))
                 .or(() -> typedViolation(obj, types));
+    }
+
+    /** The values of the keywords that only the root has. */
+    private static Optional<String> rootViolation(JsonValue.JsonObject root) {
+        return Stream.of("$defs", "definitions")
+                .filter(key -> root.containsKey(key) && root.getObject(key).isEmpty())
+                .findFirst()
+                .map(key -> key + " must be a JSON object of schemas")
+                .or(() -> firstNotString(root, "$schema", "$id"));
+    }
+
+    /** The values of the annotations; a {@code default} is any value. */
+    private static Optional<String> annotationViolation(JsonValue.JsonObject obj) {
+        return firstNotString(obj, "title", "description")
+                .or(() -> refuseUnless(
+                        !obj.containsKey("examples") || obj.getArray("examples").isPresent(),
+                        "examples must be a list"));
+    }
+
+    private static Optional<String> firstNotString(JsonValue.JsonObject obj, String... keys) {
+        return Stream.of(keys)
+                .filter(key -> obj.containsKey(key) && obj.getString(key).isEmpty())
+                .findFirst()
+                .map(key -> key + " must be a string");
     }
 
     private static Optional<String> refuseUnless(boolean holds, String reason) {
@@ -479,6 +509,11 @@ public final class SchemaValidator {
         if (obj.containsKey("minItems")
                 && obj.getLong("minItems").filter(n -> n == 0L || n == 1L).isEmpty()) {
             return Optional.of("minItems must be 0 or 1 in cross-provider dialect");
+        }
+        for (String key : List.of("minLength", "maxLength")) {
+            if (obj.containsKey(key) && obj.getLong(key).filter(n -> n >= 0).isEmpty()) {
+                return Optional.of(key + " must be a whole number of 0 or more");
+            }
         }
         JsonValue format = obj.get("format");
         if (format != null && format.asString().filter(ALLOWED_FORMATS::contains).isEmpty()) {
