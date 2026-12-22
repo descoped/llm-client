@@ -376,7 +376,7 @@ To keep the catalog in step with a platform, compare the output of `listModels()
 
 ## Live Smoke Test
 
-The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`, skipped in CI) that exercises every smoke check (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks) across all six provider configurations against `tck/server` during every `pnpm test` run.
+The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`, skipped in CI) that exercises every smoke check (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks) across all provider configurations against `tck/server` during every `pnpm test` run.
 
 To run the same checks against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1` together with credentials for one or more providers:
 
@@ -395,6 +395,7 @@ Supported environment variables:
 | `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
 | `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
+| `system_one` | `SMOKE_SYSTEM_ONE_BASE_URL`, `SMOKE_SYSTEM_ONE_MODEL` | `SMOKE_SYSTEM_ONE_API_KEY` |
 
 Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail instead of exiting cleanly when no vendor environment variables are configured; `just smoke-ts` sets it for you.
 

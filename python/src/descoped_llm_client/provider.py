@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import dataclasses
 import inspect
-import math
 import re
 import threading
 import unicodedata
@@ -71,6 +70,7 @@ from descoped_llm_client.types import (
     WebFetch,
     WebSearch,
     _check_image_source,
+    is_finite,
 )
 
 DEFAULT_CONNECT_TIMEOUT: float = 30.0
@@ -160,7 +160,7 @@ class ClientOptions:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
-            if not (math.isfinite(value) and value > 0):
+            if not (is_finite(value) and value > 0):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be positive")
 
     def _check_hooks(self) -> None:
@@ -522,7 +522,7 @@ def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> No
         ("temperature", request.sampling.temperature),
         ("top_p", request.sampling.top_p),
     ):
-        if value is not None and not math.isfinite(value):
+        if value is not None and not is_finite(value):
             raise LlmProviderError.configuration(f"sampling.{field} must be a finite number")
     match kind:
         case ProviderKind.OPENAI:

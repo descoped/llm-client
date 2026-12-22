@@ -684,8 +684,15 @@ impl Embedder for Connection {
                 &CallSpec::embed(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| {
-                    embeddings::openai_text_too_long(resp, &request.model)
-                        .unwrap_or_else(|| self.classify_error(resp, &request.model))
+                    let named = is_openrouter
+                        .then(|| with_provider_message(resp.body))
+                        .flatten();
+                    let body = named.as_deref().unwrap_or(resp.body);
+                    embeddings::openai_text_too_long(
+                        &ErrorResponse { body, ..*resp },
+                        &request.model,
+                    )
+                    .unwrap_or_else(|| self.classify_error(resp, &request.model))
                 },
                 |raw_body| embeddings::parse_openai(raw_body, &request, is_openrouter),
                 |response| response.usage.map(Into::into),

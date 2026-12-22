@@ -531,7 +531,7 @@ fn read_answer(
         Question::Score { levels, .. } => {
             // The levels again by index: the caller has them.
             answer.shift_remove("legend");
-            let top = (levels.len() - 1) as f64;
+            let top = levels.len().saturating_sub(1) as f64;
             let score = take(&mut answer, "score")
                 .map(|v| {
                     v.as_f64()

@@ -288,8 +288,10 @@ the probe prints total planned calls and the maximum HTTP attempts including ret
 ## Documentation site
 
 `.github/workflows/pages.yml` runs on pushes and pull requests to `main` touching `docs/**`, `site/**`, or
-`.github/workflows/pages.yml`. It installs `site/` with `pnpm` on Node 26 using full git history, builds the static
-output for `https://llmc.descoped.io`, and runs `pnpm run check-links` so broken links fail the job.
+`.github/workflows/pages.yml`, and on pull requests that touch another file the pages link to (`spec/**`, the Markdown
+of `otel/`, `tck/README.md`, `CHANGELOG.md`, `RELEASING.md`). It installs `site/` with `pnpm` on Node 26 using full git
+history, builds the static output for `https://llmc.descoped.io`, and runs `pnpm run check-links` so broken links fail
+the job.
 
 On non-pull-request runs on `main`, the `deploy` job publishes `site/out` to GitHub Pages when the repository variable
 `PAGES_PUBLISH` is `true`. Locally, run `just site-dev` for a development server or `just site-build` to build and check

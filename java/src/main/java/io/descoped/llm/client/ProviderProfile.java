@@ -286,7 +286,7 @@ public final class ProviderProfile {
 
     /**
      * Returns whether a provider may be built without a credential: loopback
-     * {@code openai_compatible} only.
+     * {@code openai_compatible} and {@code system_one} only.
      *
      * @return {@code true} if the credential may be omitted
      */

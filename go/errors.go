@@ -189,7 +189,13 @@ func (e *LlmProviderError) Error() string {
 	case ErrKindContextExceeded:
 		return fmt.Sprintf("context window exceeded for model %s", e.Model)
 	case ErrKindFiltered:
-		return fmt.Sprintf("request filtered: %v", e.Reason)
+		if e.Reason == nil {
+			return "request filtered"
+		}
+		if other, ok := e.Reason.(SafetyCategoryOther); ok {
+			return fmt.Sprintf("request filtered: %s (%s)", other.SafetyCategoryKind(), other.Reason)
+		}
+		return fmt.Sprintf("request filtered: %s", e.Reason.SafetyCategoryKind())
 	case ErrKindRateLimited:
 		return fmt.Sprintf("rate limited (%s)", e.RateLimitReason)
 	case ErrKindTransient:

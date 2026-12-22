@@ -263,7 +263,10 @@ def merge_counts(held: Mapping[str, Any], later: Mapping[str, Any]) -> dict[str,
     for name, value in later.items():
         if isinstance(value, dict):
             nested = counts.get(name)
-            counts[name] = merge_counts(nested if isinstance(nested, dict) else {}, value)
+            try:
+                counts[name] = merge_counts(nested if isinstance(nested, dict) else {}, value)
+            except RecursionError as exc:
+                raise LlmProviderError.parse("usage is nested too deeply") from exc
         elif as_token_count_or_none(value) is not None:
             counts[name] = value
     return counts

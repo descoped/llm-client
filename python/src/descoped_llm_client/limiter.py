@@ -32,7 +32,7 @@ from descoped_llm_client.error import (
     UpstreamTimeoutErrorDetail,
 )
 from descoped_llm_client.observer import Operation
-from descoped_llm_client.types import ProviderKind, TokenUsage
+from descoped_llm_client.types import ProviderKind, TokenUsage, is_finite
 
 if TYPE_CHECKING:
     from descoped_llm_client.provider import CancellationToken
@@ -114,7 +114,7 @@ def _limit(name: str, value: object) -> int:
 def _seconds(name: str, value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise LlmProviderError.configuration(f"AimdParams.{name} must be a number")
-    if not (math.isfinite(value) and value >= 0):
+    if not (is_finite(value) and value >= 0):
         raise LlmProviderError.configuration(f"AimdParams.{name} must be finite and not negative")
 
 

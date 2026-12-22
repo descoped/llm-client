@@ -80,7 +80,9 @@ a pending publisher. So, once per new package, before its first release:
 - **npm:** download the tarball the release's run packed (`gh run download <run-id> -n npm-tarball`; its `publish`
   job fails while no trusted publisher exists) and publish it by hand with the owner's npm login (`npm publish <tgz>
   --access public`). Then, in the package's settings on npmjs.com, add the trusted publisher: repository
-  `descoped/llm-client`, the package's workflow (for example `publish-otel-ts.yml`), environment `npm`.
+  `descoped/llm-client`, the package's workflow (for example `publish-otel-ts.yml`), environment `npm`, and under
+  Allowed actions `npm publish`: npm allows only `npm stage publish` unless it is chosen, and the workflow publishes
+  directly.
 - **PyPI:** before the release, add a pending publisher on pypi.org (Your account, Publishing): the project name (for
   example `descoped-llm-client-otel`), owner `descoped`, repository `llm-client`, the package's workflow (for example
   `publish-otel-python.yml`), environment `pypi`. The workflow's first upload creates the project.
@@ -272,4 +274,5 @@ gh workflow run ci.yml --ref main
 - **An OpenTelemetry package stops because its client is not on the registry:** publish the client first
   (`publish-rust.yml`, `publish-go.yml`), then rerun.
 - **The first publish of a new package fails with a trusted-publishing error:** the package has no trusted publisher
-  yet; see [First release of a new package](#first-release-of-a-new-package).
+  yet, or on npm one that does not allow `npm publish` (a `404` on the upload, after the provenance is signed); see
+  [First release of a new package](#first-release-of-a-new-package).

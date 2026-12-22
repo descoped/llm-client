@@ -227,7 +227,8 @@ public sealed interface StreamingChunk
      * @param text text fragment
      * @param phase the {@code phase} of the text block, or {@code null}
      */
-    record TextDelta(String text, String phase) implements StreamingChunk {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record TextDelta(String text, @Nullable String phase) implements StreamingChunk {
         static final String PHASE_KEY = "phase";
 
         /**

@@ -122,6 +122,22 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a text that is too long for the model behind OpenRouter is `context_exceeded` in an
+  embeddings call also when OpenRouter keeps the provider's text in `error.metadata.raw`. It was `status` with `400`
+  ([the specification](spec/v0.3.md#72-embedder-contract)).
+- **Go:** `provider_options` that add a key beside a schema, such as `text.verbosity` on OpenAI, leave the schema's
+  keys in the caller's order. They were sorted, which changes the order in which the model writes its answer.
+- **Go:** the text of a `filtered` error names the reason (`request filtered: recitation`). It said
+  `request filtered: {}`.
+- **Java:** a cancellation is no longer lost when a wait begins in the same instant: a listener that
+  `CancellationToken.onCancel` registers while another thread cancels always runs, and runs once. The call could wait
+  for its whole retry delay.
+- **Java:** `phase` of `ContentBlock.Text` and `StreamingChunk.TextDelta` is declared `@Nullable`, so Kotlin reads it
+  as `String?`.
+- **Python:** a duration, a sampling value or a speech speed that no double can hold is refused with `configuration`,
+  and a stream whose `usage` is nested too deeply ends with `parse`. They raised `OverflowError` and
+  `RecursionError`.
+- **Rust:** `parse_decision` no longer panics on a score question without levels.
 - **All five languages:** a `429` from OpenAI with the code `billing_not_active` is `rate_limited` with `reason: quota`
   and is not retried ([the specification](spec/v0.3.md#62-retry-policy-and-limiter)). It was retried as a rate limit,
   although the account's owner has to review the billing first.
@@ -137,8 +153,8 @@ All notable changes to `descoped/llm-client` are documented here.
     models of one vendor, which counts properties with a union and not branches. A vendor that refuses the size of a
     schema answers with its own `400`.
 - **All five languages:** `sampling.top_k` is sent to `openrouter` and `openai_compatible`, which have it (vLLM, SGLang,
-  llama.cpp and LM Studio among the servers). It was refused before the call; only `openai` has none and still refuses
-  it.
+  llama.cpp and LM Studio among the servers). It was refused before the call; `openai` and `anthropic` have none and
+  refuse it.
 - **All five languages:** four answers that vendors document are read as the vendor means them.
   - A response with `x-should-retry: false`, which OpenAI and Anthropic send when the same request must not be sent
     again, ends the call. The policies that retry repeated it before.
@@ -237,7 +253,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** a non-`2xx` answer keeps its status when its body breaks off or stalls. It was `http` or
   `upstream_timeout`, so a `429` cut short was not retried as a rate limit and the limiter did not see it.
 - **All five languages:** a recursive `$ref` that goes through a property named `definitions` or `$defs` is refused
-  before the call, as every other cycle is. A cycle is reported at the same definition in every language, whatever
+  by `validate_dialect`, as every other cycle is. A cycle is reported at the same definition in every language, whatever
   order the schema's map keeps.
 - **Rust, TypeScript, Java and Go:** a request read from JSON whose `schema` or `input_schema` is not a JSON object is
   refused, as Python refuses it.

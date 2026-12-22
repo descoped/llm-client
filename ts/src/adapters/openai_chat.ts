@@ -196,7 +196,8 @@ export class OpenAiChatProvider implements Provider {
       url: () => this.#endpointUrl("embeddings"),
       headers: () => this.#buildHeaders(false),
       body: (request) => this.#embeddingBody(request),
-      textTooLong: openAiTextTooLong,
+      textTooLong: (resp, model) =>
+        openAiTextTooLong(resp, model, dialect === "openrouter" ? withProviderMessage : undefined),
       classifyError: (resp, model) => this.#classifyError(resp, model),
       read: (raw, request) => parseOpenAiEmbeddings(raw, request, dialect === "openrouter"),
     });

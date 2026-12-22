@@ -102,6 +102,14 @@ def _reject_non_finite_json_constant(token: str) -> NoReturn:
     raise ValueError(f"non-standard JSON constant {token!r}")
 
 
+def is_finite(value: float) -> bool:
+    """Whether a number fits a finite double. ``math.isfinite`` raises for a larger ``int``."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _finite_json_float(token: str) -> float:
     val = float(token)
     if not math.isfinite(val):

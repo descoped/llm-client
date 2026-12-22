@@ -2053,3 +2053,21 @@ func chatOf(t testing.TB, provider Provider) Chat {
 	}
 	return chat
 }
+
+// The reason is all a filtered error knows, so its text names it.
+func TestFilteredErrorTextNamesTheReason(t *testing.T) {
+	for _, tc := range []struct {
+		reason SafetyCategory
+		want   string
+	}{
+		{SafetyCategorySafety{}, "request filtered: safety"},
+		{SafetyCategoryRecitation{}, "request filtered: recitation"},
+		{SafetyCategorySensitivePII{}, "request filtered: sensitive_pii"},
+		{SafetyCategoryOther{Reason: "NO_IMAGE"}, "request filtered: other (NO_IMAGE)"},
+		{nil, "request filtered"},
+	} {
+		if got := NewFilteredError(tc.reason).Error(); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}

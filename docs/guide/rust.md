@@ -91,7 +91,7 @@ Construct requests with `LlmRequest::new(model, messages, max_tokens)` and chain
 `assistant`, `tool_result`, `tool_error`, and fallible `tool_results`.
 
 On `LlmResponse`, `text()` and `thinking()` concatenate matching blocks into owned `String` values, `parse_json()`
-parses `text()` strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
+parses the final answer strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
 `to_assistant_message()` wraps the response content verbatim for replay.
 
 ```rust
