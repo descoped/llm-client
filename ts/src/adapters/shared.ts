@@ -699,13 +699,15 @@ const OPENAI_OVERFLOW_PHRASES = [
   "exceeds the available context size",
   "maximum context length",
   "maximum model length",
+  "longer than the model's context length",
   "context window",
   "n_ctx",
 ] as const;
 
 /**
  * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
- * `BadRequestError` is vLLM's type for every `400`, so there the message decides.
+ * `BadRequestError` is vLLM's type for every `400`, `invalid_request_error` older llama.cpp's, so there the
+ * message decides.
  */
 export function isOpenAiContextOverflow(
   code: string | undefined,
@@ -717,7 +719,7 @@ export function isOpenAiContextOverflow(
     code === "context_length_exceeded" ||
     type === "exceed_context_size_error" ||
     (code === undefined &&
-      (type === undefined || type === "BadRequestError") &&
+      (type === undefined || type === "BadRequestError" || type === "invalid_request_error") &&
       OPENAI_OVERFLOW_PHRASES.some((phrase) => lower.includes(phrase)))
   );
 }
@@ -824,6 +826,23 @@ export function finishedGeminiCandidate(
     throw LlmClientError.parse(`the ${what} answer has no candidate`);
   }
   return candidate;
+}
+
+/** The error text of an error object after a `2xx` head that has no message (spec §7). */
+export const NO_ERROR_MESSAGE = "upstream stream error";
+
+/** An SSE event's data as the JSON object it must be (spec §7). */
+export function eventObject(data: string, what: string): Record<string, unknown> {
+  const root = asRecord(parseVendorJson(data, `${what} SSE`));
+  if (root === undefined) {
+    throw LlmClientError.parse(`a ${what} SSE event is not a JSON object`);
+  }
+  return root;
+}
+
+/** The error of a `2xx` answer that lacks the field its content is in (spec §7). */
+export function noAnswer(what: string, field: string): LlmClientError {
+  return LlmClientError.parse(`the ${what} answer has no ${field}`);
 }
 
 /** The JSON object of an answer; `what` names the answer. */

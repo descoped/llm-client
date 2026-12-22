@@ -56,7 +56,10 @@ import {
   jsonBody,
   nonNegIntField,
   modelsPageJson,
-  parseVendorJson,
+  eventObject,
+  jsonAnswer,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   mcpToken,
   providerToolBlock,
   publishedFacts,
@@ -172,10 +175,7 @@ export class AnthropicProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyAnthropicError(resp, request.model),
-      (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Anthropic");
-        return parseAnthropicBody(val, request.model);
-      },
+      (raw) => parseAnthropicBody(jsonAnswer(raw, "Anthropic"), request.model),
       (response) => response.usage,
     );
   }
@@ -914,15 +914,17 @@ function parseToolUse(b: Record<string, unknown>): ContentBlock {
   };
 }
 
-function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("Anthropic response body must be a JSON object");
+function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
+  if (asRecord(root["error"]) !== undefined) {
+    throw anthropicStreamError(root, fallbackModel);
   }
 
   const content: ContentBlock[] = [];
   const blocks = root["content"];
-  for (const rawBlock of Array.isArray(blocks) ? blocks : []) {
+  if (!Array.isArray(blocks)) {
+    throw noAnswer("Anthropic", "content");
+  }
+  for (const rawBlock of blocks) {
     const b = asRecord(rawBlock);
     const block = b === undefined ? undefined : parseContentBlock(b);
     if (block !== undefined) {
@@ -991,11 +993,7 @@ class AnthropicStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    const val = parseVendorJson(data, "Anthropic SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Anthropic");
 
     const ty = asString(root["type"]) ?? ev.event ?? "";
     const chunks: StreamingChunk[] = [];
@@ -1017,7 +1015,7 @@ class AnthropicStreamTranslator {
         this.#messageDelta(root, chunks);
         break;
       case "error":
-        throw anthropicStreamError(root, data, this.#model);
+        throw anthropicStreamError(root, this.#model);
       default:
         break;
     }
@@ -1156,12 +1154,11 @@ class AnthropicStreamTranslator {
     const stopDetails = delta?.["stop_details"];
     const finishReason =
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
-    let usage: TokenUsage | undefined;
     const rawUsage = asRecord(root["usage"]);
-    if (rawUsage !== undefined) {
-      this.#counts = updateCounts(this.#counts, readCounts(rawUsage));
-      usage = tokenUsage(this.#counts);
-    }
+    this.#counts = updateCounts(this.#counts, readCounts(rawUsage));
+    // Without a new count those of `message_start` stand (spec §7).
+    const held = Object.values(this.#counts).some((count) => count !== undefined);
+    const usage = rawUsage !== undefined || held ? tokenUsage(this.#counts) : undefined;
     chunks.push({
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
@@ -1170,15 +1167,11 @@ class AnthropicStreamTranslator {
   }
 }
 
-/** An `error` event after the `2xx` head, as the error its type names. */
-function anthropicStreamError(
-  root: Record<string, unknown>,
-  data: string,
-  model: string,
-): LlmClientError {
-  const errObj = asRecord(root["error"]) ?? root;
-  const errType = asString(errObj["type"]) ?? "";
-  const msg = asString(errObj["message"]) ?? "upstream stream error";
+/** An `error` event, or a unary `2xx` body with an `error` object, as the error its type names (spec §7). */
+function anthropicStreamError(root: Record<string, unknown>, model: string): LlmClientError {
+  const errObj = asRecord(root["error"]);
+  const errType = asString(errObj?.["type"]) ?? "";
+  const msg = asString(errObj?.["message"]) ?? NO_ERROR_MESSAGE;
   const formatted = errType.length === 0 ? msg : `${errType}: ${msg}`;
   if (errType === "overloaded_error") {
     return LlmClientError.transient(529, formatted);
@@ -1187,7 +1180,7 @@ function anthropicStreamError(
     return LlmClientError.transient(500, formatted);
   }
   if (errType === "rate_limit_error") {
-    return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(data)));
+    return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(JSON.stringify(root))));
   }
   if (isContextExceeded(errType, msg)) {
     return LlmClientError.contextExceeded(model);

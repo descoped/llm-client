@@ -55,14 +55,16 @@ import {
   asNonEmptyString,
   asRecord,
   asString,
-  decodeUtf8Lossy,
+  eventObject,
   extractSingleSystemText,
   isOpenAiContextOverflow,
   isOpenAiQuotaCode,
+  jsonAnswer,
   jsonBody,
   jsonInString,
   nonNegIntField,
-  parseVendorJson,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   parseOpenAiError,
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
@@ -226,10 +228,7 @@ export class OpenAiResponsesProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyResponsesError(resp, request.model),
-      (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Responses");
-        return parseResponsesBody(val, request.model);
-      },
+      (raw) => parseResponsesBody(jsonAnswer(raw, "Responses"), request.model),
       (response) => response.usage,
     );
   }
@@ -708,7 +707,7 @@ function classifyErrorObject(error: Record<string, unknown>, model: string): Llm
   // An empty code or type counts as absent (spec §7), and the event's own type "error" is no error type.
   const code = asNonEmptyString(error["code"]);
   const ty = error["type"] === "error" ? undefined : asNonEmptyString(error["type"]);
-  const msg = asString(error["message"]) ?? "upstream stream error";
+  const msg = asString(error["message"]) ?? NO_ERROR_MESSAGE;
   if (isOpenAiContextOverflow(code, ty, msg)) {
     return LlmClientError.contextExceeded(model);
   }
@@ -755,6 +754,15 @@ function mapIncompleteReason(reason: string | undefined): FinishReason {
 
 /** The name of a computer call, which has none on the wire. */
 const COMPUTER = "computer";
+
+/** The id of a call's item: its `call_id`, else its `id`, else a minted one (spec §7). */
+function callId(item: Record<string, unknown>): string {
+  return (
+    asNonEmptyString(item["call_id"]) ??
+    asNonEmptyString(item["id"]) ??
+    `openai-call:${randomUUID()}`
+  );
+}
 
 /** What a `computer_call` item asks for, or `undefined` when it was cut off. */
 function computerInput(item: Record<string, unknown>): JsonObject | undefined {
@@ -874,7 +882,7 @@ class ResponsesOutput {
     if (this.sawCutCall) {
       throw LlmClientError.parse("OpenAI function_call item after a cut-off function_call");
     }
-    const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
+    const id = callId(item);
     const name = asString(item["name"]) ?? "";
     const argsStr = asString(item["arguments"]) ?? "";
     const input = toolArgsObject(argsStr);
@@ -906,7 +914,7 @@ class ResponsesOutput {
     this.sawToolCall = true;
     this.content.push({
       kind: "tool_use",
-      id: asString(item["call_id"]) ?? "",
+      id: callId(item),
       name: COMPUTER,
       input,
       toolset: OPENAI_COMPUTER_CALL,
@@ -934,25 +942,25 @@ function checkCutCall(finishReason: FinishReason): void {
   }
 }
 
-function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("OpenAI Responses body must be a JSON object");
-  }
-
+function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
   const respStatus = asString(root["status"]);
   if (respStatus === "failed") {
     throw failedResponseError(root, fallbackModel);
   }
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw classifyErrorObject(error, fallbackModel);
+  }
 
   const output = new ResponsesOutput();
   const outputs = root["output"];
-  if (Array.isArray(outputs)) {
-    for (const rawItem of outputs) {
-      const item = asRecord(rawItem);
-      if (item !== undefined) {
-        output.add(item);
-      }
+  if (!Array.isArray(outputs)) {
+    throw noAnswer("Responses", "output");
+  }
+  for (const rawItem of outputs) {
+    const item = asRecord(rawItem);
+    if (item !== undefined) {
+      output.add(item);
     }
   }
 
@@ -1013,14 +1021,11 @@ class ResponsesStreamTranslator {
 
   translate(ev: SseEvent): StreamingChunk[] {
     const data = ev.data.trim();
+    // OpenRouter ends a stream with `[DONE]`, after the event that ends the answer (spec §7).
     if (data.length === 0 || data === "[DONE]") {
       return [];
     }
-    const val = parseVendorJson(data, "Responses SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Responses");
 
     const eventName = ev.event ?? asString(root["type"]);
     if (eventName === undefined) {
@@ -1093,10 +1098,7 @@ class ResponsesStreamTranslator {
     }
     const ty = asString(item["type"]) ?? "";
     if (ty === "function_call") {
-      const id =
-        asNonEmptyString(item["call_id"]) ??
-        asNonEmptyString(item["id"]) ??
-        `openai-call:${randomUUID()}`;
+      const id = callId(item);
       const name = asString(item["name"]) ?? "";
       const namespace = asNonEmptyString(item["namespace"]);
       chunks.push({
@@ -1142,7 +1144,7 @@ class ResponsesStreamTranslator {
   #computerCallDone(item: Record<string, unknown>, chunks: StreamingChunk[]): void {
     chunks.push({
       kind: "tool_use_start",
-      id: asString(item["call_id"]) ?? "",
+      id: callId(item),
       name: COMPUTER,
       toolset: OPENAI_COMPUTER_CALL,
     });
@@ -1215,7 +1217,7 @@ class ResponsesStreamTranslator {
     } else if (incomplete) {
       const details = asRecord(resp["incomplete_details"]);
       finishReason = mapIncompleteReason(asString(details?.["reason"]));
-    } else if (this.#sawToolCall && status === "completed") {
+    } else if (this.#sawToolCall) {
       finishReason = { kind: "tool_use" };
     } else {
       finishReason = { kind: "end_turn" };

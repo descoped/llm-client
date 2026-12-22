@@ -62,7 +62,9 @@ import {
   jsonInString,
   nonNegIntField,
   modelsPageJson,
-  parseVendorJson,
+  eventObject,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   publishedFacts,
   sumTokenCounts,
   citation,
@@ -203,9 +205,7 @@ export class GeminiProvider implements Provider {
         classifyError: classifyGeminiError,
         read: (raw) => readGeminiSpeech(raw, mapGeminiFinishReason),
         decoder: (_contentType, { model }) =>
-          new GeminiSpeechDecoder(mapGeminiFinishReason, (error, data) =>
-            geminiStreamError(error, data, model),
-          ),
+          new GeminiSpeechDecoder(mapGeminiFinishReason, (error) => geminiStreamError(error, model)),
       });
     }
   }
@@ -237,10 +237,7 @@ export class GeminiProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyGeminiError(resp, request.model),
-      (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Gemini");
-        return parseGeminiBody(val, request.model);
-      },
+      (raw) => parseGeminiBody(jsonAnswer(raw, "Gemini"), request.model),
       (response) => response.usage,
     );
   }
@@ -1059,10 +1056,13 @@ function parsePart(p: Record<string, unknown>, grounding: Grounding): ContentBlo
   return isProviderToolPart(p) ? providerToolBlock("gemini", p) : undefined;
 }
 
-function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("Gemini response body must be a JSON object");
+function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw geminiStreamError(error, fallbackModel);
+  }
+  if (!Array.isArray(root["candidates"]) && asRecord(root["promptFeedback"]) === undefined) {
+    throw noAnswer("Gemini", "candidates");
   }
 
   const modelId = asNonEmptyString(root["modelVersion"]) ?? fallbackModel;
@@ -1139,15 +1139,11 @@ class GeminiStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    const val = parseVendorJson(data, "Gemini SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Gemini");
 
     const err = asRecord(root["error"]);
     if (err !== undefined) {
-      throw geminiStreamError(err, data, this.#model);
+      throw geminiStreamError(err, this.#model);
     }
 
     const chunks: StreamingChunk[] = [];
@@ -1243,14 +1239,15 @@ class GeminiStreamTranslator {
 }
 
 /**
- * An `error` event after the `2xx` head: it ends the stream as that body would end a non-`2xx` response whose
+ * An `error` object after the `2xx` head: it ends the call as that body would end a non-`2xx` response whose
  * status is its code (spec §7), without a delay hint; nothing is retried.
  */
-function geminiStreamError(err: Record<string, unknown>, data: string, model: string): LlmClientError {
+function geminiStreamError(err: Record<string, unknown>, model: string): LlmClientError {
+  const error = { ...err, message: asString(err["message"]) ?? NO_ERROR_MESSAGE };
   const code = nonNegIntField(err, "code");
   const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
   return classifyGeminiError(
-    { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
+    { status, body: utf8Encoder.encode(JSON.stringify({ error })), retryAfterMs: undefined, kind: "gemini" },
     model,
   );
 }
