@@ -741,4 +741,36 @@ final class RetryLimiterTest {
         }
         assertEquals(List.of(1L, 2L, 1L, 2L), observer.events.stream().map(AttemptEndEvent::callId).toList());
     }
+
+    /** The tokens of a retry that never runs, the call being cancelled in its wait, stay taken (spec §6.2.3). */
+    @Test
+    void aCancelledRetryKeepsTheTokensItTook() {
+        Duration hour = Duration.ofHours(1);
+        ResilientRetry policy =
+                new ResilientRetry(
+                        RetryParams.builder().backoffBase(hour).backoffCeiling(hour).build(),
+                        Duration.ofHours(10),
+                        new RetryBudgetParams(10, 4, 1));
+        ClientOptions options =
+                ClientOptions.builder().retryPolicy(policy).unaryDeadline(Duration.ofHours(10)).build();
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+        CancellationToken cancel = CancellationToken.create();
+        Thread.ofVirtual()
+                .start(
+                        () -> {
+                            while (policy.budgetTokens() == 10) {
+                                Thread.onSpinWait();
+                                Thread.yield();
+                            }
+                            cancel.cancel();
+                        });
+        try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1", options)) {
+            LlmProviderException ex =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> provider.chat().orElseThrow().dispatch(request, cancel));
+            assertInstanceOf(LlmProviderError.Cancelled.class, ex.error());
+        }
+        assertEquals(6, policy.budgetTokens());
+    }
 }

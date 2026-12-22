@@ -63,3 +63,21 @@ pub(crate) fn form(
         body,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At least 128 random bits in letters and digits, new for every form (spec §7.3).
+    #[test]
+    fn every_form_has_a_random_boundary() {
+        let boundary = || {
+            let form = form(&[("model", "m")], &Map::new(), &[]).unwrap();
+            let prefix = "multipart/form-data; boundary=";
+            form.content_type.strip_prefix(prefix).unwrap().to_owned()
+        };
+        let (one, two) = (boundary(), boundary());
+        assert_ne!(one, two);
+        assert!(one.len() >= 32 && one.bytes().all(|b| b.is_ascii_alphanumeric()));
+    }
+}

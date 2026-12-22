@@ -708,3 +708,28 @@ func TestCallIDsCountFromOneForEachProvider(t *testing.T) {
 		t.Fatalf("call ids %v, want %v", ids, want)
 	}
 }
+
+// The tokens of a retry that never runs, here because the call was cancelled in its wait, stay taken (spec §6.2.3).
+func TestCancelledRetryKeepsTheTokensItTook(t *testing.T) {
+	params := DefaultRetryParams()
+	params.BackoffBase, params.BackoffCeiling = time.Hour, time.Hour
+	policy, err := NewResilientRetry(params, 10*time.Hour, RetryBudgetParams{Capacity: 10, RetryCost: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultClientOptions()
+	opts.RetryPolicy, opts.UnaryDeadline = policy, 10*time.Hour
+	chat := chatOf(t, unreachableProvider(t, opts))
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for policy.BudgetTokens() == 10 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+	_, err = chat.Dispatch(ctx, pingRequest())
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindCancelled || policy.BudgetTokens() != 6 {
+		t.Fatalf("got %v with %d tokens left, want cancelled with 6", err, policy.BudgetTokens())
+	}
+}

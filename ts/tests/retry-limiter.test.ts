@@ -608,3 +608,23 @@ describe("call ids", () => {
     expect(ids).toEqual([1, 2, 1, 2]);
   });
 });
+
+describe("a cancelled retry", () => {
+  it("keeps the tokens it took from the budget (spec §6.2.3)", async () => {
+    const hour = 3_600_000;
+    const retryPolicy = new ResilientRetry({
+      backoffBaseMs: hour,
+      backoffCeilingMs: hour,
+      maxElapsedMs: 10 * hour,
+      budgetCapacity: 10,
+      budgetRetryCost: 4,
+    });
+    using provider = openaiCompatible("http://127.0.0.1:1", undefined, { retryPolicy, unaryDeadlineMs: 10 * hour });
+    const abort = new AbortController();
+    const call = provider.chat!.dispatch(REQUEST, abort.signal);
+    await vi.waitUntil(() => retryPolicy.budgetTokens !== 10, { interval: 5 });
+    abort.abort();
+    await expect(call).rejects.toMatchObject({ error: { kind: "cancelled" } });
+    expect(retryPolicy.budgetTokens).toBe(6);
+  });
+});

@@ -699,3 +699,25 @@ async def test_call_ids_count_from_one_for_each_provider() -> None:
                 with pytest.raises(LlmProviderError):
                     await _chat(provider).dispatch(_request())
     assert [event.call_id for event in observer.events] == [1, 2, 1, 2]
+
+
+async def test_a_cancelled_retry_keeps_the_tokens_it_took() -> None:
+    """Spec §6.2.3: the retry never runs, because the call is cancelled in its wait."""
+    policy = ResilientRetry(
+        backoff_base=3600,
+        backoff_ceiling=3600,
+        max_elapsed=36000,
+        budget_capacity=10,
+        budget_retry_cost=4,
+    )
+    options = ClientOptions(retry_policy=policy, unary_deadline=36000)
+    async with _unreachable_provider(options) as provider:
+        cancel = CancellationToken()
+        call = asyncio.create_task(_chat(provider).dispatch(_request(), cancel))
+        while policy.budget_tokens == 10:
+            await asyncio.sleep(0.005)
+        cancel.cancel()
+        with pytest.raises(LlmProviderError) as info:
+            await call
+    assert info.value.kind == "cancelled"
+    assert policy.budget_tokens == 6
