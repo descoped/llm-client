@@ -7,7 +7,7 @@ name: Publish the TypeScript OpenTelemetry package
 #
 # Authentication: npm authenticates via trusted publishing (OIDC) for this repository, workflow, and the npm
 # environment, and attaches provenance. npm binds a trusted publisher only to a package that exists, so a new
-# package is created with a setup version first (RELEASING.md, "First release of a new package").
+# package is created by staging a setup version first (RELEASING.md, "First release of a new package").
 #
 # The `pack` job builds the client beside the package (its types are what the package compiles against), then
 # installs, typechecks, builds and packs the package without the npm environment or id-token, so no dependency code

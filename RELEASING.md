@@ -86,7 +86,7 @@ a pending publisher. So, once per new package, before its first release:
 
   ```sh
   # In an empty folder with a package.json of the package's name, repository and a version such as 0.0.1-setup.0
-  npm stage publish --access public --tag setup
+  npm stage publish --access public --tag setup   # prints the stage id
   # When npm serves the package, a few minutes later; the next two ask for two-factor authentication
   npm trust github @descoped/llm-client-otel --file publish-otel-ts.yml --repo descoped/llm-client --env npm \
     --allow-publish
@@ -94,9 +94,10 @@ a pending publisher. So, once per new package, before its first release:
   ```
 
   Staging a package that does not exist creates it with the placeholder version `0.0.0-stage`; the setup version itself
-  is never public. A new trusted publisher expires unless a publish through it succeeds within 2 days, so run the
-  publish workflow the same day; the first successful publish ends that limit. An expired one cannot be edited or
-  renewed: delete it and add a new one.
+  is never public. The placeholder is public, stays in the list of versions, and is `latest` only until the workflow
+  publishes the first real version. A new trusted publisher expires unless a publish through it succeeds within 2 days,
+  so run the publish workflow the same day; the first successful publish ends that limit. An expired one cannot be
+  edited or renewed: delete it and add a new one.
 - **PyPI:** before the release, add a pending publisher on pypi.org (Your account, Publishing): the project name (for
   example `descoped-llm-client-otel`), owner `descoped`, repository `llm-client`, the package's workflow (for example
   `publish-otel-python.yml`), environment `pypi`. The workflow's first upload creates the project.
