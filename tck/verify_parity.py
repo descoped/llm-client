@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Validate descoped/llm-client spec schemas, TCK fixtures, and multi-language parity reports.
 
-Every rule of the spec is held by a case, or by a unit test in every language, or `tck/rules.json` says
-why it can have neither; every case is asked for by a rule.
+Every rule of the spec is held by a case, or by a unit test in every language, or `tck/rules.json`
+says why it can have neither; every case is asked for by a rule.
 
 Runs with Python 3.11+ stdlib only; when the optional `jsonschema` package is installed (or
 required via `--require-jsonschema`, as in CI), also validates `tck/manifest.json` and every
@@ -168,6 +168,14 @@ def validate_with_jsonschema(
     for err in manifest_validator.iter_errors(manifest_doc):
         errors.append(
             f"{manifest_path}: schema error at {'/'.join(map(str, err.path))}: {err.message}"
+        )
+
+    rules_validator = Draft202012Validator(
+        schemas_by_name["tck-rules.schema.json"], registry=registry
+    )
+    for err in rules_validator.iter_errors(load_json(manifest_path.parent / "rules.json")):
+        errors.append(
+            f"tck/rules.json: schema error at {'/'.join(map(str, err.path))}: {err.message}"
         )
 
     wire_validator = Draft202012Validator(
@@ -500,7 +508,10 @@ class Block(NamedTuple):
 
 
 def spec_blocks(spec: str) -> list[Block]:
-    """The text of the spec in blocks, without headings, rulers and the line under a table's head."""
+    """The text of the spec in blocks, without headings, rulers and the line under a table's head.
+
+    Raises ValueError for a code block that never ends, which would hide the rest of the text.
+    """
     blocks: list[Block] = []
     section = ""
     fence: list[str] | None = None
@@ -520,29 +531,39 @@ def spec_blocks(spec: str) -> list[Block]:
             section = heading[1].rstrip(".") if heading else section
         elif text and text != "---" and not re.fullmatch(r"\|[-| :]+\|", text):
             blocks.append(Block(number, section, line))
+    if fence is not None:
+        raise ValueError(f"the spec's code block that starts on line {start} never ends")
     return blocks
 
 
 def validate_rules(repo_root: pathlib.Path, manifest_ids: set[str]) -> list[str]:
-    """`tck/rules.json` maps every block of the spec to its rules, and each rule to what holds it."""
+    """`tck/rules.json` maps each block of the spec to its rules, and a rule to what holds it."""
     path = repo_root / "tck" / "rules.json"
     try:
         doc = load_json(path)
         spec = (repo_root / doc["spec"]).read_text(encoding="utf-8")
-    except (ValueError, OSError, KeyError) as exc:
-        return [f"{path}: {exc}"]
+        return _check_rules(repo_root, doc, spec_blocks(spec), manifest_ids)
+    except (ValueError, OSError) as exc:
+        return [f"tck/rules.json: {exc}"]
+    except (KeyError, TypeError, AttributeError) as exc:
+        return [f"tck/rules.json: not as tck-rules.schema.json says: {exc!r}"]
+
+
+def _check_rules(
+    repo_root: pathlib.Path, doc: dict[str, Any], blocks: list[Block], manifest_ids: set[str]
+) -> list[str]:
     errors: list[str] = []
     entries: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for entry in doc["blocks"]:
         entries.setdefault((entry["section"], entry["digest"]), []).append(entry)
     cases: set[str] = set()
     groups: set[str] = set()
-    for block in spec_blocks(spec):
+    for block in blocks:
         found = entries.get((block.section, block.digest))
         if not found:
             errors.append(
-                f"{doc['spec']}:{block.line}: new or changed text in §{block.section}; give each of "
-                f"its rules a case in tck/rules.json, under the digest {block.digest}"
+                f"{doc['spec']}:{block.line}: new or changed text in §{block.section}; give each "
+                f"of its rules a case in tck/rules.json, under the digest {block.digest}"
             )
             continue
         entry = found.pop()
@@ -591,6 +612,16 @@ def _check_rule(
     return errors
 
 
+# How a test is written down in each language, not in a comment; TypeScript names it by its title.
+TEST_DEFINITIONS = {
+    "rust": r"^(?!\s*//).*\bfn {}\s*\(",
+    "ts": r"^(?!\s*//).*\(\s*([\"'`]){}\1\s*,",
+    "python": r"^(?!\s*#).*\bdef {}\s*\(",
+    "java": r"^(?!\s*//).*\bvoid {}\s*\(",
+    "go": r"^(?!\s*//).*\bfunc {}\s*\(",
+}
+
+
 def _check_tests(repo_root: pathlib.Path, name: str, group: dict[str, Any]) -> list[str]:
     """Each test is where the map says, and every language has one unless the map says why not."""
     where = f"tck/rules.json: tests '{name}'"
@@ -598,9 +629,15 @@ def _check_tests(repo_root: pathlib.Path, name: str, group: dict[str, Any]) -> l
     languages = set()
     for test in group["in"]:
         file, _, title = test.partition("::")
-        languages.add(file.split("/")[0])
+        language = file.split("/")[0]
+        if language not in VALID_LANGUAGES:
+            errors.append(f"{where}: {test} is in no language's folder")
+            continue
+        languages.add(language)
         path = repo_root / file
-        if not title or not path.is_file() or title not in path.read_text(encoding="utf-8"):
+        definition = TEST_DEFINITIONS[language].format(re.escape(title))
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if not re.search(definition, text, re.MULTILINE):
             errors.append(f"{where}: {test} is not there")
     missing = VALID_LANGUAGES - languages
     if missing and not str(group.get("why", "")).strip():

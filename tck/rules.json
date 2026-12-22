@@ -19,15 +19,6 @@
         "go/well_formed_text_test.go::TestPreflightRefusesACountAboveTheBound"
       ]
     },
-    "a-provider-is-refused-on-a-second-event-loop": {
-      "in": [
-        "python/tests/test_egress.py::test_a_provider_is_refused_on_a_second_event_loop",
-        "python/tests/test_egress.py::test_a_token_shared_by_event_loops_wakes_a_waiter_in_each",
-        "python/tests/test_egress.py::test_a_stream_is_refused_on_a_second_event_loop_and_closes_from_it",
-        "python/tests/test_egress.py::test_closing_from_another_event_loop_closes_the_connection_on_its_own"
-      ],
-      "why": "Python only: no other language binds a connection to an event loop."
-    },
     "a-raising-limiter-ends-the-call-as-internal": {
       "in": [
         "rust/tests/retry_limiter.rs::a_panicking_limiter_ends_the_call_as_internal",
@@ -85,7 +76,7 @@
     "answers": {
       "in": [
         "rust/tests/answers.rs::answers_are_read_by_the_common_rules",
-        "ts/tests/answers.test.ts::it.each(CASES)",
+        "ts/tests/answers.test.ts::%s (%s, stream %s)",
         "python/tests/test_answers.py::test_answer",
         "java/src/test/java/io/descoped/llm/client/AnswersTest.java::anAnswerIsReadByTheCommonRules",
         "go/answers_test.go::TestAnswers"
@@ -109,7 +100,7 @@
     "call-ids": {
       "in": [
         "rust/tests/retry_limiter.rs::call_ids_count_from_one_for_each_provider",
-        "ts/tests/retry-limiter.test.ts::count the calls of one provider from 1",
+        "ts/tests/retry-limiter.test.ts::count the calls of one provider from 1 (spec §6.5)",
         "python/tests/test_retry_limiter.py::test_call_ids_count_from_one_for_each_provider",
         "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java::callIdsCountFromOneForEachProvider",
         "go/retry_limiter_test.go::TestCallIDsCountFromOneForEachProvider"
@@ -118,7 +109,7 @@
     "calls": {
       "in": [
         "rust/tests/answers.rs::calls_are_read_by_the_common_rules",
-        "ts/tests/answers.test.ts::it.each(CALLS)",
+        "ts/tests/answers.test.ts::%s (%s, %s)",
         "python/tests/test_answers.py::test_call",
         "java/src/test/java/io/descoped/llm/client/AnswersTest.java::aCallIsReadByTheCommonRules",
         "go/answers_test.go::TestCalls"
@@ -127,7 +118,7 @@
     "cancelled-retry-tokens": {
       "in": [
         "rust/tests/retry_limiter.rs::a_cancelled_retry_keeps_the_tokens_it_took",
-        "ts/tests/retry-limiter.test.ts::keeps the tokens it took from the budget",
+        "ts/tests/retry-limiter.test.ts::keeps the tokens it took from the budget (spec §6.2.3)",
         "python/tests/test_retry_limiter.py::test_a_cancelled_retry_keeps_the_tokens_it_took",
         "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java::aCancelledRetryKeepsTheTokensItTook",
         "go/retry_limiter_test.go::TestCancelledRetryKeepsTheTokensItTook"
@@ -136,7 +127,7 @@
     "capabilities": {
       "in": [
         "rust/tests/client_options.rs::every_kind_advertises_its_own_capabilities",
-        "ts/tests/client-options.test.ts::advertises its own capabilities",
+        "ts/tests/client-options.test.ts::%s advertises its own capabilities",
         "python/tests/test_client_options.py::test_every_kind_advertises_its_own_capabilities",
         "java/src/test/java/io/descoped/llm/client/ClientOptionsTest.java::everyKindAdvertisesItsOwnCapabilities",
         "go/defaults_test.go::TestEveryKindAdvertisesItsOwnCapabilities"
@@ -177,6 +168,15 @@
         "go/stream_close_test.go::TestCloseEndsAWaitingNextAsCancelled"
       ],
       "why": "In Rust a closed stream no longer exists to be read."
+    },
+    "closing-from-another-event-loop-closes-the-connection-on-its-own": {
+      "in": [
+        "python/tests/test_egress.py::test_closing_from_another_event_loop_closes_the_connection_on_its_own",
+        "python/tests/test_egress.py::test_a_stream_is_refused_on_a_second_event_loop_and_closes_from_it",
+        "python/tests/test_egress.py::test_a_token_shared_by_event_loops_wakes_a_waiter_in_each",
+        "python/tests/test_egress.py::test_a_provider_is_refused_on_a_second_event_loop"
+      ],
+      "why": "Python only: no other language binds a connection to an event loop."
     },
     "collect-stream-push-before-callback-and-guaranteed-aclose": {
       "in": [
@@ -310,7 +310,7 @@
     "refused-option-key": {
       "in": [
         "rust/src/adapters/provider_options.rs::a_refusal_names_the_key_with_its_path_and_never_the_value",
-        "ts/tests/preflight.test.ts::names the refused key of provider_options, never its value",
+        "ts/tests/preflight.test.ts::names the refused key of provider_options, never its value (spec §7)",
         "python/tests/test_preflight.py::test_a_refused_provider_option_is_named_without_its_value",
         "java/src/test/java/io/descoped/llm/client/ClientOptionsTest.java::aRefusedProviderOptionIsNamedWithoutItsValue",
         "go/defaults_test.go::TestRefusedProviderOptionIsNamedWithoutItsValue"
@@ -319,7 +319,7 @@
     "stalled-handshake": {
       "in": [
         "rust/tests/client_options.rs::connect_timeout_ends_a_stalled_handshake",
-        "ts/tests/adapters-edge-cases.test.ts::enforces connectTimeoutMs on stalled TLS handshake",
+        "ts/tests/adapters-edge-cases.test.ts::enforces connectTimeoutMs on stalled TLS handshake and maps to upstream_timeout",
         "python/tests/test_client_options.py::test_connect_timeout_ends_a_stalled_handshake",
         "java/src/test/java/io/descoped/llm/client/ClientOptionsTest.java::connectTimeoutEndsAStalledHandshake",
         "go/retry_limiter_test.go::TestConnectTimeoutEndsAStalledHandshake"
@@ -502,9 +502,9 @@
       {"rule": "while native `asyncio.CancelledError` aborts in-flight I/O cleanly and re-raises `asyncio.CancelledError`", "tests": ["python-311-structured-concurrency-cancellation"]}
     ] },
     { "section": "1.7", "digest": "6f9b3a86624a", "text": "A provider and its streams in Python belong to the event loop of the provider's ", "rules": [
-      {"rule": "A call, or a read of a stream, in another event loop fails", "tests": ["a-provider-is-refused-on-a-second-event-loop"]},
-      {"rule": "Closing a provider or a stream works from any event loop", "tests": ["a-provider-is-refused-on-a-second-event-loop"]},
-      {"rule": "belong to no event loop: a cancel wakes every waiter,", "tests": ["a-provider-is-refused-on-a-second-event-loop"]}
+      {"rule": "A call, or a read of a stream, in another event loop fails", "tests": ["closing-from-another-event-loop-closes-the-connection-on-its-own"]},
+      {"rule": "Closing a provider or a stream works from any event loop", "tests": ["closing-from-another-event-loop-closes-the-connection-on-its-own"]},
+      {"rule": "belong to no event loop: a cancel wakes every waiter,", "tests": ["closing-from-another-event-loop-closes-the-connection-on-its-own"]}
     ] },
     { "section": "1.7", "digest": "023bdd3aeead", "text": "Closing a stream while a read of it waits, in another task, thread or goroutine,", "rules": [
       {"rule": "Closing a stream while a read of it waits, in another task", "tests": ["closing-a-stream-ends-a-read-waiting-in-another-task"]},

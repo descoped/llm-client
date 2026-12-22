@@ -89,7 +89,7 @@ completes, it writes `tck-report-<lang>.json` at the repository root in the `Tck
 
 `tck/verify_parity.py` validates `spec/schemas/*.schema.json`, verifies that every file under `tck/vectors/` and
 `tck/wire/` is registered with matching IDs, and recomputes all JCS cassette digests. When `jsonschema` is installed,
-it also validates `tck/manifest.json` and every `tck/wire/*.json` file against Draft 2020-12 schemas;
+it also validates `tck/manifest.json`, `tck/rules.json` and every `tck/wire/*.json` file against Draft 2020-12 schemas;
 `--require-jsonschema` makes a missing package an error. Invoked with `--reports`, any failed, missing, or unknown case
 ID exits non-zero.
 

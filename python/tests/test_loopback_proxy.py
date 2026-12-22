@@ -86,20 +86,20 @@ async def test_a_provider_without_base_url_calls_its_vendors_host(
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     try:
-        for host, provider in (
-            ("api.openai.com", openai("sk-canary")),
-            ("generativelanguage.googleapis.com", gemini("canary")),
-            ("api.anthropic.com", anthropic("sk-ant-canary")),
-            ("openrouter.ai", openrouter("sk-or-canary")),
-            ("api.typesafe.ai", system_one("ts-canary")),
+        for host, make in (
+            ("api.openai.com", lambda: openai("sk-canary")),
+            ("generativelanguage.googleapis.com", lambda: gemini("canary")),
+            ("api.anthropic.com", lambda: anthropic("sk-ant-canary")),
+            ("openrouter.ai", lambda: openrouter("sk-or-canary")),
+            ("api.typesafe.ai", lambda: system_one("ts-canary")),
             (
                 "europe-west4-aiplatform.googleapis.com",
-                gemini_vertex("p", "europe-west4", "ya29.canary"),
+                lambda: gemini_vertex("p", "europe-west4", "ya29.canary"),
             ),
-            ("aiplatform.googleapis.com", gemini_vertex("p", "global", "ya29.canary")),
+            ("aiplatform.googleapis.com", lambda: gemini_vertex("p", "global", "ya29.canary")),
         ):
             seen.clear()
-            async with provider:
+            async with make() as provider:
                 chat = provider.chat()
                 if chat is not None:
                     with pytest.raises(LlmProviderError):

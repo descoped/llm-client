@@ -111,7 +111,8 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.3.
 - **One change, five languages, one order.** A change in behaviour goes `spec/v0.3.md` → TCK (`tck/vectors/` or
   `tck/wire/`, plus `tck/manifest.json` and the rule's entry in `tck/rules.json`) → Rust North Star → TypeScript,
   Python, Java, Go. It is done when `just check` passes (100% of the manifest in every language), `CHANGELOG.md` has it
-  under `Unreleased`, and the READMEs it touches say the same as the code. Do not write case counts into prose: they go stale; `tck/manifest.json` is the count.
+  under `Unreleased`, and the READMEs it touches say the same as the code. Do not write case counts into prose: they go
+  stale; `tck/manifest.json` is the count.
 - **Documentation and site.** `docs/` is written for developers and AI assistants who use or change the library; the
   `llm-client-docs` skill (`.claude/skills/`) is the standard for the pages and `llm-client-site` for `site/` and the
   landing page. Every statement is found in the code or run; no case counts, no llm-client version in a page, nothing

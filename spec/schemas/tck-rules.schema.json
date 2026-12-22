@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/tck-rules.schema.json",
+  "title": "TckRules",
+  "description": "What holds each rule of the specification: cases of the manifest, unit tests, or a reason why neither can (spec §8.3).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["spec", "tests", "blocks"],
+  "properties": {
+    "spec": { "type": "string", "minLength": 1, "description": "The specification's path from the repository root." },
+    "tests": {
+      "type": "object",
+      "description": "Groups of unit tests: the same test in every language.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["in"],
+        "properties": {
+          "in": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^(rust|ts|python|java|go)/[^:]+::.+$" },
+            "description": "A test as its file and its name: the function's, or in TypeScript the title."
+          },
+          "why": { "type": "string", "pattern": "\\S", "description": "Why a language has no such test." }
+        }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["section", "digest", "text"],
+        "properties": {
+          "section": { "type": "string", "pattern": "^([0-9]+(\\.[0-9]+)*)?$" },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{12}$",
+            "description": "The first 12 hex digits of the SHA-256 of the block's text."
+          },
+          "text": { "type": "string", "description": "How the block starts, for a reader of this file." },
+          "rules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Rule" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule"],
+      "anyOf": [{ "required": ["cases"] }, { "required": ["tests"] }, { "required": ["reason"] }],
+      "properties": {
+        "rule": { "type": "string", "minLength": 1, "description": "The rule, quoted from the block." },
+        "cases": { "$ref": "#/$defs/Names" },
+        "tests": { "$ref": "#/$defs/Names" },
+        "reason": { "type": "string", "pattern": "\\S" }
+      }
+    },
+    "Names": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+  }
+}

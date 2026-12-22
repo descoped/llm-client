@@ -78,16 +78,17 @@ describe("default hosts", () => {
     try {
       const { port } = proxy.address() as AddressInfo;
       https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY: `http://127.0.0.1:${port}` } });
-      for (const [host, provider] of [
-        ["api.openai.com", openai("sk-canary")],
-        ["generativelanguage.googleapis.com", gemini("canary")],
-        ["api.anthropic.com", anthropic("sk-ant-canary")],
-        ["openrouter.ai", openrouter("sk-or-canary")],
-        ["api.typesafe.ai", systemOne("ts-canary")],
-        ["europe-west4-aiplatform.googleapis.com", geminiVertex("p", "europe-west4", "ya29.canary")],
-        ["aiplatform.googleapis.com", geminiVertex("p", "global", "ya29.canary")],
+      for (const [host, make] of [
+        ["api.openai.com", () => openai("sk-canary")],
+        ["generativelanguage.googleapis.com", () => gemini("canary")],
+        ["api.anthropic.com", () => anthropic("sk-ant-canary")],
+        ["openrouter.ai", () => openrouter("sk-or-canary")],
+        ["api.typesafe.ai", () => systemOne("ts-canary")],
+        ["europe-west4-aiplatform.googleapis.com", () => geminiVertex("p", "europe-west4", "ya29.canary")],
+        ["aiplatform.googleapis.com", () => geminiVertex("p", "global", "ya29.canary")],
       ] as const) {
         seen.clear();
+        using provider = make();
         if (provider.chat) {
           const request = createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16 });
           await expect(provider.chat.dispatch(request)).rejects.toThrow();
@@ -95,7 +96,6 @@ describe("default hosts", () => {
         // On Vertex this is refused before the network.
         await expect(provider.listModels()).rejects.toThrow();
         expect([...seen]).toEqual([`${host}:443`]);
-        provider.close();
       }
     } finally {
       proxy.close();
