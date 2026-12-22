@@ -10767,6 +10767,442 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/gemini/err-stream-401-repeats-the-gcp-token",
+      "description": "A Vertex access token the vendor repeats is redacted",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-vertex",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "tck-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.tck-vertex-token"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Capital of Norway?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/projects/tck-proj/locations/europe-west4/publishers/google/models/gemini-3.8-flash:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            }
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 401,
+                "message": "Request had invalid authentication credentials: ya29.tck-vertex-token",
+                "status": "UNAUTHENTICATED"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "UNAUTHENTICATED: Request had invalid authentication credentials: <redacted:gcp_adc>"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/vertex-unary",
+      "description": "A call on Vertex AI goes to generateContent with the access token",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-vertex",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "tck-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.tck-vertex-token"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Capital of Norway?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/projects/tck-proj/locations/europe-west4/publishers/google/models/gemini-3.8-flash:generateContent",
+            "required_headers": {
+              "authorization": "Bearer ya29.tck-vertex-token",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-goog-api-key",
+              "x-api-key",
+              "api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Oslo"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 6,
+                "candidatesTokenCount": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Oslo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 1,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/vertex-global-location",
+      "description": "The location global stands in the path like any other",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-vertex",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "tck-proj",
+        "location": "global",
+        "access_token": "ya29.tck-vertex-token"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Capital of Norway?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/projects/tck-proj/locations/global/publishers/google/models/gemini-3.8-flash:generateContent",
+            "required_headers": {
+              "authorization": "Bearer ya29.tck-vertex-token",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-goog-api-key",
+              "x-api-key",
+              "api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Oslo"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 6,
+                "candidatesTokenCount": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Oslo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 1,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/path-segment-reserved-characters",
+      "description": "A model name is one path segment, whatever characters it has",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "a/b:c?d#e f%é",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/a%2Fb%3Ac%3Fd%23e%20f%25%C3%A9:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Oslo"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 6,
+                "candidatesTokenCount": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Oslo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 1,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/unary-without-model-version",
+      "description": "An answer that names no model has the model of the request",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Trigger"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Oslo"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 6,
+                "candidatesTokenCount": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Oslo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 1,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
     }
   ]
 }

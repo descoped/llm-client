@@ -6181,6 +6181,529 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/transcription/err-request-deadline",
+      "description": "A transcription whose answer is later than unary_deadline is upstream_timeout",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 150
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 600,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "upstream_timeout",
+          "phase": "request_deadline"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-cancel-in-flight",
+      "description": "A transcription cancelled while it waits for the answer is cancelled, and the events say so",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 200
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "transcribe",
+              "attempt": 1
+            }
+          ],
+          "call_end": {
+            "operation": "transcribe",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-cancelled-before-closed",
+      "description": "A transcription that is cancelled and whose provider is closed is cancelled",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 0,
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/recording-limiter-429-then-200",
+      "description": "A transcription is retried after a 429 rate limit, and the limiter admits and releases each attempt once",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached",
+                "type": "requests",
+                "param": null,
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "en"
+          ],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 4
+          }
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "transcribe",
+              "provider": "openai-stt",
+              "provider_kind": "openai",
+              "model": "gpt-transcribe"
+            }
+          },
+          {
+            "release": {
+              "http_status": 429,
+              "error": {
+                "kind": "rate_limited",
+                "reason": "rate"
+              },
+              "retry_after_ms": 1,
+              "usage": false
+            }
+          },
+          {
+            "acquire": {
+              "operation": "transcribe",
+              "provider": "openai-stt",
+              "provider_kind": "openai",
+              "model": "gpt-transcribe"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/transcription/err-401-repeats-the-key",
+      "description": "A transcription refused with a 401 that repeats the key is status, with the key redacted, and is sent once",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Incorrect API key provided: sk-tck-openai.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "invalid_api_key"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "invalid_api_key: Incorrect API key provided: <redacted:api_key>."
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-500-not-retried",
+      "description": "A transcription that fails with a 500 is transient and is sent once",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server had an error while processing your request. Sorry about that!",
+                "type": "server_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "The server had an error while processing your request. Sorry about that!"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-200-html",
+      "description": "A transcription answered by a gateway with a page and status 200 is parse",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/html"
+            },
+            "body_text": "<html><body>Sign in to continue</body></html>"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-200-empty-body",
+      "description": "A transcription answered with status 200 and no body is parse",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": ""
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-body-over-32mib",
+      "description": "A transcription whose answer is over 32 MiB is parse",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            },
+            "body_padding_bytes": 33554432
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

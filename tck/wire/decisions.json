@@ -8989,6 +8989,963 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/decisions/err-request-deadline",
+      "description": "A decision whose answer is later than unary_deadline is upstream_timeout",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "client_options": {
+        "unary_deadline_ms": 150
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 600,
+            "headers": {
+              "content-type": "application/json",
+              "x-typesafe-request-id": "req_ts_1"
+            },
+            "body_json": {
+              "model": "laya-2",
+              "answers": {
+                "refund": {
+                  "type": "noul",
+                  "noul": 0.875,
+                  "confidence": 0.75
+                },
+                "topic": {
+                  "type": "choice",
+                  "choice": "delivery",
+                  "probabilities": {
+                    "delivery": 0.75,
+                    "billing": 0.125,
+                    "other": 0.125
+                  },
+                  "confidence": 0.5
+                },
+                "urgency": {
+                  "type": "score",
+                  "score": 1.25,
+                  "legend": {
+                    "0": "low",
+                    "1": "medium",
+                    "2": "high"
+                  },
+                  "probabilities": {
+                    "0": 0.125,
+                    "1": 0.5,
+                    "2": 0.375
+                  },
+                  "confidence": 0.25
+                }
+              },
+              "usage": {
+                "input_tokens": 120,
+                "output_tokens": 3,
+                "input_tokens_details": {
+                  "cached_tokens": 64
+                },
+                "cost": 0.00017505
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "upstream_timeout",
+          "phase": "request_deadline"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-cancel-in-flight",
+      "description": "A decision cancelled while it waits for the answer is cancelled, and the events say so",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "client_options": {
+        "cancel_after_ms": 200
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": {
+              "content-type": "application/json",
+              "x-typesafe-request-id": "req_ts_1"
+            },
+            "body_json": {
+              "model": "laya-2",
+              "answers": {
+                "refund": {
+                  "type": "noul",
+                  "noul": 0.875,
+                  "confidence": 0.75
+                },
+                "topic": {
+                  "type": "choice",
+                  "choice": "delivery",
+                  "probabilities": {
+                    "delivery": 0.75,
+                    "billing": 0.125,
+                    "other": 0.125
+                  },
+                  "confidence": 0.5
+                },
+                "urgency": {
+                  "type": "score",
+                  "score": 1.25,
+                  "legend": {
+                    "0": "low",
+                    "1": "medium",
+                    "2": "high"
+                  },
+                  "probabilities": {
+                    "0": 0.125,
+                    "1": 0.5,
+                    "2": 0.375
+                  },
+                  "confidence": 0.25
+                }
+              },
+              "usage": {
+                "input_tokens": 120,
+                "output_tokens": 3,
+                "input_tokens_details": {
+                  "cached_tokens": 64
+                },
+                "cost": 0.00017505
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "decide",
+              "attempt": 1
+            }
+          ],
+          "call_end": {
+            "operation": "decide",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-cancelled-before-closed",
+      "description": "A decision that is cancelled and whose provider is closed is cancelled",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "client_options": {
+        "cancel_after_ms": 0,
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/recording-limiter-429-then-200",
+      "description": "A decision is retried after a 429 rate limit, and the limiter admits and releases each attempt once",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1"
+            },
+            "body_json": {
+              "detail": "Rate limit exceeded"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-typesafe-request-id": "req_ts_1"
+            },
+            "body_json": {
+              "model": "laya-2",
+              "answers": {
+                "refund": {
+                  "type": "noul",
+                  "noul": 0.875,
+                  "confidence": 0.75
+                },
+                "topic": {
+                  "type": "choice",
+                  "choice": "delivery",
+                  "probabilities": {
+                    "delivery": 0.75,
+                    "billing": 0.125,
+                    "other": 0.125
+                  },
+                  "confidence": 0.5
+                },
+                "urgency": {
+                  "type": "score",
+                  "score": 1.25,
+                  "legend": {
+                    "0": "low",
+                    "1": "medium",
+                    "2": "high"
+                  },
+                  "probabilities": {
+                    "0": 0.125,
+                    "1": 0.5,
+                    "2": 0.375
+                  },
+                  "confidence": 0.25
+                }
+              },
+              "usage": {
+                "input_tokens": 120,
+                "output_tokens": 3,
+                "input_tokens_details": {
+                  "cached_tokens": 64
+                },
+                "cost": 0.00017505
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "laya-2",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "topic",
+              "choice": "delivery",
+              "probabilities": [
+                {
+                  "name": "delivery",
+                  "probability": 0.75
+                },
+                {
+                  "name": "billing",
+                  "probability": 0.125
+                },
+                {
+                  "name": "other",
+                  "probability": 0.125
+                }
+              ],
+              "confidence": 0.5
+            },
+            {
+              "kind": "yes_no",
+              "id": "refund",
+              "probability": 0.875,
+              "confidence": 0.75
+            },
+            {
+              "kind": "score",
+              "id": "urgency",
+              "score": 1.25,
+              "probabilities": [
+                0.125,
+                0.5,
+                0.375
+              ],
+              "confidence": 0.25
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 3,
+            "cached_input_tokens": 64,
+            "vendor": {
+              "cost": 0.00017505
+            }
+          }
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "decide",
+              "provider": "system-one",
+              "provider_kind": "system_one",
+              "model": "laya"
+            }
+          },
+          {
+            "release": {
+              "http_status": 429,
+              "error": {
+                "kind": "rate_limited",
+                "reason": "rate"
+              },
+              "retry_after_ms": 1,
+              "usage": false
+            }
+          },
+          {
+            "acquire": {
+              "operation": "decide",
+              "provider": "system-one",
+              "provider_kind": "system_one",
+              "model": "laya"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/decisions/err-401-repeats-the-key",
+      "description": "A decision refused with a 401 that repeats the key is status, with the key redacted, and is sent once",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "detail": "Invalid API key: ts-tck-key"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "Invalid API key: <redacted:api_key>"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-200-html",
+      "description": "A decision answered by a gateway with a page and status 200 is parse",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/html"
+            },
+            "body_text": "<html><body>Sign in to continue</body></html>"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-200-empty-body",
+      "description": "A decision answered with status 200 and no body is parse",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": ""
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-body-over-32mib",
+      "description": "A decision whose answer is over 32 MiB is parse",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-typesafe-request-id": "req_ts_1"
+            },
+            "body_json": {
+              "model": "laya-2",
+              "answers": {
+                "refund": {
+                  "type": "noul",
+                  "noul": 0.875,
+                  "confidence": 0.75
+                },
+                "topic": {
+                  "type": "choice",
+                  "choice": "delivery",
+                  "probabilities": {
+                    "delivery": 0.75,
+                    "billing": 0.125,
+                    "other": 0.125
+                  },
+                  "confidence": 0.5
+                },
+                "urgency": {
+                  "type": "score",
+                  "score": 1.25,
+                  "legend": {
+                    "0": "low",
+                    "1": "medium",
+                    "2": "high"
+                  },
+                  "probabilities": {
+                    "0": 0.125,
+                    "1": 0.5,
+                    "2": 0.375
+                  },
+                  "confidence": 0.25
+                }
+              },
+              "usage": {
+                "input_tokens": 120,
+                "output_tokens": 3,
+                "input_tokens_details": {
+                  "cached_tokens": 64
+                },
+                "cost": 0.00017505
+              }
+            },
+            "body_padding_bytes": 33554432
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-provider-options-stream",
+      "description": "provider_options may not turn on streaming",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ],
+        "provider_options": {
+          "stream": true
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     }
   ]
 }
