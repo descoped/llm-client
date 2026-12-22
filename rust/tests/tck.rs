@@ -2874,7 +2874,10 @@ async fn collect_stream_pushes_before_callback_and_drops_stream() {
     let dropped = Arc::new(AtomicBool::new(false));
     let stream: ChunkStream = Box::pin(DropFlagStream {
         items: std::collections::VecDeque::from([
-            Ok(StreamingChunk::TextDelta { text: "ok".into() }),
+            Ok(StreamingChunk::TextDelta {
+                text: "ok".into(),
+                phase: None,
+            }),
             Ok(StreamingChunk::ToolUseStop), // invalid: no matching start
         ]),
         dropped: Arc::clone(&dropped),

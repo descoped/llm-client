@@ -154,13 +154,16 @@ public sealed interface ContentBlock
      */
     default JsonValue.JsonObject toJson() {
         return switch (this) {
-            case Text(var text, var citations) -> {
+            case Text(var text, var citations, var phase) -> {
                 var b = JsonValue.objectBuilder().put("kind", "text").put("text", text);
                 if (!citations.isEmpty()) {
                     b.put(
                             "citations",
                             JsonValue.array(
                                     citations.stream().<JsonValue>map(Citation::toJson).toList()));
+                }
+                if (phase != null) {
+                    b.put(Text.PHASE_KEY, phase);
                 }
                 yield b.build();
             }
@@ -263,7 +266,7 @@ public sealed interface ContentBlock
         return switch (kind) {
             case "text" -> {
                 rejectUnknownFields(
-                        obj, Set.of("kind", "text", "citations"), "ContentBlock.text");
+                        obj, Set.of("kind", "text", "citations", Text.PHASE_KEY), "ContentBlock.text");
                 String text =
                         obj.getString("text")
                                 .orElseThrow(
@@ -274,7 +277,8 @@ public sealed interface ContentBlock
                 yield new Text(
                         text,
                         new JsonFields(obj, "ContentBlock.text")
-                                .listOrEmpty("citations", Citation::fromJson));
+                                .listOrEmpty("citations", Citation::fromJson),
+                        optString(obj.get(Text.PHASE_KEY), Text.PHASE_KEY));
             }
             case "image" -> {
                 rejectUnknownFields(obj, Set.of("kind", SharedKeys.SOURCE), "ContentBlock.image");
@@ -455,8 +459,12 @@ public sealed interface ContentBlock
      *
      * @param text text content
      * @param citations sources the provider gives for this text
+     * @param phase what OpenAI says the text is, as it names it: {@code commentary}, a remark on
+     *     the way to the answer, or {@code final_answer}; {@code null} when it says nothing
      */
-    record Text(String text, List<Citation> citations) implements ContentBlock {
+    record Text(String text, List<Citation> citations, String phase) implements ContentBlock {
+        static final String PHASE_KEY = "phase";
+
         /** Compact constructor checking non-null text and copying the citations defensively. */
         public Text {
             Objects.requireNonNull(text, "text");
@@ -464,12 +472,12 @@ public sealed interface ContentBlock
         }
 
         /**
-         * Creates a text block without citations.
+         * Creates a text block without citations and phase.
          *
          * @param text text content
          */
         public Text(String text) {
-            this(text, List.of());
+            this(text, List.of(), null);
         }
     }
 

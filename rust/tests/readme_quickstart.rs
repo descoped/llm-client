@@ -34,7 +34,7 @@ async fn quickstart_unary_and_streaming() -> Result<(), Box<dyn std::error::Erro
     // Streaming with live callback + full LlmResponse
     let stream = chat.dispatch_stream(req, &cancel).await?;
     let streamed = collect_stream(stream, |chunk| {
-        if let StreamingChunk::TextDelta { text } = chunk {
+        if let StreamingChunk::TextDelta { text, .. } = chunk {
             print!("{text}");
         }
     })

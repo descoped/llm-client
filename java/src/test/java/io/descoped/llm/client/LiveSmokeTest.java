@@ -1071,7 +1071,7 @@ final class LiveSmokeTest {
     private static boolean checkCitations(LlmResponse resp, String targetName) {
         boolean cited = false;
         for (ContentBlock block : resp.content()) {
-            if (!(block instanceof ContentBlock.Text(var text, var citations))) {
+            if (!(block instanceof ContentBlock.Text(var text, var citations, _))) {
                 continue;
             }
             long length = text.codePoints().count();
@@ -3098,7 +3098,7 @@ final class LiveSmokeTest {
         StringBuilder sb = new StringBuilder();
         for (ContentBlock block : blocks) {
             switch (block) {
-                case ContentBlock.Text(var text, _) -> sb.append(text);
+                case ContentBlock.Text(var text, _, _) -> sb.append(text);
                 case ContentBlock.Image _,
                         ContentBlock.Document _,
                         ContentBlock.ToolUse _,

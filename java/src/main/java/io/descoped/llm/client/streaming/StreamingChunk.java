@@ -64,8 +64,9 @@ public sealed interface StreamingChunk
                                                 .toException());
         return switch (kind) {
             case "text_delta" -> {
-                rejectUnknown(obj, Set.of("kind", "text"), kind);
-                yield new TextDelta(reqString(obj, "text", kind));
+                rejectUnknown(obj, Set.of("kind", "text", TextDelta.PHASE_KEY), kind);
+                yield new TextDelta(
+                        reqString(obj, "text", kind), optString(obj, TextDelta.PHASE_KEY, kind));
             }
             case "text_stop" -> {
                 rejectUnknown(obj, Set.of("kind"), kind);
@@ -201,6 +202,12 @@ public sealed interface StreamingChunk
                                         .toException());
     }
 
+    private static @Nullable String optString(
+            JsonValue.JsonObject obj, String field, String ctx) {
+        JsonValue v = obj.get(field);
+        return v == null || v.isNull() ? null : reqString(obj, field, ctx);
+    }
+
     private static String reqString(JsonValue.JsonObject obj, String field, String ctx) {
         return obj.getString(field)
                 .orElseThrow(
@@ -218,8 +225,20 @@ public sealed interface StreamingChunk
      * Incremental assistant text delta.
      *
      * @param text text fragment
+     * @param phase the {@code phase} of the text block, or {@code null}
      */
-    record TextDelta(String text) implements StreamingChunk {
+    record TextDelta(String text, String phase) implements StreamingChunk {
+        static final String PHASE_KEY = "phase";
+
+        /**
+         * Creates a text delta without a phase.
+         *
+         * @param text text fragment
+         */
+        public TextDelta(String text) {
+            this(text, null);
+        }
+
         /** Compact constructor checking non-null text. */
         public TextDelta {
             Objects.requireNonNull(text, "text");

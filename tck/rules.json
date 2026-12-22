@@ -683,7 +683,9 @@
       {"rule": "`ContentBlock` is a closed union of eight variants:", "cases": ["vectors/request/err-unknown-content-kind", "vectors/request/ok-code-execution-and-file-search", "vectors/request/ok-computer-use", "vectors/request/ok-counts-at-bound", "vectors/request/ok-document-source-base64", "vectors/request/ok-file-search-string-filter", "vectors/request/ok-mcp", "vectors/request/ok-null-optional-fields", "vectors/request/ok-null-optional-fields-of-parts", "vectors/request/ok-provider-options", "vectors/request/ok-provider-tools-and-replayed-search", "vectors/request/ok-struct-variants", "vectors/request/ok-tool-result-media", "vectors/request/ok-tool-search", "vectors/request/ok-tool-strict-null", "vectors/request/ok-unit-variants"]}
     ] },
     { "section": "2.4", "digest": "ecc61176e60a", "text": "| `ContentBlock` kind | Fields | Meaning |" },
-    { "section": "2.4", "digest": "96dd230fc725", "text": "| `text` | `text: string`, `citations?: Citation[]` | Plain text output or input" },
+    { "section": "2.4", "digest": "f049cbaff9ab", "text": "| `text` | `text: string`, `citations?: Citation[]`, `phase?: string` | Plain te", "rules": [
+      {"rule": "`phase` is what OpenAI says the text is, as it names it", "cases": ["wire/openai-responses/web-search-unary", "vectors/request/err-text-phase-not-a-string", "vectors/cassette/jcs-text-phase-request"]}
+    ] },
     { "section": "2.4", "digest": "de3896ecfff3", "text": "| `image` | `source: MediaSource` | An image for the model to read. |" },
     { "section": "2.4", "digest": "912d3e5364fd", "text": "| `document` | `source: MediaSource`, `filename?: string` | A PDF for the model " },
     { "section": "2.4", "digest": "1b13436b1fda", "text": "| `tool_use` | `id: string`, `name: string`, `input: JsonObject`, `toolset?: str", "rules": [
@@ -1196,7 +1198,9 @@
       {"rule": "Streaming adapters translate vendor SSE events into a closed union of sixteen", "tests": ["closed-vocabulary-exhaustive-canaries"]}
     ] },
     { "section": "4.1", "digest": "c136284b1af2", "text": "| `StreamingChunk` kind | Fields | Meaning |" },
-    { "section": "4.1", "digest": "2fb05f0d92ab", "text": "| `text_delta` | `text: string` | A fragment of assistant answer text. |" },
+    { "section": "4.1", "digest": "eae2a42cda6f", "text": "| `text_delta` | `text: string`, `phase?: string` | A fragment of assistant answ", "rules": [
+      {"rule": "with the `phase` of its block", "cases": ["wire/openai-responses/web-search-stream"]}
+    ] },
     { "section": "4.1", "digest": "f6dbb5622e9e", "text": "| `text_stop` | *(none)* | Closes the current text block. Sent only when another", "rules": [
       {"rule": "Closes the current text block. Sent only when another text block follows directly.", "cases": ["wire/openai-responses/streaming-two-text-parts", "wire/openai-responses/web-search-stream", "wire/anthropic/web-search-stream", "wire/openai-chat/streaming-refusal-beside-content"]}
     ] },
@@ -1228,17 +1232,19 @@
       {"rule": "into the exact `LlmResponse` that unary `dispatch` would return for", "cases": ["vectors/aggregator/text-and-split-message-delta", "wire/anthropic/web-search-beside-own-tool", "wire/anthropic/web-search-cut-off-stream", "wire/anthropic/web-search-cut-off-unary", "wire/anthropic/web-search-replayed", "wire/anthropic/web-search-stream", "wire/anthropic/web-search-unary", "wire/openai-responses/web-search-replayed", "wire/openai-responses/web-search-stream", "wire/openai-responses/web-search-unary", "wire/openai-chat/length-cut-after-tool-name-stream", "wire/openai-chat/length-cut-after-tool-name-unary", "wire/openai-chat/length-cut-between-tool-calls-stream", "wire/openai-chat/length-cut-between-tool-calls-unary", "wire/gemini/web-search-text-in-two-blocks-stream", "wire/gemini/web-search-text-in-two-blocks-unary"]},
       {"rule": "a refusal beside content on Chat Completions", "cases": ["wire/openai-chat/streaming-refusal-beside-content", "wire/openai-chat/streaming-refusal-parity", "wire/openai-chat/unary-refusal", "wire/openai-chat/unary-refusal-beside-content"]}
     ] },
-    { "section": "4.2", "digest": "6e615fba450f", "text": "**Internal state:** `content` (list of completed `ContentBlock`s), `text_buf`, `" },
+    { "section": "4.2", "digest": "472d214e90ca", "text": "**Internal state:** `content` (list of completed `ContentBlock`s), `text_buf`, `" },
     { "section": "4.2", "digest": "ca9a9a094d45", "text": "**Flush helpers:**" },
-    { "section": "4.2", "digest": "57452ad85274", "text": "- **`flush_text()`:** If `text_buf` is present and non-empty, append `{ kind: \"t", "rules": [
-      {"rule": "An empty `text_buf` is discarded.", "cases": ["vectors/aggregator/empty-deltas-make-no-block"]}
+    { "section": "4.2", "digest": "da5d99160343", "text": "- **`flush_text()`:** If `text_buf` is present and non-empty, append `{ kind: \"t", "rules": [
+      {"rule": "An empty `text_buf` is discarded.", "cases": ["vectors/aggregator/empty-deltas-make-no-block"]},
+      {"rule": "the phase of `text_phase_buf`", "cases": ["vectors/aggregator/text-phase"]}
     ] },
     { "section": "4.2", "digest": "0d4555aa6ced", "text": "- **`flush_thinking()`:** If `thinking_buf` is non-empty, OR `thinking_signature", "rules": [
       {"rule": "An empty-text thinking block that carries a `signature` or `encrypted` value MUST be preserved.", "cases": ["vectors/aggregator/empty-text-signed-thinking"]}
     ] },
     { "section": "4.2", "digest": "44a4542209ee", "text": "**Per-chunk transitions:**" },
-    { "section": "4.2", "digest": "e8cd7365e4d0", "text": "- **`text_delta`:** Call `flush_thinking()`, then append `text` to `text_buf`.", "rules": [
-      {"rule": "Call `flush_thinking()`, then append `text` to `text_buf`.", "cases": ["vectors/aggregator/text-and-unsigned-thinking-interleaved"]}
+    { "section": "4.2", "digest": "806975d9ab47", "text": "- **`text_delta`:** Call `flush_thinking()`. If `phase` is not the one in `text_", "rules": [
+      {"rule": "Then append `text` to `text_buf`.", "cases": ["vectors/aggregator/text-and-unsigned-thinking-interleaved"]},
+      {"rule": "If `phase` is not the one in `text_phase_buf`, both absent being the same, call `flush_text()` and put it there.", "cases": ["vectors/aggregator/text-phase"]}
     ] },
     { "section": "4.2", "digest": "cc70e9034dca", "text": "- **`text_stop`:** Call `flush_text()`.", "rules": [
       {"rule": "- **`text_stop`:** Call `flush_text()`.", "cases": ["vectors/aggregator/text-stop-citation-and-provider-tool"]}
@@ -1335,15 +1341,20 @@
     { "section": "4.3", "digest": "440f789666a9", "text": "- `tool_uses`: returns all `ContentBlock.tool_use` blocks in wire order.", "rules": [
       {"rule": "returns all `ContentBlock.tool_use` blocks in wire order.", "cases": ["vectors/response-helpers/text-and-thinking-concat", "vectors/response-helpers/empty-content-projections"]}
     ] },
-    { "section": "4.3", "digest": "c49c4fe5de39", "text": "- `to_assistant_message`: returns `Message { role: \"assistant\", content: respons", "rules": [
+    { "section": "4.3", "digest": "d5dbebe734c4", "text": "- `to_assistant_message`: returns `Message { role: \"assistant\", content: respons", "rules": [
       {"rule": "returns `Message { role: \"assistant\", content: response.content }`, preserving every", "cases": ["vectors/response-helpers/to-assistant-message-citations-toolset-and-namespace", "vectors/response-helpers/to-assistant-message-verbatim"]}
     ] },
     { "section": "4.3", "digest": "4048d35c5544", "text": "- `container_id`: the id of the container the provider ran code in, from the las", "rules": [
       {"rule": "from the last `provider_tool` block that names one: `data.container.id` from", "cases": ["vectors/response-helpers/container-id-absent", "vectors/response-helpers/container-id-anthropic", "vectors/response-helpers/container-id-openai"]}
     ] },
-    { "section": "4.3", "digest": "9192d14c435d", "text": "- `parse_json` (`parseJson` in Java, `responseParseJson` in TypeScript, `DecodeJ", "rules": [
-      {"rule": "parses `text` strictly as JSON without stripping Markdown code fences,", "cases": ["vectors/response-helpers/parse-json-err-empty-or-invalid", "vectors/response-helpers/parse-json-err-fenced-markdown", "vectors/response-helpers/parse-json-err-integer-overflows-double", "vectors/response-helpers/parse-json-err-lone-surrogate", "vectors/response-helpers/parse-json-err-non-finite", "vectors/response-helpers/parse-json-err-number-overflows-double", "vectors/response-helpers/parse-json-err-text-after-value", "vectors/response-helpers/parse-json-valid-array", "vectors/response-helpers/parse-json-valid-object", "vectors/response-helpers/parse-json-whitespace-around-value"]},
+    { "section": "4.3", "digest": "9205623e616c", "text": "- `parse_json` (`parseJson` in Java, `responseParseJson` in TypeScript, `DecodeJ", "rules": [
+      {"rule": "parses the text of the final answer strictly as JSON without stripping Markdown code fences,", "cases": ["vectors/response-helpers/parse-json-err-empty-or-invalid", "vectors/response-helpers/parse-json-err-fenced-markdown", "vectors/response-helpers/parse-json-err-integer-overflows-double", "vectors/response-helpers/parse-json-err-lone-surrogate", "vectors/response-helpers/parse-json-err-non-finite", "vectors/response-helpers/parse-json-err-number-overflows-double", "vectors/response-helpers/parse-json-err-text-after-value", "vectors/response-helpers/parse-json-valid-array", "vectors/response-helpers/parse-json-valid-object", "vectors/response-helpers/parse-json-whitespace-around-value"]},
       {"rule": "it is never read as an infinity. So is a string or key", "cases": ["vectors/response-helpers/parse-json-err-number-overflows-double", "vectors/response-helpers/parse-json-err-integer-overflows-double", "vectors/response-helpers/parse-json-err-lone-surrogate"]}
+    ] },
+    { "section": "4.3", "digest": "8bc7201b4463", "text": "The text of the final answer is every `text` block whose `phase` is not `comment", "rules": [
+      {"rule": "every `text` block whose `phase` is not `commentary`", "cases": ["vectors/response-helpers/parse-json-after-commentary"]},
+      {"rule": "back to the nearest `provider_tool` block before it, joined in wire order", "cases": ["vectors/response-helpers/parse-json-after-provider-tool"]},
+      {"rule": "A `provider_tool` block after the text, such as Gemini's grounding metadata, changes nothing.", "cases": ["vectors/response-helpers/parse-json-before-grounding"]}
     ] },
     { "section": "4.3", "digest": "b7da2b8dc11a", "text": "**`Message` tool-result constructors:**" },
     { "section": "4.3", "digest": "1ebbf42a2336", "text": "- `tool_result(id_or_call, output)` creates `{ role: \"user\", content: [{ kind: \"", "rules": [
@@ -2288,6 +2299,13 @@
     ] },
     { "section": "7", "digest": "58bf03cfad4c", "text": "- A `function_call` output item's `namespace`, which OpenAI gives a call to a to", "rules": [
       {"rule": "becomes the `tool_use` block's `namespace` (in a stream, from the", "cases": ["wire/openai-responses/tool-search-unary", "wire/openai-responses/tool-search-stream", "wire/openai-responses/tool-search-replayed", "wire/anthropic/tool-use-namespace-left-out"]}
+    ] },
+    { "section": "7", "digest": "1c2a39ad2dfa", "text": "- A `message` output item's `phase`, a string that is not empty, is the `phase` ", "rules": [
+      {"rule": "is the `phase` of the text blocks of its parts", "cases": ["wire/openai-responses/web-search-unary"]},
+      {"rule": "a stream reads it from the item at `response.output_item.added`", "cases": ["wire/openai-responses/web-search-stream"]},
+      {"rule": "or at `response.output_item.done` when no delta brought the text", "cases": ["wire/openai-responses/streaming-phase-without-deltas"]},
+      {"rule": "goes back in one `message` item for each run of text blocks with the same `phase`, which the item states", "cases": ["wire/openai-responses/message-phase-replayed"]},
+      {"rule": "The other adapters leave it out.", "cases": ["wire/anthropic/message-phase-left-out", "wire/openai-chat/message-phase-left-out", "wire/gemini/message-phase-left-out"]}
     ] },
     { "section": "7", "digest": "15864d8e723f", "text": "- A `computer_call` output item becomes a `tool_use` block with its `call_id` as", "rules": [
       {"rule": "(an empty list when the item has none, which OpenAI sends at times", "cases": ["wire/openai-responses/computer-use-unary", "wire/openai-responses/computer-use-no-actions-unary", "wire/openai-responses/computer-use-stream"]},

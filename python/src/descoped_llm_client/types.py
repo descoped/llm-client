@@ -627,6 +627,9 @@ class TextBlock:
     text: str
     #: The sources a provider gives for this text.
     citations: tuple[Citation, ...] = ()
+    #: What OpenAI says the text is, as it names it: ``commentary``, a remark on the way to the
+    #: answer, or ``final_answer``.
+    phase: str | None = None
     kind: Literal["text"] = "text"
 
 
@@ -721,8 +724,8 @@ ContentBlock: TypeAlias = (
 
 def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
     match block:
-        case TextBlock(text=text, citations=citations):
-            text_block: dict[str, Any] = {"kind": "text", "text": text}
+        case TextBlock(text=text, citations=citations, phase=phase):
+            text_block: dict[str, Any] = {"kind": "text", "text": text, **_present(phase=phase)}
             if citations:
                 text_block["citations"] = [c.to_dict() for c in citations]
             return text_block
@@ -793,13 +796,16 @@ def content_block_from_dict(value: Any) -> ContentBlock:
     kind = _require_str(data, "kind", "ContentBlock")
     match kind:
         case "text":
-            _check_unknown_keys(data, frozenset({"kind", "text", "citations"}), "ContentBlock")
+            _check_unknown_keys(
+                data, frozenset({"kind", "text", "citations", "phase"}), "ContentBlock"
+            )
             return TextBlock(
                 text=_require_str(data, "text", "ContentBlock"),
                 citations=tuple(
                     Citation.from_dict(c)
                     for c in _optional_list(data, "citations", "ContentBlock") or ()
                 ),
+                phase=_optional_str(data, "phase", "ContentBlock"),
             )
         case "image":
             _check_unknown_keys(data, frozenset({"kind", "source"}), "ContentBlock")
@@ -2155,9 +2161,24 @@ class LlmResponse:
         """Wrap response content verbatim as an assistant Message for multi-turn replay."""
         return Message(role=Role.ASSISTANT, content=self.content)
 
+    def _final_text(self) -> str:
+        """The text of the final answer: without what a model wrote between the calls of a
+        provider's tools before it (spec/v0.3.md §4.3)."""
+        parts: list[str] = []
+        after_tool = False
+        for block in self.content:
+            if isinstance(block, ProviderToolBlock):
+                after_tool = True
+            elif isinstance(block, TextBlock) and block.phase != "commentary":
+                if after_tool:
+                    parts.clear()
+                    after_tool = False
+                parts.append(block.text)
+        return "".join(parts)
+
     def parse_json(self) -> Any:
-        """Parse response text strictly as JSON (no markdown-fence stripping)."""
-        raw = self.text
+        """Parse the text of the final answer strictly as JSON (no markdown-fence stripping)."""
+        raw = self._final_text()
         try:
             return _loads_strict_json(raw)
         except (ValueError, RecursionError) as exc:
@@ -2312,6 +2333,8 @@ class ModelInfo:
 @dataclass(frozen=True, slots=True)
 class TextDeltaChunk:
     text: str
+    #: The ``phase`` of the text block.
+    phase: str | None = None
     kind: Literal["text_delta"] = "text_delta"
 
 
@@ -2440,8 +2463,11 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
     kind = _require_str(data, "kind", "StreamingChunk")
     match kind:
         case "text_delta":
-            _check_unknown_keys(data, frozenset({"kind", "text"}), "StreamingChunk")
-            return TextDeltaChunk(text=_require_str(data, "text", "StreamingChunk"))
+            _check_unknown_keys(data, frozenset({"kind", "text", "phase"}), "StreamingChunk")
+            return TextDeltaChunk(
+                text=_require_str(data, "text", "StreamingChunk"),
+                phase=_optional_str(data, "phase", "StreamingChunk"),
+            )
         case "text_stop":
             _check_unknown_keys(data, frozenset({"kind"}), "StreamingChunk")
             return TextStopChunk()

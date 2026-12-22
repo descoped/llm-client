@@ -865,7 +865,10 @@ fn has_provider_tool(resp: &LlmResponse) -> bool {
 fn check_citations(resp: &LlmResponse) -> Result<bool, String> {
     let mut cited = false;
     for block in &resp.content {
-        if let ContentBlock::Text { text, citations } = block {
+        if let ContentBlock::Text {
+            text, citations, ..
+        } = block
+        {
             for citation in citations {
                 cited = true;
                 let length = text.chars().count() as u64;

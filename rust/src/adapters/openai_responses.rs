@@ -569,18 +569,29 @@ fn message_items(
         Role::Assistant => ("assistant", "output_text"),
     };
     let mut pending_parts: Vec<Value> = Vec::new();
-    let flush_parts = |parts: &mut Vec<Value>, items: &mut Vec<Value>| {
+    let mut pending_phase: Option<&str> = None;
+    let flush_parts = |parts: &mut Vec<Value>, phase: Option<&str>, items: &mut Vec<Value>| {
         if !parts.is_empty() {
-            items.push(json!({
+            let mut item = json!({
                 "type": "message",
                 "role": role_str,
                 "content": std::mem::take(parts),
-            }));
+            });
+            if let Some(phase) = phase {
+                item["phase"] = json!(phase);
+            }
+            items.push(item);
         }
     };
     for block in &msg.content {
         match block {
-            ContentBlock::Text { text, .. } => {
+            ContentBlock::Text { text, phase, .. } => {
+                // OpenAI asks for the phase of every assistant message back (spec §7).
+                let phase = phase.as_deref().filter(|_| msg.role == Role::Assistant);
+                if phase != pending_phase {
+                    flush_parts(&mut pending_parts, pending_phase, input_items);
+                    pending_phase = phase;
+                }
                 pending_parts.push(json!({ "type": text_part_type, "text": text }));
             }
             ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
@@ -589,7 +600,7 @@ fn message_items(
             ContentBlock::ToolUse {
                 id, input, toolset, ..
             } if toolset.as_deref() == Some(OPENAI_COMPUTER_CALL) => {
-                flush_parts(&mut pending_parts, input_items);
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 let mut item = input.clone();
                 item.insert("type".into(), json!(OPENAI_COMPUTER_CALL));
                 item.insert("call_id".into(), json!(id));
@@ -602,7 +613,7 @@ fn message_items(
                 namespace,
                 ..
             } => {
-                flush_parts(&mut pending_parts, input_items);
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 let args = canonical_json(input.clone());
                 let mut item = json!({
                     "type": "function_call",
@@ -623,7 +634,7 @@ fn message_items(
                 media,
                 data,
             } => {
-                flush_parts(&mut pending_parts, input_items);
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 let mut item = data.clone().unwrap_or_default();
                 item.insert("call_id".into(), json!(tool_use_id));
                 if toolsets.get(tool_use_id.as_str()) == Some(&OPENAI_COMPUTER_CALL) {
@@ -644,7 +655,7 @@ fn message_items(
             ContentBlock::Thinking {
                 text, encrypted, ..
             } => {
-                flush_parts(&mut pending_parts, input_items);
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 if text.is_empty() && encrypted.is_none() {
                     continue;
                 }
@@ -664,13 +675,13 @@ fn message_items(
             ContentBlock::RedactedThinking { .. } => {}
             ContentBlock::ProviderTool { provider, data } => {
                 if *provider == ProviderKind::Openai {
-                    flush_parts(&mut pending_parts, input_items);
+                    flush_parts(&mut pending_parts, pending_phase, input_items);
                     input_items.push(Value::Object(data.clone()));
                 }
             }
         }
     }
-    flush_parts(&mut pending_parts, input_items);
+    flush_parts(&mut pending_parts, pending_phase, input_items);
     Ok(())
 }
 
@@ -869,6 +880,7 @@ const COMPUTER: &str = "computer";
 /// refusal.
 fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
     let mut refusal = false;
+    let phase = non_empty(item, "phase");
     if let Some(parts) = item.get("content").and_then(Value::as_array) {
         for p in parts {
             match p.get("type").and_then(Value::as_str) {
@@ -884,6 +896,7 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                         content.push(ContentBlock::Text {
                             text: t.to_string(),
                             citations,
+                            phase: phase.clone(),
                         });
                     }
                 }
@@ -892,7 +905,11 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                     if let Some(t) = p.get("refusal").and_then(Value::as_str)
                         && !t.is_empty()
                     {
-                        content.push(ContentBlock::text(t));
+                        content.push(ContentBlock::Text {
+                            text: t.to_string(),
+                            citations: Vec::new(),
+                            phase: phase.clone(),
+                        });
                     }
                 }
                 _ => {}
@@ -1185,6 +1202,8 @@ fn push_breaks(chunks: &mut Vec<StreamingChunk>, breaks: usize) {
 struct ResponsesStreamTranslator {
     model: String,
     open_items: BTreeMap<u64, String>,
+    /// The `phase` of each open `message`, by output index.
+    phases: BTreeMap<u64, String>,
     /// The joined argument deltas of each open `function_call`, by output index.
     call_args: BTreeMap<u64, String>,
     /// The output indexes of the open items whose text or summary came in deltas.
@@ -1235,6 +1254,9 @@ impl ResponsesStreamTranslator {
         if let Some(item) = val.get("item") {
             let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
             self.open_items.insert(output_index(val), ty.to_string());
+            if let Some(phase) = non_empty(item, "phase") {
+                self.phases.insert(output_index(val), phase);
+            }
             if ty == "function_call" {
                 tool_arguments(item.get("arguments"))?;
                 self.call_args.insert(output_index(val), String::new());
@@ -1254,6 +1276,7 @@ impl ResponsesStreamTranslator {
         let idx = output_index(val);
         let opened = self.open_items.remove(&idx).filter(|ty| !ty.is_empty());
         let is_streamed = self.streamed.remove(&idx);
+        self.phases.remove(&idx);
         let breaks = self.held_breaks.remove(&idx).unwrap_or(0);
         if is_streamed {
             push_breaks(chunks, breaks);
@@ -1352,8 +1375,13 @@ impl ResponsesStreamTranslator {
         chunks: &mut Vec<StreamingChunk>,
     ) {
         for (part, block) in (0..).zip(content) {
-            if let ContentBlock::Text { text, citations } = block {
-                self.blocks.push(chunks, (idx, part), &text);
+            if let ContentBlock::Text {
+                text,
+                citations,
+                phase,
+            } = block
+            {
+                self.blocks.push_in_phase(chunks, (idx, part), &text, phase);
                 chunks.extend(
                     citations
                         .into_iter()
@@ -1367,7 +1395,9 @@ impl ResponsesStreamTranslator {
     fn text_delta(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
         if let Some(delta) = non_empty(val, "delta") {
             self.streamed.insert(output_index(val));
-            self.blocks.push(chunks, part_key(val), &delta);
+            let phase = self.phases.get(&output_index(val)).cloned();
+            self.blocks
+                .push_in_phase(chunks, part_key(val), &delta, phase);
         }
     }
 

@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
 public final class StreamAggregator {
     private final List<ContentBlock> content = new ArrayList<>();
     private StringBuilder textBuf;
+    private @Nullable String textPhaseBuf;
     private final List<Citation> citationsBuf = new ArrayList<>();
     private StringBuilder thinkingBuf;
     private StringBuilder thinkingSignatureBuf;
@@ -47,8 +48,12 @@ public final class StreamAggregator {
     public void push(StreamingChunk chunk) {
         Objects.requireNonNull(chunk, "chunk");
         switch (chunk) {
-            case StreamingChunk.TextDelta(var text) -> {
+            case StreamingChunk.TextDelta(var text, var phase) -> {
                 flushThinking();
+                if (!Objects.equals(phase, textPhaseBuf)) {
+                    flushText();
+                    textPhaseBuf = phase;
+                }
                 if (textBuf == null) {
                     textBuf = new StringBuilder();
                 }
@@ -212,11 +217,13 @@ public final class StreamAggregator {
     }
 
     private void flushText() {
+        String phase = textPhaseBuf;
+        textPhaseBuf = null;
         if (textBuf != null) {
             String text = textBuf.toString();
             textBuf = null;
             if (!text.isEmpty()) {
-                content.add(new ContentBlock.Text(text, citationsBuf));
+                content.add(new ContentBlock.Text(text, citationsBuf, phase));
             }
             citationsBuf.clear();
         }

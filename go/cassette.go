@@ -632,6 +632,7 @@ func cloneBlock(block ContentBlock) ContentBlock {
 		return b
 	case TextBlock:
 		b.Citations = cloneCitations(b.Citations)
+		b.Phase = cloneString(b.Phase)
 		return b
 	case ProviderToolBlock:
 		b.Data = cloneJSONObject(b.Data)

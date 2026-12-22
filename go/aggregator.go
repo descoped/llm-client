@@ -23,6 +23,7 @@ type StreamAggregator struct {
 	content        []ContentBlock
 	textBuf        strings.Builder
 	hasText        bool
+	textPhaseBuf   *string
 	citationsBuf   []Citation
 	thinkingBuf    strings.Builder
 	thinkingSigBuf strings.Builder
@@ -51,6 +52,10 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	switch c := chunk.(type) {
 	case TextDeltaChunk:
 		a.flushThinking()
+		if !equalStrings(c.Phase, a.textPhaseBuf) {
+			a.flushText()
+			a.textPhaseBuf = c.Phase
+		}
 		a.hasText = true
 		a.textBuf.WriteString(c.Text)
 		return nil
@@ -273,12 +278,21 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 	}, nil
 }
 
+// equalStrings says whether two optional strings are both absent or the same.
+func equalStrings(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func (a *StreamAggregator) flushText() {
 	if a.hasText && a.textBuf.Len() > 0 {
-		a.content = append(a.content, TextBlock{Text: a.textBuf.String(), Citations: a.citationsBuf})
+		a.content = append(a.content, TextBlock{Text: a.textBuf.String(), Citations: a.citationsBuf, Phase: a.textPhaseBuf})
 	}
 	a.textBuf.Reset()
 	a.hasText = false
+	a.textPhaseBuf = nil
 	a.citationsBuf = nil
 }
 

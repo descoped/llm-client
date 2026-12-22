@@ -54,10 +54,13 @@ separate strictness rules via `is_strict_conformant`; see [Tool use](tool-use.md
 
 ## Strict JSON parsing
 
-`LlmResponse.parse_json()` parses the response's concatenated text blocks (`response.text`) strictly as JSON (see
-[Responses](responses.md)). It never strips Markdown code fences or surrounding prose. Empty text, fenced JSON,
-malformed JSON, or numbers that overflow IEEE 754 double precision (such as `1e400`) fail closed with `LlmProviderError`
-kind `parse`.
+`LlmResponse.parse_json()` parses the text of the final answer strictly as JSON. A model that uses
+[provider tools](provider-tools.md) can write text before it gives the JSON, so the final answer leaves out
+[commentary](responses.md#commentary-and-final-answer) and any text before the last `provider_tool` block that comes
+ahead of the answer. `response.text` still has all of it.
+
+`parse_json()` never strips Markdown code fences or surrounding prose. Empty text, fenced JSON, malformed JSON, or
+numbers that overflow IEEE 754 double precision (such as `1e400`) fail closed with `LlmProviderError` kind `parse`.
 
 In Go, `DecodeJSON(&dst)` decodes directly into a caller-supplied pointer; see [Names across languages](names.md) for
 every language spelling.

@@ -276,7 +276,7 @@ try (var provider = LlmProviders.anthropic(
     System.out.println(reply.text());
     for (ContentBlock block : reply.content()) {
         switch (block) {
-            case ContentBlock.Text(var _, var citations) ->
+            case ContentBlock.Text(var _, var citations, var _) ->
                     citations.forEach(source -> System.out.println("source: " + source.url()));
             case ContentBlock.ProviderTool(var _, var data) ->
                     System.out.println("tool: " + data.getString("type").orElseThrow());
@@ -384,7 +384,7 @@ try (var provider = LlmProviders.anthropic(
             case ContentBlock.Thinking(var text, var signature, var _) ->
                     System.out.println("thinking: " + text + " (signed: " + (signature != null) + ")");
             case ContentBlock.RedactedThinking _ -> System.out.println("thinking: redacted");
-            case ContentBlock.Text(var text, var _) -> System.out.println("answer: " + text);
+            case ContentBlock.Text(var text, var _, var _) -> System.out.println("answer: " + text);
             case ContentBlock.Media _, ContentBlock.ToolUse _, ContentBlock.ToolResult _,
                     ContentBlock.ProviderTool _ -> {}
         }
@@ -647,7 +647,7 @@ import io.descoped.llm.client.streaming.*;
 
 try (var stream = chat.dispatchStream(request)) {
     var reply = stream.collect(chunk -> {
-        if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
+        if (chunk instanceof StreamingChunk.TextDelta(var delta, var _)) {
             System.out.print(delta);
         }
     });

@@ -1462,6 +1462,7 @@ fn parse_chat_body(
             content.push(ContentBlock::Text {
                 text: text.to_string(),
                 citations: annotations(msg).collect(),
+                phase: None,
             });
         }
         let calls = message_tool_calls(msg, is_cut_off)?;

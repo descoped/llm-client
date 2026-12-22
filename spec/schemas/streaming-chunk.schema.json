@@ -10,7 +10,8 @@
       "required": ["kind", "text"],
       "properties": {
         "kind": { "const": "text_delta" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "phase": { "type": "string" }
       }
     },
     {

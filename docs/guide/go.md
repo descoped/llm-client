@@ -108,8 +108,9 @@ A provider sends no conversation itself: `prov.Chat()` gives out its `Chat` (`Di
 [Providers](providers.md). The examples below call `chat` from here on.
 
 Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `reply.DecodeJSON(&dst)`, and
-`reply.ToAssistantMessage()`. `DecodeJSON` passes `reply.Text()` directly to `encoding/json.Unmarshal` without stripping
-markdown fences and returns `ErrKindParse` on invalid JSON.
+`reply.ToAssistantMessage()`. `DecodeJSON` passes the text of the
+[final answer](structured-output.md#strict-json-parsing) to `encoding/json.Unmarshal` without stripping markdown fences
+and returns `ErrKindParse` on invalid JSON.
 
 ```go
 type Answer struct {

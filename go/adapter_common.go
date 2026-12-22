@@ -702,12 +702,17 @@ type streamBlocks struct {
 
 // push appends text of the block key, after a text_stop when another one is open.
 func (b *streamBlocks) push(chunks []StreamingChunk, key textBlockKey, text string) []StreamingChunk {
+	return b.pushInPhase(chunks, key, text, nil)
+}
+
+// pushInPhase appends text as push does, with the phase of its block.
+func (b *streamBlocks) pushInPhase(chunks []StreamingChunk, key textBlockKey, text string, phase *string) []StreamingChunk {
 	b.closeText(chunks)
 	if b.text != nil && *b.text != key {
 		chunks = append(chunks, TextStopChunk{})
 	}
 	b.text = &key
-	return append(chunks, TextDeltaChunk{Text: text})
+	return append(chunks, TextDeltaChunk{Text: text, Phase: phase})
 }
 
 func (b *streamBlocks) isOpen(key textBlockKey) bool {

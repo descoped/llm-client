@@ -153,6 +153,10 @@ pub enum ContentBlock {
             deserialize_with = "null_as_default"
         )]
         citations: Vec<Citation>,
+        /// What OpenAI says the text is, as it names it: `commentary`, a remark on the way to the
+        /// answer, or `final_answer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<String>,
     },
     /// An image for the model to read, in a `user` message or a tool result.
     Image {
@@ -279,6 +283,7 @@ impl ContentBlock {
         Self::Text {
             text: text.into(),
             citations: Vec::new(),
+            phase: None,
         }
     }
 
@@ -1618,6 +1623,9 @@ pub struct LlmResponse {
     pub upstream_route: Option<UpstreamRoute>,
 }
 
+/// The `phase` of a text that is a remark on the way to the answer.
+const COMMENTARY: &str = "commentary";
+
 impl LlmResponse {
     /// Concatenates all [`ContentBlock::Text`] blocks in wire order (`""` if none).
     pub fn text(&self) -> String {
@@ -1719,10 +1727,37 @@ impl LlmResponse {
         }
     }
 
-    /// Parses [`Self::text`] strictly as JSON (no markdown-fence stripping), failing closed
+    /// The text of the final answer: without what a model wrote between the calls of a provider's
+    /// tools before it (`spec/v0.3.md` §4.3).
+    fn final_text(&self) -> String {
+        let mut out = String::new();
+        let mut after_tool = false;
+        for block in &self.content {
+            match block {
+                ContentBlock::Text { text, phase, .. } => {
+                    if phase.as_deref() != Some(COMMENTARY) {
+                        if std::mem::take(&mut after_tool) {
+                            out.clear();
+                        }
+                        out.push_str(text);
+                    }
+                }
+                ContentBlock::ProviderTool { .. } => after_tool = true,
+                ContentBlock::Image { .. }
+                | ContentBlock::Document { .. }
+                | ContentBlock::ToolUse { .. }
+                | ContentBlock::ToolResult { .. }
+                | ContentBlock::Thinking { .. }
+                | ContentBlock::RedactedThinking { .. } => {}
+            }
+        }
+        out
+    }
+
+    /// Parses the text of the final answer strictly as JSON (no markdown-fence stripping), failing closed
     /// with [`LlmProviderError::Parse`] on empty or malformed JSON.
     pub fn parse_json(&self) -> Result<Value, LlmProviderError> {
-        let text = self.text();
+        let text = self.final_text();
         serde_json::from_str::<Value>(&text)
             .map_err(|e| LlmProviderError::parse(format!("response text is not valid JSON: {e}")))
     }
@@ -1791,6 +1826,9 @@ pub struct ModelInfo {
 pub enum StreamingChunk {
     TextDelta {
         text: String,
+        /// The `phase` of the text block.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<String>,
     },
     /// Closes the current text block; sent only when another one follows directly.
     #[serde(deserialize_with = "no_fields")]
