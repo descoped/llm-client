@@ -1415,6 +1415,317 @@
       }
     },
     {
+      "id": "wire/gemini/replay-keeps-ids-with-a-uuid-in-another-form",
+      "description": "An id written by the caller may end in a UUID without dashes or in braces: only the text form of RFC 9562 is a minted id's, so both are sent",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{"kind": "text", "text": "Weather in Oslo and Bergen?"}] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "thinking", "text": "Two cities.", "signature": "CiQBsig==" },
+              {
+                "kind": "tool_use",
+                "id": "gemini:get_weather:3f2b8c1e5a4d4e6f9b7a1c2d3e4f5a6b",
+                "name": "get_weather",
+                "input": { "city": "Oslo" }
+              },
+              {
+                "kind": "tool_use",
+                "id": "gemini:get_weather:{3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b}",
+                "name": "get_weather",
+                "input": { "city": "Bergen" }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "gemini:get_weather:3f2b8c1e5a4d4e6f9b7a1c2d3e4f5a6b",
+                "output": "4",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "gemini:get_weather:{3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b}",
+                "output": "7",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                { "role": "user", "parts": [{"text": "Weather in Oslo and Bergen?"}] },
+                {
+                  "role": "model",
+                  "parts": [
+                    { "text": "Two cities.", "thought": true, "thoughtSignature": "CiQBsig==" },
+                    {
+                      "functionCall": {
+                        "id": "gemini:get_weather:3f2b8c1e5a4d4e6f9b7a1c2d3e4f5a6b",
+                        "name": "get_weather",
+                        "args": { "city": "Oslo" }
+                      }
+                    },
+                    {
+                      "functionCall": {
+                        "id": "gemini:get_weather:{3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b}",
+                        "name": "get_weather",
+                        "args": { "city": "Bergen" }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "gemini:get_weather:3f2b8c1e5a4d4e6f9b7a1c2d3e4f5a6b",
+                        "name": "get_weather",
+                        "response": { "name": "get_weather", "content": "4" }
+                      }
+                    },
+                    {
+                      "functionResponse": {
+                        "id": "gemini:get_weather:{3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b}",
+                        "name": "get_weather",
+                        "response": { "name": "get_weather", "content": "7" }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": { "maxOutputTokens": 64 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get the weather in a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["city"],
+                        "properties": { "city": { "type": "string" } }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{"text": "Bergen."}] },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": { "promptTokenCount": 12, "candidatesTokenCount": 9, "totalTokenCount": 21 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{"kind": "text", "text": "Bergen."}],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/unary-function-calls-without-ids",
+      "description": "A functionCall without an id gets a minted one that names its tool, different for each call",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo and Bergen?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "functionCall": { "name": "get_weather", "args": { "city": "Oslo" } } },
+                      { "functionCall": { "name": "get_weather", "args": { "city": "Bergen" } } }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": { "promptTokenCount": 12, "candidatesTokenCount": 9, "totalTokenCount": 21 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": { "minted": "gemini:get_weather:" },
+              "name": "get_weather",
+              "input": { "city": "Oslo" }
+            },
+            {
+              "kind": "tool_use",
+              "id": { "minted": "gemini:get_weather:" },
+              "name": "get_weather",
+              "input": { "city": "Bergen" }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/streaming-function-calls-without-ids",
+      "description": "The same calls on a stream: the response has the ids of its chunks",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo and Bergen?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"functionCall\": {\"name\": \"get_weather\", \"args\": {\"city\": \"Oslo\"}}}, {\"functionCall\": {\"name\": \"get_weather\", \"args\": {\"city\": \"Bergen\"}}}]}, \"index\": 0, \"finishReason\": \"STOP\"}], \"modelVersion\": \"gemini-3.8-flash\", \"usageMetadata\": {\"promptTokenCount\": 12, \"candidatesTokenCount\": 9, \"totalTokenCount\": 21}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": { "minted": "gemini:get_weather:" },
+              "name": "get_weather",
+              "input": { "city": "Oslo" }
+            },
+            {
+              "kind": "tool_use",
+              "id": { "minted": "gemini:get_weather:" },
+              "name": "get_weather",
+              "input": { "city": "Bergen" }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "tool_use_start", "id": { "minted": "gemini:get_weather:" }, "name": "get_weather" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "tool_use_stop" },
+          { "kind": "tool_use_start", "id": { "minted": "gemini:get_weather:" }, "name": "get_weather" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Bergen\"}" },
+          { "kind": "tool_use_stop" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/gemini/vertex-gcp-adc-streaming-path-and-bearer",
       "description": "Vertex AI (gcp_adc) streams from the project/location publisher path with alt=sse and sends the access token only as Authorization: Bearer",
       "mode": "stream",

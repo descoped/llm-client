@@ -682,6 +682,175 @@
       }
     },
     {
+      "id": "wire/openai-responses/streaming-done-after-completed",
+      "description": "OpenRouter ends a Responses stream with data: [DONE], after the event that ends the answer: it is passed over",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\": \"response.output_text.delta\", \"output_index\": 0, \"content_index\": 0, \"delta\": \"Hi\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"model\": \"gpt-6-luna\", \"status\": \"completed\", \"usage\": {\"input_tokens\": 5, \"output_tokens\": 1}}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{"kind": "text", "text": "Hi"}],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 1, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "text_delta", "text": "Hi" },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 5, "output_tokens": 1, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-completed-usage-null",
+      "description": "The usage of a response may be null: it counts as absent, and the chunk has none",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\": \"response.output_text.delta\", \"output_index\": 0, \"content_index\": 0, \"delta\": \"Hi\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"model\": \"gpt-6-luna\", \"status\": \"completed\", \"usage\": null}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{"kind": "text", "text": "Hi"}],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "text_delta", "text": "Hi" },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-completed-without-status",
+      "description": "A response's status is optional in OpenAI's schema: the event that ends the stream says the answer is complete, and its call makes it a tool use",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\": \"response.output_item.added\", \"output_index\": 0, \"item\": {\"type\": \"function_call\", \"id\": \"fc_1\", \"call_id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\": \"response.function_call_arguments.delta\", \"output_index\": 0, \"delta\": \"{\\\"city\\\":\\\"Oslo\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\": \"response.output_item.done\", \"output_index\": 0, \"item\": {\"type\": \"function_call\", \"id\": \"fc_1\", \"call_id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\":\\\"Oslo\\\"}\", \"status\": \"completed\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"model\": \"gpt-6-luna\", \"usage\": {\"input_tokens\": 9, \"output_tokens\": 12}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{"kind": "tool_use", "id": "call_1", "name": "get_weather", "input": {"city": "Oslo"}}],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "tool_use_start", "id": "call_1", "name": "get_weather" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "tool_use_stop" },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "tool_use" },
+            "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/openai-responses/streaming-refusal",
       "description": "The same refusal as a stream of response.refusal.delta events",
       "mode": "stream",

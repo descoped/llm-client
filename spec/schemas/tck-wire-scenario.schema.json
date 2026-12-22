@@ -272,7 +272,12 @@
               "type": "array",
               "description": "Streaming only: exactly the chunks the caller receives, in order, before an error too. Left out when there are none.",
               "minItems": 1,
-              "items": { "$ref": "streaming-chunk.schema.json" }
+              "items": {
+                "anyOf": [
+                  { "$ref": "streaming-chunk.schema.json" },
+                  { "$ref": "#/$defs/MintedToolUseStart" }
+                ]
+              }
             },
             "policy_successes": {
               "type": "array",
@@ -352,6 +357,24 @@
             }
           }
         }
+      }
+    },
+    "MintedToolUseStart": {
+      "type": "object",
+      "description": "Spec §8.2: a tool_use_start whose id the client mints. `minted` is the prefix before the UUID; a tool_use of `expected.response` states its id in the same way.",
+      "additionalProperties": false,
+      "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": { "const": "tool_use_start" },
+        "id": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["minted"],
+          "properties": { "minted": { "type": "string", "pattern": "^(openai-call|chat-call|gemini:.+):$" } }
+        },
+        "name": { "type": "string", "minLength": 1 },
+        "toolset": { "type": "string", "minLength": 1 },
+        "namespace": { "type": "string", "minLength": 1 }
       }
     },
     "EmbeddingResponse": {

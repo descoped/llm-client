@@ -1435,6 +1435,254 @@
       }
     },
     {
+      "id": "wire/openai-chat/unary-tool-calls-without-ids",
+      "description": "llama.cpp sends an empty id for a call whose chat template has none: each call gets a minted id of its own",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo and Bergen?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "choices": [
+                {
+                  "finish_reason": "tool_calls",
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "type": "function",
+                        "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" },
+                        "id": ""
+                      },
+                      {
+                        "type": "function",
+                        "function": { "name": "get_weather", "arguments": "{\"city\":\"Bergen\"}" },
+                        "id": ""
+                      }
+                    ]
+                  }
+                }
+              ],
+              "model": "local-model",
+              "object": "chat.completion",
+              "usage": { "completion_tokens": 20, "prompt_tokens": 9, "total_tokens": 29 },
+              "id": "chatcmpl-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": { "minted": "chat-call:" },
+              "name": "get_weather",
+              "input": { "city": "Oslo" }
+            },
+            {
+              "kind": "tool_use",
+              "id": { "minted": "chat-call:" },
+              "name": "get_weather",
+              "input": { "city": "Bergen" }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 9, "output_tokens": 20, "cached_tokens": 0 },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-tool-call-without-id",
+      "description": "SGLang 0.4.7 starts the second call of an answer without an id: it gets a minted one, the same in the chunks and the response",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo and Bergen?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": null, \"type\": \"function\", \"function\": {\"name\": null, \"arguments\": \"{\\\"city\\\":\\\"Oslo\\\"}\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 1, \"id\": null, \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 1, \"id\": null, \"type\": \"function\", \"function\": {\"name\": null, \"arguments\": \"{\\\"city\\\":\\\"Bergen\\\"}\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [], \"usage\": {\"prompt_tokens\": 9, \"completion_tokens\": 20}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } },
+            {
+              "kind": "tool_use",
+              "id": { "minted": "chat-call:" },
+              "name": "get_weather",
+              "input": { "city": "Bergen" }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 9, "output_tokens": 20, "cached_tokens": 0 },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_start", "id": "call_1", "name": "get_weather" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_stop" },
+          { "kind": "tool_use_start", "id": { "minted": "chat-call:" }, "name": "get_weather" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Bergen\"}" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_stop" },
+          { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } },
+          { "kind": "model_id", "model": "local-model" },
+          {
+            "kind": "message_delta",
+            "usage": { "input_tokens": 9, "output_tokens": 20, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-tool-call-id-before-name",
+      "description": "OpenAI's chunk schema requires only the index of a tool call: an id that comes in a chunk before the name is the call's id",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_1\", \"type\": \"function\"}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"name\": \"get_weather\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"{\\\"city\\\":\\\"Oslo\\\"}\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{"kind": "tool_use", "id": "call_1", "name": "get_weather", "input": {"city": "Oslo"}}],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_start", "id": "call_1", "name": "get_weather" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_stop" },
+          { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } }
+        ]
+      }
+    },
+    {
       "id": "wire/openai-chat/streaming-content-filter-with-tool-call",
       "description": "Chat Completions stream with a complete tool call and finish_reason content_filter keeps the tool_use and reports filtered safety, as unary does",
       "mode": "stream",
@@ -2935,6 +3183,32 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-200-body-without-choices",
+      "description": "LM Studio answers a path it does not serve with 200 and an error that is a string: an answer without choices is parse, not an empty one",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible", "base_url_suffix": "/api" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": "Unexpected endpoint or method. (POST /api/v1/chat/completions)" }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
       "id": "wire/openai-chat/err-stream-error-chunk-insufficient-quota",
       "description": "A stream chunk whose error object carries a quota code is rate_limited with reason quota, as a 429's body with that code is",
       "mode": "stream",
@@ -3172,6 +3446,44 @@
             "text": "Hel"
           }
         ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-code-and-type",
+      "description": "OpenAI's error object has a code and a type: the text of a transient error names the code, not both",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"error\": {\"message\": \"The server had an error while processing your request\", \"type\": \"server_error\", \"param\": null, \"code\": \"internal_error\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "internal_error: The server had an error while processing your request"
+        },
+        "chunks": [{"kind": "model_id", "model": "local-model"}]
       }
     },
     {
@@ -5063,6 +5375,38 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-400-sglang-prompt-longer-than-the-context",
+      "description": "SGLang up to 0.5.3 refuses a prompt longer than the model's context with words of its own, in a body without an error object",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "object": "error",
+              "message": "The input (9000 tokens) is longer than the model's context length (8192 tokens).",
+              "type": "BadRequestError",
+              "param": null,
+              "code": 400
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "context_exceeded", "model": "local-model" } }
+    },
+    {
       "id": "wire/openai-chat/err-stream-llama-cpp-exceed-context-size",
       "description": "The same refusal as an event of a stream whose headers are out",
       "mode": "stream",
@@ -5189,6 +5533,38 @@
           "model": "local-model"
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/err-400-llama-cpp-context-invalid-request",
+      "description": "Older llama.cpp gives an overflow the type of every other bad request, so the message decides",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "the request exceeds the available context size. try increasing the context size or enable context shift",
+                "type": "invalid_request_error"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "context_exceeded", "model": "local-model" } }
     },
     {
       "id": "wire/openai-chat/err-400-vllm-other-bad-request",
