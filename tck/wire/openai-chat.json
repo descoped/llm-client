@@ -6710,6 +6710,282 @@
           "model_id": "deepseek-flash"
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-tool-args-lone-surrogate",
+      "description": "Unary tool-call arguments that hold a lone surrogate written as an escape fail with parse, never replaced",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-nan",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "tool_calls": [
+                      {
+                        "id": "call_nan",
+                        "type": "function",
+                        "function": {
+                          "name": "get_weather",
+                          "arguments": "{\"text\": \"a\\ud800b\"}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-invalid-utf8-replaced-per-maximal-subpart",
+      "description": "Bytes of a stream that are not UTF-8 are replaced as the WHATWG decoder does: one U+FFFD for each byte that starts nothing, one for a character cut short, and three for an encoded surrogate",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-compat",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Stream"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data_base64": "ZGF0YTogeyJtb2RlbCI6ImdwdC02LWx1bmEiLCJjaG9pY2VzIjpbeyJpbmRleCI6MCwiZGVsdGEiOnsiY29udGVudCI6ImH//mLi"
+              },
+              {
+                "data_base64": "gmPwn5hk7aCAZSJ9LCJmaW5pc2hfcmVhc29uIjpudWxsfV19Cgo="
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "a��b�c�d���e"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "lo"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "a��b�c�d���elo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-tool-args-lone-surrogate-in-body",
+      "description": "Unary tool-call arguments whose string holds a lone surrogate that the body itself writes as an escape are refused as parse, never replaced",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"chatcmpl-nan\", \"model\": \"qwen3-coder\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"tool_calls\": [{\"id\": \"call_nan\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"text\\\": \\\"a\\ud800b\\\"}\"}}]}, \"finish_reason\": \"tool_calls\"}], \"usage\": {\"prompt_tokens\": 8, \"completion_tokens\": 4}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

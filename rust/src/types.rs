@@ -15,6 +15,24 @@ pub(crate) fn no_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Re
     NoFields::deserialize(deserializer).map(|_| ())
 }
 
+/// The largest value of a count in an [`LlmRequest`], the same in every language (`spec/v0.1.md` §2.4).
+pub(crate) const MAX_COUNT: u32 = i32::MAX as u32;
+
+/// A count of a request: at most [`MAX_COUNT`].
+fn count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    match u32::deserialize(deserializer)? {
+        n if n > MAX_COUNT => Err(D::Error::custom(format!("{n} is above {MAX_COUNT}"))),
+        n => Ok(n),
+    }
+}
+
+/// An optional [`count`].
+fn optional_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    #[derive(Deserialize)]
+    struct Count(#[serde(deserialize_with = "count")] u32);
+    Ok(Option::<Count>::deserialize(deserializer)?.map(|Count(n)| n))
+}
+
 /// A JSON Schema: a JSON object (`spec/v0.1.md` §2.4).
 fn json_object<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
     Map::deserialize(deserializer).map(Value::Object)
@@ -471,7 +489,11 @@ impl ProviderTool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebSearch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_uses: Option<u32>,
     /// Only these domains. Not together with `blocked_domains`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,7 +508,11 @@ pub struct WebSearch {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebFetch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_uses: Option<u32>,
     /// Only these domains. Not together with `blocked_domains`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -494,7 +520,11 @@ pub struct WebFetch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_domains: Option<Vec<String>>,
     /// Most tokens of a page the model gets to read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_content_tokens: Option<u32>,
 }
 
@@ -513,7 +543,11 @@ pub struct CodeExecution {
 pub struct FileSearch {
     /// The provider's ids or names of the places that hold the files.
     pub stores: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_results: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<FileFilter>,
@@ -682,7 +716,11 @@ pub struct Sampling {
     pub temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub top_k: Option<u32>,
 }
 
@@ -717,6 +755,7 @@ impl ReasoningEffort {
 pub struct LlmRequest {
     pub model: String,
     pub messages: Vec<Message>,
+    #[serde(deserialize_with = "count")]
     pub max_tokens: u32,
     #[serde(default, deserialize_with = "null_as_default")]
     pub tools: Vec<ToolDefinition>,

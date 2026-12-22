@@ -1114,7 +1114,7 @@ public final class GeminiProvider implements Provider {
             return JsonValue.emptyObject();
         }
         if (argsVal instanceof JsonValue.JsonObject m) {
-            return m;
+            return AdapterSupport.requireWellFormedInput(m);
         }
         throw new LlmProviderError.Parse("Gemini functionCall.args must be a JSON object")
                 .toException();
@@ -1241,11 +1241,7 @@ public final class GeminiProvider implements Provider {
             if (call.isPresent()) {
                 JsonValue.JsonObject fc = call.get();
                 String name = fc.getString("name").orElse("");
-                JsonValue argsVal = fc.get("args");
-                String argsStr =
-                        (argsVal == null || argsVal.isNull())
-                                ? "{}"
-                                : AdapterSupport.jsonInString(argsVal);
+                String argsStr = AdapterSupport.jsonInString(callArgs(fc.get("args")));
                 grounding.closeText();
                 chunks.add(new StreamingChunk.ToolUseStart(callId(fc, name), name));
                 chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
@@ -1280,7 +1276,7 @@ public final class GeminiProvider implements Provider {
                         && "INVALID_ARGUMENT".equals(errStatus)
                         && lower.contains("input token count")
                         && lower.contains("exceeds the maximum number of tokens")) {
-                    return LlmProviderError.ContextExceeded.of(model);
+                    return new LlmProviderError.ContextExceeded(model);
                 }
                 String formatted = errStatus.isEmpty() ? msg : errStatus + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);

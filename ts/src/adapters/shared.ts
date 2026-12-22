@@ -81,6 +81,14 @@ export function requireWellFormedJson(text: string): string {
   return text;
 }
 
+/** A vendor's tool-call input as it is; a lone surrogate in it is `parse` (spec §7, "Text in vendor JSON"). */
+export function requireWellFormedInput<T>(input: T): T {
+  if (hasLoneSurrogate(JSON.stringify(input))) {
+    throw LlmClientError.parse("a tool call's input holds a lone surrogate");
+  }
+  return input;
+}
+
 /** The request body as JSON text; a string in it that is not well-formed is `configuration`. */
 export function jsonBody(body: Record<string, unknown>): string {
   return requireWellFormedJson(JSON.stringify(body));

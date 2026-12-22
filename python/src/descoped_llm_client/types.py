@@ -141,6 +141,18 @@ def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
     )
 
 
+def _loads_model_json(raw: str) -> Any:
+    """Parse JSON text that the model wrote, a tool call's arguments or an answer read with
+    ``parse_json``, like ``_loads_strict_json``. A string or key that holds a lone surrogate raises
+    ValueError too: no UTF-8 text can carry it (spec §7, "Text in vendor JSON")."""
+    value = _loads_strict_json(raw)
+    # A surrogate is in the text itself, or an escape writes it into a string.
+    raw.encode()
+    if "\\u" in raw:
+        json.dumps(value, ensure_ascii=False).encode()
+    return value
+
+
 def _check_unknown_keys(data: Mapping[str, Any], allowed: frozenset[str], context: str) -> None:
     for key in data:
         if key not in allowed:
@@ -190,6 +202,22 @@ def _optional_nonneg_int(data: Mapping[str, Any], key: str, context: str) -> int
     if val is not None and val < 0:
         raise _config_error(f"{context}.{key} must be non-negative")
     return val
+
+
+#: The largest value of a count in an ``LlmRequest``, the same in every language (spec §2.4).
+MAX_COUNT = 2**31 - 1
+
+
+def _count(val: int, name: str) -> int:
+    """A count of a request: an integer from 0 to ``MAX_COUNT``."""
+    if not 0 <= val <= MAX_COUNT:
+        raise _config_error(f"{name} must be from 0 to {MAX_COUNT}")
+    return val
+
+
+def _optional_count(data: Mapping[str, Any], key: str, context: str) -> int | None:
+    val = _optional_int(data, key, context)
+    return None if val is None else _count(val, f"{context}.{key}")
 
 
 def _optional_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[Any] | None:
@@ -1258,7 +1286,7 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
             _check_unknown_keys(data, common | {"user_location"}, "ProviderTool")
             raw_location = data.get("user_location")
             return WebSearch(
-                max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
+                max_uses=_optional_count(data, "max_uses", "ProviderTool"),
                 allowed_domains=_strings(data, "allowed_domains"),
                 blocked_domains=_strings(data, "blocked_domains"),
                 user_location=(
@@ -1268,10 +1296,10 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
         case "web_fetch":
             _check_unknown_keys(data, common | {"max_content_tokens"}, "ProviderTool")
             return WebFetch(
-                max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
+                max_uses=_optional_count(data, "max_uses", "ProviderTool"),
                 allowed_domains=_strings(data, "allowed_domains"),
                 blocked_domains=_strings(data, "blocked_domains"),
-                max_content_tokens=_optional_nonneg_int(data, "max_content_tokens", "ProviderTool"),
+                max_content_tokens=_optional_count(data, "max_content_tokens", "ProviderTool"),
             )
         case "code_execution":
             _check_unknown_keys(data, frozenset({"kind", "container"}), "ProviderTool")
@@ -1285,7 +1313,7 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
                 raise _config_error("ProviderTool.stores is required")
             return FileSearch(
                 stores=stores,
-                max_results=_optional_nonneg_int(data, "max_results", "ProviderTool"),
+                max_results=_optional_count(data, "max_results", "ProviderTool"),
                 filter=_file_filter(data.get("filter")),
             )
         case "mcp":
@@ -1424,9 +1452,7 @@ class Sampling:
     def from_dict(cls, value: Any) -> Sampling:
         data = _require_mapping(value, "Sampling")
         _check_unknown_keys(data, frozenset({"temperature", "top_p", "top_k"}), "Sampling")
-        top_k = _optional_int(data, "top_k", "Sampling")
-        if top_k is not None and top_k < 0:
-            raise _config_error("Sampling.top_k must be non-negative")
+        top_k = _optional_count(data, "top_k", "Sampling")
         return cls(
             temperature=_optional_number(data, "temperature", "Sampling"),
             top_p=_optional_number(data, "top_p", "Sampling"),
@@ -1513,9 +1539,7 @@ class LlmRequest:
         if not isinstance(raw_msgs, Sequence) or isinstance(raw_msgs, (str, bytes)):
             raise _config_error("LlmRequest.messages must be a list of Message")
         messages = tuple(Message.from_dict(m) for m in raw_msgs)
-        max_tokens = _require_int(data, "max_tokens", "LlmRequest")
-        if max_tokens < 0:
-            raise _config_error("LlmRequest.max_tokens must be non-negative")
+        max_tokens = _count(_require_int(data, "max_tokens", "LlmRequest"), "LlmRequest.max_tokens")
 
         raw_tools = data.get("tools")
         if raw_tools is None:
@@ -2102,7 +2126,7 @@ class LlmResponse:
         """Parse response text strictly as JSON (no markdown-fence stripping)."""
         raw = self.text
         try:
-            return _loads_strict_json(raw)
+            return _loads_model_json(raw)
         except (ValueError, RecursionError) as exc:
             raise _parse_error(f"response text is not valid JSON: {exc}") from exc
 

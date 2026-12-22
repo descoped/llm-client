@@ -565,7 +565,7 @@ public final class OpenAiResponsesProvider implements Provider {
         item.optional("pending_safety_checks")
                 .filter(checks -> !checks.isNull())
                 .ifPresent(checks -> input.put("pending_safety_checks", checks));
-        return Optional.of(input.build());
+        return Optional.of(AdapterSupport.requireWellFormedInput(input.build()));
     }
 
     /** The answer to a computer call; pre-flight has checked that it is one image. */
@@ -1046,7 +1046,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 error.getString("type").filter(t -> !"error".equals(t)).orElse("");
         String message = error.getString("message").orElse("upstream stream error");
         if (AdapterSupport.isOpenAiContextOverflow(code, type, message)) {
-            return LlmProviderError.ContextExceeded.of(model);
+            return new LlmProviderError.ContextExceeded(model);
         }
         boolean quota = AdapterSupport.isOpenAiQuotaCode(code);
         if (quota
@@ -1098,7 +1098,7 @@ public final class OpenAiResponsesProvider implements Provider {
             return Optional.of(JsonValue.emptyObject());
         }
         try {
-            JsonValue parsed = JsonCodec.parse(args);
+            JsonValue parsed = AdapterSupport.parseModelJson(args);
             return parsed.isNull() ? Optional.of(JsonValue.emptyObject()) : parsed.asObject();
         } catch (IllegalArgumentException ex) {
             return Optional.empty();

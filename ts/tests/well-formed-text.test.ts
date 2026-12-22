@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   anthropic,
   azureOpenai,
+  collectStream,
   type AttemptOutcome,
   type ClientOptions,
   createRequest,
@@ -248,9 +249,8 @@ describe("well-formed text is checked once an attempt is admitted", () => {
   });
 });
 
-// A vendor's answer may hold a lone surrogate written as an escape in a tool call's arguments. It
-// reaches the caller as it is, as in Python and Java: only a request refuses text that is not
-// well-formed (spec §7).
+// A vendor's answer may hold a lone surrogate written as an escape in a tool call's input, which no
+// UTF-8 text can carry: the answer is refused, never changed (spec §7).
 describe("lone surrogates in a vendor's answer", () => {
   let server: Server;
   let base: string;
@@ -269,17 +269,16 @@ describe("lone surrogates in a vendor's answer", () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  async function streamedArgs(provider: Provider): Promise<string> {
-    let args = "";
-    for await (const chunk of await provider.chat!.dispatchStream(request("m", [userMessage("hi")]))) {
-      if (chunk.kind === "tool_use_delta") {
-        args += chunk.partial_args;
-      }
+  async function streamError(provider: Provider): Promise<string | undefined> {
+    try {
+      await collectStream(await provider.chat!.dispatchStream(request("m", [userMessage("hi")])));
+      return undefined;
+    } catch (err) {
+      return err instanceof LlmClientError ? err.kind : String(err);
     }
-    return args;
   }
 
-  it("passes a Gemini function call's arguments on as they are", async () => {
+  it("refuses a Gemini function call's arguments", async () => {
     const answer = {
       candidates: [
         {
@@ -290,10 +289,10 @@ describe("lone surrogates in a vendor's answer", () => {
       usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
     };
     events = `data: ${JSON.stringify(answer).replace("x\\\\ud800", "x\\ud800")}\n\n`;
-    expect(await streamedArgs(gemini("key", { base_url: base }))).toBe('{"k":"x\ud800"}');
+    expect(await streamError(gemini("key", { base_url: base }))).toBe("parse");
   });
 
-  it("passes an OpenAI computer call's actions on as they are", async () => {
+  it("refuses an OpenAI computer call's actions", async () => {
     const item = { id: "cu_1", type: "computer_call", call_id: "call_1" };
     const done = { ...item, status: "completed", actions: [{ type: "type", text: "x\\ud800" }] };
     const event = (type: string, body: Record<string, unknown>) =>
@@ -310,8 +309,6 @@ describe("lone surrogates in a vendor's answer", () => {
           usage: { input_tokens: 1, output_tokens: 1 },
         },
       });
-    expect(await streamedArgs(openai("sk-test", { base_url: base }))).toBe(
-      '{"actions":[{"text":"x\ud800","type":"type"}]}',
-    );
+    expect(await streamError(openai("sk-test", { base_url: base }))).toBe("parse");
   });
 });

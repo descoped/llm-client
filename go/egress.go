@@ -1216,7 +1216,17 @@ func (e *httpEgress) spawnSSEStream(
 	initialChunks []StreamingChunk,
 	translate func(SSEEvent) ([]StreamingChunk, error),
 ) *ChunkStream {
-	return &ChunkStream{r: spawnStream(e, ctx, head, initialChunks, newSSEDecoder(translate), chatChunks)}
+	decoder := newSSEDecoder(func(ev SSEEvent) ([]StreamingChunk, error) {
+		chunks, err := translate(ev)
+		if err != nil {
+			return chunks, err
+		}
+		if err := refuseReplacedToolArgs(ev.Data, chunks); err != nil {
+			return nil, err
+		}
+		return chunks, nil
+	})
+	return &ChunkStream{r: spawnStream(e, ctx, head, initialChunks, decoder, chatChunks)}
 }
 
 // spawnStream drives a response stream whose body decoder reads, with raw-byte stream_idle liveness, biased

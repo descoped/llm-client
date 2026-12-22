@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.ProfileError;
+import io.descoped.llm.client.error.ProfileException;
 import io.descoped.llm.client.json.JsonValue;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -436,20 +437,78 @@ public final class ProviderProfile {
 
     private record ValidatedUrl(String normalized, boolean loopback) {}
 
+    private static ProfileException invalidBaseUrl(String detail) {
+        return new ProfileError.InvalidBaseUrl(detail).toException();
+    }
+
+    private static final Pattern SCHEME = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*");
+
+    /** Up to the first {@code /}, {@code ?} or {@code #}. */
+    private static final Pattern AUTHORITY = Pattern.compile("[^/?#]*");
+
+    /** A host, an IPv6 one with its brackets, and the port after it, if any. */
+    private static final Pattern HOST_AND_PORT =
+            Pattern.compile("(\\[[^\\]]*\\]|[^:\\[][^:]*)(?::([0-9]*))?");
+
+    private static final Pattern PORT = Pattern.compile("0*[1-9][0-9]{0,4}");
+
+    private static final Pattern LABEL =
+            Pattern.compile("[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?");
+
+    /**
+     * The last label of a host that URL parsers read as an IPv4 address (WHATWG URL, "ends in a
+     * number").
+     */
+    private static final Pattern NUMBER = Pattern.compile("[0-9]+|0[xX][0-9A-Fa-f]*");
+
+    private static final Pattern IPV4 =
+            Pattern.compile("(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?!$)|$)){4}");
+
+    /** What an RFC 3986 path has no place for, a {@code %} without two hexadecimal digits included. */
+    private static final Pattern NOT_IN_PATH =
+            Pattern.compile("[^A-Za-z0-9._~!$&'()*+,;=:@/%-]|%(?![0-9A-Fa-f]{2})");
+
+    /**
+     * Checks a base URL as written (spec §2.3), so what is judged is what the request goes to, and
+     * every language refuses the same ones. No message but {@code insecure_base_url}'s echoes
+     * {@code raw}: it may carry user:password@ userinfo.
+     */
     private static ValidatedUrl validateAndNormalizeBaseUrl(String raw) {
-        requireWrittenForm(raw);
-        URI uri;
-        try {
-            uri = new URI(raw);
-        } catch (URISyntaxException _) {
-            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
+        if (WHITE_SPACE.matcher(raw).find()) {
+            throw invalidBaseUrl("base_url must not contain whitespace");
         }
-        String scheme = uri.getScheme();
-        if (scheme == null) {
-            throw new ProfileError.InvalidBaseUrl("base_url must have a scheme").toException();
+        if (raw.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
+            throw invalidBaseUrl("base_url must not contain control characters");
         }
-        String authority = requireServerParts(uri);
-        boolean loopback = isLoopbackAuthority(authority);
+        // The scheme must be followed directly by "//": the authority judged below is then the one
+        // the request connects to (http:evil.example/://localhost is refused).
+        int schemeEnd = raw.indexOf("://");
+        if (schemeEnd < 0 || !SCHEME.matcher(raw.substring(0, schemeEnd)).matches()) {
+            throw invalidBaseUrl("base_url must be an absolute URL with scheme://authority");
+        }
+        String scheme = raw.substring(0, schemeEnd);
+        String afterScheme = raw.substring(schemeEnd + 3);
+        Matcher written = AUTHORITY.matcher(afterScheme);
+        String authority = written.lookingAt() ? written.group() : "";
+        String path = afterScheme.substring(authority.length());
+        // ASCII only (an IDNA mapping would turn it into another host), and no '\' (read as a path
+        // delimiter) or '%' (decoded into the host).
+        if (authority.chars().anyMatch(c -> c > 0x7F)) {
+            throw invalidBaseUrl(
+                    "base_url host must be ASCII; write an internationalized host in its IDNA form"
+                            + " (xn--)");
+        }
+        if (authority.indexOf('\\') >= 0 || authority.indexOf('%') >= 0) {
+            throw invalidBaseUrl("base_url authority must not contain '\\' or '%'");
+        }
+        if (authority.indexOf('@') >= 0) {
+            throw invalidBaseUrl("base_url must not contain userinfo");
+        }
+        if (path.indexOf('?') >= 0 || path.indexOf('#') >= 0) {
+            throw invalidBaseUrl("base_url must not contain query or fragment");
+        }
+        String host = hostOf(authority);
+        boolean loopback = isLoopbackHost(host);
         switch (scheme.toLowerCase(Locale.ROOT)) {
             case "https" -> {
                 // TLS reaches any host.
@@ -459,134 +518,71 @@ public final class ProviderProfile {
                     throw new ProfileError.InsecureBaseUrl(raw).toException();
                 }
             }
-            default ->
-                    throw new ProfileError.InvalidBaseUrl("unsupported scheme '" + scheme + "'")
-                            .toException();
+            default -> throw invalidBaseUrl("unsupported scheme '" + scheme + "'");
+        }
+        if (!isHost(host)) {
+            throw invalidBaseUrl("base_url host is not a valid host name");
+        }
+        if (NOT_IN_PATH.matcher(path).find()) {
+            throw invalidBaseUrl("base_url path must be percent-encoded (RFC 3986)");
         }
         // java.net.http sends only to a server-based authority; java.net.URI reads one it cannot
-        // address (my_host.example.com, a..b, -a.com) as registry-based, with no host.
-        if (uri.getHost() == null) {
-            throw new ProfileError.InvalidBaseUrl("base_url host is not a valid server name")
-                    .toException();
+        // address (my_host.example.com, api.1st) as registry-based, with no host.
+        try {
+            if (new URI(raw).getHost() == null) {
+                throw invalidBaseUrl("java.net.URI cannot address the host of base_url");
+            }
+        } catch (URISyntaxException _) {
+            throw invalidBaseUrl("malformed URL");
         }
-        String url = raw;
-        int end = url.length();
-        while (end > 0 && url.charAt(end - 1) == '/') {
+        int end = raw.length();
+        while (raw.charAt(end - 1) == '/') {
             end--;
         }
-        return new ValidatedUrl(url.substring(0, end), loopback);
+        return new ValidatedUrl(raw.substring(0, end), loopback);
     }
 
     /**
-     * The text of a base URL as written, before it is parsed: not empty, no whitespace or control
-     * characters, and an authority that is what the request connects to (spec §2.3): ASCII only,
-     * since an IDNA mapping would turn it into another host, and no '\' or '%', which URL parsers
-     * read as a path delimiter or decode into the host. Messages never echo {@code raw}: it may
-     * carry user:password@ userinfo.
+     * The host of an authority without userinfo, as written. An empty port is the scheme's own (RFC
+     * 3986 §3.2.3); port 0 is reserved (RFC 6335 §6).
      */
-    private static void requireWrittenForm(String raw) {
-        if (raw.isEmpty()) {
-            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
+    private static String hostOf(String authority) {
+        Matcher parts = HOST_AND_PORT.matcher(authority);
+        if (!parts.matches()) {
+            throw invalidBaseUrl("base_url must have a host and, after it, at most a port");
         }
-        if (WHITE_SPACE.matcher(raw).find()) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain whitespace")
-                    .toException();
+        String port = parts.group(2);
+        if (port != null
+                && !port.isEmpty()
+                && !(PORT.matcher(port).matches() && Long.parseLong(port) <= 65535)) {
+            throw invalidBaseUrl("base_url port must be a number from 1 to 65535");
         }
-        if (raw.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain control characters")
-                    .toException();
-        }
-        String writtenAuthority = writtenAuthority(raw);
-        if (writtenAuthority.chars().anyMatch(c -> c > 0x7F)) {
-            throw new ProfileError.InvalidBaseUrl(
-                            "base_url host must be ASCII; write an internationalized host in its"
-                                    + " IDNA form (xn--)")
-                    .toException();
-        }
-        if (writtenAuthority.indexOf('\\') >= 0 || writtenAuthority.indexOf('%') >= 0) {
-            throw new ProfileError.InvalidBaseUrl("base_url authority must not contain '\\' or '%'")
-                    .toException();
-        }
+        return parts.group(1);
     }
 
     /**
-     * The authority of a parsed base URL, which must be a host and an optional port with no
-     * userinfo, and no query or fragment after the path.
+     * Exact loopback hosts only (spec §2.3), judged on the host as written: {@code localhost}
+     * (case-insensitive), {@code 127.0.0.1} and {@code [::1]}, and no other spelling of them.
      */
-    private static String requireServerParts(URI uri) {
-        if (uri.getRawUserInfo() != null) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
-                    .toException();
-        }
-        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain query or fragment")
-                    .toException();
-        }
-        String authority = uri.getRawAuthority();
-        if (authority == null || authority.isEmpty() || authority.startsWith(":")) {
-            throw new ProfileError.InvalidBaseUrl("base_url must have a host").toException();
-        }
-        if (authority.indexOf('@') >= 0) {
-            throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
-                    .toException();
-        }
-        if (!hasValidPortSuffix(authority)) {
-            throw new ProfileError.InvalidBaseUrl("base_url has an invalid port").toException();
-        }
-        return authority;
-    }
-
-    /** The authority of {@code raw} as written: between {@code ://} and the first /, ? or #. */
-    private static String writtenAuthority(String raw) {
-        int start = raw.indexOf("://");
-        if (start < 0) {
-            return "";
-        }
-        String rest = raw.substring(start + 3);
-        int end = rest.length();
-        for (int i = 0; i < rest.length(); i++) {
-            char c = rest.charAt(i);
-            if (c == '/' || c == '?' || c == '#') {
-                end = i;
-                break;
-            }
-        }
-        return rest.substring(0, end);
-    }
-
-    /**
-     * The text after the host must be empty or {@code :} and up to five digits (at most 65535). The
-     * other languages' parsers refuse a malformed port, and {@code java.net.URI} would otherwise
-     * accept {@code example.com:abc} as a registry-based authority.
-     */
-    private static boolean hasValidPortSuffix(String authority) {
-        int hostEnd = authority.startsWith("[") ? authority.indexOf(']') + 1 : authority.indexOf(':');
-        if (hostEnd <= 0 || hostEnd >= authority.length()) {
-            return hostEnd != 0;
-        }
-        String rest = authority.substring(hostEnd);
-        if (rest.charAt(0) != ':') {
-            return false;
-        }
-        String port = rest.substring(1);
-        return port.isEmpty()
-                || (port.length() <= 5
-                        && port.chars().allMatch(c -> c >= '0' && c <= '9')
-                        && Integer.parseInt(port) <= 65535);
-    }
-
-    /**
-     * Exact loopback hosts only (spec section 2.1), judged on the host as written: {@code
-     * localhost} (case-insensitive), {@code 127.0.0.1} and {@code [::1]}. The parser's normal forms
-     * ({@code 127.1}, {@code 2130706433}, {@code 0x7f.0.0.1}, {@code [0:0:0:0:0:0:0:1]}) are
-     * refused.
-     */
-    private static boolean isLoopbackAuthority(String authority) {
-        String host =
-                authority.startsWith("[")
-                        ? authority.substring(0, authority.indexOf(']') + 1)
-                        : authority.split(":", -1)[0];
+    private static boolean isLoopbackHost(String host) {
         return host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("[::1]");
+    }
+
+    /**
+     * Whether {@code host} is in brackets (an IPv6 address, which {@code java.net.URI} checks), an
+     * IPv4 address, or a name (spec §2.3): labels of letters, digits, {@code -} and {@code _}, with
+     * no {@code -} at either end, and one trailing dot allowed.
+     */
+    private static boolean isHost(String host) {
+        if (host.startsWith("[")) {
+            return true;
+        }
+        String name = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
+        List<String> labels = List.of(name.split("\\.", -1));
+        if (NUMBER.matcher(labels.getLast()).matches()) {
+            return IPV4.matcher(host).matches();
+        }
+        return labels.stream().allMatch(label -> LABEL.matcher(label).matches());
     }
 
     private static boolean isValidIdentifier(String s) {

@@ -67,7 +67,11 @@ Validation enforces these rules at construction and rejects violations with `Pro
 - `base_url` rejects whitespace (Unicode `White_Space`) and control characters anywhere, userinfo (`@`), query
   strings (`?`), and fragments (`#`). The authority must be ASCII without `\` or `%`, ensuring the validated host
   matches the dialed host; encode internationalized hostnames in IDNA ASCII (`xn--exmple-cua.com`, not `exämple.com`).
-  Path prefixes are preserved and trailing `/` characters are stripped.
+- The host in `base_url` is an IPv6 address in brackets, an IPv4 address of four octets, or a name of letters, digits,
+  `-` and `_` between dots. A name whose last part is a number (`1.2.3.999`, `gateway.1`) is refused, as is a port
+  outside 1 to 65535. Java's HTTP client cannot reach a host with `_`, so Java refuses one.
+- The path in `base_url` is kept as written, without its trailing `/` characters. It holds only the characters of an
+  RFC 3986 path; write any other percent-encoded (`caf%C3%A9`, not `café`).
 - `deployment` and `api_version` are valid only on `openai_compatible` and must be set or omitted together. Both must be
   non-blank (not empty or only Unicode `White_Space`), and `deployment` cannot be `.` or `..`.
 - `reasoning_field` (`reasoning_content` or `reasoning`) is valid only on `openai_compatible` without Azure fields. It

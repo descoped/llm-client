@@ -363,7 +363,8 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 					return nil, classifyChatStreamError(map[string]any{"error": errObj}, errObj, req.Model, true)
 				}
 			}
-			return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
+			return refuseReplacedToolInput(rawBody)(
+				parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter))
 		},
 		responseUsage,
 	)
@@ -675,7 +676,7 @@ func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProvi
 	meta, _ := jsonMap(errObj, "metadata")
 	errorType, _ := jsonString(meta, "error_type")
 	if errorType == "context_length_exceeded" {
-		return NewContextExceededError(model, nil, nil)
+		return NewContextExceededError(model)
 	}
 
 	switch status {
@@ -1400,7 +1401,7 @@ func chatToolCallInput(argsStr string, cutOff bool) (map[string]any, bool, error
 	if strings.Trim(argsStr, " \t\r\n") == "null" && !cutOff {
 		return map[string]any{}, true, nil
 	}
-	input, err := decodeJSONMap([]byte(argsStr))
+	input, err := decodeToolArgs(argsStr)
 	if err != nil {
 		if cutOff {
 			return nil, false, nil
@@ -1669,6 +1670,6 @@ func chatOpenToolEnds(finishReason, args string) bool {
 	if args == "" {
 		return false
 	}
-	_, err := decodeJSONMap([]byte(args))
+	_, err := decodeToolArgs(args)
 	return err == nil
 }

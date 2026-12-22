@@ -318,7 +318,7 @@ public final class SystemOneProvider implements Provider {
     static DecisionResponse readDecision(
             DecisionRequest request, JsonValue.JsonObject object, @Nullable UpstreamRoute upstreamRoute) {
         if (object.getBoolean("truncated").orElse(false)) {
-            throw new LlmProviderError.ContextExceeded(request.model(), null, null).toException();
+            throw new LlmProviderError.ContextExceeded(request.model()).toException();
         }
         Map<String, JsonValue> body = new LinkedHashMap<>(object.fields());
         String model = takeModel(body);
@@ -620,7 +620,7 @@ public final class SystemOneProvider implements Provider {
         return status != 429
                         && status >= 400
                         && CONTEXT_EXCEEDED_PHRASES.stream().anyMatch(lower::contains)
-                ? Optional.of(new LlmProviderError.ContextExceeded(model, null, null))
+                ? Optional.of(new LlmProviderError.ContextExceeded(model))
                 : Optional.empty();
     }
 

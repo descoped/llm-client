@@ -1276,12 +1276,8 @@ func (s *Sampling) UnmarshalJSON(data []byte) error {
 		}
 		out.TopP = &f
 	}
-	if v, ok := raw["top_k"]; ok && string(bytes.TrimSpace(v)) != "null" {
-		var k uint32
-		if err := json.Unmarshal(v, &k); err != nil {
-			return err
-		}
-		out.TopK = &k
+	if out.TopK, err = decodeOptionalCount(raw, "top_k"); err != nil {
+		return err
 	}
 	*s = out
 	return nil
@@ -1350,7 +1346,9 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (r *LlmRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *LlmRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("LlmRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys(
 		"model",
 		"messages",
@@ -1387,13 +1385,12 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 	if msgs == nil {
 		return fmt.Errorf("request messages must be an array")
 	}
-	maxRaw, ok := raw["max_tokens"]
-	if !ok || isJSONNull(maxRaw) {
-		return fmt.Errorf("request missing required field \"max_tokens\"")
-	}
-	var maxTokens uint32
-	if err := json.Unmarshal(maxRaw, &maxTokens); err != nil {
+	maxTokens, err := decodeOptionalCount(raw, "max_tokens")
+	if err != nil {
 		return err
+	}
+	if maxTokens == nil {
+		return fmt.Errorf("request missing required field \"max_tokens\"")
 	}
 	tools := []ToolDefinition{}
 	if toolsRaw, ok := nonNullField(raw, "tools"); ok {
@@ -1460,7 +1457,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 	*r = LlmRequest{
 		Model:           model,
 		Messages:        msgs,
-		MaxTokens:       maxTokens,
+		MaxTokens:       *maxTokens,
 		Tools:           tools,
 		ToolChoice:      tc,
 		ResponseFormat:  rf,
@@ -1911,6 +1908,9 @@ func (r LlmResponse) ToAssistantMessage() Message {
 // Fails closed with ErrKindParse on empty, fenced, or malformed JSON.
 func (r LlmResponse) DecodeJSON(dst any) error {
 	text := r.Text()
+	if !rawJSONWellFormed([]byte(text)) {
+		return NewParseError("response text is not valid JSON: a string holds a lone surrogate")
+	}
 	if err := json.Unmarshal([]byte(text), dst); err != nil {
 		return NewParseError(fmt.Sprintf("response text is not valid JSON: %v", err))
 	}

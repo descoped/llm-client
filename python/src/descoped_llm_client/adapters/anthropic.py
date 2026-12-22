@@ -20,6 +20,7 @@ from descoped_llm_client.adapters._common import (
     mcp_token,
     non_empty_str,
     rate_limit_reason,
+    require_well_formed_input,
     set_options,
     sum_token_counts,
     text_and_media,
@@ -845,7 +846,7 @@ def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
     if raw_inp is None:
         inp: dict[str, Any] = {}
     elif isinstance(raw_inp, dict):
-        inp = dict(raw_inp)
+        inp = require_well_formed_input(raw_inp)
     else:
         raise LlmProviderError.parse("Anthropic tool_use.input must be a JSON object")
     raw_id = b.get("id")

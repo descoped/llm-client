@@ -84,6 +84,7 @@ import {
   urlCitation,
   wireLocation,
   jsonAnswer,
+  requireWellFormed,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import {
@@ -1069,6 +1070,7 @@ function buildChatBody(
  * value; empty for another vendor's value.
  */
 function parseReasoningDetails(encrypted: string): readonly Record<string, unknown>[] {
+  requireWellFormed(encrypted);
   let items: unknown;
   try {
     items = parseJson(encrypted);

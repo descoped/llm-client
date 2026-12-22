@@ -96,26 +96,11 @@ public sealed interface LlmProviderError
      * Deterministic vendor refusal because input exceeds model context window.
      *
      * @param model model identifier
-     * @param limitTokens optional context window limit
-     * @param requestedTokens optional requested token count
      */
-    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record ContextExceeded(
-            String model, @Nullable Long limitTokens, @Nullable Long requestedTokens)
-            implements LlmProviderError {
+    record ContextExceeded(String model) implements LlmProviderError {
         /** Compact constructor checking non-null model. */
         public ContextExceeded {
             Objects.requireNonNull(model, "model");
-        }
-
-        /**
-         * Creates a {@link ContextExceeded} without token counts.
-         *
-         * @param model model identifier
-         * @return context exceeded error
-         */
-        public static ContextExceeded of(String model) {
-            return new ContextExceeded(model, null, null);
         }
     }
 

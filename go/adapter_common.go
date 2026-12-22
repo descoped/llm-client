@@ -820,7 +820,7 @@ func parseOpenAIError(status int, body []byte, model string) (*LlmProviderError,
 	}
 
 	if status == 400 && isOpenAIContextOverflow(code, ty, msg) {
-		return NewContextExceededError(model, nil, nil), "", true
+		return NewContextExceededError(model), "", true
 	}
 
 	if code != "" {
@@ -905,6 +905,64 @@ func parseModelsPage(vendor string) func([]byte) (modelsPage, error) {
 func responseUsage(resp *LlmResponse) *TokenUsage {
 	u := resp.Usage
 	return &u
+}
+
+// decodeToolArgs decodes the arguments of a tool call that a vendor sent as a string: a JSON object, in which a
+// lone surrogate written as an escape is refused, not replaced as encoding/json does (spec §7, "Text in vendor
+// JSON").
+func decodeToolArgs(args string) (map[string]any, error) {
+	if !rawJSONWellFormed([]byte(args)) {
+		return nil, errors.New("a string holds a lone surrogate")
+	}
+	return decodeJSONMap([]byte(args))
+}
+
+func replacedToolInputError() *LlmProviderError {
+	return NewParseError("a tool call's input holds a lone surrogate")
+}
+
+// refuseReplacedToolInput passes a response read from raw on, unless encoding/json replaced a lone surrogate in the
+// input of one of its tool calls (spec §7, "Text in vendor JSON").
+func refuseReplacedToolInput(raw []byte) func(*LlmResponse, error) (*LlmResponse, error) {
+	return func(resp *LlmResponse, err error) (*LlmResponse, error) {
+		if err != nil {
+			return nil, err
+		}
+		for _, use := range resp.ToolUses() {
+			if holdsReplacement(use.Input) && !rawJSONWellFormed(raw) {
+				return nil, replacedToolInputError()
+			}
+		}
+		return resp, nil
+	}
+}
+
+// refuseReplacedToolArgs is refuseReplacedToolInput for the chunks read from an event's data.
+func refuseReplacedToolArgs(data string, chunks []StreamingChunk) error {
+	for _, chunk := range chunks {
+		delta, ok := chunk.(ToolUseDeltaChunk)
+		if ok && strings.ContainsRune(delta.PartialArgs, utf8.RuneError) && !rawJSONWellFormed([]byte(data)) {
+			return replacedToolInputError()
+		}
+	}
+	return nil
+}
+
+// holdsReplacement reports whether a string or key of a decoded JSON value holds U+FFFD.
+func holdsReplacement(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.ContainsRune(v, utf8.RuneError)
+	case []any:
+		return slices.ContainsFunc(v, holdsReplacement)
+	case map[string]any:
+		for key, item := range v {
+			if holdsReplacement(key) || holdsReplacement(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func decodeJSONMap(data []byte) (map[string]any, error) {

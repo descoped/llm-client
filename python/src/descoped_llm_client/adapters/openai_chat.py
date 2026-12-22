@@ -171,6 +171,7 @@ from descoped_llm_client.types import (
     UrlSource,
     WebFetch,
     WebSearch,
+    _loads_model_json,
     _loads_strict_json,
 )
 
@@ -1197,7 +1198,7 @@ def _parse_openrouter_route(val: dict[str, Any]) -> UpstreamRoute | None:
 
 def _is_json_object(raw: str) -> bool:
     try:
-        return isinstance(_loads_strict_json(raw), dict)
+        return isinstance(_loads_model_json(raw), dict)
     except (ValueError, RecursionError):
         return False
 
@@ -1237,7 +1238,7 @@ def _tool_call_input(args_str: str, *, cut_off: bool) -> dict[str, Any] | None:
     if not args_str:
         return None if cut_off else {}
     try:
-        parsed = _loads_strict_json(args_str)
+        parsed = _loads_model_json(args_str)
     except (ValueError, RecursionError) as exc:
         if cut_off:
             return None

@@ -227,7 +227,7 @@ func (c anthropicChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 			if err != nil {
 				return nil, NewParseError(fmt.Sprintf("invalid Anthropic JSON: %v", err))
 			}
-			return parseAnthropicBody(val, req.Model)
+			return refuseReplacedToolInput(rawBody)(parseAnthropicBody(val, req.Model))
 		},
 		responseUsage,
 	)
@@ -1272,7 +1272,7 @@ func (t *anthropicStreamTranslator) streamError(val map[string]any, data string)
 		return NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, []byte(data)), nil)
 	case "invalid_request_error":
 		if isAnthropicContextOverflow(msg) {
-			return NewContextExceededError(t.model, nil, nil)
+			return NewContextExceededError(t.model)
 		}
 		return NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
 	default:
@@ -1303,7 +1303,7 @@ func classifyAnthropicError(r errorResponse, model string) *LlmProviderError {
 			if status == 400 &&
 				ty == "invalid_request_error" &&
 				isAnthropicContextOverflow(msg) {
-				return NewContextExceededError(model, nil, nil)
+				return NewContextExceededError(model)
 			}
 			if ty != "" {
 				return classifyGenericStatus(r, fmt.Sprintf("%s: %s", ty, msg))

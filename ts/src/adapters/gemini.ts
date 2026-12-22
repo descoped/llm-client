@@ -60,6 +60,7 @@ import {
   extractSingleSystemText,
   jsonBody,
   jsonInString,
+  requireWellFormedInput,
   nonNegIntField,
   modelsPageJson,
   parseVendorJson,
@@ -1020,7 +1021,7 @@ function parseFunctionCall(fc: Record<string, unknown>, sig: string | undefined)
   if (rawArgs === undefined || rawArgs === null) {
     input = {};
   } else if (isPlainObject(rawArgs)) {
-    input = rawArgs as JsonObject;
+    input = requireWellFormedInput(rawArgs as JsonObject);
   } else {
     throw LlmClientError.parse("Gemini functionCall.args must be a JSON object");
   }
@@ -1231,7 +1232,7 @@ class GeminiStreamTranslator {
     const name = asString(fc["name"]) ?? "";
     const id = callId(fc, name);
     const rawArgs = fc["args"];
-    const argsStr = rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
+    const argsStr = rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(requireWellFormedInput(rawArgs));
     this.#grounding.closeText();
     chunks.push(
       { kind: "tool_use_start", id, name },

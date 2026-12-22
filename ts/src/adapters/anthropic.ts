@@ -61,6 +61,7 @@ import {
   providerToolBlock,
   publishedFacts,
   rateLimitReason,
+  requireWellFormedInput,
   setOptions,
   sumTokenCounts,
   TextBlocks,
@@ -900,7 +901,7 @@ function parseToolUse(b: Record<string, unknown>): ContentBlock {
   if (rawInput === undefined || rawInput === null) {
     input = {};
   } else if (isPlainObject(rawInput)) {
-    input = rawInput as JsonObject;
+    input = requireWellFormedInput(rawInput as JsonObject);
   } else {
     throw LlmClientError.parse("Anthropic tool_use.input must be a JSON object");
   }

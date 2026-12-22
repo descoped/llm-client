@@ -101,7 +101,9 @@ type ImageRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *ImageRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *ImageRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ImageRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("model", "prompt", "images", "size", "aspect_ratio",
 		"resolution", "quality", "background", "output_format", "count", "seed", "provider_options"))
 	if err != nil {

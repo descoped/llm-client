@@ -8,6 +8,7 @@ import type { LlmObserver } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { RateLimitRetry, type RetryPolicy } from "./retry.js";
 import { SchemaDialectError, validateDialect } from "./schema.js";
+import { MAX_COUNT } from "./types.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
@@ -385,6 +386,7 @@ export function preflightCheck(
       `request.max_tokens (${request.max_tokens}) is below min_output_tokens (${minOut})`,
     );
   }
+  checkCounts(request);
   checkToolDefinitions(request);
   checkCapabilities(chat.capabilities(), kind, request, streaming);
   if (request.response_format.kind === "json_schema") {
@@ -413,6 +415,38 @@ export function preflightCheck(
   }
   checkComputerUse(kind, request);
   checkResultData(kind, request);
+}
+
+/** Refuses a count that is negative, no integer, or above the largest every language can hold (§2.5, step 3). */
+function checkCounts(request: LlmRequest): void {
+  const counts: Array<readonly [string, number | undefined]> = [
+    ["max_tokens", request.max_tokens],
+    ["sampling.top_k", request.sampling.top_k],
+  ];
+  for (const tool of request.provider_tools ?? []) {
+    switch (tool.kind) {
+      case "web_search":
+        counts.push(["max_uses", tool.max_uses]);
+        break;
+      case "web_fetch":
+        counts.push(["max_uses", tool.max_uses], ["max_content_tokens", tool.max_content_tokens]);
+        break;
+      case "file_search":
+        counts.push(["max_results", tool.max_results]);
+        break;
+      case "code_execution":
+      case "mcp":
+      case "tool_search":
+        break;
+      default:
+        assertNever(tool, "unhandled ProviderTool");
+    }
+  }
+  for (const [field, value] of counts) {
+    if (value !== undefined && !(Number.isInteger(value) && value >= 0 && value <= MAX_COUNT)) {
+      throw LlmClientError.configuration(`request ${field} must be an integer from 0 to ${MAX_COUNT}`);
+    }
+  }
 }
 
 /** Refuses a blank or repeated tool name, and a kind of provider tool given twice (§2.5, step 4). */

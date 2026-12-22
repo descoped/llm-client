@@ -235,7 +235,38 @@
         "vectors/profile/err-system-one-api-version-not-honoured",
         "vectors/profile/err-system-one-deployment-not-honoured",
         "vectors/profile/err-system-one-reasoning-field-not-honoured",
-        "vectors/profile/err-system-one-remote-http"
+        "vectors/profile/err-system-one-remote-http",
+        "vectors/profile/err-invalid-base-url-port-zero",
+        "vectors/profile/err-invalid-base-url-loopback-port-zero",
+        "vectors/profile/err-invalid-base-url-port-zeros",
+        "vectors/profile/valid-port-65535",
+        "vectors/profile/err-invalid-base-url-ipv4-octet-out-of-range",
+        "vectors/profile/err-invalid-base-url-ipv4-short-form",
+        "vectors/profile/err-invalid-base-url-ipv4-hex-form",
+        "vectors/profile/err-invalid-base-url-ipv4-single-hex-number",
+        "vectors/profile/err-invalid-base-url-ipv4-five-octets",
+        "vectors/profile/err-invalid-base-url-host-ends-in-number",
+        "vectors/profile/valid-ipv4-host",
+        "vectors/profile/valid-ipv6-host",
+        "vectors/profile/err-invalid-base-url-ipv6-malformed",
+        "vectors/profile/err-invalid-base-url-ipv6-text-after-bracket",
+        "vectors/profile/err-invalid-base-url-empty-label",
+        "vectors/profile/err-invalid-base-url-leading-dot",
+        "vectors/profile/valid-host-trailing-dot",
+        "vectors/profile/err-invalid-base-url-two-trailing-dots",
+        "vectors/profile/err-invalid-base-url-label-starts-with-hyphen",
+        "vectors/profile/err-invalid-base-url-label-ends-with-hyphen",
+        "vectors/profile/err-invalid-base-url-host-character",
+        "vectors/profile/err-insecure-ipv4-octet-out-of-range",
+        "vectors/profile/valid-path-percent-escape",
+        "vectors/profile/err-invalid-base-url-path-broken-escape",
+        "vectors/profile/err-invalid-base-url-path-cut-escape",
+        "vectors/profile/valid-path-every-character",
+        "vectors/profile/err-invalid-base-url-path-vertical-line",
+        "vectors/profile/err-invalid-base-url-path-backslash",
+        "vectors/profile/err-invalid-base-url-path-braces",
+        "vectors/profile/err-invalid-base-url-path-quote",
+        "vectors/profile/err-invalid-base-url-path-non-ascii"
       ]
     },
     {
@@ -339,7 +370,14 @@
         "vectors/request/err-decision-json-part-unknown-key",
         "vectors/request/err-decision-image-part-unknown-key",
         "vectors/request/err-decision-image-part-source-unknown-key",
-        "vectors/request/err-decision-unknown-part-kind"
+        "vectors/request/err-decision-unknown-part-kind",
+        "vectors/request/ok-counts-at-bound",
+        "vectors/request/err-max-tokens-above-bound",
+        "vectors/request/err-top-k-above-bound",
+        "vectors/request/err-web-search-max-uses-above-bound",
+        "vectors/request/err-web-fetch-max-uses-above-bound",
+        "vectors/request/err-web-fetch-max-content-tokens-above-bound",
+        "vectors/request/err-file-search-max-results-above-bound"
       ]
     },
     {
@@ -362,7 +400,8 @@
         "vectors/response-helpers/parse-json-err-empty-or-invalid",
         "vectors/response-helpers/parse-json-err-number-overflows-double",
         "vectors/response-helpers/parse-json-err-non-finite",
-        "vectors/response-helpers/parse-json-err-integer-overflows-double"
+        "vectors/response-helpers/parse-json-err-integer-overflows-double",
+        "vectors/response-helpers/parse-json-err-lone-surrogate"
       ]
     },
     {
@@ -671,7 +710,11 @@
         "vectors/aggregator/unsigned-thinking-before-provider-tool-and-redacted-thinking",
         "vectors/aggregator/citation-without-text-dropped",
         "vectors/aggregator/citation-of-text-before-thinking",
-        "vectors/aggregator/tool-use-namespace"
+        "vectors/aggregator/tool-use-namespace",
+        "vectors/aggregator/err-invalid-tool-args-lone-surrogate",
+        "vectors/aggregator/err-invalid-tool-args-lone-surrogate-key",
+        "vectors/aggregator/tool-args-surrogate-pair-escape",
+        "vectors/aggregator/tool-args-nested-100-levels"
       ]
     },
     {
@@ -900,7 +943,8 @@
         "wire/anthropic/tool-search-unary",
         "wire/anthropic/tool-search-stream",
         "wire/anthropic/tool-use-namespace-left-out",
-        "wire/anthropic/err-provider-options-before-admission"
+        "wire/anthropic/err-provider-options-before-admission",
+        "wire/anthropic/err-unary-tool-input-lone-surrogate"
       ]
     },
     {
@@ -1133,7 +1177,9 @@
         "wire/gemini/mcp-unary",
         "wire/gemini/mcp-replayed",
         "wire/gemini/err-mcp-authorization-closed-before-retry",
-        "wire/gemini/err-mcp-authorization-closed-before-retry-stream"
+        "wire/gemini/err-mcp-authorization-closed-before-retry-stream",
+        "wire/gemini/err-stream-function-args-lone-surrogate",
+        "wire/gemini/err-unary-function-args-lone-surrogate"
       ]
     },
     {
@@ -1235,7 +1281,10 @@
         "wire/openai-chat/image-and-document-input",
         "wire/openai-chat/azure-image-and-document-after-tool-result",
         "wire/openai-chat/provider-options",
-        "wire/openai-chat/provider-options-stream"
+        "wire/openai-chat/provider-options-stream",
+        "wire/openai-chat/err-unary-tool-args-lone-surrogate",
+        "wire/openai-chat/streaming-invalid-utf8-replaced-per-maximal-subpart",
+        "wire/openai-chat/err-unary-tool-args-lone-surrogate-in-body"
       ]
     },
     {
@@ -1365,7 +1414,9 @@
         "wire/openai-responses/err-mcp-authorization-closed-before-retry-stream",
         "wire/openai-responses/tool-search-unary",
         "wire/openai-responses/tool-search-stream",
-        "wire/openai-responses/tool-search-replayed"
+        "wire/openai-responses/tool-search-replayed",
+        "wire/openai-responses/err-unary-tool-args-lone-surrogate",
+        "wire/openai-responses/err-computer-use-lone-surrogate-unary"
       ]
     },
     {

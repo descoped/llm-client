@@ -250,7 +250,7 @@ func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse,
 			if err != nil {
 				return nil, NewParseError(fmt.Sprintf("invalid Gemini JSON: %v", err))
 			}
-			return parseGeminiBody(val, req.Model)
+			return refuseReplacedToolInput(rawBody)(parseGeminiBody(val, req.Model))
 		},
 		responseUsage,
 	)
@@ -1226,7 +1226,7 @@ func classifyGeminiError(r errorResponse, model string) *LlmProviderError {
 				errStatus == "INVALID_ARGUMENT" &&
 				strings.Contains(lower, "input token count") &&
 				strings.Contains(lower, "exceeds the maximum number of tokens") {
-				return NewContextExceededError(model, nil, nil)
+				return NewContextExceededError(model)
 			}
 			if errStatus != "" {
 				return classifyGenericStatus(r, errStatus+": "+msg)

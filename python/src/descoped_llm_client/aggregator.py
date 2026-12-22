@@ -47,7 +47,7 @@ from descoped_llm_client.types import (
     ToolUseStopChunk,
     UpstreamRoute,
     UpstreamRouteChunk,
-    _loads_strict_json,
+    _loads_model_json,
 )
 
 
@@ -86,7 +86,7 @@ def _tool_input(raw_args: str) -> dict[str, object]:
     if raw_args == "":
         return {}
     try:
-        parsed = _loads_strict_json(raw_args)
+        parsed = _loads_model_json(raw_args)
     except (ValueError, RecursionError) as exc:
         raise AggregatorError(InvalidToolArgsDetail(str(exc))) from exc
     if parsed is None:  # a tool without arguments (spec §4.2)

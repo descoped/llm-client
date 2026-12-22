@@ -109,6 +109,14 @@ public final class SseParser {
         if (len > MAX_SSE_LINE_BYTES) {
             throw SseParseError.LINE_TOO_LONG.toException();
         }
+        // An invalid sequence becomes one U+FFFD per maximal subpart, as in the WHATWG decoder (spec
+        // §3). Java reads an encoded surrogate, ED A0..BF, as one sequence, so its first byte is
+        // replaced by one that starts none.
+        for (int i = 0; i + 1 < len; i++) {
+            if (raw[i] == (byte) 0xED && (raw[i + 1] & 0xE0) == 0xA0) {
+                raw[i] = (byte) 0xFF;
+            }
+        }
         String line = new String(raw, 0, len, StandardCharsets.UTF_8);
         lineBuf.reset();
         lastByte = 0;

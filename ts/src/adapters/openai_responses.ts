@@ -61,6 +61,7 @@ import {
   isOpenAiQuotaCode,
   jsonBody,
   jsonInString,
+  requireWellFormedInput,
   nonNegIntField,
   parseVendorJson,
   parseOpenAiError,
@@ -762,11 +763,11 @@ function computerInput(item: Record<string, unknown>): JsonObject | undefined {
     return undefined;
   }
   const checks = item["pending_safety_checks"] ?? undefined;
-  return {
+  return requireWellFormedInput({
     // OpenAI sends a finished call without actions at times, and refuses it back without the list.
     actions: (item["actions"] ?? []) as JsonValue,
     ...(checks !== undefined ? { pending_safety_checks: checks as JsonValue } : {}),
-  };
+  });
 }
 
 /** The answer to a computer call; pre-flight has checked that it is one image. */

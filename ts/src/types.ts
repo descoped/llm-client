@@ -555,10 +555,14 @@ export function toAssistantMessage(resp: LlmResponse): Message {
 /**
  * Parses JSON that is the caller's data: tool arguments, or the response text `responseParseJson`
  * reads. A number no finite double can hold (`1e400`, which `JSON.parse` turns into `Infinity`)
- * throws, so callers fail it as malformed JSON (spec §7, common response rules).
+ * and a string or key with a lone surrogate throw, so callers fail them as malformed JSON (spec §7,
+ * common response rules).
  */
 export function parseJson(text: string): unknown {
-  return JSON.parse(text, (_key: string, value: unknown): unknown => {
+  return JSON.parse(text, (key: string, value: unknown): unknown => {
+    if (!key.isWellFormed() || (typeof value === "string" && !value.isWellFormed())) {
+      throw new SyntaxError("JSON string with a lone surrogate");
+    }
     if (typeof value === "number" && !Number.isFinite(value)) {
       throw new SyntaxError("JSON number out of range for a double");
     }
@@ -822,6 +826,25 @@ function requireNonNegInt(obj: Record<string, unknown>, field: string, label: st
     throw LlmClientError.configuration(`${label}.${field} must be a non-negative integer`);
   }
   return v;
+}
+
+/** The largest value of a count in an `LlmRequest`, the same in every language (spec §2.4). */
+export const MAX_COUNT = 2_147_483_647;
+
+/** A count of a request, `undefined` when it is unset: at most `MAX_COUNT`. */
+function checkedCount<T extends number | undefined>(value: T, field: string, label: string): T {
+  if (value !== undefined && value > MAX_COUNT) {
+    throw LlmClientError.configuration(`${label}.${field} must not be above ${MAX_COUNT}`);
+  }
+  return value;
+}
+
+function optionalCount(
+  obj: Record<string, unknown>,
+  field: string,
+  label: string,
+): number | undefined {
+  return checkedCount(optionalNonNegInt(obj, field, label), field, label);
 }
 
 function optionalFiniteNumber(
@@ -1250,7 +1273,7 @@ export function parseProviderTool(value: unknown): ProviderTool {
   const kind = requireString(obj, "kind", "ProviderTool");
   const label = `ProviderTool.${kind}`;
   const common = (): Omit<Extract<ProviderTool, { kind: "web_search" }>, "kind"> => {
-    const max_uses = optionalNonNegInt(obj, "max_uses", label);
+    const max_uses = optionalCount(obj, "max_uses", label);
     const allowed_domains = parseStrings(obj, "allowed_domains", label);
     const blocked_domains = parseStrings(obj, "blocked_domains", label);
     return {
@@ -1273,7 +1296,7 @@ export function parseProviderTool(value: unknown): ProviderTool {
     }
     case "web_fetch": {
       rejectUnknownKeys(obj, WEB_FETCH_KEYS, label);
-      const max_content_tokens = optionalNonNegInt(obj, "max_content_tokens", label);
+      const max_content_tokens = optionalCount(obj, "max_content_tokens", label);
       return { kind, ...common(), ...defined("max_content_tokens", max_content_tokens) };
     }
     case "code_execution": {
@@ -1287,7 +1310,7 @@ export function parseProviderTool(value: unknown): ProviderTool {
       if (stores === undefined) {
         throw LlmClientError.configuration(`${label}.stores is required`);
       }
-      const max_results = optionalNonNegInt(obj, "max_results", label);
+      const max_results = optionalCount(obj, "max_results", label);
       const filter = parseFileFilter(obj["filter"]);
       return {
         kind,
@@ -1375,7 +1398,7 @@ export function parseSampling(value: unknown): Sampling {
   rejectUnknownKeys(obj, SAMPLING_KEYS, "Sampling");
   const temperature = optionalFiniteNumber(obj, "temperature", "Sampling");
   const top_p = optionalFiniteNumber(obj, "top_p", "Sampling");
-  const top_k = optionalNonNegInt(obj, "top_k", "Sampling");
+  const top_k = optionalCount(obj, "top_k", "Sampling");
   return {
     ...(temperature !== undefined ? { temperature } : {}),
     ...(top_p !== undefined ? { top_p } : {}),
@@ -1407,7 +1430,11 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     throw LlmClientError.configuration("LlmRequest.messages must be an array");
   }
   const messages = rawMessages.map(parseMessage);
-  const max_tokens = requireNonNegInt(obj, "max_tokens", "LlmRequest");
+  const max_tokens = checkedCount(
+    requireNonNegInt(obj, "max_tokens", "LlmRequest"),
+    "max_tokens",
+    "LlmRequest",
+  );
 
   const tools: readonly ToolDefinition[] = (optionalArray(obj, "tools", "LlmRequest") ?? []).map(
     parseToolDefinition,

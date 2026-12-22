@@ -1184,8 +1184,6 @@ impl AnthropicStreamTranslator {
             "invalid_request_error" if is_anthropic_context_overflow(msg) => {
                 LlmProviderError::ContextExceeded {
                     model: self.model.clone(),
-                    limit_tokens: None,
-                    requested_tokens: None,
                 }
             }
             _ => {
@@ -1309,8 +1307,6 @@ fn classify_anthropic_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProvide
         {
             return LlmProviderError::ContextExceeded {
                 model: model.to_string(),
-                limit_tokens: None,
-                requested_tokens: None,
             };
         }
         let formatted = if ty.is_empty() {

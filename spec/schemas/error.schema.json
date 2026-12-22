@@ -61,9 +61,7 @@
           "required": ["kind", "model"],
           "properties": {
             "kind": { "const": "context_exceeded" },
-            "model": { "type": "string" },
-            "limit_tokens": { "type": ["integer", "null"], "minimum": 0 },
-            "requested_tokens": { "type": ["integer", "null"], "minimum": 0 }
+            "model": { "type": "string" }
           }
         },
         {

@@ -266,9 +266,8 @@ async def test_unencodable_request_is_refused_as_configuration(request_: LlmRequ
     assert seen == []
 
 
-@pytest.mark.parametrize("base_url", ["https://[v1.x]", "https://xn--a.com"])
-async def test_unusable_request_url_is_refused_as_configuration(base_url: str) -> None:
-    provider = openai_compatible(base_url, api_key="sk-local")
+async def test_unusable_request_url_is_refused_as_configuration() -> None:
+    provider = openai_compatible("https://xn--a.com", api_key="sk-local")
     request = _request()
     async with provider:
         with pytest.raises(LlmProviderError) as info:

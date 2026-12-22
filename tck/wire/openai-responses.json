@@ -13758,6 +13758,156 @@
           "model_id": "gpt-6-luna"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/err-unary-tool-args-lone-surrogate",
+      "description": "A function_call whose arguments hold a lone surrogate written as an escape is refused as parse, never replaced",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_big",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "function_call",
+                  "call_id": "call_1",
+                  "name": "weather",
+                  "arguments": "{\"text\": \"a\\ud800b\"}"
+                }
+              ],
+              "usage": {
+                "input_tokens": 5,
+                "output_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-computer-use-lone-surrogate-unary",
+      "description": "A computer_call that types a lone surrogate written as an escape is refused as parse, never replaced",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Click the green button."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "computer_use": {
+          "environment": "browser"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Click the green button."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "computer"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"resp_1\", \"object\": \"response\", \"status\": \"completed\", \"model\": \"gpt-6-luna\", \"output\": [{\"id\": \"msg_1\", \"type\": \"message\", \"status\": \"completed\", \"role\": \"assistant\", \"content\": [{\"type\": \"output_text\", \"annotations\": [], \"logprobs\": [], \"text\": \"I will click it.\"}]}, {\"id\": \"cu_1\", \"type\": \"computer_call\", \"status\": \"completed\", \"call_id\": \"call_1\", \"actions\": [{\"type\": \"type\", \"text\": \"a\\ud800b\"}]}], \"usage\": {\"input_tokens\": 510, \"input_tokens_details\": {\"cached_tokens\": 0}, \"output_tokens\": 45, \"output_tokens_details\": {\"reasoning_tokens\": 8}, \"total_tokens\": 555}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

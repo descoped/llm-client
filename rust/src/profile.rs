@@ -3,6 +3,7 @@ use crate::types::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -337,7 +338,8 @@ impl ProviderProfile {
         self.kind
     }
 
-    /// Whether a provider may be built without a credential: loopback `openai_compatible` only.
+    /// Whether a provider may be built without a credential: a loopback `system_one`, or a loopback
+    /// `openai_compatible` that is not Azure.
     pub fn allows_authless(&self) -> bool {
         self.allows_authless
     }
@@ -386,25 +388,104 @@ fn opt_string(val: Option<&Value>, field: &str) -> Result<Option<String>, Profil
     }
 }
 
-/// The authority of `raw` (between `://` and the first `/`, `?` or `#`), exactly as written.
-fn raw_authority(raw: &str) -> &str {
-    let after_scheme = raw.split_once("://").map_or("", |(_, rest)| rest);
-    let end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
-    &after_scheme[..end]
+fn invalid_base_url(detail: &str) -> ProfileError {
+    ProfileError::InvalidBaseUrl {
+        detail: detail.into(),
+    }
 }
 
-/// Exact loopback hosts only (spec §2.1), judged on the host as written: `localhost`
+/// The authority of `after_scheme` (up to the first `/`, `?` or `#`), exactly as written, and what
+/// follows it.
+fn split_authority(after_scheme: &str) -> (&str, &str) {
+    after_scheme.split_at(
+        after_scheme
+            .find(['/', '?', '#'])
+            .unwrap_or(after_scheme.len()),
+    )
+}
+
+/// The host of an authority without userinfo, as written, an IPv6 one with its brackets. Refused:
+/// no host, an open bracket, and a port that is not empty or a number from 1 to 65535.
+fn host_of(authority: &str) -> Result<&str, ProfileError> {
+    let host_end = if authority.starts_with('[') {
+        authority
+            .find(']')
+            .map(|at| at + 1)
+            .ok_or_else(|| invalid_base_url("base_url host is not a valid IPv6 address"))?
+    } else {
+        authority.find(':').unwrap_or(authority.len())
+    };
+    let (host, rest) = authority.split_at(host_end);
+    if host.is_empty() {
+        return Err(invalid_base_url("base_url must have a host"));
+    }
+    if !rest.is_empty() && !rest.strip_prefix(':').is_some_and(is_port) {
+        return Err(invalid_base_url(
+            "base_url port must be a number from 1 to 65535",
+        ));
+    }
+    Ok(host)
+}
+
+/// An empty port is the scheme's own (RFC 3986 §3.2.3); port 0 is reserved (RFC 6335 §6).
+fn is_port(port: &str) -> bool {
+    port.is_empty()
+        || (port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|number| number != 0))
+}
+
+/// Exact loopback hosts only (spec §2.3), judged on the host as written: `localhost`
 /// (case-insensitive), `127.0.0.1` and `[::1]`. The URL parser's normal forms (`127.1`,
 /// `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
-fn is_loopback_authority(authority: &str) -> bool {
-    let host = if authority.starts_with('[') {
-        authority.split_inclusive(']').next().unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
-    };
+fn is_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]"
+}
+
+/// Whether `host` is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3): labels of
+/// letters, digits, `-` and `_`, with no `-` at either end, and one trailing dot allowed. A host
+/// whose last label is a number, in decimal or as `0x` hex, can only be an IPv4 address.
+fn is_host(host: &str) -> bool {
+    if let Some(address) = host.strip_prefix('[') {
+        return address
+            .strip_suffix(']')
+            .is_some_and(|a| a.parse::<Ipv6Addr>().is_ok());
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    if name.rsplit('.').next().is_some_and(is_number) {
+        return host.parse::<Ipv4Addr>().is_ok();
+    }
+    name.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
+/// Whether URL parsers read a host's last label as a number, and the host as an IPv4 address
+/// (WHATWG URL, "ends in a number").
+fn is_number(label: &str) -> bool {
+    match label.strip_prefix("0x").or(label.strip_prefix("0X")) {
+        Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()),
+    }
+}
+
+/// Whether `path` holds only the characters of an RFC 3986 path, each `%` with its two hex digits.
+fn is_path(path: &str) -> bool {
+    let mut bytes = path.bytes();
+    while let Some(b) = bytes.next() {
+        let allowed = match b {
+            b'%' => (0..2).all(|_| bytes.next().is_some_and(|h| h.is_ascii_hexdigit())),
+            _ => b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&b),
+        };
+        if !allowed {
+            return false;
+        }
+    }
+    true
 }
 
 /// An RFC 3986 scheme: an ASCII letter, then ASCII letters, digits, `+`, `-` or `.`.
@@ -414,79 +495,73 @@ fn is_bare_scheme(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
+/// Checks a base URL as written (spec §2.3), so what is judged is what the request goes to, and
+/// every language refuses the same ones. No message but `insecure_base_url`'s echoes `raw`: it may
+/// carry `user:password@` userinfo.
 fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileError> {
     // `char::is_whitespace` is the Unicode White_Space property (spec §2.5). The URL parser
     // would strip or percent-encode both these and the C0 controls and DEL, never refuse them.
     if raw.chars().any(char::is_whitespace) {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url must not contain whitespace".into(),
-        });
+        return Err(invalid_base_url("base_url must not contain whitespace"));
     }
     if raw.chars().any(|c| c.is_ascii_control()) {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url must not contain control characters".into(),
-        });
+        return Err(invalid_base_url(
+            "base_url must not contain control characters",
+        ));
     }
     // The scheme must be followed directly by `//`: the authority judged below is then the
     // one the URL parser connects to (`http:evil.example/://localhost` is refused).
-    if !raw
+    let Some((scheme, after_scheme)) = raw
         .split_once("://")
-        .is_some_and(|(scheme, _)| is_bare_scheme(scheme))
-    {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url must be an absolute URL with scheme://authority".into(),
-        });
-    }
-    // The authority is judged as written, so it must be what the URL parser connects to: ASCII
-    // only (an IDNA mapping would turn it into another host), and no `\` (read as a path
+        .filter(|(scheme, _)| is_bare_scheme(scheme))
+    else {
+        return Err(invalid_base_url(
+            "base_url must be an absolute URL with scheme://authority",
+        ));
+    };
+    // ASCII only (an IDNA mapping would turn it into another host), and no `\` (read as a path
     // delimiter) or `%` (decoded into the host).
-    let authority = raw_authority(raw);
+    let (authority, path) = split_authority(after_scheme);
     if !authority.is_ascii() {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)"
-                .into(),
-        });
+        return Err(invalid_base_url(
+            "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
+        ));
     }
     if authority.contains(['\\', '%']) {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url authority must not contain '\\' or '%'".into(),
-        });
+        return Err(invalid_base_url(
+            "base_url authority must not contain '\\' or '%'",
+        ));
     }
-    // The message never echoes `raw`: it may carry `user:password@` userinfo.
-    let parsed = Url::parse(raw).map_err(|_| ProfileError::InvalidBaseUrl {
-        detail: "malformed URL".into(),
-    })?;
-    if !parsed.username().is_empty() || parsed.password().is_some() || authority.contains('@') {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url must not contain userinfo".into(),
-        });
+    if authority.contains('@') {
+        return Err(invalid_base_url("base_url must not contain userinfo"));
     }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url must not contain query or fragment".into(),
-        });
+    if path.contains(['?', '#']) {
+        return Err(invalid_base_url(
+            "base_url must not contain query or fragment",
+        ));
     }
-    if parsed.host().is_none() || authority.is_empty() {
-        return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url must have a host".into(),
-        });
-    }
-    let loopback = is_loopback_authority(authority);
-    match parsed.scheme() {
-        "https" => {}
-        "http" => {
-            if !loopback {
-                return Err(ProfileError::InsecureBaseUrl {
-                    url: raw.to_string(),
-                });
-            }
-        }
-        other => {
-            return Err(ProfileError::InvalidBaseUrl {
-                detail: format!("unsupported scheme '{other}'"),
+    let host = host_of(authority)?;
+    let loopback = is_loopback_host(host);
+    if scheme.eq_ignore_ascii_case("http") {
+        if !loopback {
+            return Err(ProfileError::InsecureBaseUrl {
+                url: raw.to_string(),
             });
         }
+    } else if !scheme.eq_ignore_ascii_case("https") {
+        return Err(invalid_base_url(&format!("unsupported scheme '{scheme}'")));
     }
+    if !is_host(host) {
+        return Err(invalid_base_url("base_url host is not a valid host name"));
+    }
+    if !is_path(path) {
+        return Err(invalid_base_url(
+            "base_url path must be percent-encoded (RFC 3986)",
+        ));
+    }
+    // What passes above can still be a host the HTTP library does not address, such as an `xn--`
+    // label that is no Punycode.
+    Url::parse(raw).map_err(|_| invalid_base_url("malformed URL"))?;
     let normalized = raw.trim_end_matches('/').to_string();
     Ok((normalized, loopback))
 }

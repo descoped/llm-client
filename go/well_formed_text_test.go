@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -201,5 +202,60 @@ func TestCyclicToolSchemaIsAnError(t *testing.T) {
 		if _, err := chatOf(t, p).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindInternal {
 			t.Errorf("%s: want internal, got %v", name, err)
 		}
+	}
+}
+
+// encoding/json replaces a lone surrogate that the body or the event writes as an escape, so a tool call's input
+// that came with one is refused (spec §7, "Text in vendor JSON"); U+FFFD that the vendor sent stays.
+func TestReplacedToolInputIsRefused(t *testing.T) {
+	for text, refused := range map[string]bool{`a\ud800b`: true, "a\uFFFDb": false, `a\ufffdb`: false, `\ud83d\ude00`: false} {
+		raw := `{"input":{"k":["` + text + `"]}}`
+		val, err := decodeJSONMap([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := val["input"].(map[string]any)
+		_, err = refuseReplacedToolInput([]byte(raw))(&LlmResponse{Content: []ContentBlock{ToolUseBlock{Input: input}}}, nil)
+		if (err != nil) != refused {
+			t.Errorf("input %q: got %v", text, err)
+		}
+		args, err := jsonInString(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = refuseReplacedToolArgs(raw, []StreamingChunk{ToolUseDeltaChunk{PartialArgs: string(args)}})
+		if (err != nil) != refused {
+			t.Errorf("args %q: got %v", text, err)
+		}
+	}
+}
+
+// The integers of a request are bounded alike in every language (spec §2.4), also when code sets them; the shared
+// cases read them from JSON.
+func TestPreflightRefusesACountAboveTheBound(t *testing.T) {
+	above := uint32(maxCount + 1)
+	provider := mustProvider(t)(Anthropic("sk-test", WithBaseURL(closedPort)))
+	for name, set := range map[string]func(*LlmRequest){
+		"max_tokens":         func(r *LlmRequest) { r.MaxTokens = above },
+		"top_k":              func(r *LlmRequest) { r.Sampling.TopK = &above },
+		"search max_uses":    func(r *LlmRequest) { r.ProviderTools = []ProviderTool{WebSearchTool{MaxUses: &above}} },
+		"fetch max_uses":     func(r *LlmRequest) { r.ProviderTools = []ProviderTool{WebFetchTool{MaxUses: &above}} },
+		"max_content_tokens": func(r *LlmRequest) { r.ProviderTools = []ProviderTool{WebFetchTool{MaxContentTokens: &above}} },
+	} {
+		req := wellFormedRequest("m", UserMessage("hi"))
+		set(&req)
+		if _, err := chatOf(t, provider).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindConfiguration {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+// Arguments nested too deep are an error, never an overflow of the stack (spec §4.2).
+func TestDeeplyNestedToolArgsAreInvalid(t *testing.T) {
+	const depth = 1_000_000
+	args := `{"a":` + strings.Repeat("[", depth) + strings.Repeat("]", depth) + `}`
+	var refused *AggregatorError
+	if _, err := decodeStreamedToolInput(args); !errors.As(err, &refused) || refused.Kind != AggErrInvalidToolArgs {
+		t.Fatalf("got %v", err)
 	}
 }

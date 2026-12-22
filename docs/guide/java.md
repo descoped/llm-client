@@ -697,7 +697,7 @@ try {
         case LlmProviderError.Cancelled _ -> "cancelled";
         case LlmProviderError.Configuration(var msg) -> "configuration: " + msg;
         case LlmProviderError.CapabilityUnsupported(var cap) -> "unsupported: " + cap;
-        case LlmProviderError.ContextExceeded(var model, _, _) -> "context exceeded: " + model;
+        case LlmProviderError.ContextExceeded(var model) -> "context exceeded: " + model;
         case LlmProviderError.Filtered(var reason) -> "filtered: " + reason;
         case LlmProviderError.RateLimited(var reason, var after) -> "rate limited " + reason + ": " + after;
         case LlmProviderError.Transient(var status, var detail) ->

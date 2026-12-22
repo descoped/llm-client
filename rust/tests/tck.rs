@@ -1232,7 +1232,13 @@ fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &
             }
             Some(other) => panic!("{id}: unknown type {other}"),
         };
-        if res.is_ok() == case["expected"]["ok"].as_bool().unwrap() {
+        // A refusal is serde's error for a value that does not fit the type, Rust's strict decode
+        // error (spec §8.1).
+        let as_expected = match &res {
+            Ok(()) => case["expected"]["ok"] == true,
+            Err(e) => case["expected"]["ok"] == false && e.is_data(),
+        };
+        if as_expected {
             passed.push(id);
         } else {
             eprintln!("FAIL {id}: decoded as {res:?}");
@@ -1279,7 +1285,8 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
     if case.get("expected_refused").and_then(Value::as_bool) == Some(true) {
         // Rust refuses with serde's decode error, not an LlmProviderError (spec §6.4).
         return match loaded {
-            Err(_) => Ok(()),
+            Err(e) if e.is_data() => Ok(()),
+            Err(e) => Err(format!("refused as {e}, expected a decode error")),
             Ok(_) => Err("cassette loaded, expected a refusal".into()),
         };
     }
@@ -2049,6 +2056,74 @@ async fn run_speech_stream(
     check_stream_outcome(outcome, abandoned, exp, |()| Ok(()))
 }
 
+/// The scenario's call and its outcome. A part of the provider that the case expects absent, and is,
+/// makes no call; what the scenario left behind is checked all the same.
+async fn run_mode(
+    provider: &dyn Provider,
+    sc: &Value,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    let exp = &sc["expected"];
+    match sc["mode"].as_str().unwrap() {
+        "embed" => {
+            let Some(embedder) = expected_part(provider.embedder(), exp, "embedder")? else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "EmbeddingRequest")?;
+            let outcome = embedder.embed(request, cancel).await;
+            check_outcome(outcome, exp, |r| {
+                check_response(&r, exp, "embedding_response")
+            })?;
+        }
+        "transcribe" => {
+            let Some(transcriber) = expected_part(provider.transcriber(), exp, "transcriber")?
+            else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "TranscriptionRequest")?;
+            let outcome = transcriber.transcribe(request, cancel).await;
+            check_outcome(outcome, exp, |r| {
+                check_response(&r, exp, "transcription_response")
+            })?;
+        }
+        "generate_image" => {
+            let Some(generator) = expected_part(provider.image_generator(), exp, "generator")?
+            else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "ImageRequest")?;
+            let outcome = generator.generate_image(request, cancel).await;
+            check_outcome(outcome, exp, |r| check_response(&r, exp, "image_response"))?;
+        }
+        "generate_speech" => {
+            let Some(generator) = expected_part(provider.speech_generator(), exp, "generator")?
+            else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "SpeechRequest")?;
+            let outcome = generator.generate_speech(request, cancel).await;
+            check_outcome(outcome, exp, |r| check_response(&r, exp, "speech_response"))?;
+        }
+        "generate_speech_stream" => run_speech_stream(provider, sc, cancel).await?,
+        "decide" => {
+            let Some(decider) = expected_part(provider.decider(), exp, "decider")? else {
+                return Ok(());
+            };
+            let request = scenario_request(sc, "DecisionRequest")?;
+            let outcome = decider.decide(request, cancel).await;
+            check_outcome(outcome, exp, |r: DecisionResponse| {
+                check_response(&r, exp, "decision_response")
+            })?;
+        }
+        "list_models" => {
+            let outcome = provider.list_models(cancel).await;
+            check_outcome(outcome, exp, |models| check_models(&models, &exp["models"]))?;
+        }
+        mode => run_call(provider, sc, mode, cancel).await?,
+    }
+    Ok(())
+}
+
 async fn execute_wire_scenario(
     http: &reqwest::Client,
     server_url: &str,
@@ -2081,64 +2156,7 @@ async fn execute_wire_scenario(
     let provider = provider.as_ref();
     let cancel = scenario_cancel(client.cancel_after_ms);
 
-    match sc["mode"].as_str().unwrap() {
-        "embed" => {
-            let Some(embedder) = expected_part(provider.embedder(), exp, "embedder")? else {
-                return Ok(());
-            };
-            let request = scenario_request(sc, "EmbeddingRequest")?;
-            let outcome = embedder.embed(request, &cancel).await;
-            check_outcome(outcome, exp, |r| {
-                check_response(&r, exp, "embedding_response")
-            })?;
-        }
-        "transcribe" => {
-            let Some(transcriber) = expected_part(provider.transcriber(), exp, "transcriber")?
-            else {
-                return Ok(());
-            };
-            let request = scenario_request(sc, "TranscriptionRequest")?;
-            let outcome = transcriber.transcribe(request, &cancel).await;
-            check_outcome(outcome, exp, |r| {
-                check_response(&r, exp, "transcription_response")
-            })?;
-        }
-        "generate_image" => {
-            let Some(generator) = expected_part(provider.image_generator(), exp, "generator")?
-            else {
-                return Ok(());
-            };
-            let request = scenario_request(sc, "ImageRequest")?;
-            let outcome = generator.generate_image(request, &cancel).await;
-            check_outcome(outcome, exp, |r| check_response(&r, exp, "image_response"))?;
-        }
-        "generate_speech" => {
-            let Some(generator) = expected_part(provider.speech_generator(), exp, "generator")?
-            else {
-                return Ok(());
-            };
-            let request = scenario_request(sc, "SpeechRequest")?;
-            let outcome = generator.generate_speech(request, &cancel).await;
-            check_outcome(outcome, exp, |r| check_response(&r, exp, "speech_response"))?;
-        }
-        "generate_speech_stream" => run_speech_stream(provider, sc, &cancel).await?,
-        "decide" => {
-            let Some(decider) = expected_part(provider.decider(), exp, "decider")? else {
-                return Ok(());
-            };
-            let request = scenario_request(sc, "DecisionRequest")?;
-            let outcome = decider.decide(request, &cancel).await;
-            check_outcome(outcome, exp, |r: DecisionResponse| {
-                check_response(&r, exp, "decision_response")
-            })?;
-        }
-        "list_models" => {
-            let outcome = provider.list_models(&cancel).await;
-            check_outcome(outcome, exp, |models| check_models(&models, &exp["models"]))?;
-        }
-        mode => run_call(provider, sc, mode, &cancel).await?,
-    }
-
+    run_mode(provider, sc, &cancel).await?;
     check_observer(&recorder, exp, secret)?;
     check_retry_parts(
         exp,
@@ -2325,6 +2343,12 @@ fn tool_uses_json(resp: &LlmResponse) -> Vec<Value> {
             m.insert("input".into(), Value::Object(t.input.clone()));
             if let Some(sig) = t.signature {
                 m.insert("signature".into(), json!(sig));
+            }
+            if let Some(toolset) = t.toolset {
+                m.insert("toolset".into(), json!(toolset));
+            }
+            if let Some(namespace) = t.namespace {
+                m.insert("namespace".into(), json!(namespace));
             }
             Value::Object(m)
         })

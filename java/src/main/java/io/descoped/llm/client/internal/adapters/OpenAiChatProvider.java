@@ -724,7 +724,7 @@ public final class OpenAiChatProvider implements Provider {
         Optional<JsonValue.JsonObject> meta = errObj.flatMap(e -> e.getObject("metadata"));
         String errorType = meta.flatMap(m -> m.getString("error_type")).orElse("");
         if ("context_length_exceeded".equals(errorType)) {
-            return Optional.of(new LlmProviderError.ContextExceeded(model, null, null));
+            return Optional.of(new LlmProviderError.ContextExceeded(model));
         }
 
         return switch (status) {
@@ -1270,7 +1270,7 @@ public final class OpenAiChatProvider implements Provider {
                             } else {
                                 JsonValue parsed;
                                 try {
-                                    parsed = JsonCodec.parse(argsStr);
+                                    parsed = AdapterSupport.parseModelJson(argsStr);
                                 } catch (IllegalArgumentException ex) {
                                     if (cutOff) {
                                         continue;
@@ -1489,7 +1489,7 @@ public final class OpenAiChatProvider implements Provider {
 
     private static boolean isJsonObject(String raw) {
         try {
-            return JsonCodec.parse(raw) instanceof JsonValue.JsonObject;
+            return AdapterSupport.parseModelJson(raw) instanceof JsonValue.JsonObject;
         } catch (IllegalArgumentException ex) {
             return false;
         }

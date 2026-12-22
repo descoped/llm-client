@@ -416,6 +416,32 @@ public final class AdapterSupport {
         return true;
     }
 
+    /**
+     * Parses JSON text that the model wrote: a tool call's arguments, or an answer read as JSON. A
+     * string or key that holds a lone surrogate is refused, since no UTF-8 text can carry it (spec
+     * §7, "Text in vendor JSON").
+     *
+     * @param json the text
+     * @return the parsed value
+     * @throws IllegalArgumentException if the text is not valid JSON or holds a lone surrogate
+     */
+    public static JsonValue parseModelJson(String json) {
+        JsonValue value = JsonCodec.parse(json);
+        if (!isWellFormed(JsonCodec.stringify(value))) {
+            throw new IllegalArgumentException("a JSON string holds a lone surrogate");
+        }
+        return value;
+    }
+
+    /** The input of a tool call that a vendor sent as JSON; a lone surrogate in it is parse. */
+    static JsonValue.JsonObject requireWellFormedInput(JsonValue.JsonObject input) {
+        if (!isWellFormed(JsonCodec.stringify(input))) {
+            throw new LlmProviderError.Parse("a tool call's input holds a lone surrogate")
+                    .toException();
+        }
+        return input;
+    }
+
     static String requireWellFormed(String text) {
         if (!isWellFormed(text)) {
             throw new LlmProviderError.Configuration(
@@ -560,7 +586,7 @@ public final class AdapterSupport {
                 .flatMap(error -> error.getString("message"))
                 .map(message -> message.toLowerCase(Locale.ROOT))
                 .filter(message -> phrases.stream().anyMatch(message::contains))
-                .map(_ -> LlmProviderError.ContextExceeded.of(model));
+                .map(_ -> new LlmProviderError.ContextExceeded(model));
     }
 
     /**
@@ -592,7 +618,7 @@ public final class AdapterSupport {
         String message = errObj.flatMap(o -> o.getString("message")).orElse(raw);
 
         if (status == 400 && isOpenAiContextOverflow(code, type, message)) {
-            return new OpenAiErrorParse(LlmProviderError.ContextExceeded.of(model), null);
+            return new OpenAiErrorParse(new LlmProviderError.ContextExceeded(model), null);
         }
 
         String formatted = (code != null && !code.isEmpty()) ? code + ": " + message : message;

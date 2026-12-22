@@ -20,6 +20,7 @@ from descoped_llm_client.adapters._common import (
     mcp_token,
     non_empty_str,
     read_answer,
+    require_well_formed_input,
     set_options,
     sum_token_counts,
 )
@@ -1091,7 +1092,7 @@ def _tool_use_block(fc: dict[str, Any], sig: str | None) -> ToolUseBlock:
     if raw_args is None:
         inp: dict[str, Any] = {}
     elif isinstance(raw_args, dict):
-        inp = dict(raw_args)
+        inp = require_well_formed_input(raw_args)
     else:
         raise LlmProviderError.parse("Gemini functionCall.args must be a JSON object")
     return ToolUseBlock(id=call_id, name=name, input=inp, signature=sig)
@@ -1172,7 +1173,7 @@ class _GeminiStreamTranslator:
         """A whole function call: Gemini sends each call in one part."""
         call_id, name = _call_identity(fc)
         raw_args = fc.get("args")
-        args_str = "{}" if raw_args is None else json_in_string(raw_args)
+        args_str = json_in_string({} if raw_args is None else require_well_formed_input(raw_args))
         self._grounding.close_text()
         chunks: list[StreamingChunk] = [
             ToolUseStartChunk(id=call_id, name=name),

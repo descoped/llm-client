@@ -33,7 +33,9 @@ type EmbeddingRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *EmbeddingRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *EmbeddingRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("EmbeddingRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("model", "inputs", "dimensions", "input_type", "provider_options"))
 	if err != nil {
 		return err
@@ -187,7 +189,7 @@ func openAITextTooLong(r errorResponse, model string) *LlmProviderError {
 		(!strings.Contains(lower, "maximum input length") && !strings.Contains(lower, "maximum context length")) {
 		return nil
 	}
-	return NewContextExceededError(model, nil, nil)
+	return NewContextExceededError(model)
 }
 
 // geminiTextTooLong recognizes a text too long for a Gemini model that was told not to cut it.
@@ -199,7 +201,7 @@ func geminiTextTooLong(r errorResponse, model string) *LlmProviderError {
 		!strings.Contains(strings.ToLower(message), "exceeds the maximum number of tokens") {
 		return nil
 	}
-	return NewContextExceededError(model, nil, nil)
+	return NewContextExceededError(model)
 }
 
 // errorObjectOf400 is the error object in the body of a 400, nil when there is none.

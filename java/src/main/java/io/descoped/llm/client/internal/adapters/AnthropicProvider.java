@@ -982,7 +982,7 @@ public final class AnthropicProvider implements Provider {
             return JsonValue.emptyObject();
         }
         if (inVal instanceof JsonValue.JsonObject m) {
-            return m;
+            return AdapterSupport.requireWellFormedInput(m);
         }
         throw new LlmProviderError.Parse("Anthropic tool_use.input must be a JSON object")
                 .toException();
@@ -1217,7 +1217,7 @@ public final class AnthropicProvider implements Provider {
                                         null);
                         case "invalid_request_error" ->
                                 isContextOverflowMessage(lower)
-                                        ? LlmProviderError.ContextExceeded.of(requestedModel)
+                                        ? new LlmProviderError.ContextExceeded(requestedModel)
                                         : new LlmProviderError.Status(400, errType + ": " + msg);
                         default ->
                                 new LlmProviderError.Status(
@@ -1246,7 +1246,7 @@ public final class AnthropicProvider implements Provider {
                 if (resp.status() == 400
                         && "invalid_request_error".equals(ty)
                         && isContextOverflowMessage(lower)) {
-                    return LlmProviderError.ContextExceeded.of(model);
+                    return new LlmProviderError.ContextExceeded(model);
                 }
                 String formatted = ty.isEmpty() ? msg : ty + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);

@@ -446,7 +446,7 @@ func readSystemOneBody(raw []byte) (map[string]any, error) {
 // field names is left in it as the response's Vendor.
 func readSystemOneDecision(req DecisionRequest, body map[string]any) (*DecisionResponse, error) {
 	if truncated, _ := body["truncated"].(bool); truncated {
-		return nil, NewContextExceededError(req.Model, nil, nil)
+		return nil, NewContextExceededError(req.Model)
 	}
 	resp := &DecisionResponse{Model: nonEmptyString(body, "model"), Usage: decisionUsage(body)}
 	answers, ok := body["answers"].(map[string]any)
@@ -832,7 +832,7 @@ func overContext(status int, text, model string) *LlmProviderError {
 	lower := strings.ToLower(text)
 	for _, phrase := range overContextPhrases {
 		if strings.Contains(lower, phrase) {
-			return NewContextExceededError(model, nil, nil)
+			return NewContextExceededError(model)
 		}
 	}
 	return nil

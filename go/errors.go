@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -99,13 +100,11 @@ func AllLlmProviderErrorKinds() []LlmProviderErrorKind {
 // LlmProviderError is the closed 12-variant error type returned by the operations of a Provider and of the
 // call interfaces it gives out.
 type LlmProviderError struct {
-	Kind            LlmProviderErrorKind
-	Message         string
-	Capability      ChatCapability
-	Model           string
-	LimitTokens     *uint64
-	RequestedTokens *uint64
-	Reason          SafetyCategory
+	Kind       LlmProviderErrorKind
+	Message    string
+	Capability ChatCapability
+	Model      string
+	Reason     SafetyCategory
 	// RateLimitReason is set on rate_limited only (its spec field reason; Reason is filtered's).
 	RateLimitReason   RateLimitReason
 	RetryAfterSeconds *uint64
@@ -117,6 +116,13 @@ func NewCancelledError() *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindCancelled}
 }
 
+// refuseAsConfiguration turns the error of a strict decoder of what into configuration (spec §1.5).
+func refuseAsConfiguration(what string, err *error) {
+	if refused := new(LlmProviderError); *err != nil && !errors.As(*err, &refused) {
+		*err = NewConfigurationError(fmt.Sprintf("%s: %v", what, *err))
+	}
+}
+
 func NewConfigurationError(message string) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindConfiguration, Message: message}
 }
@@ -125,13 +131,8 @@ func NewCapabilityUnsupportedError(capability ChatCapability) *LlmProviderError 
 	return &LlmProviderError{Kind: ErrKindCapabilityUnsupported, Capability: capability}
 }
 
-func NewContextExceededError(model string, limitTokens, requestedTokens *uint64) *LlmProviderError {
-	return &LlmProviderError{
-		Kind:            ErrKindContextExceeded,
-		Model:           model,
-		LimitTokens:     limitTokens,
-		RequestedTokens: requestedTokens,
-	}
+func NewContextExceededError(model string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindContextExceeded, Model: model}
 }
 
 func NewFilteredError(reason SafetyCategory) *LlmProviderError {
@@ -217,12 +218,6 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 		m["capability"] = string(e.Capability)
 	case ErrKindContextExceeded:
 		m["model"] = e.Model
-		if e.LimitTokens != nil {
-			m["limit_tokens"] = *e.LimitTokens
-		}
-		if e.RequestedTokens != nil {
-			m["requested_tokens"] = *e.RequestedTokens
-		}
 	case ErrKindFiltered:
 		m["reason"] = e.Reason
 	case ErrKindRateLimited:

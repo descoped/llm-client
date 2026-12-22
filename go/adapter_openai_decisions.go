@@ -312,7 +312,7 @@ func classifyOpenAIDecisionError(r errorResponse, model string) *LlmProviderErro
 		if nonEmptyString(fields, "code") == nil &&
 			(errType == nil || *errType == "invalid_request_error") &&
 			strings.Contains(strings.ToLower(message), openAIDecisionOverContext) {
-			return NewContextExceededError(model, nil, nil)
+			return NewContextExceededError(model)
 		}
 	}
 	return classifyOpenAIError(r, model)

@@ -67,13 +67,7 @@ pub enum LlmProviderError {
     #[error("capability unsupported: {capability:?}")]
     CapabilityUnsupported { capability: ChatCapability },
     #[error("context window exceeded for model {model}")]
-    ContextExceeded {
-        model: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limit_tokens: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        requested_tokens: Option<u64>,
-    },
+    ContextExceeded { model: String },
     #[error("request filtered: {reason:?}")]
     Filtered { reason: SafetyCategory },
     #[error("rate limited ({})", reason.as_str())]
