@@ -92,9 +92,8 @@ describe("default hosts", () => {
           const request = createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16 });
           await expect(provider.chat.dispatch(request)).rejects.toThrow();
         }
-        if (!host.endsWith("aiplatform.googleapis.com")) {
-          await expect(provider.listModels()).rejects.toThrow();
-        }
+        // On Vertex this is refused before the network.
+        await expect(provider.listModels()).rejects.toThrow();
         expect([...seen]).toEqual([`${host}:443`]);
         provider.close();
       }

@@ -67,14 +67,12 @@ fn a_provider_without_base_url_calls_its_vendors_host() {
         ),
     ] {
         let provider = provider.unwrap();
-        let vertex = host.ends_with("aiplatform.googleapis.com");
         if let Some(chat) = provider.chat() {
             let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
             assert!(runtime.block_on(chat.dispatch(request, &none)).is_err());
         }
-        if !vertex {
-            assert!(runtime.block_on(provider.list_models(&none)).is_err());
-        }
+        // On Vertex this is refused before the network.
+        assert!(runtime.block_on(provider.list_models(&none)).is_err());
         let lines: BTreeSet<String> = seen.try_iter().collect();
         let want = format!("CONNECT {host}:443 HTTP/1.1");
         assert_eq!(lines, BTreeSet::from([want]));

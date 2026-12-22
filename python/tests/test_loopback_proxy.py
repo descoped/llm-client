@@ -104,9 +104,9 @@ async def test_a_provider_without_base_url_calls_its_vendors_host(
                 if chat is not None:
                     with pytest.raises(LlmProviderError):
                         await chat.dispatch(LlmRequest("m", [Message.user("hi")], 16))
-                if not host.endswith("aiplatform.googleapis.com"):
-                    with pytest.raises(LlmProviderError):
-                        await provider.list_models()
+                # On Vertex this is refused before the network.
+                with pytest.raises(LlmProviderError):
+                    await provider.list_models()
             assert seen == {f"CONNECT {host}:443 HTTP/1.1".encode()}
     finally:
         proxy.close()
