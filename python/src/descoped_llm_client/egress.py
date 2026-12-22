@@ -613,6 +613,8 @@ class _Exchange:
     status: int | None = None
     safe_headers: dict[str, str] = field(default_factory=dict)
     retry_after_ms: int | None = None
+    #: The vendor says that the request must not be sent again (spec §6.2.1).
+    retry_refused: bool = False
 
 
 class RunningCall:
@@ -1149,7 +1151,8 @@ class HttpEgress:
         error, retry_after_ms = await self._classify_failure(
             cancel, resp, deadline, duration, classify
         )
-        return _Exchange(secrets.clean(error), duration, status, safe, retry_after_ms)
+        refused = _first_header(resp.headers, "x-should-retry") == "false"
+        return _Exchange(secrets.clean(error), duration, status, safe, retry_after_ms, refused)
 
     async def _classify_failure(
         self,
@@ -1202,7 +1205,8 @@ class HttpEgress:
         the next attempt, or the call's error when it stops. ``error`` is the attempt's outcome;
         ``exchange`` gives its head, its time and its delay hint. Only a failure that is
         retryable in kind asks the policy: a non-2xx, non-3xx status, a transport error or a
-        timeout, all before any 2xx head; never a cancellation or a refused redirect."""
+        timeout, all before any 2xx head; never a cancellation, a refused redirect, or an
+        answer whose vendor says not to retry."""
         status = exchange.status
 
         def report(retry: RetryWait | None) -> None:
@@ -1211,7 +1215,7 @@ class HttpEgress:
         redirect = status is not None and 300 <= status < 400
         decision: RetryDecision | None = (
             RetryDecisionStop()
-            if redirect or _is_cancelled(error)
+            if redirect or exchange.retry_refused or _is_cancelled(error)
             else self._decide(call, attempt, error, exchange.retry_after_ms)
         )
         if decision is None or not _valid_decision(decision):

@@ -31,6 +31,7 @@ from descoped_llm_client.adapters._common import (
     no_answer,
     no_open_call,
     non_empty_str,
+    openai_transient_status,
     parse_openai_error,
     parse_openai_models_list,
     read_answer,
@@ -99,7 +100,13 @@ from descoped_llm_client.decision import (
     DecisionResponse,
     check_decision_request,
 )
-from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
+from descoped_llm_client.egress import (
+    CallSpec,
+    ChunkStream,
+    ErrorResponse,
+    HttpEgress,
+    ceil_seconds,
+)
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
 from descoped_llm_client.observed import decision_call_usage
 from descoped_llm_client.profile import ProviderProfile
@@ -414,7 +421,7 @@ class OpenAiChatProvider(Provider):
         body = resp.body
         if self._dialect is _ChatDialect.OPENROUTER:
             body = _with_provider_message(body)
-            or_err = _classify_openrouter_error(resp.status, body, model)
+            or_err = _classify_openrouter_error(resp, body, model)
             if or_err is not None:
                 return or_err
         classified = parse_openai_error(resp.status, body, model)
@@ -736,7 +743,9 @@ def _with_provider_message(body: bytes) -> bytes:
     return json.dumps({"error": {**err_obj, "message": message}}).encode()
 
 
-def _classify_openrouter_error(status: int, raw_body: bytes, model: str) -> LlmProviderError | None:
+def _classify_openrouter_error(
+    resp: ErrorResponse, raw_body: bytes, model: str
+) -> LlmProviderError | None:
     raw = raw_body.decode("utf-8", errors="replace")
     try:
         val = _loads_strict_json(raw)
@@ -744,11 +753,15 @@ def _classify_openrouter_error(status: int, raw_body: bytes, model: str) -> LlmP
         val = None
     err_obj = val.get("error") if isinstance(val, dict) else None
     err_dict = err_obj if isinstance(err_obj, dict) else {}
-    return _classify_openrouter_error_object(status, err_dict, raw, model)
+    return _classify_openrouter_error_object(resp.status, err_dict, raw, model, resp.retry_after_ms)
 
 
 def _classify_openrouter_error_object(
-    status: int | None, err_dict: dict[str, Any], raw: str, model: str
+    status: int | None,
+    err_dict: dict[str, Any],
+    raw: str,
+    model: str,
+    retry_after_ms: int | None = None,
 ) -> LlmProviderError | None:
     raw_msg = err_dict.get("message")
     msg = raw_msg if isinstance(raw_msg, str) else raw
@@ -758,6 +771,10 @@ def _classify_openrouter_error_object(
     if error_type == "context_length_exceeded":
         return LlmProviderError.context_exceeded(model=model)
 
+    if status == 402 and meta.get("limit_source") == "openrouter_in_flight_budget":
+        # The account's other calls hold its budget for now: the credit is not spent (spec §7).
+        seconds = None if retry_after_ms is None else ceil_seconds(retry_after_ms)
+        return LlmProviderError.rate_limited(RateLimitReason.RATE, seconds)
     if status == 402:
         return LlmProviderError.configuration(msg)
     if status == 403:
@@ -1458,12 +1475,8 @@ def _server_error(fields: _ErrorFields) -> LlmProviderError | None:
     detail = f"{name}: {fields.message}" if name else fields.message
     if fields.status is not None and fields.status >= 500:
         return LlmProviderError.transient(status=fields.status, detail=detail)
-    if fields.error_type in ("server_error", "api_error", "overloaded_error"):
-        return LlmProviderError.transient(
-            status=529 if fields.error_type == "overloaded_error" else 500,
-            detail=detail,
-        )
-    return None
+    status = openai_transient_status(fields.code, fields.error_type)
+    return None if status is None else LlmProviderError.transient(status=status, detail=detail)
 
 
 def _classify_chat_error_object(

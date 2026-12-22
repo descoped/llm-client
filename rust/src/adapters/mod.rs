@@ -669,6 +669,17 @@ pub(crate) fn encode_path_segment(segment: &str) -> String {
     out
 }
 
+/// The status of a server-side failure an OpenAI-family error object names by its code or its type, and `None`
+/// for any other error (spec §7).
+pub(crate) fn openai_transient_status(code: Option<&str>, ty: Option<&str>) -> Option<u16> {
+    match (code, ty) {
+        (Some("overloaded"), _) | (_, Some("overloaded_error")) => Some(529),
+        (Some("server_is_overloaded"), _) | (_, Some("service_unavailable_error")) => Some(503),
+        (Some("server_error"), _) | (_, Some("server_error" | "api_error")) => Some(500),
+        _ => None,
+    }
+}
+
 /// Whether an OpenAI-family `error.code` says the account's credit, spend or billing limit is reached
 /// (spec §6.2.4).
 pub(crate) fn is_openai_quota_code(code: &str) -> bool {

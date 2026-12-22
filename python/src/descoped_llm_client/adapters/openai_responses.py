@@ -25,6 +25,7 @@ from descoped_llm_client.adapters._common import (
     no_answer,
     no_open_call,
     non_empty_str,
+    openai_transient_status,
     parse_openai_error,
     parse_openai_models_list,
     read_answer,
@@ -812,15 +813,6 @@ def _parse_responses_usage(usage_val: Any) -> TokenUsage:
 #: The event of a response that failed, and the detail of its error when the response names none.
 _RESPONSE_FAILED = "response.failed"
 
-#: The status each of the vendor's server-side error types and codes stands for: 529 when
-#: it is overloaded, 500 otherwise.
-_TRANSIENT_TYPES: dict[str | None, int] = {
-    "server_error": 500,
-    "api_error": 500,
-    "overloaded_error": 529,
-}
-_TRANSIENT_CODES: dict[str | None, int] = {"server_error": 500, "overloaded": 529}
-
 
 def _classify_error_object(error: dict[str, Any], model: str) -> LlmProviderError:
     """The error an OpenAI error object gives outside an error response: a stream's `error` event,
@@ -838,9 +830,8 @@ def _classify_error_object(error: dict[str, Any], model: str) -> LlmProviderErro
         return LlmProviderError.rate_limited(RateLimitReason.QUOTA)
     if code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
         return LlmProviderError.rate_limited(RateLimitReason.RATE)
-    # Overloaded when either the type or the code says so.
-    status = max(_TRANSIENT_TYPES.get(err_ty, 0), _TRANSIENT_CODES.get(code, 0))
-    if status:
+    status = openai_transient_status(code, err_ty)
+    if status is not None:
         # The vendor's code (else type) names the error; the status is a field of its own.
         return LlmProviderError.transient(status=status, detail=f"{code or err_ty}: {message}")
     formatted = f"{code}: {message}" if code else message

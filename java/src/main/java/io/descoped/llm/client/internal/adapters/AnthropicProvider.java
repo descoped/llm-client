@@ -1244,6 +1244,8 @@ public final class AnthropicProvider implements Provider {
                             new LlmProviderError.Transient(529, errType + ": " + msg);
                     case "api_error" ->
                             new LlmProviderError.Transient(500, errType + ": " + msg);
+                    case "timeout_error" ->
+                            new LlmProviderError.Transient(504, errType + ": " + msg);
                     case "rate_limit_error" ->
                             new LlmProviderError.RateLimited(
                                     RetryPolicy.rateLimitReason(

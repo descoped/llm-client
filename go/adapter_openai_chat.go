@@ -320,7 +320,7 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 func (p *OpenAIChatProvider) classifyError(r errorResponse, model string) *LlmProviderError {
 	if p.dialect == chatDialectOpenRouter {
 		r.body = withProviderMessage(r.body)
-		if err := classifyOpenRouterError(r.status, r.body, model); err != nil {
+		if err := classifyOpenRouterError(r, model); err != nil {
 			return err
 		}
 	}
@@ -673,9 +673,9 @@ func withProviderMessage(body []byte) []byte {
 	return named
 }
 
-func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProviderError {
-	raw := string(rawBody)
-	val, _ := decodeJSONMap(rawBody)
+func classifyOpenRouterError(r errorResponse, model string) *LlmProviderError {
+	raw := string(r.body)
+	val, _ := decodeJSONMap(r.body)
 	errObj, _ := jsonMap(val, "error")
 	msg, ok := jsonString(errObj, "message")
 	if !ok {
@@ -687,8 +687,12 @@ func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProvi
 		return NewContextExceededError(model)
 	}
 
-	switch status {
+	switch r.status {
 	case 402:
+		if source, _ := jsonString(meta, "limit_source"); source == "openrouter_in_flight_budget" {
+			// The account's other calls hold its budget for now: the credit is not spent (spec §7).
+			return NewRateLimitedErrorWithReason(RateLimitReasonRate, r.retryAfterSeconds())
+		}
 		return NewConfigurationError(msg)
 	case 403:
 		if meta["reasons"] != nil || errorType == "content_policy_violation" || errorType == "refusal" {
@@ -1470,7 +1474,7 @@ func classifyChatStreamError(errObj map[string]any, model string, isOpenRouter b
 	}
 	if isOpenRouter {
 		rawBytes = withProviderMessage(rawBytes)
-		if err := classifyOpenRouterError(status, rawBytes, model); err != nil {
+		if err := classifyOpenRouterError(errorResponse{status: status, body: rawBytes}, model); err != nil {
 			return err
 		}
 	}
@@ -1492,11 +1496,8 @@ func classifyChatStreamError(errObj map[string]any, model string, isOpenRouter b
 	if status >= 500 {
 		return NewTransientError(uint16(status), detail)
 	}
-	switch ty {
-	case "overloaded_error":
-		return NewTransientError(529, detail)
-	case "server_error", "api_error":
-		return NewTransientError(500, detail)
+	if serverSide := openAITransientStatus(code, ty); serverSide != 0 {
+		return NewTransientError(serverSide, detail)
 	}
 	return NewStatusError(uint16(status), msg)
 }

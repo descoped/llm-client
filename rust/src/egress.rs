@@ -374,6 +374,13 @@ impl Bounds {
     }
 }
 
+/// Whether the vendor says that the request must not be sent again (spec §6.2.1).
+fn is_retry_refused(headers: Option<&HeaderMap>) -> bool {
+    headers
+        .and_then(|headers| headers.get("x-should-retry"))
+        .is_some_and(|value| value == "false")
+}
+
 /// An attempt that failed before any `2xx` response head arrived.
 struct Failure {
     error: LlmProviderError,
@@ -909,10 +916,11 @@ impl HttpEgress {
             permit.release(Some(failure.error.clone()), failure.retry_after, None);
 
             // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all
-            // before any 2xx head. Never a cancellation or a refused redirect.
+            // before any 2xx head. Never a cancellation, a refused redirect, or an answer whose
+            // vendor says not to retry.
             let redirect = failure.status.is_some_and(|s| (300..400).contains(&s));
             let cancelled = failure.error == LlmProviderError::Cancelled;
-            let decision = if redirect || cancelled {
+            let decision = if redirect || cancelled || is_retry_refused(failure.headers.as_ref()) {
                 RetryDecision::Stop
             } else {
                 self.decide(call, attempt, &failure)

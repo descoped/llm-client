@@ -1328,6 +1328,8 @@ func anthropicStreamError(errObj map[string]any, model string) error {
 		return NewTransientError(529, fmt.Sprintf("%s: %s", errType, msg))
 	case "api_error":
 		return NewTransientError(500, fmt.Sprintf("%s: %s", errType, msg))
+	case "timeout_error":
+		return NewTransientError(504, fmt.Sprintf("%s: %s", errType, msg))
 	case "rate_limit_error":
 		return NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, errorBody(errObj)), nil)
 	case "invalid_request_error":

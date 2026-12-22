@@ -209,7 +209,7 @@ form.
 | An answer body nested more than 64 levels deep | `parse` |
 | An image OpenAI cannot read or fetch (`400`) | `status` |
 | HTTP `429` | `rate_limited` (`rate`) |
-| HTTP `402` from OpenRouter | `configuration` |
+| HTTP `402` from OpenRouter | `configuration`; `rate_limited` when the account's running calls fill its budget |
 | HTTP `403` from OpenRouter for moderation | `filtered` |
 | Any other `5xx`, `529` included, and `408` from OpenRouter | `transient` |
 | Any other status | `status` |

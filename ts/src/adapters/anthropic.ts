@@ -1212,6 +1212,9 @@ function anthropicStreamError(root: Record<string, unknown>, model: string): Llm
   if (errType === "api_error") {
     return LlmClientError.transient(500, formatted);
   }
+  if (errType === "timeout_error") {
+    return LlmClientError.transient(504, formatted);
+  }
   if (errType === "rate_limit_error") {
     return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(JSON.stringify(root))));
   }

@@ -95,6 +95,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** four answers that vendors document are read as the vendor means them.
+  - A response with `x-should-retry: false`, which OpenAI and Anthropic send when the same request must not be sent
+    again, ends the call. The policies that retry repeated it before.
+  - OpenAI's `server_is_overloaded` and `service_unavailable_error` inside a stream or a `2xx` body are `transient` with
+    `503`, not `status` with `400`.
+  - Anthropic's `timeout_error` inside a stream is `transient` with `504`, not `status` with `400`.
+  - OpenRouter's `402` for a full in-flight budget, which passes when running calls end, is `rate_limited` with its
+    `Retry-After`, so the default policy waits and an `AimdLimiter` slows down. Any other `402` stays `configuration`.
 - **Go:** a stream closed early releases its limiter permit as `cancelled` also when its whole answer, or its error, had
   already arrived. The permit now follows what the reader of the stream saw, as in the other languages; before, a short
   answer closed after its first chunk counted as a success that grew an `AimdLimiter`.

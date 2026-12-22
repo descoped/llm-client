@@ -59,6 +59,7 @@ import {
   extractSingleSystemText,
   isOpenAiContextOverflow,
   isOpenAiQuotaCode,
+  openAiTransientStatus,
   jsonAnswer,
   jsonBody,
   jsonInString,
@@ -718,14 +719,8 @@ function classifyErrorObject(error: Record<string, unknown>, model: string): Llm
   if (quota || code === "rate_limit_exceeded" || ty === "rate_limit_error") {
     return LlmClientError.rateLimited(quota ? "quota" : "rate");
   }
-  if (
-    ty === "server_error" ||
-    ty === "api_error" ||
-    ty === "overloaded_error" ||
-    code === "server_error" ||
-    code === "overloaded"
-  ) {
-    const status = ty === "overloaded_error" || code === "overloaded" ? 529 : 500;
+  const status = openAiTransientStatus(code, ty);
+  if (status !== undefined) {
     // The detail names the vendor's code (else type), never the HTTP status (spec §2.6).
     const name = code ?? ty;
     return LlmClientError.transient(status, name !== undefined ? `${name}: ${msg}` : msg);

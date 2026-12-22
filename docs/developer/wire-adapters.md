@@ -42,8 +42,9 @@ Error translation covers vendor-specific failure classes across unary and stream
   `metadata.error_type` is `content_policy_violation` or `refusal` (`null` fields count as absent).
 - Rate limits (`429`) classify the reason from the error body (`quota` for exhausted credit, spend, or billing limits;
   `rate` otherwise), and every non-`2xx` response extracts delay hints from `retry-after-ms` or `Retry-After` (falling
-  back to body hints on Gemini and OpenRouter `429` responses). OpenRouter also maps `402` to `Configuration`, `408` to
-  `Transient`, and `metadata.error_type` `context_length_exceeded` to `ContextExceeded`.
+  back to body hints on Gemini and OpenRouter `429` responses). OpenRouter also maps `402` to `Configuration`
+  (to `RateLimited` for a full in-flight budget), `408` to `Transient`, and `metadata.error_type`
+  `context_length_exceeded` to `ContextExceeded`.
 - Mid-stream SSE errors return typed stream errors (`ContextExceeded`, `RateLimited`, `Transient`, or `Status`; on
   OpenRouter also `Configuration` and `Filtered`). This covers `error` events on Responses and Anthropic,
   `response.failed` on Responses, and `error` objects inside Chat Completions and Gemini chunks.

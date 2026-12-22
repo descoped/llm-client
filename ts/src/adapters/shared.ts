@@ -586,6 +586,20 @@ const OPENAI_QUOTA_CODES: ReadonlySet<string> = new Set([
   "organization_usage_limit_exceeded",
 ]);
 
+/**
+ * The status of a server-side failure an OpenAI-family error object names by its code or its type, and
+ * `undefined` for any other error (spec §7).
+ */
+export function openAiTransientStatus(code: string | undefined, ty: string | undefined): number | undefined {
+  if (code === "overloaded" || ty === "overloaded_error") {
+    return 529;
+  }
+  if (code === "server_is_overloaded" || ty === "service_unavailable_error") {
+    return 503;
+  }
+  return code === "server_error" || ty === "server_error" || ty === "api_error" ? 500 : undefined;
+}
+
 /** Whether an OpenAI-family `error.code` says the account's credit or spend limit is reached. */
 export function isOpenAiQuotaCode(code: unknown): boolean {
   return typeof code === "string" && OPENAI_QUOTA_CODES.has(code);

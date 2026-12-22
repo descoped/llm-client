@@ -1078,11 +1078,7 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 	if quota := isOpenAIQuotaCode(code); quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" {
 		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
 	}
-	if ty == "server_error" || ty == "api_error" || ty == "overloaded_error" || code == "server_error" || code == "overloaded" {
-		status := uint16(500)
-		if ty == "overloaded_error" || code == "overloaded" {
-			status = 529
-		}
+	if status := openAITransientStatus(code, ty); status != 0 {
 		// The detail names the error's code (else its type), then its message; the status is a
 		// field of its own.
 		name := code

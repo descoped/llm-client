@@ -3,9 +3,9 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, embeddings,
     encode_path_segment, encode_query_value, event_object, images, is_openai_quota_code,
-    json_object, media_url, merge_counts, no_answer, no_open_call, non_empty, parse_openai_error,
-    parse_openai_models_list, put, speech, system_one, tool_arguments, tool_result_output,
-    transcription, url_citation, wire_location,
+    json_object, media_url, merge_counts, no_answer, no_open_call, non_empty,
+    openai_transient_status, parse_openai_error, parse_openai_models_list, put, speech, system_one,
+    tool_arguments, tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -13,7 +13,8 @@ use crate::decision::{
     DecisionCapabilities, DecisionRequest, DecisionResponse, check_decision_request,
 };
 use crate::egress::{
-    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+    CallSpec, ErrorResponse, HttpEgress, ceil_seconds, classify_generic_status,
+    sensitive_header_value,
 };
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
@@ -33,6 +34,7 @@ use crate::types::{
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use url::form_urlencoded;
 use zeroize::Zeroizing;
@@ -301,7 +303,9 @@ impl Connection {
             .then(|| with_provider_message(resp.body))
             .flatten();
         let body = named.as_deref().unwrap_or(resp.body);
-        if is_openrouter && let Some(err) = classify_openrouter_error(resp.status, body, model) {
+        if is_openrouter
+            && let Some(err) = classify_openrouter_error(resp.status, body, resp.retry_after, model)
+        {
             return err;
         }
         match parse_openai_error(resp.status, body, model) {
@@ -792,6 +796,7 @@ fn with_provider_message(body: &[u8]) -> Option<Vec<u8>> {
 fn classify_openrouter_error(
     status: u16,
     raw_body: &[u8],
+    retry_after: Option<Duration>,
     model: &str,
 ) -> Option<LlmProviderError> {
     let raw = String::from_utf8_lossy(raw_body);
@@ -817,6 +822,17 @@ fn classify_openrouter_error(
     }
 
     match status {
+        // The account's other calls hold its budget for now: the credit is not spent (spec §7).
+        402 if meta
+            .and_then(|m| m.get("limit_source"))
+            .and_then(Value::as_str)
+            == Some("openrouter_in_flight_budget") =>
+        {
+            Some(LlmProviderError::RateLimited {
+                reason: RateLimitReason::Rate,
+                retry_after_seconds: retry_after.map(ceil_seconds),
+            })
+        }
         402 => Some(LlmProviderError::configuration(msg)),
         403 => {
             if meta
@@ -1527,7 +1543,7 @@ pub(super) fn classify_chat_error_body(
     let raw = named.as_deref().unwrap_or(&raw);
     if is_openrouter {
         let status = status.unwrap_or(500);
-        if let Some(err) = classify_openrouter_error(status, raw, model) {
+        if let Some(err) = classify_openrouter_error(status, raw, None, model) {
             return err;
         }
     }
@@ -1564,11 +1580,8 @@ pub(super) fn classify_chat_error_body(
                 && (500..=599).contains(&s)
             {
                 LlmProviderError::Transient { status: s, detail }
-            } else if let Some(t) = ty
-                && matches!(t, "server_error" | "api_error" | "overloaded_error")
-            {
-                let s = if t == "overloaded_error" { 529 } else { 500 };
-                LlmProviderError::Transient { status: s, detail }
+            } else if let Some(status) = openai_transient_status(code_str, ty) {
+                LlmProviderError::Transient { status, detail }
             } else {
                 LlmProviderError::Status {
                     status: status.unwrap_or(400),

@@ -37,8 +37,9 @@ an error nor an answer is `parse`, and so is an answer that is not finished: one
 from Gemini without a `finishReason` (a transcript, an image or speech too), or from OpenAI Responses with a `status`
 such as `queued` or `in_progress`. OpenRouter emits an `error` object when an upstream provider fails
 after headers are sent; `error.code` follows OpenRouter's status mapping (`502` -> `transient`, `402` ->
-`configuration`). When an upstream failure occurs mid-generation, OpenRouter attaches the error to the choice alongside
-partial text, and `dispatch` fails with that error; use streaming to receive partial output.
+`configuration`). A `402` that says the account's running calls fill its in-flight budget is `rate_limited`. When an
+upstream failure occurs mid-generation, OpenRouter attaches the error to the choice alongside partial text, and
+`dispatch` fails with that error; use streaming to receive partial output.
 
 When an upstream provider behind OpenRouter rejects a request, OpenRouter's generic `Provider returned error` message is
 enriched with the upstream detail: `Provider returned error: tool_choice: type "tool" and "any" are not supported for
