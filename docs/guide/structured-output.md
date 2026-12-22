@@ -65,6 +65,14 @@ of types:
 }
 ```
 
+Some models limit how many properties may be a list of types or an `anyOf`. Claude 5.5 and earlier take 16 in one
+request, strict tools included, and answer more with a `400`. When a schema has many values that may be missing, make
+each an array and let an empty array mean that there is no value, as in
+`{ "type": "array", "items": { "type": "string", "enum": ["low", "high"] } }`.
+
+A schema that passes has only keywords that every vendor accepts, but not every vendor enforces each of them: Claude can
+answer with a string shorter than `minLength` or longer than `maxLength`. Check lengths in your own code.
+
 The function does not check the size of a schema, because the limit differs between the models of one vendor. It also
 does not check whether a `pattern` is a valid regular expression, or whether any value can meet all the keywords of a
 node. A vendor that refuses such a schema answers with a `status` error.
