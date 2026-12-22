@@ -104,7 +104,11 @@ Opaque vendor state required across turns, including Anthropic and Gemini
 preserved verbatim. `to_assistant_message()` appends the turn back into history, `Message.tool_results()` returns tool
 outputs, and `parse_json()` parses structured output strictly.
 
-[Responses and projections](/docs/guide/responses/)
+A conversation can continue with another provider, also after reasoning and tool calls. State that only the first
+provider can read is left out of the request.
+
+[Responses and projections](/docs/guide/responses/) and
+[continuing with another provider](/docs/guide/reasoning/#continue-with-another-provider)
 
 ```python
 import asyncio, os
@@ -176,14 +180,16 @@ Hello end_turn
 
 ## Embeddings, transcription, speech and images
 
-The same provider exposes `embedder()`, `transcriber()`, `speech_generator()` and `image_generator()` wherever the
-vendor supports them. Every modality reuses the provider's credential, timeouts, retry policy, limiter, observer and
-pre-flight validation.
+The same provider exposes `embedder()`, `transcriber()`, `speech_generator()`, `image_generator()` and `decider()`
+wherever the vendor supports them. Every modality reuses the provider's credential, timeouts, retry policy, limiter,
+observer and pre-flight validation.
 
-Image generation also supports local diffusion servers such as FLUX via stable-diffusion.cpp `sd-server`.
+Image generation also supports local diffusion servers such as FLUX via stable-diffusion.cpp `sd-server`. A decider
+asks typed questions about a text or a JSON value, on OpenAI also about images, and returns a probability for each
+answer.
 
 [Embeddings](/docs/guide/embeddings/), [transcription](/docs/guide/transcription/),
-[speech](/docs/guide/speech/) and [images](/docs/guide/images/)
+[speech](/docs/guide/speech/), [images](/docs/guide/images/) and [decisions](/docs/guide/decisions/)
 
 | Accessor | Capability | Hosted vendors | Local servers |
 |---|---|---|---|
@@ -191,6 +197,7 @@ Image generation also supports local diffusion servers such as FLUX via stable-d
 | `transcriber()` | Speech-to-text with word timestamps and diarization | OpenAI, Gemini, OpenRouter | OpenAI-compatible servers |
 | `speech_generator()` | Unary and streaming text-to-speech | Gemini, OpenRouter | llama.cpp with Qwen3-TTS |
 | `image_generator()` | Image generation and editing | OpenAI, Gemini, OpenRouter | Diffusion models in stable-diffusion.cpp |
+| `decider()` | Typed questions answered with probabilities | OpenAI, OpenRouter, TypeSafe | Ollama |
 
 ## Provider-hosted tools and computer use
 

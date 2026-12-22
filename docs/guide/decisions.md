@@ -7,9 +7,9 @@ section: Core
 
 # Decisions
 
-A decision model reads a state, a text or a JSON value, and returns calibrated probabilities for questions about it. It
-writes no text. A provider that offers decisions gives out a `Decider`, and one `decide` call asks every question of a
-request about one state.
+A decision model reads a state and returns calibrated probabilities for questions about it. The state is a text or a
+JSON value, and on `openai` also images. The model writes no text. A provider that offers decisions gives out a
+`Decider`, and one `decide` call asks every question of a request about one state.
 
 | Kind | Route | Other calls |
 |---|---|---|

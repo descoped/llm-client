@@ -7,6 +7,9 @@ as a span and as metrics: duration, time to the first output, tokens, retries, r
 The package depends on the OpenTelemetry API only. Your application chooses the SDK and where the data goes; without an
 SDK the observer does nothing. Prompts, answers, headers, URLs and credentials are never reported.
 
+Not on npm yet: until its first release there, build it from this folder of the
+[repository](https://github.com/descoped/llm-client/tree/main/otel/ts). The command below is for the published package.
+
 ```sh
 pnpm add @descoped/llm-client-otel @descoped/llm-client @opentelemetry/api @opentelemetry/sdk-node
 ```

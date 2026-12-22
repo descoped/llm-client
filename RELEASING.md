@@ -73,6 +73,8 @@ registry, so a release that publishes the Rust or Go client publishes it before 
 crates.io and npm bind a trusted publisher only to a package that exists, and PyPI binds one to a new project through
 a pending publisher. So, once per new package, before its first release:
 
+- **READMEs:** remove the note that the package is not on its registry yet, from its own README and from
+  `otel/README.md`, before the tag: the registry shows the README of the tagged version.
 - **crates.io:** after the release's `publish-otel-rust.yml` dry run passes, publish the first version by hand from a
   checkout of the tag, with a crates.io token of the owner's own (`cargo publish --locked` in the package's folder).
   Then, in the crate's settings on crates.io, add the trusted publisher: repository `descoped/llm-client`, the
