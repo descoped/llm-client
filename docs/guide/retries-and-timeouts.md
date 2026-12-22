@@ -28,8 +28,9 @@ before any network call.
 | `chat_capabilities_override` | None | `ChatCapability` set | Replaces the capabilities the provider's chat advertises before preflight; an empty set advertises none; see [Requests](requests.md) |
 | `observer` | None | `LlmObserver` | Receives per-attempt and per-call events through provider factories; see [Observer](observer.md) |
 
-`openrouter_referer` and `openrouter_title` require single-line printable ASCII (`0x20..0x7E`). Built-in retry policies
-and limiters validate their parameters at construction and fail with `configuration`; see
+`openrouter_referer` and `openrouter_title` require single-line printable ASCII (`0x20..0x7E`) without a space at
+either end. Built-in retry policies and limiters validate their parameters at construction and fail with
+`configuration`; see
 [Names across languages](names.md#retry-policy-and-limiter).
 
 Two runtimes cap extreme durations. Java rejects `Duration` values exceeding `Duration.ofNanos(Long.MAX_VALUE)` (~292
@@ -176,11 +177,13 @@ retry policy. To delegate retry timing exclusively to a custom limiter, pair it 
   most `32 MiB` (`33_554_432` bytes). `embed`, `generate_image`, and `generate_speech` buffer at most `256 MiB` to
   accommodate vectors, images, and audio. Oversized bodies fail closed as `parse` without reading the remainder.
 - **Error body cap.** Non-`2xx` unary and streaming error bodies read at most `1 MiB` (`1_048_576` bytes) and truncate
-  silently without raising a size error. Non-`2xx` streaming error reads are also bounded by `awaiting_response`. An
-  error body that breaks off or stalls does not hide the status: the error is classified from what arrived.
-- **Identity-encoded streaming.** Streaming calls send `Accept-Encoding: identity` so `stream_idle` tracks raw wire
-  bytes and resets on SSE keepalives such as `: keepalive`. Any `2xx` streaming response with a non-`identity`
-  `Content-Encoding` fails closed as `parse`; see [Streaming](streaming.md).
+  silently without raising a size error. Non-`2xx` streaming error reads are also bounded by what is left of
+  `awaiting_response`. An error body that breaks off or stalls does not hide the status: the error is classified from
+  what arrived.
+- **No content encoding.** Every request sends `Accept-Encoding: identity`, and no body is decompressed, so the caps
+  count what arrives and `stream_idle` tracks raw wire bytes. A `2xx` response with another `Content-Encoding` fails
+  closed as `parse` without its body being read; an error answer with one is classified by its status and headers.
+- **No cookies.** A cookie a server sets is never stored or sent back.
 
 ## Example
 

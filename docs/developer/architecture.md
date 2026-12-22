@@ -51,7 +51,7 @@ automatic HTTP redirects and enforces the same timeout, body-cap, retry, and adm
 | Language | Package and toolchain | HTTP stack | Runtime dependencies |
 |---|---|---|---|
 | Rust | `descoped-llm-client`, Rust 2024 | `reqwest` with `rustls` and streaming on `tokio` | `reqwest`, `tokio`, `tokio-stream`, `tokio-util`, `futures-core`, `async-trait`, `serde`, `serde_json` (`float_roundtrip`), `ryu`, `zeroize`, `sha2`, `hex`, `httpdate`, `url`, `uuid` (`v7`), `thiserror` |
-| TypeScript | `@descoped/llm-client`, Node 24+ (ESM) | Node built-in `node:http` and `node:https` with `node:zlib` decompression | None (Node built-ins only) |
+| TypeScript | `@descoped/llm-client`, Node 24+ (ESM) | Node built-in `node:http` and `node:https` | None (Node built-ins only) |
 | Python | `descoped-llm-client`, Python 3.11+ | `httpx.AsyncClient` (`follow_redirects=False`) | `httpx` only |
 | Java / Kotlin | `io.descoped.llm:llm-client`, Java 25+ / Kotlin JVM 25+ (JPMS) | JDK `java.net.http.HttpClient` (HTTP/2 on `https://`, HTTP/1.1 pinned on `http://` loopback) | `tools.jackson.core:jackson-databind` 3.x (required); `io.descoped.safe:safe-buffers` and `org.jspecify:jspecify` (optional, `requires static`) |
 | Go | `github.com/descoped/llm-client/go`, Go 1.26 | Standard library `net/http` (`ForceAttemptHTTP2: true`, redirects refused) | None (standard library only) |

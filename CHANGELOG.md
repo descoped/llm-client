@@ -59,6 +59,12 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
+- **All five languages:** no body is decompressed any more. Every request, streamed or not, sends
+  `Accept-Encoding: identity`; a `2xx` answer with another `Content-Encoding` is `parse` without its body being read, and
+  an error answer with one is classified by its status and headers
+  ([the specification](spec/v0.3.md#61-timeouts-options--redirect-policy-clientoptions)). Python and TypeScript asked for compressed
+  answers and unpacked them before they counted the bytes, so in Python a small body could fill the memory; Rust and
+  Java read a compressed body as if it were text.
 - **Breaking, all five languages:** the provider is the connection, and chat is one of the calls it gives out, as
   embeddings, transcription, images and speech already were
   ([the specification](spec/v0.3.md#25-provider-chat-and-chatcapability)).
@@ -89,6 +95,36 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Python:** `connect_timeout` bounds opening the connection only, as in the other languages. It also cut off the sending
+  of a large request on a slow line.
+- **Python:** a `CancellationToken` that calls in several event loops share wakes all of them. Only the loop that waited
+  last woke at once.
+- **Python:** a provider or a stream used from a second event loop raises `LlmProviderError` of kind `configuration`
+  that says so, before anything is sent. It raised asyncio's `RuntimeError`. `aclose()` works from any event loop.
+- **Python:** no cookie a server sets is stored or sent back, as in the other languages.
+- **Python, TypeScript, Java and Go:** closing a stream while another task, thread or goroutine waits for its next chunk
+  ends that wait as `cancelled`. In Go the stream seemed to have ended, so a cut-off answer looked complete; Python
+  raised `RuntimeError` from `aclose()`, TypeScript waited for the next bytes, and Java gave `http`. A Go stream gives no
+  chunk any more once it is closed.
+- **Go:** text that is not well-formed Unicode is refused as `configuration` in a `json.RawMessage` and in
+  `OpenRouterProviderPreferences` too. A request read from JSON with the escape of a lone surrogate is refused; it was
+  read, and sent, with U+FFFD in its place.
+- **All five languages:** the error body of a stream's request is read within what is left of `awaiting_response`. It got
+  the whole time again.
+- **TypeScript:** a response header sent more than once is read as in the other languages: the first `Retry-After` is the
+  delay hint, and an event has all values of a diagnostic header. Node dropped the second `Retry-After`.
+- **TypeScript, Python and Go:** a request the provider refuses, such as one with a `temperature` of NaN, fails through a
+  `RecordingProvider` with the provider's own error, `configuration`. It was `internal`. A cancelled call through one is
+  `cancelled` first, in Rust and Java too.
+- **Rust, TypeScript, Java and Go:** the digest of a request that JSON cannot carry is `internal`, as in Python. It was
+  the digest of another request, with the text or the number replaced.
+- **All five languages:** `openrouter_referer` and `openrouter_title` with a space at either end are refused as
+  `configuration` when the provider is built. The space was dropped on the way, and Python failed each call as `http`.
+- **Java:** an IPv6 `base_url` whose IPv4 tail has a leading zero, such as `https://[::1.2.3.04]`, is refused, as in the
+  other languages.
+- **Java:** an image or audio answer of more than about 75 MB is read up to the limit of 256 MiB. It was `parse`.
+- **Go:** the getters of `ProviderProfile` give out copies, so a profile cannot be changed through them, and a provider
+  keeps its own copy of `OpenRouterReferer` and `OpenRouterTitle`.
 - **Rust:** `ToolSearch` is re-exported at the crate root, like every other provider tool's options type.
 - **Rust, TypeScript and Java:** a `400` from an OpenAI-compatible server whose body is JSON but not an object, such as
   a bare string, is `status` with its text, as in Python and Go, also when the text names a context length. It was
