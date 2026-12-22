@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.streaming.ChunkStream;
+import io.descoped.llm.client.streaming.StreamingChunk;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -12,6 +14,9 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.StringJoiner;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -223,37 +228,179 @@ class AnswersTest {
                 new Case("a summary whose first part is empty", "openai", false, "{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"\"},{\"type\":\"summary_text\",\"text\":\"b\"}]}]}", "ok end_turn 0/0 [thinking |b]"),
                 new Case("a summary whose first part is empty, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":1,\"delta\":\"b\"}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"\"},{\"type\":\"summary_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [thinking |b]"),
                 new Case("a summary whose last part is empty", "openai", false, "{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"\"}]}]}", "ok end_turn 0/0 [thinking a|]"),
-                new Case("a summary whose last part is empty, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [thinking a|]"));
+                new Case("a summary whose last part is empty, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [thinking a|]"),
+                new Case("a piece for a call that has ended, while another is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"u\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"),
+                new Case("a piece for a call that never started, while one is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"),
+                new Case("a piece for a call that has ended, while a server tool's is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"),
+                new Case("a piece for a call that never started, while a server tool's is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"),
+                new Case("a piece when no call is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"),
+                new Case("an empty piece for a call that has ended", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "ok tool_use 0/0 [tool_use t]"),
+                new Case("a server tool's call and a call, open at once", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "ok tool_use 0/0 [tool_use t, provider_tool]"),
+                new Case("two server tools' calls, open at once", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"u\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "ok end_turn 0/0 [provider_tool, provider_tool]"),
+                new Case("a call before an empty text, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"text\",\"text\":\"\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [tool_use t]"),
+                new Case("a call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"),
+                new Case("a call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [tool_use t]"),
+                new Case("a call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"),
+                new Case("a server tool's call before an empty text, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"text\",\"text\":\"\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool]"),
+                new Case("a server tool's call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"),
+                new Case("a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool]"),
+                new Case("a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"));
     }
 
-    @ParameterizedTest
-    @MethodSource("cases")
-    void anAnswerIsReadByTheCommonRules(Case c) throws Exception {
+    /** A call of a provider, as text. */
+    private interface Outcome {
+        String of(Provider provider);
+    }
+
+    /** Runs {@code call} on a provider whose server answers with the body, or with the events. */
+    private static String answered(String kind, boolean stream, String body, Outcome call)
+            throws IOException {
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-            Thread.ofVirtual().start(() -> answerOnce(server, c));
+            Thread.ofVirtual().start(() -> answerOnce(server, stream, body));
             ProviderProfile profile =
                     ProviderProfile.of(
-                            ProviderProfileParams.builder("loopback", ProviderKind.fromWireValue(c.kind()))
+                            ProviderProfileParams.builder("loopback", ProviderKind.fromWireValue(kind))
                                     .baseUrl("http://127.0.0.1:" + server.getLocalPort())
                                     .build());
-            LlmRequest request = LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
-            CancellationToken cancel = CancellationToken.create();
-            String outcome;
             try (ProviderCredential credential = ProviderCredential.apiKey("k");
                     Provider provider =
                             LlmProviders.create(
                                     profile, credential, ClientOptions.builder().build())) {
-                Chat chat = provider.chat().orElseThrow();
-                outcome =
-                        describe(
-                                c.stream()
-                                        ? chat.dispatchStream(request, cancel).collect()
-                                        : chat.dispatch(request, cancel));
+                return call.of(provider);
             } catch (LlmProviderException ex) {
-                outcome = describe(ex.error());
+                return describe(ex.error());
             }
-            assertEquals(c.expected(), outcome);
         }
+    }
+
+    private static final LlmRequest REQUEST =
+            LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
+
+    @ParameterizedTest
+    @MethodSource("cases")
+    void anAnswerIsReadByTheCommonRules(Case c) throws Exception {
+        CancellationToken cancel = CancellationToken.create();
+        String outcome =
+                answered(
+                        c.kind(),
+                        c.stream(),
+                        c.body(),
+                        provider -> {
+                            Chat chat = provider.chat().orElseThrow();
+                            return describe(
+                                    c.stream()
+                                            ? chat.dispatchStream(REQUEST, cancel).collect()
+                                            : chat.dispatch(REQUEST, cancel));
+                        });
+        assertEquals(c.expected(), outcome);
+    }
+
+    /**
+     * Such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk,
+     * and what the other operations give.
+     */
+    record Call(String name, String kind, String call, String body, String expected) {}
+
+    static Stream<Call> calls() {
+        return Stream.of(
+                new Call("a call whose args are no object, after a text in its event", "gemini", "chunks", "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"},{\"functionCall\":{\"name\":\"f\",\"args\":[1]}}]},\"finishReason\":\"STOP\"}]}", "model_id text_delta parse"),
+                new Call("a piece when no call is open", "anthropic", "chunks", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "model_id tool_use_start tool_use_stop parse"),
+                new Call("the citations of a text, when a server tool's call ends beside it", "anthropic", "chunks", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://example.com\",\"title\":\"t\",\"cited_text\":\"c\",\"encrypted_index\":\"e\"}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "model_id text_delta citation provider_tool message_delta"),
+                new Call("the citations of a text, when a call starts beside it", "anthropic", "chunks", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://example.com\",\"title\":\"t\",\"cited_text\":\"c\",\"encrypted_index\":\"e\"}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "model_id text_delta citation tool_use_start tool_use_stop message_delta"),
+                new Call("a usage of []", "openai", "chunks", "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":[]}}", "model_id message_delta"),
+                new Call("a usage of \"x\"", "openai", "chunks", "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":\"x\"}}", "model_id message_delta"),
+                new Call("a usage of 3", "openai", "chunks", "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":3}}", "model_id message_delta"),
+                new Call("a usage of {}", "openai", "chunks", "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{}}}", "model_id message_delta+usage"),
+                new Call("a usage of []", "openai_compatible", "chunks", "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":[]}\n[DONE]", "model_id message_delta"),
+                new Call("a usage of []", "anthropic", "chunks", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":[]}", "model_id message_delta"),
+                new Call("a usageMetadata of []", "gemini", "chunks", "{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":[]}", "model_id message_delta"),
+                new Call("an error object in a body", "gemini", "embed", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"),
+                new Call("an error object in a body", "gemini", "transcribe", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"),
+                new Call("an error object in a body", "gemini", "generate_image", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"),
+                new Call("an error object in a body", "gemini", "generate_speech", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"),
+                new Call("an empty finishReason", "gemini", "transcribe", "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"\"}]}", "parse"),
+                new Call("a finishReason of STOP", "gemini", "transcribe", "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"STOP\"}]}", "ok"),
+                new Call("an empty finishReason", "gemini", "generate_image", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}", "parse"),
+                new Call("a finishReason of STOP", "gemini", "generate_image", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}", "ok"),
+                new Call("an empty finishReason", "gemini", "generate_speech", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}", "parse"),
+                new Call("a finishReason of STOP", "gemini", "generate_speech", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}", "ok"),
+                new Call("an empty finishReason", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}", "audio parse"),
+                new Call("a finishReason of STOP", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}", "audio end"),
+                new Call("two parts with audio in one event, the second not base64", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}},{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"A!\"}}]},\"finishReason\":\"STOP\"}]}", "audio parse"),
+                new Call("an error object in a body that is not JSON", "openai_compatible", "generate_speech", "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"},\"x\":NaN}", "parse"),
+                new Call("an error object in a body", "openai_compatible", "generate_speech", "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"}}", "transient 500 server_error: m"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("calls")
+    void aCallIsReadByTheCommonRules(Call c) throws Exception {
+        boolean stream = c.call().equals("chunks") || c.call().equals("generate_speech_stream");
+        assertEquals(
+                c.expected(),
+                answered(c.kind(), stream, c.body(), provider -> run(provider, c.call())));
+    }
+
+    private static String run(Provider provider, String call) {
+        CancellationToken cancel = CancellationToken.create();
+        SpeechRequest speech = new SpeechRequest("m", "a", SpeechFormat.MP3);
+        switch (call) {
+            case "chunks" -> {
+                try (ChunkStream chunks =
+                        provider.chat().orElseThrow().dispatchStream(REQUEST, cancel)) {
+                    return describeChunks(chunks::next);
+                }
+            }
+            case "generate_speech_stream" -> {
+                try (SpeechStream chunks =
+                        provider.speechGenerator()
+                                .orElseThrow()
+                                .generateSpeechStream(speech, cancel)) {
+                    return describeChunks(chunks::next);
+                }
+            }
+            case "embed" ->
+                    provider.embedder()
+                            .orElseThrow()
+                            .embed(new EmbeddingRequest("m", List.of("a")), cancel);
+            case "transcribe" ->
+                    provider.transcriber()
+                            .orElseThrow()
+                            .transcribe(
+                                    new TranscriptionRequest(
+                                            "m", MediaSource.base64("audio/wav", "AAAA")),
+                                    cancel);
+            case "generate_image" ->
+                    provider.imageGenerator()
+                            .orElseThrow()
+                            .generateImage(new ImageRequest("m", "a"), cancel);
+            case "generate_speech" ->
+                    provider.speechGenerator().orElseThrow().generateSpeech(speech, cancel);
+            default -> throw new AssertionError(call);
+        }
+        return "ok";
+    }
+
+    /** The kinds of a stream's chunks, then its error; a message_delta with counts says so. */
+    private static String describeChunks(Supplier<? extends Optional<?>> next) {
+        StringJoiner kinds = new StringJoiner(" ");
+        try {
+            for (Optional<?> chunk = next.get(); chunk.isPresent(); chunk = next.get()) {
+                String kind =
+                        chunk.get()
+                                .getClass()
+                                .getSimpleName()
+                                .replaceAll("Chunk$", "")
+                                .replaceAll("([a-z])([A-Z])", "$1_$2")
+                                .toLowerCase(Locale.ROOT);
+                boolean counted =
+                        chunk.get() instanceof StreamingChunk.MessageDelta(_, var usage)
+                                && usage != null;
+                kinds.add(counted ? kind + "+usage" : kind);
+            }
+        } catch (LlmProviderException ex) {
+            kinds.add(describe(ex.error()));
+        }
+        return kinds.toString();
     }
 
     private static String describe(LlmProviderError error) {
@@ -307,8 +454,8 @@ class AnswersTest {
                 .formatted(finish, usage.inputTokens(), usage.outputTokens(), blocks, cost);
     }
 
-    /** Accepts one connection, reads its request and answers {@code 200} with the case's body. */
-    private static void answerOnce(ServerSocket server, Case c) {
+    /** Accepts one connection, reads its request and answers {@code 200} with the body. */
+    private static void answerOnce(ServerSocket server, boolean stream, String events) {
         try (Socket socket = server.accept()) {
             StringBuilder head = new StringBuilder();
             int b;
@@ -326,13 +473,12 @@ class AnswersTest {
                             .orElse(0);
             socket.getInputStream().readNBytes(length);
             String body =
-                    c.stream()
-                            ? c.body()
-                                    .lines()
+                    stream
+                            ? events.lines()
                                     .map(event -> "data: " + event + "\n\n")
                                     .collect(Collectors.joining())
-                            : c.body();
-            String contentType = c.stream() ? "text/event-stream" : "application/json";
+                            : events;
+            String contentType = stream ? "text/event-stream" : "application/json";
             String answer =
                     "HTTP/1.1 200 OK\r\ncontent-type: %s\r\nconnection: close\r\ncontent-length: %d\r\n\r\n%s"
                             .formatted(contentType, body.length(), body);

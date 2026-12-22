@@ -880,30 +880,42 @@ export function geminiTokenCounts(
 }
 
 /**
- * The first candidate of a complete Gemini answer, or the error that says why there is none. `what` names
- * the answer; `finishReason` maps Gemini's reasons (spec §7).
+ * The first candidate of a Gemini answer or of a stream's event, and whether it says that it is finished; or
+ * the error that says why there is none. `what` names the answer; `finishReason` maps Gemini's reasons (spec §7).
  */
-export function finishedGeminiCandidate(
+export function readGeminiCandidate(
   root: Record<string, unknown>,
   what: string,
-  finishReason: (reason: string | undefined) => FinishReason,
-): Record<string, unknown> {
+  finishReason: (reason: string) => FinishReason,
+): { candidate: Record<string, unknown>; finished: boolean } {
   const candidate = entries(root["candidates"])[0];
-  const finish = finishReason(
-    asNonEmptyString(
-      candidate === undefined
-        ? asRecord(root["promptFeedback"])?.["blockReason"]
-        : candidate["finishReason"],
-    ),
+  const reason = asNonEmptyString(
+    candidate === undefined
+      ? asRecord(root["promptFeedback"])?.["blockReason"]
+      : candidate["finishReason"],
   );
-  if (finish.kind === "filtered") {
+  const finish = reason === undefined ? undefined : finishReason(reason);
+  if (finish?.kind === "filtered") {
     throw LlmClientError.filtered(finish.reason);
   }
-  if (finish.kind === "max_tokens") {
+  if (finish?.kind === "max_tokens") {
     throw LlmClientError.parse(`the ${what} answer is cut off at the model's output limit`);
   }
   if (candidate === undefined) {
-    throw LlmClientError.parse(`the ${what} answer has no candidate`);
+    throw noAnswer(what, "candidate");
+  }
+  return { candidate, finished: finish !== undefined };
+}
+
+/** The first candidate of a complete Gemini answer; one without a `finishReason` is not finished (spec §7). */
+export function finishedGeminiCandidate(
+  root: Record<string, unknown>,
+  what: string,
+  finishReason: (reason: string) => FinishReason,
+): Record<string, unknown> {
+  const { candidate, finished } = readGeminiCandidate(root, what, finishReason);
+  if (!finished) {
+    throw noAnswer(what, "finishReason");
   }
   return candidate;
 }

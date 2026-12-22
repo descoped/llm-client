@@ -239,7 +239,7 @@ public final class GeminiProvider implements Provider {
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(model, false), tokens.encode(wire), false),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(AdapterSupport.readAnswer(body, "Gemini"), model),
+                    body -> parseBody(readAnswer(body, "Gemini", model), model),
                     LlmResponse::usage);
         }
 
@@ -457,7 +457,8 @@ public final class GeminiProvider implements Provider {
 
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
-            return Embeddings.parseGemini(body, request);
+            return Embeddings.parseGemini(
+                    body, request, error -> streamError(error, request.model()));
         }
 
         @Override
@@ -478,7 +479,8 @@ public final class GeminiProvider implements Provider {
 
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
-            return Transcriptions.readGemini(body, GeminiProvider::mapFinishReason);
+            return Transcriptions.readGemini(
+                    readAnswer(body, "transcription", model), GeminiProvider::mapFinishReason);
         }
 
         @Override
@@ -499,7 +501,8 @@ public final class GeminiProvider implements Provider {
 
         @Override
         public ImageResponse readImages(byte[] body, String model) {
-            return Images.readGemini(body, GeminiProvider::mapFinishReason);
+            return Images.readGemini(
+                    readAnswer(body, "image", model), GeminiProvider::mapFinishReason);
         }
 
         @Override
@@ -521,7 +524,8 @@ public final class GeminiProvider implements Provider {
         @Override
         public SpeechResponse readSpeech(
                 @Nullable String contentType, byte[] body, SpeechRequest request) {
-            return HttpSpeechGenerator.readGemini(body, GeminiProvider::mapFinishReason);
+            return HttpSpeechGenerator.readGemini(
+                    readAnswer(body, "speech", request.model()), GeminiProvider::mapFinishReason);
         }
 
         @Override
@@ -871,10 +875,8 @@ public final class GeminiProvider implements Provider {
     }
 
     private static FinishReason mapFinishReason(String raw) {
-        if (raw == null || "STOP".equals(raw)) {
-            return FinishReason.END_TURN;
-        }
         return switch (raw) {
+            case "STOP" -> FinishReason.END_TURN;
             case "MAX_TOKENS", "CONTINUATION" -> FinishReason.MAX_TOKENS;
             case "SAFETY" -> FinishReason.filtered(SafetyCategory.SAFETY);
             case "RECITATION" -> FinishReason.filtered(SafetyCategory.RECITATION);
@@ -1002,10 +1004,6 @@ public final class GeminiProvider implements Provider {
     }
 
     private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
-        Optional<JsonValue.JsonObject> error = obj.getObject("error");
-        if (error.isPresent()) {
-            throw streamError(error.get(), fallbackModel).toException();
-        }
         if (obj.getArray("candidates").isEmpty() && obj.getObject("promptFeedback").isEmpty()) {
             throw AdapterSupport.noAnswer("Gemini", "candidates");
         }
@@ -1138,6 +1136,16 @@ public final class GeminiProvider implements Provider {
         }
         throw new LlmProviderError.Parse("Gemini functionCall.args must be a JSON object")
                 .toException();
+    }
+
+    /** The JSON object of a unary {@code 2xx} body, or the error its {@code error} object is. */
+    private static JsonValue.JsonObject readAnswer(byte[] body, String what, String model) {
+        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, what);
+        Optional<JsonValue.JsonObject> error = answer.getObject("error");
+        if (error.isPresent()) {
+            throw streamError(error.get(), model).toException();
+        }
+        return answer;
     }
 
     /**

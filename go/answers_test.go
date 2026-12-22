@@ -3,6 +3,7 @@ package llmclient
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -216,6 +217,22 @@ var answerCases = []struct {
 	{"a summary whose first part is empty, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":1,\"delta\":\"b\"}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"\"},{\"type\":\"summary_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [thinking |b]"},
 	{"a summary whose last part is empty", "openai", false, `{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":""}]}]}`, "ok end_turn 0/0 [thinking a|]"},
 	{"a summary whose last part is empty, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [thinking a|]"},
+	{"a piece for a call that has ended, while another is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"u\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"},
+	{"a piece for a call that never started, while one is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"},
+	{"a piece for a call that has ended, while a server tool's is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"},
+	{"a piece for a call that never started, while a server tool's is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"},
+	{"a piece when no call is open", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "parse"},
+	{"an empty piece for a call that has ended", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "ok tool_use 0/0 [tool_use t]"},
+	{"a server tool's call and a call, open at once", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "ok tool_use 0/0 [tool_use t, provider_tool]"},
+	{"two server tools' calls, open at once", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"u\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "ok end_turn 0/0 [provider_tool, provider_tool]"},
+	{"a call before an empty text, cut off after it", "anthropic", false, `{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [tool_use t]"},
+	{"a call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"},
+	{"a call before a block of an unknown kind, cut off after it", "anthropic", false, `{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [tool_use t]"},
+	{"a call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"},
+	{"a server tool's call before an empty text, cut off after it", "anthropic", false, `{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [provider_tool]"},
+	{"a server tool's call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"},
+	{"a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, `{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [provider_tool]"},
+	{"a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"},
 }
 
 var answerUUID = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -257,38 +274,45 @@ func describeAnswer(resp *LlmResponse, err error) string {
 		finish["kind"], resp.Usage.InputTokens, resp.Usage.OutputTokens, strings.Join(blocks, ", "), cost)
 }
 
+// answeringProvider is a provider whose server answers every request with the body, or with the events, one a line.
+func answeringProvider(t *testing.T, kind ProviderKind, stream bool, body string) Provider {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !stream {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, body)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for event := range strings.SplitSeq(body, "\n") {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cred, err := NewAPIKeyCredential("k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cred.Close()
+	profile, err := NewProviderProfile(ProviderProfileParams{ID: "loopback", Kind: kind, BaseURL: &srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = provider.Close() })
+	return provider
+}
+
 func TestAnswers(t *testing.T) {
 	for _, tc := range answerCases {
 		t.Run(fmt.Sprintf("%s: %s", tc.kind, tc.name), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if !tc.stream {
-					w.Header().Set("Content-Type", "application/json")
-					_, _ = fmt.Fprint(w, tc.body)
-					return
-				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				for event := range strings.SplitSeq(tc.body, "\n") {
-					_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
-				}
-			}))
-			defer srv.Close()
-			cred, err := NewAPIKeyCredential("k")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer cred.Close()
-			profile, err := NewProviderProfile(ProviderProfileParams{ID: "loopback", Kind: tc.kind, BaseURL: &srv.URL})
-			if err != nil {
-				t.Fatal(err)
-			}
-			provider, err := CreateProvider(profile, cred, DefaultClientOptions())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer provider.Close()
-
+			provider := answeringProvider(t, tc.kind, tc.stream, tc.body)
 			req := LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16}
 			var resp *LlmResponse
+			var err error
 			if tc.stream {
 				var stream *ChunkStream
 				if stream, err = chatOf(t, provider).DispatchStream(t.Context(), req); err == nil {
@@ -298,6 +322,123 @@ func TestAnswers(t *testing.T) {
 				resp, err = chatOf(t, provider).Dispatch(t.Context(), req)
 			}
 			if got := describeAnswer(resp, err); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// callCases are such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk, and
+// what the other operations give.
+var callCases = []struct {
+	name string
+	kind ProviderKind
+	call string
+	body string
+	want string
+}{
+	{"a call whose args are no object, after a text in its event", "gemini", "chunks", "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"},{\"functionCall\":{\"name\":\"f\",\"args\":[1]}}]},\"finishReason\":\"STOP\"}]}", "model_id text_delta parse"},
+	{"a piece when no call is open", "anthropic", "chunks", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "model_id tool_use_start tool_use_stop parse"},
+	{"the citations of a text, when a server tool's call ends beside it", "anthropic", "chunks", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://example.com\",\"title\":\"t\",\"cited_text\":\"c\",\"encrypted_index\":\"e\"}}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "model_id text_delta citation provider_tool message_delta"},
+	{"the citations of a text, when a call starts beside it", "anthropic", "chunks", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://example.com\",\"title\":\"t\",\"cited_text\":\"c\",\"encrypted_index\":\"e\"}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}", "model_id text_delta citation tool_use_start tool_use_stop message_delta"},
+	{"a usage of []", "openai", "chunks", `{"type":"response.completed","response":{"status":"completed","usage":[]}}`, "model_id message_delta"},
+	{"a usage of \"x\"", "openai", "chunks", `{"type":"response.completed","response":{"status":"completed","usage":"x"}}`, "model_id message_delta"},
+	{"a usage of 3", "openai", "chunks", `{"type":"response.completed","response":{"status":"completed","usage":3}}`, "model_id message_delta"},
+	{"a usage of {}", "openai", "chunks", `{"type":"response.completed","response":{"status":"completed","usage":{}}}`, "model_id message_delta+usage"},
+	{"a usage of []", "openai_compatible", "chunks", "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":[]}\n[DONE]", "model_id message_delta"},
+	{"a usage of []", "anthropic", "chunks", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":[]}`, "model_id message_delta"},
+	{"a usageMetadata of []", "gemini", "chunks", `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":[]}`, "model_id message_delta"},
+	{"an error object in a body", "gemini", "embed", `{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}`, "transient 503 UNAVAILABLE: busy"},
+	{"an error object in a body", "gemini", "transcribe", `{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}`, "transient 503 UNAVAILABLE: busy"},
+	{"an error object in a body", "gemini", "generate_image", `{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}`, "transient 503 UNAVAILABLE: busy"},
+	{"an error object in a body", "gemini", "generate_speech", `{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}`, "transient 503 UNAVAILABLE: busy"},
+	{"an empty finishReason", "gemini", "transcribe", `{"candidates":[{"content":{"parts":[{"audioTranscription":{"text":"a"}}]},"finishReason":""}]}`, "parse"},
+	{"a finishReason of STOP", "gemini", "transcribe", `{"candidates":[{"content":{"parts":[{"audioTranscription":{"text":"a"}}]},"finishReason":"STOP"}]}`, "ok"},
+	{"an empty finishReason", "gemini", "generate_image", `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":""}]}`, "parse"},
+	{"a finishReason of STOP", "gemini", "generate_image", `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":"STOP"}]}`, "ok"},
+	{"an empty finishReason", "gemini", "generate_speech", `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":""}]}`, "parse"},
+	{"a finishReason of STOP", "gemini", "generate_speech", `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}`, "ok"},
+	{"an empty finishReason", "gemini", "generate_speech_stream", `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":""}]}`, "audio parse"},
+	{"a finishReason of STOP", "gemini", "generate_speech_stream", `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}`, "audio end"},
+	{"two parts with audio in one event, the second not base64", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}},{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"A!\"}}]},\"finishReason\":\"STOP\"}]}", "audio parse"},
+	{"an error object in a body that is not JSON", "openai_compatible", "generate_speech", `{"error":{"type":"server_error","message":"m"},"x":NaN}`, "parse"},
+	{"an error object in a body", "openai_compatible", "generate_speech", `{"error":{"type":"server_error","message":"m"}}`, "transient 500 server_error: m"},
+}
+
+// describeChunks is the kinds of a stream's chunks, then its error; a message_delta that carries counts says so.
+func describeChunks[C any](t *testing.T, chunks iter.Seq2[C, error], err error) string {
+	t.Helper()
+	if err != nil {
+		return describeAnswer(nil, err)
+	}
+	var kinds []string
+	for chunk, err := range chunks {
+		if err != nil {
+			kinds = append(kinds, describeAnswer(nil, err))
+			break
+		}
+		value, err := asJSONValue(chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields, _ := value.(map[string]any)
+		kind, ok := jsonString(fields, "kind")
+		if !ok {
+			kind, _ = jsonString(fields, "type")
+		}
+		if _, counted := jsonMap(fields, "usage"); counted && kind == "message_delta" {
+			kind += "+usage"
+		}
+		kinds = append(kinds, kind)
+	}
+	return strings.Join(kinds, " ")
+}
+
+func TestCalls(t *testing.T) {
+	outcome := func(err error) string {
+		if err != nil {
+			return describeAnswer(nil, err)
+		}
+		return "ok"
+	}
+	for _, tc := range callCases {
+		t.Run(fmt.Sprintf("%s %s: %s", tc.kind, tc.call, tc.name), func(t *testing.T) {
+			stream := tc.call == "chunks" || tc.call == "generate_speech_stream"
+			provider := answeringProvider(t, tc.kind, stream, tc.body)
+			var got string
+			switch tc.call {
+			case "chunks":
+				req := LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16}
+				chunks, err := chatOf(t, provider).DispatchStream(t.Context(), req)
+				got = describeChunks(t, chunks.All(), err)
+			case "embed":
+				embedder, _ := provider.Embedder()
+				_, err := embedder.Embed(t.Context(), EmbeddingRequest{Model: "m", Inputs: []string{"a"}})
+				got = outcome(err)
+			case "transcribe":
+				transcriber, _ := provider.Transcriber()
+				_, err := transcriber.Transcribe(t.Context(), TranscriptionRequest{
+					Model: "m", Audio: Base64Source{MediaType: "audio/wav", Data: "AAAA"},
+				})
+				got = outcome(err)
+			case "generate_image":
+				generator, _ := provider.ImageGenerator()
+				_, err := generator.GenerateImage(t.Context(), ImageRequest{Model: "m", Prompt: "a"})
+				got = outcome(err)
+			case "generate_speech":
+				generator, _ := provider.SpeechGenerator()
+				_, err := generator.GenerateSpeech(t.Context(), SpeechRequest{Model: "m", Input: "a", Format: SpeechFormatMP3})
+				got = outcome(err)
+			case "generate_speech_stream":
+				generator, _ := provider.SpeechGenerator()
+				chunks, err := generator.GenerateSpeechStream(
+					t.Context(), SpeechRequest{Model: "m", Input: "a", Format: SpeechFormatMP3},
+				)
+				got = describeChunks(t, chunks.All(), err)
+			default:
+				t.Fatalf("unknown call %q", tc.call)
+			}
+			if got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})

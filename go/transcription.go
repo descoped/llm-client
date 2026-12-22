@@ -437,8 +437,8 @@ func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*Transc
 	return resp, nil
 }
 
-func parseGeminiTranscript(raw []byte, _ string) (*TranscriptionResponse, error) {
-	answer, err := readAnswer(raw, "transcription")
+func parseGeminiTranscript(raw []byte, model string) (*TranscriptionResponse, error) {
+	answer, err := readGeminiAnswer(raw, "transcription", model)
 	if err != nil {
 		return nil, err
 	}

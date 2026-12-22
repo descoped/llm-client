@@ -1,7 +1,7 @@
 //! `transcribe` for every adapter that has it (`spec/v0.3.md` §7.3): the pre-flight, the request bodies and
 //! the answer.
 
-use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
+use crate::adapters::gemini::{answer_object, finished_candidate, gemini_token_counts};
 use crate::adapters::multipart::{FilePart, Multipart, form};
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
 use crate::adapters::provider_options::with_options;
@@ -308,7 +308,7 @@ pub(crate) fn parse_gemini(
     raw: &[u8],
     request: &TranscriptionRequest,
 ) -> Result<TranscriptionResponse, LlmProviderError> {
-    let answer = json_object(raw, "transcription")?;
+    let answer = answer_object(raw, "transcription", &request.model)?;
     let candidate = finished_candidate(&answer, "transcript")?;
     let parts = candidate
         .pointer("/content/parts")

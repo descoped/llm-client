@@ -1152,6 +1152,114 @@
       }
     },
     {
+      "id": "wire/speech/err-gemini-without-finish-reason",
+      "description": "An answer without a finishReason is not finished, so it is parse",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav",
+        "voice": "Kore"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello there."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "AUDIO"
+                ],
+                "speechConfig": {
+                  "voiceConfig": {
+                    "prebuiltVoiceConfig": {
+                      "voiceName": "Kore"
+                    }
+                  }
+                },
+                "responseFormat": {
+                  "audio": {
+                    "mimeType": "AUDIO_WAV"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "index": 0,
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "audio/wav",
+                          "data": "UklGRqQVAQBXQVZFZm10IBAAAAABAAEA"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  }
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 4,
+                "totalTokenCount": 36,
+                "candidatesTokenCount": 32,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 4
+                  }
+                ],
+                "candidatesTokensDetails": [
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 32
+                  }
+                ]
+              },
+              "modelVersion": "gemini-3.8-flash-lite-tts",
+              "responseId": "iDMoa87gCuGLkdUPhIHEgAQ"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/speech/err-gemini-no-audio",
       "description": "An answer without audio is parse",
       "mode": "generate_speech",
@@ -3382,6 +3490,88 @@
           {
             "type": "audio",
             "data": "EAABAPP/",
+            "media_type": "audio/l16; rate=24000; channels=1"
+          }
+        ],
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-stream-gemini-without-finish-reason",
+      "description": "A stream that ends before a finishReason is parse, after the audio that came",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            },
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello there."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "AUDIO"
+                ],
+                "responseFormat": {
+                  "audio": {
+                    "mimeType": "AUDIO_L16"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"EAABAPP/\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"wwDSAJJGyUg=\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "speech_chunks": [
+          {
+            "type": "audio",
+            "data": "EAABAPP/wwDSAJJGyUg=",
             "media_type": "audio/l16; rate=24000; channels=1"
           }
         ],

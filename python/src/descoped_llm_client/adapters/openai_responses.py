@@ -1273,7 +1273,7 @@ class _ResponsesStreamTranslator:
         else:
             finish_reason = FinishReasonEndTurn()
         usage_val = resp.get("usage")
-        usage = _parse_responses_usage(usage_val) if usage_val is not None else None
+        usage = _parse_responses_usage(usage_val) if isinstance(usage_val, dict) else None
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
 
 

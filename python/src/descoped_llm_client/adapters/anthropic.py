@@ -22,6 +22,7 @@ from descoped_llm_client.adapters._common import (
     mcp_token,
     merge_counts,
     no_answer,
+    no_open_call,
     non_empty_str,
     rate_limit_reason,
     read_answer,
@@ -808,7 +809,8 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     if called and isinstance(finish_reason, FinishReasonEndTurn):
         finish_reason = FinishReasonToolUse()
     # A call cut off by the token limit: a stream never closes its block (spec §7).
-    if isinstance(finish_reason, FinishReasonMaxTokens) and content and _is_call(content[-1]):
+    last = entries(val.get("content"))[-1:]
+    if isinstance(finish_reason, FinishReasonMaxTokens) and last and _is_call(last[0]):
         content.pop()
     if (container := _container_data(val)) is not None:
         content.append(ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=container))
@@ -867,12 +869,9 @@ def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
     )
 
 
-def _is_call(block: ContentBlock) -> bool:
+def _is_call(block: dict[str, Any]) -> bool:
     """A call whose input comes in pieces: a tool use, or a call of a server tool or MCP tool."""
-    return isinstance(block, ToolUseBlock) or (
-        isinstance(block, ProviderToolBlock)
-        and block.data.get("type") in ("server_tool_use", "mcp_tool_use")
-    )
+    return block.get("type") in ("tool_use", "server_tool_use", "mcp_tool_use")
 
 
 def _is_anthropic_context_overflow(lower: str) -> bool:
@@ -890,20 +889,25 @@ class _AnthropicStreamTranslator:
         self._model = model
         # The `usage` object so far: counts of `message_delta` replace those of `message_start`.
         self._usage: dict[str, Any] = {}
-        self._block_kinds: dict[int, str] = {}
+        # The open calls by index: the tool_use or provider tool block as it started, and the pieces
+        # of its input.
+        self._calls: dict[int, tuple[dict[str, Any], list[str]]] = {}
         self._blocks = StreamBlocks()
-        # The citations of the open text block, which arrive before its text.
-        self._citations: list[Citation] = []
-        # The open provider tool block and the fragments of its input.
-        self._provider_tool: tuple[dict[str, Any], list[str]] | None = None
-        # The input a tool_use block opened with, until a fragment of it comes.
-        self._tool_input: Mapping[str, Any] = {}
+        # The citations not sent yet, by the index of their text block: they arrive before the text
+        # they follow.
+        self._citations: list[tuple[int, Citation]] = []
 
-    def _close_provider_tool(self, chunks: list[StreamingChunk]) -> None:
-        if self._provider_tool is None:
+    def _close_call(
+        self, data: dict[str, Any], fragments: list[str], chunks: list[StreamingChunk]
+    ) -> None:
+        """The end of a call: a tool call's stop, or a server tool's block whole."""
+        if data["type"] == "tool_use":
+            # Without a piece the input is the one the block started with.
+            started = _tool_use_block(data).input
+            if started and not fragments:
+                chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(started)))
+            chunks.append(ToolUseStopChunk())
             return
-        data, fragments = self._provider_tool
-        self._provider_tool = None
         if fragments:
             try:
                 tool_input = _loads_strict_json("".join(fragments))
@@ -962,10 +966,11 @@ class _AnthropicStreamTranslator:
         raw_kind = cb.get("type")
         kind = raw_kind if isinstance(raw_kind, str) else ""
         idx = as_nonneg_int(val.get("index"))
-        self._block_kinds[idx] = kind
+        self._send_citations(chunks)
         # What the start already has comes before the deltas (spec §7).
         if kind == "text":
-            self._citations += citations_in(cb.get("citations"), _parse_citation)
+            citations = citations_in(cb.get("citations"), _parse_citation)
+            self._citations += [(idx, c) for c in citations]
             if (text := non_empty_str(cb.get("text"))) is not None:
                 self._blocks.push(chunks, idx, text)
         elif kind == "thinking":
@@ -975,14 +980,14 @@ class _AnthropicStreamTranslator:
                 chunks.append(ThinkingSignatureChunk(signature=signature))
         elif kind == "tool_use":
             call = _tool_use_block(cb)
-            self._tool_input = call.input
+            self._calls[idx] = (cb, [])
             chunks.append(ToolUseStartChunk(id=call.id, name=call.name, toolset=call.toolset))
         elif kind == "redacted_thinking":
             d = cb.get("data")
             if isinstance(d, str):
                 chunks.append(RedactedThinkingChunk(data=d))
         elif kind in _PROVIDER_TOOL_BLOCKS:
-            self._provider_tool = (cb, [])
+            self._calls[idx] = (cb, [])
 
     def _block_delta(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A piece of the open block: text, a citation, thinking, its signature or tool input."""
@@ -994,7 +999,9 @@ class _AnthropicStreamTranslator:
             if (text := non_empty_str(delta.get("text"))) is not None:
                 self._blocks.push(chunks, as_nonneg_int(val.get("index")), text)
         elif dtype == "citations_delta":
-            self._citations += citations_in([delta.get("citation")], _parse_citation)
+            idx = as_nonneg_int(val.get("index"))
+            citations = citations_in([delta.get("citation")], _parse_citation)
+            self._citations += [(idx, c) for c in citations]
         elif dtype == "thinking_delta":
             if (thinking := non_empty_str(delta.get("thinking"))) is not None:
                 chunks.append(ThinkingDeltaChunk(text=thinking))
@@ -1002,32 +1009,39 @@ class _AnthropicStreamTranslator:
             if (signature := non_empty_str(delta.get("signature"))) is not None:
                 chunks.append(ThinkingSignatureChunk(signature=signature))
         elif dtype == "input_json_delta":
-            self._input_fragment(delta.get("partial_json"), chunks)
+            self._input_fragment(as_nonneg_int(val.get("index")), delta.get("partial_json"), chunks)
 
-    def _input_fragment(self, partial_json: Any, chunks: list[StreamingChunk]) -> None:
-        """A piece of a call's input: the open server tool block keeps it, a call streams it."""
+    def _input_fragment(self, idx: int, partial_json: Any, chunks: list[StreamingChunk]) -> None:
+        """A piece of the input of the open call at ``idx``; a tool call streams it too."""
         fragment = tool_arguments(partial_json)
         if not fragment:
             return
-        if self._provider_tool is not None:
-            self._provider_tool[1].append(fragment)
-        else:
-            self._tool_input = {}
+        call = self._calls.get(idx)
+        if call is None:
+            raise no_open_call()
+        block, fragments = call
+        fragments.append(fragment)
+        if block["type"] == "tool_use":
             chunks.append(ToolUseDeltaChunk(partial_args=fragment))
 
     def _block_stop(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
-        """A block closes: a tool call stops, a text gives its citations, a server tool block its
-        whole call."""
+        """A block closes: the call with its index ends, or a text gives its citations."""
         idx = as_nonneg_int(val.get("index"))
-        if self._block_kinds.pop(idx, None) == "tool_use":
-            if self._tool_input:
-                chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(self._tool_input)))
-                self._tool_input = {}
-            chunks.append(ToolUseStopChunk())
-        if self._blocks.is_open(idx):
-            chunks.extend(CitationChunk(citation=c) for c in self._citations)
-        self._citations = []
-        self._close_provider_tool(chunks)
+        self._send_citations(chunks)
+        self._citations = [held for held in self._citations if held[0] != idx]
+        if (call := self._calls.pop(idx, None)) is not None:
+            self._close_call(*call, chunks)
+
+    def _send_citations(self, chunks: list[StreamingChunk]) -> None:
+        """The citations of the text that is still open, before a block that starts or ends closes
+        it."""
+        held: list[tuple[int, Citation]] = []
+        for idx, citation in self._citations:
+            if self._blocks.is_open(idx):
+                chunks.append(CitationChunk(citation=citation))
+            else:
+                held.append((idx, citation))
+        self._citations = held
 
     def _message_delta(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """The end of the answer: why it stopped, the counts so far and the container that ran

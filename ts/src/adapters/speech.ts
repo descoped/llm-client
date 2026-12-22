@@ -31,8 +31,9 @@ import {
   asRecord,
   entries,
   finishedGeminiCandidate,
+  noAnswer,
+  readGeminiCandidate,
   geminiTokenCounts,
-  jsonAnswer,
   mergeCounts,
   parseVendorBody,
   parseVendorJson,
@@ -301,10 +302,9 @@ function jsonObjectOrUndefined(raw: Uint8Array): Record<string, unknown> | undef
 
 /** Reads an answer of Gemini; `finishReason` maps its reasons (spec §7). */
 export function readGeminiSpeech(
-  raw: Uint8Array,
-  finishReason: (reason: string | undefined) => FinishReason,
+  root: Record<string, unknown>,
+  finishReason: (reason: string) => FinishReason,
 ): SpeechResponse {
-  const root = jsonAnswer(raw, "speech");
   const candidate = finishedGeminiCandidate(root, "speech", finishReason);
   const files = inlineData(candidate);
   const [file] = files;
@@ -383,15 +383,16 @@ export class AudioDecoder implements StreamDecoder<SpeechChunk> {
  */
 export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
   readonly #parser = new SseParser();
-  readonly #finishReason: (reason: string | undefined) => FinishReason;
+  readonly #finishReason: (reason: string) => FinishReason;
   readonly #upstreamError: (error: Record<string, unknown>) => LlmClientError;
   #model: string | undefined;
   /** The counts of `usageMetadata` so far. */
   #usage: Record<string, unknown> = {};
   #heard = false;
+  #finished = false;
 
   constructor(
-    finishReason: (reason: string | undefined) => FinishReason,
+    finishReason: (reason: string) => FinishReason,
     upstreamError: (error: Record<string, unknown>) => LlmClientError,
   ) {
     this.#finishReason = finishReason;
@@ -406,6 +407,9 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     this.#events(this.#parser.finish(), out);
     if (!this.#heard) {
       throw LlmClientError.parse("the answer has no audio");
+    }
+    if (!this.#finished) {
+      throw noAnswer("speech", "finishReason");
     }
     out.push({
       type: "end",
@@ -439,10 +443,12 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
       return;
     }
-    const candidate = finishedGeminiCandidate(root, "speech", this.#finishReason);
-    for (const file of inlineData(candidate)) {
-      const { mediaType, audio } = readAudioPart(file);
-      this.#heard = true;
+    const { candidate, finished } = readGeminiCandidate(root, "speech", this.#finishReason);
+    // An event that fails gives none of its audio (spec §7).
+    const files = inlineData(candidate).map(readAudioPart);
+    this.#finished ||= finished;
+    this.#heard ||= files.length > 0;
+    for (const { mediaType, audio } of files) {
       out.push({ type: "audio", data: audio, media_type: mediaType });
     }
   }

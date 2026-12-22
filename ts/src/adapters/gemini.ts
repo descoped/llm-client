@@ -175,7 +175,8 @@ export class GeminiProvider implements Provider {
         body: geminiEmbeddingBody,
         textTooLong: geminiTextTooLong,
         classifyError: classifyGeminiError,
-        read: parseGeminiEmbeddings,
+        read: (raw, request) =>
+          parseGeminiEmbeddings(geminiAnswer(raw, "embeddings", request.model), request),
       });
       this.transcriber = new HttpTranscriber({
         kind: profile.kind,
@@ -185,7 +186,8 @@ export class GeminiProvider implements Provider {
         headers: () => this.#buildAuthHeaders(),
         body: geminiTranscriptionBody,
         classifyError: classifyGeminiError,
-        read: (raw) => parseGeminiTranscript(raw, mapGeminiFinishReason),
+        read: (raw, { model }) =>
+          parseGeminiTranscript(geminiAnswer(raw, "transcription", model), mapGeminiFinishReason),
       });
       this.imageGenerator = new HttpImageGenerator({
         kind: profile.kind,
@@ -195,7 +197,8 @@ export class GeminiProvider implements Provider {
         headers: () => this.#buildAuthHeaders(),
         body: geminiImageBody,
         classifyError: classifyGeminiError,
-        read: (raw) => readGeminiImages(jsonAnswer(raw, "image"), mapGeminiFinishReason),
+        read: (raw, { model }) =>
+          readGeminiImages(geminiAnswer(raw, "image", model), mapGeminiFinishReason),
       });
       this.speechGenerator = new HttpSpeechGenerator({
         kind: profile.kind,
@@ -205,7 +208,8 @@ export class GeminiProvider implements Provider {
         headers: (stream) => this.#buildSpeechHeaders(stream),
         body: geminiSpeechBody,
         classifyError: classifyGeminiError,
-        read: (raw) => readGeminiSpeech(raw, mapGeminiFinishReason),
+        read: (raw, _contentType, { model }) =>
+          readGeminiSpeech(geminiAnswer(raw, "speech", model), mapGeminiFinishReason),
         decoder: (_contentType, { model }) =>
           new GeminiSpeechDecoder(mapGeminiFinishReason, (error) => geminiStreamError(error, model)),
       });
@@ -239,7 +243,7 @@ export class GeminiProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyGeminiError(resp, request.model),
-      (raw) => parseGeminiBody(jsonAnswer(raw, "Gemini"), request.model),
+      (raw) => parseGeminiBody(geminiAnswer(raw, "Gemini", request.model), request.model),
       (response) => response.usage,
     );
   }
@@ -936,9 +940,8 @@ function segmentSpan(
   return { start: before.count, end: before.count + cited.count };
 }
 
-function mapGeminiFinishReason(raw: string | undefined): FinishReason {
+function mapGeminiFinishReason(raw: string): FinishReason {
   switch (raw) {
-    case undefined:
     case "STOP":
       return { kind: "end_turn" };
     case "MAX_TOKENS":
@@ -1007,19 +1010,20 @@ function callId(fc: Record<string, unknown>, name: string): string {
   return asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
 }
 
+/** The `args` of a `functionCall`: an object, or nothing for an empty one. */
+function callArgs(fc: Record<string, unknown>): JsonObject {
+  const args = fc["args"] ?? {};
+  if (!isPlainObject(args)) {
+    throw LlmClientError.parse("Gemini functionCall.args must be a JSON object");
+  }
+  return args as JsonObject;
+}
+
 /** A `functionCall` part as a call, whose `args` is an object or absent. */
 function parseFunctionCall(fc: Record<string, unknown>, sig: string | undefined): ContentBlock {
   const name = asString(fc["name"]) ?? "";
   const id = callId(fc, name);
-  const rawArgs = fc["args"];
-  let input: JsonObject;
-  if (rawArgs === undefined || rawArgs === null) {
-    input = {};
-  } else if (isPlainObject(rawArgs)) {
-    input = rawArgs as JsonObject;
-  } else {
-    throw LlmClientError.parse("Gemini functionCall.args must be a JSON object");
-  }
+  const input = callArgs(fc);
   return {
     kind: "tool_use",
     id,
@@ -1072,10 +1076,6 @@ function addPiece(content: ContentBlock[], block: ContentBlock, grounding: Groun
 }
 
 function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
-  const error = asRecord(root["error"]);
-  if (error !== undefined) {
-    throw geminiStreamError(error, fallbackModel);
-  }
   if (!Array.isArray(root["candidates"]) && asRecord(root["promptFeedback"]) === undefined) {
     throw noAnswer("Gemini", "candidates");
   }
@@ -1261,8 +1261,7 @@ class GeminiStreamTranslator {
   #functionCall(fc: Record<string, unknown>, sig: string | undefined, chunks: StreamingChunk[]): void {
     const name = asString(fc["name"]) ?? "";
     const id = callId(fc, name);
-    const rawArgs = fc["args"];
-    const argsStr = rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
+    const argsStr = jsonInString(callArgs(fc));
     this.#grounding.closeText();
     chunks.push(
       { kind: "tool_use_start", id, name },
@@ -1271,6 +1270,16 @@ class GeminiStreamTranslator {
       { kind: "tool_use_stop" },
     );
   }
+}
+
+/** The JSON object of a unary `2xx` body, or the error its `error` object is; `what` names the answer. */
+function geminiAnswer(raw: Uint8Array, what: string, model: string): Record<string, unknown> {
+  const root = jsonAnswer(raw, what);
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw geminiStreamError(error, model);
+  }
+  return root;
 }
 
 /**

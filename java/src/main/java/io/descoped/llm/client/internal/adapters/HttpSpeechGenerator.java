@@ -21,6 +21,7 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import java.net.URI;
 import java.net.http.HttpRequest;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -375,11 +376,11 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
      * of the audio, read as {@link #readGemini} reads the part, and the last {@code modelVersion}
      * and the counts of all {@code usageMetadata} are those of the end chunk.
      *
-     * @param finishReason maps Gemini's reasons, {@code null} included
+     * @param finishReason maps Gemini's reasons
      * @param streamError the error of an {@code error} event, from its object
      */
     static HttpEgress.StreamDecoder<SpeechChunk> geminiEvents(
-            Function<@Nullable String, FinishReason> finishReason,
+            Function<String, FinishReason> finishReason,
             Function<JsonValue.JsonObject, LlmProviderError> streamError) {
         return new GeminiSpeechDecoder(finishReason, streamError);
     }
@@ -387,15 +388,16 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     private static final class GeminiSpeechDecoder
             implements HttpEgress.StreamDecoder<SpeechChunk> {
         private final SseParser parser = new SseParser();
-        private final Function<@Nullable String, FinishReason> finishReason;
+        private final Function<String, FinishReason> finishReason;
         private final Function<JsonValue.JsonObject, LlmProviderError> streamError;
         private @Nullable String model;
         private @Nullable SpeechUsage usage;
         private final Map<String, JsonValue> counts = new HashMap<>();
         private boolean heard;
+        private boolean finished;
 
         GeminiSpeechDecoder(
-                Function<@Nullable String, FinishReason> finishReason,
+                Function<String, FinishReason> finishReason,
                 Function<JsonValue.JsonObject, LlmProviderError> streamError) {
             this.finishReason = finishReason;
             this.streamError = streamError;
@@ -423,6 +425,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             read(events, out);
             if (!heard) {
                 throw malformed(NO_AUDIO);
+            }
+            if (!finished) {
+                throw AdapterSupport.noAnswer(OPERATION, "finishReason");
             }
             out.add(new SpeechChunk.End(model, usage));
         }
@@ -465,16 +470,19 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
                 return;
             }
-            JsonValue.JsonObject candidate =
-                    AdapterSupport.finishedGeminiCandidate(answer, OPERATION, finishReason);
-            inlineData(candidate)
+            AdapterSupport.GeminiCandidate candidate =
+                    AdapterSupport.geminiCandidate(answer, OPERATION, finishReason);
+            // An event that fails gives none of its audio (spec §7).
+            List<SpeechChunk> audio = new ArrayList<>();
+            inlineData(candidate.fields())
                     .forEach(
                             file -> {
                                 String mediaType = mediaTypeOf(file);
-                                byte[] audio = audioOf(file);
-                                heard = true;
-                                out.add(new SpeechChunk.Audio(audio, mediaType));
+                                audio.add(new SpeechChunk.Audio(audioOf(file), mediaType));
                             });
+            finished |= candidate.finished();
+            heard |= !audio.isEmpty();
+            out.addAll(audio);
         }
     }
 
@@ -491,11 +499,10 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     /**
      * Reads an answer of Gemini.
      *
-     * @param finishReason maps Gemini's reasons, {@code null} included
+     * @param finishReason maps Gemini's reasons
      */
     static SpeechResponse readGemini(
-            byte[] body, Function<@Nullable String, FinishReason> finishReason) {
-        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, OPERATION);
+            JsonValue.JsonObject answer, Function<String, FinishReason> finishReason) {
         List<JsonValue.JsonObject> files =
                 inlineData(AdapterSupport.finishedGeminiCandidate(answer, OPERATION, finishReason))
                         .toList();

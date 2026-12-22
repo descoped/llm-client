@@ -515,8 +515,8 @@ func (d *audioDecoder) finish() ([]SpeechChunk, error) {
 }
 
 // parseGeminiSpeech reads an answer of Gemini.
-func parseGeminiSpeech(raw []byte) (*SpeechResponse, error) {
-	answer, err := readAnswer(raw, "speech")
+func parseGeminiSpeech(raw []byte, model string) (*SpeechResponse, error) {
+	answer, err := readGeminiAnswer(raw, "speech", model)
 	if err != nil {
 		return nil, err
 	}
@@ -583,6 +583,7 @@ type geminiSpeechDecoder struct {
 	answerModel *string
 	usage       map[string]any
 	heard       bool
+	finished    bool
 }
 
 func newGeminiSpeechDecoder(_ string, req SpeechRequest) chunkDecoder[SpeechChunk] {
@@ -609,12 +610,15 @@ func (d *geminiSpeechDecoder) finish() ([]SpeechChunk, error) {
 	if !d.heard {
 		return out, NewParseError(errNoAudio)
 	}
+	if !d.finished {
+		return out, noAnswer("speech", "finishReason")
+	}
 	usage := geminiSpeechUsage(map[string]any{"usageMetadata": d.usage})
 	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: usage}), nil
 }
 
 // events reads events as an answer of generate_speech is read; an event that the answer's rules refuse ends the
-// stream with that error, after the audio before it.
+// stream with that error, after the audio of the events before it.
 func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 	var out []SpeechChunk
 	for _, ev := range events {
@@ -640,18 +644,21 @@ func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 		if !hasCandidates && !hasFeedback {
 			continue
 		}
-		candidate, err := finishedGeminiCandidate(val, "speech")
+		candidate, finished, err := readGeminiCandidate(val, "speech")
 		if err != nil {
 			return out, err
 		}
+		var pieces []SpeechChunk
 		for _, file := range geminiInlineData(candidate) {
 			mediaType, audio, err := readGeminiAudio(file)
 			if err != nil {
 				return out, err
 			}
-			d.heard = true
-			out = append(out, SpeechAudioChunk{Data: audio, MediaType: mediaType})
+			pieces = append(pieces, SpeechAudioChunk{Data: audio, MediaType: mediaType})
 		}
+		d.finished = d.finished || finished
+		d.heard = d.heard || len(pieces) > 0
+		out = append(out, pieces...)
 	}
 	return out, nil
 }

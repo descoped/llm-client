@@ -58,6 +58,7 @@ import {
   parseVendorBody,
   eventObject,
   jsonAnswer,
+  noOpenCall,
   noAnswer,
   NO_ERROR_MESSAGE,
   mcpToken,
@@ -933,11 +934,10 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
     finishReason = { kind: "tool_use" };
   }
   // A call cut off by the token limit: a stream never closes its block (spec §7).
-  const last = content.at(-1);
+  const lastKind = asRecord(blocks.at(-1))?.["type"];
   if (
     finishReason.kind === "max_tokens" &&
-    (last?.kind === "tool_use" ||
-      (last?.kind === "provider_tool" && SERVER_CALL_BLOCKS.has(last.data["type"])))
+    (lastKind === "tool_use" || SERVER_CALL_BLOCKS.has(lastKind))
   ) {
     content.pop();
   }
@@ -975,13 +975,10 @@ class AnthropicStreamTranslator {
   /** The counts of `usage` so far. */
   #counts: Record<string, unknown> = {};
   readonly #blocks = new StreamBlocks();
-  /** The citations of the open text block, which arrive before its text. */
-  #citations: Citation[] = [];
-  /** The open provider tool block and the joined fragments of its input. */
-  #providerTool: { readonly data: Record<string, unknown>; input: string } | undefined;
-  /** The input a `tool_use` block opened with, until a fragment of it comes. */
-  #toolInput: JsonObject = {};
-  readonly #blockKinds = new Map<number, string>();
+  /** The citations not sent yet, by the index of their text block: they arrive before the text they follow. */
+  #citations: { readonly idx: number; readonly citation: Citation }[] = [];
+  /** The open `tool_use` and provider tool blocks by index: as each started, and the joined pieces of its input. */
+  readonly #calls = new Map<number, { readonly block: Record<string, unknown>; input: string }>();
 
   constructor(model: string) {
     this.#model = model;
@@ -1043,18 +1040,18 @@ class AnthropicStreamTranslator {
     if (cb === undefined) {
       return;
     }
+    this.#sendCitations(chunks);
     const kind = asString(cb["type"]) ?? "";
-    this.#blockKinds.set(idx, kind);
     // What the start already has comes before the deltas (spec §7).
     if (kind === "text") {
-      this.#citations.push(...citationsIn(cb["citations"], parseCitation));
+      this.#holdCitations(idx, cb["citations"]);
       this.#blockDelta(idx, { type: "text_delta", text: cb["text"] }, chunks);
     } else if (kind === "thinking") {
       this.#blockDelta(idx, { type: "thinking_delta", thinking: cb["thinking"] }, chunks);
       this.#blockDelta(idx, { type: "signature_delta", signature: cb["signature"] }, chunks);
     } else if (kind === "tool_use") {
-      const { id, name, input, toolset } = parseToolUse(cb);
-      this.#toolInput = input;
+      const { id, name, toolset } = parseToolUse(cb);
+      this.#calls.set(idx, { block: cb, input: "" });
       chunks.push({
         kind: "tool_use_start",
         id,
@@ -1067,7 +1064,7 @@ class AnthropicStreamTranslator {
         chunks.push({ kind: "redacted_thinking", data: d });
       }
     } else if (PROVIDER_TOOL_BLOCKS.has(kind)) {
-      this.#providerTool = { data: cb, input: "" };
+      this.#calls.set(idx, { block: cb, input: "" });
     }
   }
 
@@ -1090,7 +1087,7 @@ class AnthropicStreamTranslator {
         break;
       }
       case "citations_delta":
-        this.#citations.push(...citationsIn([delta["citation"]], parseCitation));
+        this.#holdCitations(idx, [delta["citation"]]);
         break;
       case "thinking_delta": {
         const t = asNonEmptyString(delta["thinking"]);
@@ -1107,54 +1104,74 @@ class AnthropicStreamTranslator {
         break;
       }
       case "input_json_delta":
-        this.#inputJsonDelta(toolArguments(delta["partial_json"]), chunks);
+        this.#inputJsonDelta(idx, toolArguments(delta["partial_json"]), chunks);
         break;
       default:
         break;
     }
   }
 
-  /** A fragment of a call's input: held for the open provider tool block, else sent on as the caller's tool's arguments. */
-  #inputJsonDelta(partial: string, chunks: StreamingChunk[]): void {
+  /** A piece of the input of the open call at `idx`; that of a caller's tool is sent on too. */
+  #inputJsonDelta(idx: number, partial: string, chunks: StreamingChunk[]): void {
     if (partial === "") {
       return;
     }
-    if (this.#providerTool !== undefined) {
-      this.#providerTool.input += partial;
-    } else {
-      this.#toolInput = {};
+    const call = this.#calls.get(idx);
+    if (call === undefined) {
+      throw noOpenCall();
+    }
+    call.input += partial;
+    if (call.block["type"] === "tool_use") {
       chunks.push({ kind: "tool_use_delta", partial_args: partial });
     }
   }
 
-  /** `content_block_stop`: a tool call ends, a text block's citations follow it, a provider tool block is sent whole. */
-  #contentBlockStop(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
-    const idx = nonNegIntField(root, "index") ?? 0;
-    const kind = this.#blockKinds.get(idx);
-    this.#blockKinds.delete(idx);
-    if (kind === "tool_use") {
-      if (Object.keys(this.#toolInput).length > 0) {
-        chunks.push({ kind: "tool_use_delta", partial_args: jsonInString(this.#toolInput) });
-        this.#toolInput = {};
-      }
-      chunks.push({ kind: "tool_use_stop" });
-    }
-    if (this.#blocks.isOpen(String(idx))) {
-      for (const held of this.#citations) {
-        chunks.push({ kind: "citation", citation: held });
-      }
-    }
-    this.#citations = [];
-    if (this.#providerTool !== undefined) {
-      const { data: block, input } = this.#providerTool;
-      this.#providerTool = undefined;
+  /** The end of a call: a caller's tool's stop, or a provider tool block whole. */
+  #closeCall(block: Record<string, unknown>, input: string, chunks: StreamingChunk[]): void {
+    if (block["type"] !== "tool_use") {
       chunks.push(
         providerToolBlock(
           "anthropic",
           input.length > 0 ? { ...block, input: serverToolInput(input) } : block,
         ),
       );
+      return;
     }
+    // Without a piece the input is the one the block started with.
+    const started = parseToolUse(block).input;
+    if (input === "" && Object.keys(started).length > 0) {
+      chunks.push({ kind: "tool_use_delta", partial_args: jsonInString(started) });
+    }
+    chunks.push({ kind: "tool_use_stop" });
+  }
+
+  /** `content_block_stop`: the call with its index ends, or a text block's citations follow it. */
+  #contentBlockStop(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const idx = nonNegIntField(root, "index") ?? 0;
+    this.#sendCitations(chunks);
+    this.#citations = this.#citations.filter((held) => held.idx !== idx);
+    const call = this.#calls.get(idx);
+    if (call !== undefined) {
+      this.#calls.delete(idx);
+      this.#closeCall(call.block, call.input, chunks);
+    }
+  }
+
+  #holdCitations(idx: number, citations: unknown): void {
+    for (const citation of citationsIn(citations, parseCitation)) {
+      this.#citations.push({ idx, citation });
+    }
+  }
+
+  /** Sends the citations of the text that is still open, before a block that starts or ends closes it. */
+  #sendCitations(chunks: StreamingChunk[]): void {
+    this.#citations = this.#citations.filter(({ idx, citation }) => {
+      const open = this.#blocks.isOpen(String(idx));
+      if (open) {
+        chunks.push({ kind: "citation", citation });
+      }
+      return !open;
+    });
   }
 
   /** `message_delta`: the container, the stop reason and the counts so far. */

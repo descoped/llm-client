@@ -272,7 +272,7 @@ impl Chat for Connection {
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, model),
                 |raw_body| {
-                    let val = json_object(raw_body, "Gemini")?;
+                    let val = answer_object(raw_body, "Gemini", model)?;
                     parse_gemini_body(&val, model)
                 },
                 |response| Some(response.usage),
@@ -444,7 +444,7 @@ impl ImageGenerator for Connection {
                 &CallSpec::generate_image(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, &request.model),
-                images::parse_gemini,
+                |raw_body| images::parse_gemini(raw_body, &request),
                 |response| response.usage.and_then(ImageUsage::tokens),
             )
             .await
@@ -467,7 +467,7 @@ impl SpeechGenerator for Connection {
                 &CallSpec::generate_speech(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, &request.model),
-                speech::parse_gemini,
+                |raw_body| speech::parse_gemini(raw_body, &request),
                 |response| response.usage.and_then(SpeechUsage::tokens),
             )
             .await
@@ -866,26 +866,63 @@ fn mcp_servers(mcp: &Mcp) -> Result<Value, LlmProviderError> {
     Ok(json!({ "mcpServers": servers }))
 }
 
-/// The first candidate of a complete answer, or the error that says why there is none. `what` names the answer.
+/// The JSON object of a unary `2xx` body about `what`, or the error its `error` object is.
+pub(super) fn answer_object(
+    raw: &[u8],
+    what: &str,
+    model: &str,
+) -> Result<Value, LlmProviderError> {
+    let answer = json_object(raw, what)?;
+    match answer.get("error").and_then(Value::as_object) {
+        Some(err) => Err(stream_error(err, model)),
+        None => Ok(answer),
+    }
+}
+
+/// The first candidate of an answer or of a stream's event, and whether it says that it is finished;
+/// or the error that says why there is none. `what` names the answer.
+pub(super) fn read_candidate<'a>(
+    answer: &'a Value,
+    what: &str,
+) -> Result<(&'a Value, bool), LlmProviderError> {
+    let candidate = answer.pointer("/candidates/0");
+    let reason = match candidate {
+        Some(candidate) => {
+            non_empty(candidate, "finishReason").map(|reason| map_gemini_finish_reason(&reason))
+        }
+        None => block_reason(answer),
+    };
+    match &reason {
+        Some(FinishReason::Filtered { reason }) => {
+            return Err(LlmProviderError::Filtered {
+                reason: reason.clone(),
+            });
+        }
+        Some(FinishReason::MaxTokens) => {
+            return Err(LlmProviderError::parse(format!(
+                "the {what} is cut off at the model's output limit"
+            )));
+        }
+        Some(
+            FinishReason::EndTurn
+            | FinishReason::ToolUse
+            | FinishReason::StopSequence
+            | FinishReason::Paused,
+        )
+        | None => {}
+    }
+    let candidate = candidate.ok_or_else(|| no_answer(what, "candidate"))?;
+    Ok((candidate, reason.is_some()))
+}
+
+/// The first candidate of a complete answer; one without a `finishReason` is not finished (spec §7).
 pub(super) fn finished_candidate<'a>(
     answer: &'a Value,
     what: &str,
 ) -> Result<&'a Value, LlmProviderError> {
-    let candidate = answer.pointer("/candidates/0");
-    let reason = candidate.map_or_else(
-        || answer.pointer("/promptFeedback/blockReason"),
-        |c| c.get("finishReason"),
-    );
-    match map_gemini_finish_reason(reason.and_then(Value::as_str)) {
-        FinishReason::Filtered { reason } => Err(LlmProviderError::Filtered { reason }),
-        FinishReason::MaxTokens => Err(LlmProviderError::parse(format!(
-            "the {what} is cut off at the model's output limit"
-        ))),
-        FinishReason::EndTurn
-        | FinishReason::ToolUse
-        | FinishReason::StopSequence
-        | FinishReason::Paused => candidate
-            .ok_or_else(|| LlmProviderError::parse(format!("the {what} answer has no candidate"))),
+    match read_candidate(answer, what)? {
+        (candidate, true) => Ok(candidate),
+        (_, false) => Err(no_answer(what, "finishReason")),
     }
 }
 
@@ -930,29 +967,29 @@ pub(super) fn gemini_token_counts(answer: &Value) -> (Option<u64>, Option<u64>) 
     )
 }
 
-fn map_gemini_finish_reason(raw: Option<&str>) -> FinishReason {
+fn map_gemini_finish_reason(raw: &str) -> FinishReason {
     match raw {
-        None | Some("STOP") => FinishReason::EndTurn,
-        Some("MAX_TOKENS" | "CONTINUATION") => FinishReason::MaxTokens,
-        Some("SAFETY") => FinishReason::Filtered {
+        "STOP" => FinishReason::EndTurn,
+        "MAX_TOKENS" | "CONTINUATION" => FinishReason::MaxTokens,
+        "SAFETY" => FinishReason::Filtered {
             reason: SafetyCategory::Safety,
         },
-        Some("RECITATION") => FinishReason::Filtered {
+        "RECITATION" => FinishReason::Filtered {
             reason: SafetyCategory::Recitation,
         },
-        Some("BLOCKLIST") => FinishReason::Filtered {
+        "BLOCKLIST" => FinishReason::Filtered {
             reason: SafetyCategory::Blocklist,
         },
-        Some("PROHIBITED_CONTENT") => FinishReason::Filtered {
+        "PROHIBITED_CONTENT" => FinishReason::Filtered {
             reason: SafetyCategory::ProhibitedContent,
         },
-        Some("SPII") => FinishReason::Filtered {
+        "SPII" => FinishReason::Filtered {
             reason: SafetyCategory::SensitivePii,
         },
-        Some("MALFORMED_FUNCTION_CALL") => FinishReason::Filtered {
+        "MALFORMED_FUNCTION_CALL" => FinishReason::Filtered {
             reason: SafetyCategory::MalformedToolCall,
         },
-        Some(other) => FinishReason::Filtered {
+        other => FinishReason::Filtered {
             reason: SafetyCategory::Other {
                 reason: other.to_string(),
             },
@@ -1134,16 +1171,24 @@ impl Grounding {
     }
 }
 
+/// The `args` of a `functionCall`: an object, or nothing for an empty one.
+fn call_args(call: &Map<String, Value>) -> Result<Map<String, Value>, LlmProviderError> {
+    match call.get("args") {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::Object(args)) => Ok(args.clone()),
+        Some(_) => Err(LlmProviderError::parse(
+            "Gemini functionCall.args must be a JSON object",
+        )),
+    }
+}
+
 /// Why Gemini blocked a prompt that it gave no candidate for, when it says so.
 fn block_reason(val: &Value) -> Option<FinishReason> {
     let reason = non_empty(val.get("promptFeedback")?, "blockReason")?;
-    Some(map_gemini_finish_reason(Some(&reason)))
+    Some(map_gemini_finish_reason(&reason))
 }
 
 fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, LlmProviderError> {
-    if let Some(err) = val.get("error").and_then(Value::as_object) {
-        return Err(stream_error(err, fallback_model));
-    }
     let model_id = val
         .get("modelVersion")
         .and_then(Value::as_str)
@@ -1220,15 +1265,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
                     .filter(|s| !s.is_empty())
                     .map(ToOwned::to_owned)
                     .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
-                let input = match fc.get("args") {
-                    None | Some(Value::Null) => Map::new(),
-                    Some(Value::Object(m)) => m.clone(),
-                    _ => {
-                        return Err(LlmProviderError::parse(
-                            "Gemini functionCall.args must be a JSON object",
-                        ));
-                    }
-                };
+                let input = call_args(fc)?;
                 content.push(ContentBlock::ToolUse {
                     id,
                     name,
@@ -1270,7 +1307,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
 
     let finish =
         non_empty(cand, "finishReason").ok_or_else(|| no_answer("Gemini", "finishReason"))?;
-    let mut finish_reason = map_gemini_finish_reason(Some(&finish));
+    let mut finish_reason = map_gemini_finish_reason(&finish);
     if saw_tool_call && matches!(finish_reason, FinishReason::EndTurn) {
         finish_reason = FinishReason::ToolUse;
     }
@@ -1332,10 +1369,7 @@ impl GeminiStreamTranslator {
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
-            let args_str = match fc.get("args") {
-                None | Some(Value::Null) => "{}".to_string(),
-                Some(v) => canonical_json(v.clone()),
-            };
+            let args_str = canonical_json(call_args(fc)?);
             self.grounding.close_text();
             chunks.push(StreamingChunk::ToolUseStart {
                 id,
@@ -1416,7 +1450,7 @@ impl GeminiStreamTranslator {
             }
             self.grounding.add(cand);
             if let Some(fr) = non_empty(cand, "finishReason") {
-                finish_reason = Some(map_gemini_finish_reason(Some(&fr)));
+                finish_reason = Some(map_gemini_finish_reason(&fr));
                 let citations = self.grounding.citations();
                 chunks.extend(
                     citations

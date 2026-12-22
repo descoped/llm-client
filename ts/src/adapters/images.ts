@@ -313,7 +313,7 @@ export function readOpenAiImages(root: Record<string, unknown>): ImageResponse {
 /** The images in an answer of Gemini; `finishReason` maps its reasons (spec §7). */
 export function readGeminiImages(
   root: Record<string, unknown>,
-  finishReason: (reason: string | undefined) => FinishReason,
+  finishReason: (reason: string) => FinishReason,
 ): ImageResponse {
   const candidate = finishedGeminiCandidate(root, "image", finishReason);
   const images = entries(asRecord(candidate["content"])?.["parts"])

@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.StreamSupport;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
@@ -115,8 +116,16 @@ final class Embeddings {
         }
     }
 
-    static EmbeddingResponse parseGemini(byte[] body, EmbeddingRequest request) {
+    /** @param upstreamError the error of an {@code error} object, from that object */
+    static EmbeddingResponse parseGemini(
+            byte[] body,
+            EmbeddingRequest request,
+            Function<JsonValue.JsonObject, LlmProviderError> upstreamError) {
         JacksonBridge.Apart answer = readAnswer(body, "embeddings");
+        Optional<JsonValue.JsonObject> error = answer.rest().getObject("error");
+        if (error.isPresent()) {
+            throw upstreamError.apply(error.get()).toException();
+        }
         return new EmbeddingResponse(
                 vectorsInOrder(answer.taken(), "values", request),
                 null,
