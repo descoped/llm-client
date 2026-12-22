@@ -1981,6 +1981,76 @@
       "now_epoch_s": 1797712923,
       "body": "{\"error\": {\"code\": 429, \"message\": \"Rate limit exceeded\", \"metadata\": {\"error_type\": \"rate_limit_exceeded\"}}}",
       "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/construct-negative-max-retries",
+      "description": "A negative max_retries is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "max_retries": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-backoff-base",
+      "description": "A negative backoff_base is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "backoff_base_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-backoff-ceiling",
+      "description": "A negative backoff_ceiling is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "backoff_ceiling_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-max-retry-after",
+      "description": "A negative max_retry_after is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "max_retry_after_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-max-elapsed",
+      "description": "A negative max_elapsed is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "max_elapsed_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-budget-retry-cost",
+      "description": "A negative budget_retry_cost is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "budget_retry_cost": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-budget-success-credit",
+      "description": "A negative budget_success_credit is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "budget_success_credit": -1
+      },
+      "expected": "configuration"
     }
   ]
 }

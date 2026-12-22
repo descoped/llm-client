@@ -95,7 +95,16 @@
         "vectors/credential/accept-absent-system-one-loopback",
         "vectors/credential/accept-system-one-api-key",
         "vectors/credential/accept-system-one-oauth-bearer",
-        "vectors/credential/reject-system-one-gcp-adc"
+        "vectors/credential/reject-system-one-gcp-adc",
+        "vectors/credential/reject-empty-api-key",
+        "vectors/credential/reject-empty-oauth-bearer",
+        "vectors/credential/reject-empty-gcp-adc-access-token",
+        "vectors/credential/reject-gcp-adc-project-empty",
+        "vectors/credential/reject-gcp-adc-project-leading-hyphen",
+        "vectors/credential/reject-gcp-adc-location-64-characters",
+        "vectors/client-options/reject-multiline-openrouter-referer",
+        "vectors/client-options/reject-blank-openrouter-title",
+        "vectors/client-options/reject-non-ascii-openrouter-title"
       ]
     },
     {
@@ -286,7 +295,21 @@
         "vectors/profile/err-invalid-base-url-idna-label-cut-short",
         "vectors/profile/err-invalid-base-url-idna-label-out-of-range",
         "vectors/profile/err-invalid-base-url-idna-label-not-a-digit",
-        "vectors/profile/valid-idna-labels"
+        "vectors/profile/valid-idna-labels",
+        "vectors/profile/valid-null-optional-fields",
+        "vectors/profile/err-wrong-type-id",
+        "vectors/profile/err-wrong-type-kind",
+        "vectors/profile/err-wrong-type-base-url",
+        "vectors/profile/err-wrong-type-api-version",
+        "vectors/profile/err-wrong-type-deployment",
+        "vectors/profile/err-wrong-type-serves",
+        "vectors/profile/err-wrong-type-serves-entry",
+        "vectors/profile/err-wrong-type-default-model",
+        "vectors/profile/err-wrong-type-default-reasoning",
+        "vectors/profile/valid-port-1",
+        "vectors/profile/err-port-65536",
+        "vectors/profile/valid-scheme-in-capitals",
+        "vectors/profile/err-http-in-capitals-not-loopback"
       ]
     },
     {
@@ -397,7 +420,8 @@
         "vectors/request/err-web-search-max-uses-above-bound",
         "vectors/request/err-web-fetch-max-uses-above-bound",
         "vectors/request/err-web-fetch-max-content-tokens-above-bound",
-        "vectors/request/err-file-search-max-results-above-bound"
+        "vectors/request/err-file-search-max-results-above-bound",
+        "vectors/request/err-max-tokens-negative"
       ]
     },
     {
@@ -463,7 +487,9 @@
         "vectors/limiter/transient-only-frees",
         "vectors/limiter/default-starts-at-max-limit",
         "vectors/limiter/construct-max-limit-below-default-initial",
-        "vectors/limiter/construct-limit-one-below-default-min"
+        "vectors/limiter/construct-limit-one-below-default-min",
+        "vectors/limiter/construct-negative-max-pause",
+        "vectors/limiter/construct-negative-max-queue-wait"
       ]
     },
     {
@@ -569,7 +595,14 @@
         "vectors/retry/hint-openrouter-free-model-reset",
         "vectors/retry/hint-openrouter-new-account-reset",
         "vectors/retry/hint-openrouter-reset-passed-none",
-        "vectors/retry/hint-openrouter-no-reset-none"
+        "vectors/retry/hint-openrouter-no-reset-none",
+        "vectors/retry/construct-negative-max-retries",
+        "vectors/retry/construct-negative-backoff-base",
+        "vectors/retry/construct-negative-backoff-ceiling",
+        "vectors/retry/construct-negative-max-retry-after",
+        "vectors/retry/construct-negative-max-elapsed",
+        "vectors/retry/construct-negative-budget-retry-cost",
+        "vectors/retry/construct-negative-budget-success-credit"
       ]
     },
     {
@@ -2140,6 +2173,51 @@
       "case": "vectors/retry/construct-resilient-budget-negative",
       "languages": ["rust"],
       "reason": "The budget parameters are unsigned integers, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-max-retries",
+      "languages": ["rust"],
+      "reason": "The parameter is an unsigned integer, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-backoff-base",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-backoff-ceiling",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-max-retry-after",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-max-elapsed",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-budget-retry-cost",
+      "languages": ["rust"],
+      "reason": "The parameter is an unsigned integer, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-budget-success-credit",
+      "languages": ["rust"],
+      "reason": "The parameter is an unsigned integer, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/limiter/construct-negative-max-pause",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/limiter/construct-negative-max-queue-wait",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
     },
     {
       "case": "vectors/safe-headers/del-and-control-rendered",

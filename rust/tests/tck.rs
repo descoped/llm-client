@@ -684,16 +684,7 @@ fn run_retry_vectors(
             }
             "decide_sequence" => decide_sequence_matches(&id, case),
             "construct_policy" => {
-                // The budget parameters are `u32`: a negative one cannot be written.
-                let params = [
-                    "budget_capacity",
-                    "budget_retry_cost",
-                    "budget_success_credit",
-                ];
-                if params
-                    .iter()
-                    .any(|p| case["policy"][p].as_i64().is_some_and(|n| n < 0))
-                {
+                if has_negative(&case["policy"]) {
                     not_applicable.push(id);
                     continue;
                 }
@@ -735,6 +726,15 @@ fn decide_sequence_matches(id: &str, case: &Value) -> bool {
         }
     }
     ok
+}
+
+/// Whether a parameter is a negative integer. Counts are `u32` and times are `Duration`: it cannot be written.
+fn has_negative(params: &Value) -> bool {
+    params
+        .as_object()
+        .unwrap()
+        .values()
+        .any(|v| v.as_i64().is_some_and(|n| n < 0))
 }
 
 fn duration_ms(params: &Value, name: &str) -> Option<Duration> {
@@ -976,12 +976,21 @@ fn outcome_from(v: &Value) -> AttemptOutcome {
     }
 }
 
-fn run_limiter_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+fn run_limiter_vectors(
+    root: &Path,
+    passed: &mut Vec<String>,
+    failed: &mut Vec<String>,
+    not_applicable: &mut Vec<String>,
+) {
     let doc = load_json(&root.join("tck/vectors/limiter-aimd.json"));
     for case in doc["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap().to_string();
         let result = match case["operation"].as_str().unwrap() {
             "construct_aimd" => {
+                if has_negative(&case["limiter"]) {
+                    not_applicable.push(id);
+                    continue;
+                }
                 let got = match AimdCore::new(aimd_params_from(&case["limiter"])) {
                     Ok(_) => "ok",
                     Err(LlmProviderError::Configuration { .. }) => "configuration",
@@ -2583,7 +2592,7 @@ async fn tck_conformance_100_percent() {
     run_aggregator_vectors(&root, &mut passed, &mut failed);
     run_schema_vectors(&root, &mut passed, &mut failed);
     run_retry_vectors(&root, &mut passed, &mut failed, &mut not_applicable);
-    run_limiter_vectors(&root, &mut passed, &mut failed);
+    run_limiter_vectors(&root, &mut passed, &mut failed, &mut not_applicable);
     run_safe_header_vectors(&root, &mut passed, &mut failed, &mut not_applicable);
     run_cassette_vectors(&root, &mut passed, &mut failed);
     run_request_decoding_vectors(&root, &mut passed, &mut failed);
