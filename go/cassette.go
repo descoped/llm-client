@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -282,6 +283,10 @@ func compareUTF16(a, b string) int {
 
 // RequestDigest computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest.
 func RequestDigest(req LlmRequest) (string, error) {
+	// RFC 8785 takes I-JSON, whose text is well-formed.
+	if !wellFormedText(reflect.ValueOf(req), map[visit]bool{}) {
+		return "", NewInternalError("request text is not well-formed Unicode")
+	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return "", NewInternalError(fmt.Sprintf("serialize request failed: %v", err))

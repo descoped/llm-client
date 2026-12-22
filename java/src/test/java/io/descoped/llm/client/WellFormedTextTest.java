@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
@@ -145,6 +146,8 @@ class WellFormedTextTest {
     void aRecorderRefusesWithTheErrorOfItsProvider() {
         try (Provider recorder = new RecordingProvider(LlmProviders.openaiCompatible(CLOSED))) {
             LlmRequest req = request("m", Message.user(LONE));
+            assertInstanceOf(
+                    LlmProviderError.Internal.class, errorOf(() -> JcsCanonicalizer.requestDigest(req)));
             Chat chat = recorder.chat().orElseThrow();
             assertInstanceOf(LlmProviderError.Configuration.class, errorOf(() -> chat.dispatch(req)));
             CancellationToken cancelled = CancellationToken.create();

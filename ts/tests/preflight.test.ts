@@ -9,6 +9,7 @@ import {
   preflightCheck,
   type Provider,
   RecordingProvider,
+  requestDigest,
   type Sampling,
   toolResultBlock,
   userMessage,
@@ -152,6 +153,7 @@ it("refuses through a recorder what the provider refuses, with the same error", 
   const request = { model: "m", messages: [userMessage("hi")], max_tokens: 16 };
   const lone = [userMessage("a\ud800b")];
   for (const refused of [{ sampling: { temperature: Number.NaN } }, { messages: lone }]) {
+    expect(() => requestDigest(createRequest({ ...request, ...refused }))).toThrow("internal");
     const call = recorder.chat!.dispatch(createRequest({ ...request, ...refused }));
     await expect(call).rejects.toMatchObject({ kind: "configuration" });
     const cancelled = recorder.chat!.dispatch(

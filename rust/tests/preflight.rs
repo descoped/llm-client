@@ -4,7 +4,7 @@
 use descoped_llm_client::{
     CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, Provider, ProviderTool,
     RecordingProvider, Sampling, WebFetch, WebSearch, anthropic, openai_compatible,
-    preflight_check,
+    preflight_check, request_digest,
 };
 
 #[test]
@@ -153,6 +153,10 @@ async fn a_recorder_refuses_with_the_error_of_its_provider() {
     let chat = recorder.chat().expect("a chat provider");
     let mut request = LlmRequest::new("m", vec![Message::user("hi")], 16);
     request.sampling.temperature = Some(f64::NAN);
+    assert!(matches!(
+        request_digest(&request),
+        Err(LlmProviderError::Internal { .. })
+    ));
     let err = chat
         .dispatch(request.clone(), &CancellationToken::new())
         .await

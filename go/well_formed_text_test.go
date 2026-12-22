@@ -337,6 +337,9 @@ func TestARecorderRefusesWithTheErrorOfItsProvider(t *testing.T) {
 		if _, err := chatOf(t, recorder).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindConfiguration {
 			t.Errorf("%s: got %v", name, err)
 		}
+		if digest, err := RequestDigest(req); errorKind(t, err) != ErrKindInternal {
+			t.Errorf("%s: a digest %q, got %v", name, digest, err)
+		}
 		if _, err := chatOf(t, recorder).Dispatch(cancelled, req); errorKind(t, err) != ErrKindCancelled {
 			t.Errorf("%s, cancelled: got %v", name, err)
 		}
