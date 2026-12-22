@@ -112,6 +112,7 @@ func isPrintableASCIILine(v string) bool {
 }
 
 func (o ClientOptions) withDefaults() ClientOptions {
+	o.OpenRouterReferer, o.OpenRouterTitle = copyOf(o.OpenRouterReferer), copyOf(o.OpenRouterTitle)
 	if o.ConnectTimeout <= 0 {
 		o.ConnectTimeout = DefaultConnectTimeout
 	}

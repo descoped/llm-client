@@ -738,8 +738,6 @@ func chatFilePart(b DocumentBlock, dialect chatDialect) (map[string]any, error) 
 	return map[string]any{"type": "file", "file": file}, nil
 }
 
-// buildChatBody builds the wire request. reasoningField is the profile's: the message field that takes
-// reasoning text back, or nil to send none. OpenRouter's is its own.
 // openRouterTool is a tool OpenRouter runs; no other Chat Completions provider advertises one
 // (spec §7). OpenRouter ignores a parameter it does not know, and names the blocked domains of its
 // search differently.
@@ -771,6 +769,8 @@ func parseChatAnnotation(annotation map[string]any) (Citation, bool) {
 	return urlCitation(source)
 }
 
+// buildChatBody builds the wire request. reasoningField is the profile's: the message field that takes
+// reasoning text back, or nil to send none. OpenRouter's is its own.
 func buildChatBody(
 	req LlmRequest,
 	stream bool,

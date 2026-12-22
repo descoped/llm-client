@@ -240,7 +240,7 @@ class LlmProviderError(Exception):
         return cls(InternalErrorDetail(detail=detail))
 
 
-# --- Closed ProfileError variants (9) ---
+# --- Closed ProfileError variants ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,7 +318,7 @@ def _format_profile_error(detail: ProfileErrorDetail) -> str:
 
 
 class ProfileError(Exception):
-    """Closed 9-variant profile validation error."""
+    """Closed profile validation error."""
 
     def __init__(self, detail: ProfileErrorDetail) -> None:
         self.detail: ProfileErrorDetail = detail
