@@ -28,8 +28,8 @@ TypeScript OpenTelemetry
 Python OpenTelemetry
 Java OpenTelemetry
 Go OpenTelemetry"
-# The first client whose attempt event names its provider, and in Go the first whose observer gets the caller's
-# context: every OpenTelemetry package requires the client from this version on.
+# The first client that has every name the OpenTelemetry observers use: every OpenTelemetry package requires the client
+# from this version on. It moves to the released version when an observer starts to use a name older clients lack.
 client_floor=0.2.0
 failed=false
 
@@ -119,6 +119,20 @@ floor otel/java/pom.xml \
   "$(sed -n 's/.*<llm-client.version>\(.*\)<\/llm-client.version>.*/\1/p' otel/java/pom.xml)" "$client_floor"
 floor otel/go/go.mod \
   "$(awk '$1 == "github.com/descoped/llm-client/go" && $2 ~ /^v/ { print $2; exit }' otel/go/go.mod)" "v$client_floor"
+# The lowest client has every name the observers use. Go's observer states them as llmclient.<Name>, and the five
+# observers name the same operations and provider kinds, so its names stand for all. A floor that is the release itself
+# has no tag yet and is the client beside the packages, which CI tests them with.
+if [[ "$client_floor" != "$version" ]]; then
+  if ! git rev-parse -q --verify "refs/tags/v$client_floor^{commit}" > /dev/null; then
+    fail "the tag v$client_floor is not in this clone: fetch the tags"
+  else
+    lowest="$(git grep -hwoE '[A-Z][A-Za-z0-9]*' "v$client_floor" -- 'go/*.go' ':!go/*_test.go' | sort -u)"
+    used="$(command grep -oE 'llmclient\.[A-Z][A-Za-z0-9]*' otel/go/observer.go | sed 's/^llmclient\.//' | sort -u)"
+    missing="$(comm -23 <(echo "$used") <(echo "$lowest") | tr '\n' ' ')"
+    [[ -z "$missing" ]] ||
+      fail "the OpenTelemetry observers use names the client $client_floor lacks: ${missing% }. Raise client_floor"
+  fi
+fi
 # A package never requires a client newer than the release that publishes it.
 IFS=. read -r -a have <<< "$version"
 IFS=. read -r -a need <<< "$client_floor"
