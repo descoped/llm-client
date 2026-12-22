@@ -6,9 +6,8 @@ name: Documentation site
 # repository variable PAGES_PUBLISH is 'true' (set with `gh variable set PAGES_PUBLISH --body true` once Pages is on):
 # until then every run only builds the site and checks its links.
 #
-# On a pull request, also one that changes the specification the pages link to, it builds the site and checks its
-# links without publishing: the check that Renovate's automerge
-# of the site's npm updates waits for.
+# On a pull request, also one that changes a file outside docs/ that the pages link to, it builds the site and checks its
+# links without publishing: the check that Renovate's automerge of the site's npm updates waits for.
 on:
   push:
     branches: [main]
@@ -21,7 +20,11 @@ on:
     paths:
       - 'docs/**'
       - 'site/**'
-      - 'spec/v*.md'
+      - 'spec/**'
+      - 'otel/**/*.md'
+      - 'tck/README.md'
+      - 'CHANGELOG.md'
+      - 'RELEASING.md'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 

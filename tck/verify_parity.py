@@ -434,9 +434,12 @@ def validate_reports(
         except ValueError as exc:
             errors.append(str(exc))
             continue
+        if not isinstance(rep, dict):
+            errors.append(f"{rp}: a report is a JSON object")
+            continue
         lang = str(rep.get("language"))
         if rp.name != f"tck-report-{lang}.json":
-            errors.append(f"{rp}: a report of {lang!r} is named tck-report-{lang}.json")
+            errors.append(f"{rp}: a report of {lang!r} must be named tck-report-{lang}.json")
         if lang in seen:
             errors.append(f"{rp}: {seen[lang]} is a report of {lang!r} too")
         seen[lang] = rp
