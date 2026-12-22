@@ -63,8 +63,8 @@ Reasoning output is represented by dedicated `ContentBlock` variants alongside `
 
 Later Claude models leave the `text` of a `thinking` block empty unless the request asks for it. Ask with
 [`provider_options`](requests.md#provider-options): `{"thinking": {"display": "summarized"}}` when `reasoning` is set,
-or `{"thinking": {"type": "adaptive", "display": "summarized"}}` when it is unset. A Claude model
-without adaptive thinking answers the second form with a `400`. There is no `thinking` block when Claude answers without
+or `{"thinking": {"type": "adaptive", "display": "summarized"}}` when it is unset. A Claude model without
+adaptive thinking answers the second form with a `400`. There is no `thinking` block when Claude answers without
 thinking.
 
 `response.thinking` concatenates all `thinking` block `text` fields in wire order and excludes `redacted_thinking`.
