@@ -893,8 +893,9 @@ class _AnthropicStreamTranslator:
         # of its input.
         self._calls: dict[int, tuple[dict[str, Any], list[str]]] = {}
         self._blocks = StreamBlocks()
-        # The citations of the open text block, which arrive before its text.
-        self._citations: list[Citation] = []
+        # The citations not sent yet, by the index of their text block: they arrive before the text
+        # they follow.
+        self._citations: list[tuple[int, Citation]] = []
 
     def _close_call(
         self, data: dict[str, Any], fragments: list[str], chunks: list[StreamingChunk]
@@ -965,9 +966,11 @@ class _AnthropicStreamTranslator:
         raw_kind = cb.get("type")
         kind = raw_kind if isinstance(raw_kind, str) else ""
         idx = as_nonneg_int(val.get("index"))
+        self._send_citations(chunks)
         # What the start already has comes before the deltas (spec §7).
         if kind == "text":
-            self._citations += citations_in(cb.get("citations"), _parse_citation)
+            citations = citations_in(cb.get("citations"), _parse_citation)
+            self._citations += [(idx, c) for c in citations]
             if (text := non_empty_str(cb.get("text"))) is not None:
                 self._blocks.push(chunks, idx, text)
         elif kind == "thinking":
@@ -996,7 +999,9 @@ class _AnthropicStreamTranslator:
             if (text := non_empty_str(delta.get("text"))) is not None:
                 self._blocks.push(chunks, as_nonneg_int(val.get("index")), text)
         elif dtype == "citations_delta":
-            self._citations += citations_in([delta.get("citation")], _parse_citation)
+            idx = as_nonneg_int(val.get("index"))
+            citations = citations_in([delta.get("citation")], _parse_citation)
+            self._citations += [(idx, c) for c in citations]
         elif dtype == "thinking_delta":
             if (thinking := non_empty_str(delta.get("thinking"))) is not None:
                 chunks.append(ThinkingDeltaChunk(text=thinking))
@@ -1022,11 +1027,21 @@ class _AnthropicStreamTranslator:
     def _block_stop(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A block closes: the call with its index ends, or a text gives its citations."""
         idx = as_nonneg_int(val.get("index"))
+        self._send_citations(chunks)
+        self._citations = [held for held in self._citations if held[0] != idx]
         if (call := self._calls.pop(idx, None)) is not None:
             self._close_call(*call, chunks)
-        if self._blocks.is_open(idx):
-            chunks.extend(CitationChunk(citation=c) for c in self._citations)
-        self._citations = []
+
+    def _send_citations(self, chunks: list[StreamingChunk]) -> None:
+        """The citations of the text that is still open, before a block that starts or ends closes
+        it."""
+        held: list[tuple[int, Citation]] = []
+        for idx, citation in self._citations:
+            if self._blocks.is_open(idx):
+                chunks.append(CitationChunk(citation=citation))
+            else:
+                held.append((idx, citation))
+        self._citations = held
 
     def _message_delta(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """The end of the answer: why it stopped, the counts so far and the container that ran

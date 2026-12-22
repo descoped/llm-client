@@ -177,6 +177,8 @@ All notable changes to `descoped/llm-client` are documented here.
     vendors leave the field out only of an answer that is not finished.
   - An Anthropic call that is followed by an empty text or an unknown block in an answer that ends at `max_tokens` is
     kept in `dispatch` too. It was taken for the call that was cut off.
+  - The citations of an Anthropic text are kept on a stream when another block starts or ends beside it. They were
+    dropped.
   - Gemini's `args` of a call that are not an object are `parse` on a stream too, as in Java. The other languages passed
     them on as the call's arguments.
   - An Anthropic answer with a tool call whose `stop_reason` is `end_turn` ends as `tool_use` in `dispatch` too.

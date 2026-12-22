@@ -998,8 +998,11 @@ public final class AnthropicProvider implements Provider {
         private final Map<Long, OpenCall> calls = new HashMap<>();
 
         private final StreamBlocks<Long> blocks = new StreamBlocks<>();
-        /** The citations of the open text block, which arrive before its text. */
-        private final List<Citation> citations = new ArrayList<>();
+        /** The citations not sent yet: they arrive before the text they follow. */
+        private final List<HeldCitation> citations = new ArrayList<>();
+
+        /** A citation of the text block at {@code idx}. */
+        private record HeldCitation(long idx, Citation citation) {}
 
         /** An open call: its block as it started, and the joined pieces of its input. */
         private record OpenCall(JsonValue.JsonObject block, StringBuilder input) {
@@ -1096,11 +1099,11 @@ public final class AnthropicProvider implements Provider {
         /** {@code content_block_start}: a tool call or a redacted thinking starts or is whole. */
         private void blockStart(long idx, JsonValue.JsonObject cb, List<StreamingChunk> chunks) {
             String kind = cb.getString("type").orElse("");
+            sendCitations(chunks);
             // What the start already has comes before the deltas (spec §7).
             if ("text".equals(kind)) {
-                citations.addAll(
-                        AdapterSupport.citations(
-                                cb, "citations", AnthropicProvider::parseCitation));
+                AdapterSupport.citations(cb, "citations", AnthropicProvider::parseCitation)
+                        .forEach(c -> citations.add(new HeldCitation(idx, c)));
                 AdapterSupport.nonEmpty(cb, "text")
                         .ifPresent(t -> blocks.push(chunks, idx, t));
             } else if (THINKING.equals(kind)) {
@@ -1136,7 +1139,7 @@ public final class AnthropicProvider implements Provider {
                 case "citations_delta" ->
                         delta.getObject("citation")
                                 .flatMap(AnthropicProvider::parseCitation)
-                                .ifPresent(citations::add);
+                                .ifPresent(c -> citations.add(new HeldCitation(idx, c)));
                 case "thinking_delta" ->
                         delta.getString(THINKING)
                                 .filter(t -> !t.isEmpty())
@@ -1174,16 +1177,27 @@ public final class AnthropicProvider implements Provider {
 
         /** {@code content_block_stop}: the call with its index ends, or a text gets its citations. */
         private void blockStop(long idx, List<StreamingChunk> chunks) {
+            sendCitations(chunks);
+            citations.removeIf(held -> held.idx() == idx);
             OpenCall call = calls.remove(idx);
             if (call != null) {
                 closeCall(call, chunks);
             }
-            if (blocks.isOpen(idx)) {
-                for (Citation citation : citations) {
-                    chunks.add(new StreamingChunk.CitationChunk(citation));
-                }
-            }
-            citations.clear();
+        }
+
+        /**
+         * Sends the citations of the text that is still open, before a block that starts or ends
+         * closes it.
+         */
+        private void sendCitations(List<StreamingChunk> chunks) {
+            citations.removeIf(
+                    held -> {
+                        boolean open = blocks.isOpen(held.idx());
+                        if (open) {
+                            chunks.add(new StreamingChunk.CitationChunk(held.citation()));
+                        }
+                        return open;
+                    });
         }
 
         /** {@code message_delta}: the container, the finish reason and the usage so far. */

@@ -975,8 +975,8 @@ class AnthropicStreamTranslator {
   /** The counts of `usage` so far. */
   #counts: Record<string, unknown> = {};
   readonly #blocks = new StreamBlocks();
-  /** The citations of the open text block, which arrive before its text. */
-  #citations: Citation[] = [];
+  /** The citations not sent yet, by the index of their text block: they arrive before the text they follow. */
+  #citations: { readonly idx: number; readonly citation: Citation }[] = [];
   /** The open `tool_use` and provider tool blocks by index: as each started, and the joined pieces of its input. */
   readonly #calls = new Map<number, { readonly block: Record<string, unknown>; input: string }>();
 
@@ -1040,10 +1040,11 @@ class AnthropicStreamTranslator {
     if (cb === undefined) {
       return;
     }
+    this.#sendCitations(chunks);
     const kind = asString(cb["type"]) ?? "";
     // What the start already has comes before the deltas (spec §7).
     if (kind === "text") {
-      this.#citations.push(...citationsIn(cb["citations"], parseCitation));
+      this.#holdCitations(idx, cb["citations"]);
       this.#blockDelta(idx, { type: "text_delta", text: cb["text"] }, chunks);
     } else if (kind === "thinking") {
       this.#blockDelta(idx, { type: "thinking_delta", thinking: cb["thinking"] }, chunks);
@@ -1086,7 +1087,7 @@ class AnthropicStreamTranslator {
         break;
       }
       case "citations_delta":
-        this.#citations.push(...citationsIn([delta["citation"]], parseCitation));
+        this.#holdCitations(idx, [delta["citation"]]);
         break;
       case "thinking_delta": {
         const t = asNonEmptyString(delta["thinking"]);
@@ -1147,17 +1148,30 @@ class AnthropicStreamTranslator {
   /** `content_block_stop`: the call with its index ends, or a text block's citations follow it. */
   #contentBlockStop(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const idx = nonNegIntField(root, "index") ?? 0;
+    this.#sendCitations(chunks);
+    this.#citations = this.#citations.filter((held) => held.idx !== idx);
     const call = this.#calls.get(idx);
     if (call !== undefined) {
       this.#calls.delete(idx);
       this.#closeCall(call.block, call.input, chunks);
     }
-    if (this.#blocks.isOpen(String(idx))) {
-      for (const held of this.#citations) {
-        chunks.push({ kind: "citation", citation: held });
-      }
+  }
+
+  #holdCitations(idx: number, citations: unknown): void {
+    for (const citation of citationsIn(citations, parseCitation)) {
+      this.#citations.push({ idx, citation });
     }
-    this.#citations = [];
+  }
+
+  /** Sends the citations of the text that is still open, before a block that starts or ends closes it. */
+  #sendCitations(chunks: StreamingChunk[]): void {
+    this.#citations = this.#citations.filter(({ idx, citation }) => {
+      const open = this.#blocks.isOpen(String(idx));
+      if (open) {
+        chunks.push({ kind: "citation", citation });
+      }
+      return !open;
+    });
   }
 
   /** `message_delta`: the container, the stop reason and the counts so far. */

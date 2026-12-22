@@ -1093,8 +1093,8 @@ struct AnthropicStreamTranslator {
     /// The open calls by the index of their block.
     calls: BTreeMap<u64, OpenCall>,
     blocks: StreamBlocks<u64>,
-    /// The citations of the open text block, which arrive before its text.
-    citations: Vec<Citation>,
+    /// The citations not sent yet, by the index of their text block: they arrive before the text they follow.
+    citations: Vec<(u64, Citation)>,
 }
 
 impl AnthropicStreamTranslator {
@@ -1106,12 +1106,13 @@ impl AnthropicStreamTranslator {
     ) -> Result<(), LlmProviderError> {
         let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
         if let Some(cb) = val.get("content_block") {
+            self.send_citations(chunks);
             let kind = cb.get("type").and_then(Value::as_str).unwrap_or("");
             match kind {
                 "text" => {
                     let citations = cb.get("citations").and_then(Value::as_array);
-                    self.citations
-                        .extend(citations.into_iter().flatten().filter_map(parse_citation));
+                    let citations = citations.into_iter().flatten().filter_map(parse_citation);
+                    self.citations.extend(citations.map(|c| (idx, c)));
                     if let Some(text) = non_empty(cb, "text") {
                         self.blocks.push(chunks, idx, &text);
                     }
@@ -1160,6 +1161,18 @@ impl AnthropicStreamTranslator {
         Ok(())
     }
 
+    /// Sends the citations of the text that is still open, before a block that starts or ends closes it.
+    fn send_citations(&mut self, chunks: &mut Vec<StreamingChunk>) {
+        let (open, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.citations)
+            .into_iter()
+            .partition(|(idx, _)| self.blocks.is_open(idx));
+        self.citations = held;
+        chunks.extend(
+            open.into_iter()
+                .map(|(_, citation)| StreamingChunk::Citation { citation }),
+        );
+    }
+
     fn open_call(&mut self, idx: u64, block: &Value) {
         if let Some(block) = block.as_object() {
             let call = OpenCall {
@@ -1187,8 +1200,8 @@ impl AnthropicStreamTranslator {
                     }
                 }
                 Some("citations_delta") => {
-                    self.citations
-                        .extend(delta.get("citation").and_then(parse_citation));
+                    let citation = delta.get("citation").and_then(parse_citation);
+                    self.citations.extend(citation.map(|c| (idx, c)));
                 }
                 Some("thinking_delta") => {
                     if let Some(t) = delta.get("thinking").and_then(Value::as_str)
@@ -1258,16 +1271,10 @@ impl AnthropicStreamTranslator {
             "content_block_delta" => self.block_delta(&val, &mut chunks)?,
             "content_block_stop" => {
                 let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
+                self.send_citations(&mut chunks);
+                self.citations.retain(|(of, _)| *of != idx);
                 if let Some(call) = self.calls.remove(&idx) {
                     call.close(&mut chunks)?;
-                }
-                let citations = std::mem::take(&mut self.citations);
-                if self.blocks.is_open(&idx) {
-                    chunks.extend(
-                        citations
-                            .into_iter()
-                            .map(|citation| StreamingChunk::Citation { citation }),
-                    );
                 }
             }
             "message_delta" => {

@@ -1091,6 +1091,12 @@ func (c *anthropicOpenCall) end() ([]StreamingChunk, error) {
 	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: string(args)}, ToolUseStopChunk{}}, nil
 }
 
+// anthropicHeldCitation is a citation of the text block at idx.
+type anthropicHeldCitation struct {
+	idx      uint64
+	citation Citation
+}
+
 type anthropicStreamTranslator struct {
 	model string
 	// usage holds the counts so far: those of message_delta replace those before them.
@@ -1098,8 +1104,8 @@ type anthropicStreamTranslator struct {
 	// calls holds the open calls by the index of their block.
 	calls  map[uint64]*anthropicOpenCall
 	blocks streamBlocks
-	// citations are those of the open text block, which arrive before its text.
-	citations []Citation
+	// citations are those not sent yet: they arrive before the text they follow.
+	citations []anthropicHeldCitation
 }
 
 func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -1163,11 +1169,13 @@ func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) ([]Str
 		return nil, nil
 	}
 	kind, _ := jsonString(cb, "type")
-	var chunks []StreamingChunk
+	chunks := t.sendCitations(nil)
 	switch kind {
 	// What the start already has comes before the deltas (spec §7).
 	case "text":
-		t.citations = append(t.citations, citationsIn(cb, "citations", parseAnthropicCitation)...)
+		for _, citation := range citationsIn(cb, "citations", parseAnthropicCitation) {
+			t.citations = append(t.citations, anthropicHeldCitation{idx, citation})
+		}
 		if text := nonEmptyString(cb, "text"); text != nil {
 			chunks = t.blocks.push(chunks, textBlockKey{idx}, *text)
 		}
@@ -1215,7 +1223,8 @@ func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) ([]Str
 	case "citations_delta":
 		location, _ := jsonMap(delta, "citation")
 		if citation, ok := parseAnthropicCitation(location); ok {
-			t.citations = append(t.citations, citation)
+			idx, _ := jsonUint64(val, "index")
+			t.citations = append(t.citations, anthropicHeldCitation{idx, citation})
 		}
 	case "thinking_delta":
 		if text, ok := jsonString(delta, "thinking"); ok && text != "" {
@@ -1252,22 +1261,30 @@ func (t *anthropicStreamTranslator) inputJSONDelta(idx uint64, delta map[string]
 
 // contentBlockStop closes a block: the call with its index ends, or a text block gives its citations.
 func (t *anthropicStreamTranslator) contentBlockStop(val map[string]any) ([]StreamingChunk, error) {
-	var chunks []StreamingChunk
 	idx, _ := jsonUint64(val, "index")
+	chunks := t.sendCitations(nil)
+	t.citations = slices.DeleteFunc(t.citations, func(held anthropicHeldCitation) bool { return held.idx == idx })
 	if call, open := t.calls[idx]; open {
 		delete(t.calls, idx)
-		var err error
-		if chunks, err = call.end(); err != nil {
+		ended, err := call.end()
+		if err != nil {
 			return nil, err
 		}
+		chunks = append(chunks, ended...)
 	}
-	if t.blocks.isOpen(textBlockKey{idx}) {
-		for _, citation := range t.citations {
-			chunks = append(chunks, CitationChunk{Citation: citation})
-		}
-	}
-	t.citations = nil
 	return chunks, nil
+}
+
+// sendCitations adds the citations of the text that is still open, before a block that starts or ends closes it.
+func (t *anthropicStreamTranslator) sendCitations(chunks []StreamingChunk) []StreamingChunk {
+	t.citations = slices.DeleteFunc(t.citations, func(held anthropicHeldCitation) bool {
+		open := t.blocks.isOpen(textBlockKey{held.idx})
+		if open {
+			chunks = append(chunks, CitationChunk{Citation: held.citation})
+		}
+		return open
+	})
+	return chunks
 }
 
 // messageDelta tells the container, why the answer ended, and the counts so far.
