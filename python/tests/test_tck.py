@@ -1188,9 +1188,8 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
                 assert reason.value == exp_err["reason"], (
                     f"reason mismatch: got {reason.value!r}, exp {exp_err['reason']!r}"
                 )
-            if "retry_after_seconds" in exp_err:
-                exp_ras = exp_err["retry_after_seconds"]
-                assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
+            exp_ras = exp_err.get("retry_after_seconds")
+            assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
         case _:
             pass
 

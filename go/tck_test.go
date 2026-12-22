@@ -2162,8 +2162,9 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 		if err := sameExpectedErrorString(expErr, "reason", string(pe.RateLimitReason)); err != nil {
 			return err
 		}
-		if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok && (pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec) {
-			return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
+		wantSec, stated := jsonUint64(expErr, "retry_after_seconds")
+		if stated != (pe.RetryAfterSeconds != nil) || stated && *pe.RetryAfterSeconds != wantSec {
+			return fmt.Errorf("retry_after_seconds mismatch: got %v, stated %v: %d", pe.RetryAfterSeconds, stated, wantSec)
 		}
 	case ErrKindCancelled, ErrKindConfiguration, ErrKindParse, ErrKindHTTP, ErrKindInternal:
 		// The kind is all a case states of these.

@@ -1140,8 +1140,8 @@
         "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
-      "client_options": { "awaiting_response_ms": 2000, "stream_idle_ms": 5000, "cancel_after_ms": 100 },
-      "pause_after_first_chunk_ms": 300,
+      "client_options": { "awaiting_response_ms": 2000, "stream_idle_ms": 5000, "cancel_after_ms": 1000 },
+      "pause_after_first_chunk_ms": 1500,
       "request": {
         "model": "gpt-6.2-sol",
         "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Sixty" }] }],
@@ -1241,7 +1241,7 @@
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
         "unary_deadline_ms": 5000,
-        "cancel_after_ms": 80
+        "cancel_after_ms": 500
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -1798,7 +1798,7 @@
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
         "unary_deadline_ms": 5000,
-        "cancel_after_ms": 80
+        "cancel_after_ms": 1000
       },
       "request": {
         "model": "gpt-6.2-sol",

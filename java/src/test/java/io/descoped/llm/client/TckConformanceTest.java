@@ -1930,7 +1930,7 @@ final class TckConformanceTest {
                                 "models[" + i + "].id mismatch: got '" + actual.id() + "', exp '" + expId + "'");
                     }
                     String expDisplayName = expM.getString("display_name").orElse(null);
-                    if (!java.util.Objects.equals(actual.displayName(), expDisplayName)) {
+                    if (!Objects.equals(actual.displayName(), expDisplayName)) {
                         throw new AssertionError(
                                 "models["
                                         + i
@@ -1940,7 +1940,7 @@ final class TckConformanceTest {
                                         + expDisplayName);
                     }
                     Long expContextWindow = expM.getLong("context_window").orElse(null);
-                    if (!java.util.Objects.equals(actual.contextWindow(), expContextWindow)) {
+                    if (!Objects.equals(actual.contextWindow(), expContextWindow)) {
                         throw new AssertionError(
                                 "models["
                                         + i
@@ -1950,7 +1950,7 @@ final class TckConformanceTest {
                                         + expContextWindow);
                     }
                     Long expMaxOutput = expM.getLong("max_output").orElse(null);
-                    if (!java.util.Objects.equals(actual.maxOutput(), expMaxOutput)) {
+                    if (!Objects.equals(actual.maxOutput(), expMaxOutput)) {
                         throw new AssertionError(
                                 "models["
                                         + i
@@ -2899,7 +2899,7 @@ final class TckConformanceTest {
                                                 .map(v -> v.asString().orElseThrow())
                                                 .toList())
                         .orElseGet(() -> expected.getBoolean(field).orElse(null));
-        if (!java.util.Objects.equals(actual, want)) {
+        if (!Objects.equals(actual, want)) {
             throw new AssertionError(
                     "models[" + index + "]." + field + " mismatch: got " + actual + ", exp " + want);
         }
@@ -2967,10 +2967,10 @@ final class TckConformanceTest {
                 if (r.isPresent() && !reason.wireValue().equals(r.get())) {
                     throw new AssertionError("reason mismatch: got " + reason + ", exp " + r.get());
                 }
-                Optional<Long> s = expErr.getLong("retry_after_seconds");
-                if (s.isPresent() && !s.get().equals(secs)) {
+                Long s = expErr.getLong("retry_after_seconds").orElse(null);
+                if (!Objects.equals(s, secs)) {
                     throw new AssertionError(
-                            "retry_after_seconds mismatch: got " + secs + ", exp " + s.get());
+                            "retry_after_seconds mismatch: got " + secs + ", exp " + s);
                 }
             }
             case LlmProviderError.Cancelled _,

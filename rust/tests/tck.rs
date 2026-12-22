@@ -2240,11 +2240,10 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
             {
                 return Err(format!("reason mismatch: got {reason:?}, exp {r}"));
             }
-            if let Some(s) = exp_err.get("retry_after_seconds").and_then(Value::as_u64)
-                && *retry_after_seconds != Some(s)
-            {
+            let expected = exp_err.get("retry_after_seconds").and_then(Value::as_u64);
+            if *retry_after_seconds != expected {
                 return Err(format!(
-                    "retry_after_seconds mismatch: got {retry_after_seconds:?}, exp Some({s})"
+                    "retry_after_seconds mismatch: got {retry_after_seconds:?}, exp {expected:?}"
                 ));
             }
         }

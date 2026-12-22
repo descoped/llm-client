@@ -2295,12 +2295,9 @@ async function executeWireScenario(
         if (typeof expErr["reason"] === "string" && e.reason !== expErr["reason"]) {
           throw new Error(`reason mismatch: got ${e.reason}, exp ${expErr["reason"]}`);
         }
-        if (
-          typeof expErr["retry_after_seconds"] === "number" &&
-          e.retry_after_seconds !== expErr["retry_after_seconds"]
-        ) {
+        if (e.retry_after_seconds !== expErr["retry_after_seconds"]) {
           throw new Error(
-            `retry_after_seconds mismatch: got ${String(e.retry_after_seconds)}, exp ${expErr["retry_after_seconds"]}`,
+            `retry_after_seconds mismatch: got ${String(e.retry_after_seconds)}, exp ${String(expErr["retry_after_seconds"])}`,
           );
         }
         break;
