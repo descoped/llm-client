@@ -3,7 +3,7 @@
   "cases": [
     {
       "id": "vectors/safe-headers/allowlist-exact-and-prefix",
-      "description": "The four exact names and the two prefixes are captured, matched case-insensitively and reported lowercase",
+      "description": "Exact names and both prefixes are captured, matched case-insensitively and reported lowercase",
       "operation": "capture_safe_headers",
       "headers": [
         ["Retry-After", "7"],
