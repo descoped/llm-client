@@ -1225,7 +1225,10 @@ public final class OpenAiChatProvider implements Provider {
                 obj.getArray("choices")
                         .filter(arr -> !arr.isEmpty())
                         .flatMap(arr -> arr.get(0).asObject());
-        String rawFinish = choiceOpt.flatMap(c -> c.getString("finish_reason")).orElse(null);
+        String rawFinish = choiceOpt
+                        .flatMap(c -> c.getString("finish_reason"))
+                        .filter(s -> !s.isEmpty())
+                        .orElse(null);
         boolean isCutOff = endsMidCall(rawFinish);
 
         if (choiceOpt.isPresent()) {
@@ -1638,7 +1641,8 @@ public final class OpenAiChatProvider implements Provider {
                     }
                 }
 
-                Optional<String> frOpt = choice.getString("finish_reason");
+                Optional<String> frOpt =
+                        choice.getString("finish_reason").filter(s -> !s.isEmpty());
                 if (frOpt.isPresent()) {
                     FinishReason fr =
                             sawRefusal

@@ -75,6 +75,10 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Rust, TypeScript and Java:** a `400` from an OpenAI-compatible server whose body is JSON but not an object, such as
   a bare string, is `status` with its text, as in Python and Go, also when the text names a context length. It was
   `context_exceeded`.
+- An empty `finish_reason` from a Chat Completions server counts as absent
+  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)). In Rust, TypeScript, Python
+  and Java it ended a streamed tool call, so arguments that came in a later chunk were lost and the call had an empty
+  input. In all five languages a whole answer with one was `filtered`.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

@@ -1410,7 +1410,8 @@ fn parse_chat_body(
         .and_then(|c| c.first());
     let raw_finish_reason = choice
         .and_then(|c| c.get("finish_reason"))
-        .and_then(Value::as_str);
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
     let is_cut_off = raw_finish_reason.is_some_and(ends_mid_call);
 
     if let Some(ch) = choice
@@ -1765,6 +1766,7 @@ impl ChatStreamTranslator {
         if let Some(fr_str) = choice
             .and_then(|c| c.get("finish_reason"))
             .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
         {
             self.finish(fr_str, &mut chunks)?;
         }
