@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Cross-provider JSON Schema dialect validator ({@code spec/v0.3.md} §5.2) and OpenAI strict tool
@@ -69,6 +70,24 @@ public final class SchemaValidator {
 
     private static final Set<String> OPENAI_ANY_KEYS =
             Set.of("type", "description", "enum", "const", "anyOf", "$ref", "$defs");
+
+    private static final Set<String> OPENAI_NUMBER_KEYS =
+            Set.of("multipleOf", "maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum");
+
+    /** The keywords OpenAI's strict subset allows besides those of any type, by type. */
+    private static final Map<String, Set<String>> OPENAI_TYPE_KEYS =
+            Map.of(
+                    "object", Set.of("properties", "required", "additionalProperties"),
+                    "array", Set.of("items", "minItems", "maxItems"),
+                    "string", Set.of("minLength", "maxLength", "pattern", "format"),
+                    "number", OPENAI_NUMBER_KEYS,
+                    "integer", OPENAI_NUMBER_KEYS);
+
+    /** The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written. */
+    private static final int MAX_STRICT_OBJECT_LEVELS = 10;
+
+    private static final Pattern LOOKAROUND = Pattern.compile("\\(\\?<?[=!]");
+    private static final String DEFS_PREFIX = "#/$defs/";
 
     private SchemaValidator() {}
 
@@ -147,106 +166,112 @@ public final class SchemaValidator {
         if (!"object".equals(root.getString("type").orElse(null)) || root.containsKey("anyOf")) {
             return false;
         }
-        return checkOpenAiStrictNode(schema);
+        return isStrictNode(root, root.getObject("$defs").orElse(JsonValue.emptyObject()), 0);
     }
 
-    private static boolean checkOpenAiStrictNode(JsonValue node) {
-        Optional<JsonValue.JsonObject> objOpt = node.asObject();
-        if (objOpt.isEmpty()) {
+    /** Whether a node and all below it are in OpenAI's strict subset; {@code level} counts the objects around it. */
+    private static boolean isStrictNode(JsonValue node, JsonValue.JsonObject definitions, int level) {
+        if (!(node instanceof JsonValue.JsonObject obj)) {
             return false;
         }
-        JsonValue.JsonObject obj = objOpt.get();
-        String ty = obj.getString("type").orElse(null);
-
-        for (String key : obj.fields().keySet()) {
-            boolean allowed = OPENAI_ANY_KEYS.contains(key);
-            if (!allowed && ty != null) {
-                allowed =
-                        switch (ty) {
-                            case "object" ->
-                                    key.equals("properties")
-                                            || key.equals("required")
-                                            || key.equals("additionalProperties");
-                            case "array" ->
-                                    key.equals("items")
-                                            || key.equals("minItems")
-                                            || key.equals("maxItems");
-                            case "string" -> key.equals("pattern") || key.equals("format");
-                            case "number", "integer" ->
-                                    key.equals("multipleOf")
-                                            || key.equals("maximum")
-                                            || key.equals("exclusiveMaximum")
-                                            || key.equals("minimum")
-                                            || key.equals("exclusiveMinimum");
-                            default -> false;
-                        };
-            }
-            if (!allowed) {
-                return false;
-            }
+        JsonValue ref = obj.get("$ref");
+        if (ref != null) {
+            return obj.fields().size() == 1 && isStrictRef(ref, definitions);
         }
-
-        if (obj.containsKey("format")) {
-            String fmt = obj.getString("format").orElse(null);
-            if (fmt == null || !OPENAI_STRICT_FORMATS.contains(fmt)) {
-                return false;
-            }
-        }
-
-        if ("object".equals(ty)) {
-            if (!Boolean.FALSE.equals(obj.getBoolean("additionalProperties").orElse(null))) {
-                return false;
-            }
-            Optional<JsonValue.JsonObject> propsOpt = obj.getObject("properties");
-            if (propsOpt.isPresent() && !propsOpt.get().isEmpty()) {
-                Optional<JsonValue.JsonArray> reqArrOpt = obj.getArray("required");
-                if (reqArrOpt.isEmpty()) {
-                    return false;
-                }
-                Set<String> req = new HashSet<>();
-                for (JsonValue item : reqArrOpt.get().elements()) {
-                    item.asString().ifPresent(req::add);
-                }
-                for (Map.Entry<String, JsonValue> entry : propsOpt.get().fields().entrySet()) {
-                    if (!req.contains(entry.getKey()) || !checkOpenAiStrictNode(entry.getValue())) {
-                        return false;
-                    }
-                }
-            }
-        }
-
-        JsonValue items = obj.get("items");
-        if (items != null && (items.asObject().isEmpty() || !checkOpenAiStrictNode(items))) {
+        Optional<List<String>> named = strictTypes(obj);
+        if (named.isEmpty()) {
             return false;
         }
-
-        JsonValue anyOf = obj.get("anyOf");
-        if (anyOf != null) {
-            Optional<JsonValue.JsonArray> arrOpt = anyOf.asArray();
-            if (arrOpt.isEmpty()) {
-                return false;
-            }
-            for (JsonValue branch : arrOpt.get().elements()) {
-                if (!checkOpenAiStrictNode(branch)) {
-                    return false;
-                }
-            }
+        List<String> types = named.get();
+        if (types.isEmpty() && !obj.containsKey("enum") && !obj.containsKey("anyOf")) {
+            return false;
         }
-
-        JsonValue defs = obj.get("$defs");
-        if (defs != null) {
-            Optional<JsonValue.JsonObject> mapOpt = defs.asObject();
-            if (mapOpt.isEmpty()) {
-                return false;
-            }
-            for (JsonValue defVal : mapOpt.get().fields().values()) {
-                if (!checkOpenAiStrictNode(defVal)) {
-                    return false;
-                }
-            }
+        if (types.contains("array") && !obj.containsKey("items")) {
+            return false;
         }
+        boolean isObject = types.contains("object");
+        int own = isObject ? level + 1 : level;
+        if (isObject && (own > MAX_STRICT_OBJECT_LEVELS || !isStrictObject(obj))) {
+            return false;
+        }
+        return obj.fields().entrySet().stream()
+                .allMatch(
+                        field ->
+                                isStrictKeyword(types, field.getKey())
+                                        && isStrictValue(field.getKey(), field.getValue(), definitions, own));
+    }
 
-        return true;
+    /** The types a node names, none when it has no {@code type}; empty for a {@code type} OpenAI refuses. */
+    private static Optional<List<String>> strictTypes(JsonValue.JsonObject node) {
+        JsonValue type = node.get("type");
+        if (type == null) {
+            return Optional.of(List.of());
+        }
+        List<JsonValue> names = type instanceof JsonValue.JsonArray list ? list.elements() : List.of(type);
+        List<String> types = names.stream().flatMap(name -> name.asString().stream()).distinct().toList();
+        boolean known = types.size() == names.size() && ALLOWED_TYPES.containsAll(types);
+        return known && !types.isEmpty() ? Optional.of(types) : Optional.empty();
+    }
+
+    /** Whether OpenAI allows a keyword in a strict node that has one of {@code types}. */
+    private static boolean isStrictKeyword(List<String> types, String key) {
+        return OPENAI_ANY_KEYS.contains(key)
+                || types.stream().anyMatch(type -> OPENAI_TYPE_KEYS.getOrDefault(type, Set.of()).contains(key));
+    }
+
+    /** Whether the strict mode takes the value of a keyword; {@code level} counts the objects around it. */
+    private static boolean isStrictValue(
+            String key, JsonValue value, JsonValue.JsonObject definitions, int level) {
+        return switch (key) {
+            case "enum" ->
+                    value instanceof JsonValue.JsonArray values
+                            && !values.elements().isEmpty()
+                            && values.elements().stream()
+                                    .noneMatch(v -> v.asObject().isPresent() || v.asArray().isPresent());
+            case "format" -> value.asString().filter(OPENAI_STRICT_FORMATS::contains).isPresent();
+            case "pattern" -> value.asString().filter(p -> !LOOKAROUND.matcher(p).find()).isPresent();
+            case "items" -> isStrictNode(value, definitions, level);
+            case "anyOf" ->
+                    value instanceof JsonValue.JsonArray branches
+                            && !branches.elements().isEmpty()
+                            && branches.elements().stream().allMatch(b -> isStrictNode(b, definitions, level));
+            case "properties" ->
+                    value instanceof JsonValue.JsonObject props
+                            && props.fields().values().stream().allMatch(p -> isStrictNode(p, definitions, level));
+            case "$defs" ->
+                    value instanceof JsonValue.JsonObject defs
+                            && defs.fields().values().stream().allMatch(d -> isStrictNode(d, definitions, 0));
+            default -> true;
+        };
+    }
+
+    /** Whether an object is closed and requires exactly the properties it has. */
+    private static boolean isStrictObject(JsonValue.JsonObject obj) {
+        Optional<JsonValue.JsonObject> props = obj.getObject("properties");
+        if (props.isEmpty() || obj.getBoolean("additionalProperties").orElse(true)) {
+            return false;
+        }
+        Set<String> names = props.get().fields().keySet();
+        JsonValue required = obj.get("required");
+        if (required == null) {
+            return names.isEmpty();
+        }
+        if (!(required instanceof JsonValue.JsonArray list) || list.elements().size() != names.size()) {
+            return false;
+        }
+        Set<String> distinct = new HashSet<>();
+        list.elements().forEach(name -> name.asString().ifPresent(distinct::add));
+        return distinct.equals(names);
+    }
+
+    /** Whether a {@code $ref} is the root or a definition of the root, by its name as written. */
+    private static boolean isStrictRef(JsonValue ref, JsonValue.JsonObject definitions) {
+        String target = ref.asString().orElse("");
+        if (!target.startsWith(DEFS_PREFIX)) {
+            return target.equals("#");
+        }
+        String name = target.substring(DEFS_PREFIX.length());
+        return name.indexOf('/') < 0 && name.indexOf('~') < 0 && definitions.containsKey(name);
     }
 
     private static Optional<DialectViolation> walkDialect(

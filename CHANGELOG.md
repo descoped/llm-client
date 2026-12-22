@@ -95,6 +95,12 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a tool whose `strict` is unset is sent to OpenAI with `strict: true` only when OpenAI takes its
+  schema. `is_strict_conformant` said yes to an object that may be null and is not closed, an array without `items`, a
+  property without a type, a `$ref` with a description beside it, a `$ref` to nothing, an object without `properties`,
+  a pattern with a lookaround and objects nested more than 10 levels deep, and OpenAI refused the whole request with
+  a `400`. It now also says yes to `minLength` and `maxLength`, and to keywords such as `pattern` on a string that may
+  be null.
 - **All five languages:** a credential that a server repeats in its error text no longer reaches the error. A gateway
   that wrote the key it was sent into its answer put that key into the message of the `LlmProviderError`, and so into
   the caller's logs. Each occurrence of the provider's key or token, and of an MCP server's token, is now replaced with
