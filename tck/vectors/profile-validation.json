@@ -2221,6 +2221,29 @@
         "ok": false,
         "error_kind": "insecure_base_url"
       }
+    },
+    {
+      "id": "vectors/profile/valid-empty-port",
+      "description": "A colon with no port after it means the scheme's own port (RFC 3986 section 3.2.3)",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://example.com:/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://example.com:/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
     }
   ]
 }

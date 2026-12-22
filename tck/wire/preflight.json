@@ -6798,6 +6798,210 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/preflight/err-anthropic-tool-use-in-system-message",
+      "description": "A system message holds text: a tool call there fails before anything is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-system",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compare these."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-tool-use-in-system-message",
+      "description": "A system message holds text: a tool call there fails before anything is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-system",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compare these."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-tool-use-in-system-message",
+      "description": "A system message holds text: a tool call there fails before anything is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-system",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compare these."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-compat-tool-use-in-system-message",
+      "description": "A system message holds text: a tool call there fails before anything is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-system",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compare these."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        }
+      }
     }
   ]
 }

@@ -10567,6 +10567,68 @@
           "model_id": "claude-sonnet-4-5-202610"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/err-context-exceeded-input-too-long",
+      "description": "The third text an overflow comes with, in the words of a gateway to Claude on Amazon Bedrock",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "Input is too long for requested model."
+              },
+              "request_id": "req_1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "claude-haiku-5-5"
+        }
+      }
     }
   ]
 }

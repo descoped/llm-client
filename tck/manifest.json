@@ -311,7 +311,8 @@
         "vectors/profile/valid-port-1",
         "vectors/profile/err-port-65536",
         "vectors/profile/valid-scheme-in-capitals",
-        "vectors/profile/err-http-in-capitals-not-loopback"
+        "vectors/profile/err-http-in-capitals-not-loopback",
+        "vectors/profile/valid-empty-port"
       ]
     },
     {
@@ -951,7 +952,8 @@
         "vectors/decisions/err-openai-probability-above-one",
         "vectors/decisions/err-openai-confidence-negative",
         "vectors/decisions/err-openai-score-above-top-level",
-        "vectors/decisions/err-openai-repeated-key"
+        "vectors/decisions/err-openai-repeated-key",
+        "vectors/decisions/parse-openai-truncated-is-a-vendor-field"
       ]
     },
     {
@@ -1050,7 +1052,8 @@
         "wire/anthropic/err-unary-text-lone-surrogate",
         "wire/anthropic/err-401-repeats-the-oauth-token",
         "wire/anthropic/err-400-repeats-the-mcp-token",
-        "wire/anthropic/stop-reason-schema-enforcement-failed"
+        "wire/anthropic/stop-reason-schema-enforcement-failed",
+        "wire/anthropic/err-context-exceeded-input-too-long"
       ]
     },
     {
@@ -1327,7 +1330,8 @@
         "wire/gemini/vertex-global-location",
         "wire/gemini/path-segment-reserved-characters",
         "wire/gemini/unary-without-model-version",
-        "wire/gemini/unary-picture-without-code-execution"
+        "wire/gemini/unary-picture-without-code-execution",
+        "wire/gemini/unary-empty-thought-signature"
       ]
     },
     {
@@ -1890,7 +1894,11 @@
         "wire/preflight/err-capability-unsupported-tool-search",
         "wire/preflight/err-tool-search-on-openrouter",
         "wire/preflight/err-tool-search-without-wire-form-despite-override",
-        "wire/preflight/err-mcp-authorization-closed"
+        "wire/preflight/err-mcp-authorization-closed",
+        "wire/preflight/err-anthropic-tool-use-in-system-message",
+        "wire/preflight/err-openai-tool-use-in-system-message",
+        "wire/preflight/err-gemini-tool-use-in-system-message",
+        "wire/preflight/err-compat-tool-use-in-system-message"
       ]
     },
     {
@@ -1987,7 +1995,8 @@
         "wire/speech/err-stream-compat-awaiting-response",
         "wire/speech/stream-compat-outlasts-unary-deadline",
         "wire/speech/err-stream-compat-cancel-mid-stream",
-        "wire/speech/err-body-over-256mib"
+        "wire/speech/err-body-over-256mib",
+        "wire/speech/stream-compat-json-error-typed-as-audio"
       ]
     },
     {

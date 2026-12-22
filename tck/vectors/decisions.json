@@ -14438,6 +14438,131 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-truncated-is-a-vendor-field",
+      "description": "OpenAI documents no truncated, so one in its answer is a field of the vendor and no error",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": null,
+            "confidence": null
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": null,
+            "probabilities": null,
+            "confidence": null
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": null,
+            "probabilities": null,
+            "confidence": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        },
+        "truncated": true
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged"
+            },
+            {
+              "kind": "choice",
+              "id": "department"
+            },
+            {
+              "kind": "score",
+              "id": "urgency"
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          },
+          "vendor": {
+            "truncated": true
+          }
+        }
+      }
     }
   ]
 }

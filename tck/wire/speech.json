@@ -5013,6 +5013,60 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/speech/stream-compat-json-error-typed-as-audio",
+      "description": "An error object under a head that says audio is given as audio: its bytes are passed on before they could be read whole",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "required_headers": {
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+              "input": "Hello there.",
+              "response_format": "pcm"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/octet-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "{\"error\":{\"message\":\"The model is loading\",\"type\":\"server_error\"}}"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "speech_chunks": [
+          {
+            "type": "audio",
+            "data": "eyJlcnJvciI6eyJtZXNzYWdlIjoiVGhlIG1vZGVsIGlzIGxvYWRpbmciLCJ0eXBlIjoic2VydmVyX2Vycm9yIn19",
+            "media_type": "audio/pcm"
+          },
+          {
+            "type": "end"
+          }
+        ]
+      }
     }
   ]
 }
