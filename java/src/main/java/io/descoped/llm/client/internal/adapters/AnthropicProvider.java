@@ -954,7 +954,9 @@ public final class AnthropicProvider implements Provider {
             case THINKING -> {
                 String text = b.getString(THINKING).orElse("");
                 String sig = b.getString(SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
-                yield Optional.of(new ContentBlock.Thinking(text, sig, null));
+                yield text.isEmpty() && sig == null
+                        ? Optional.empty()
+                        : Optional.of(new ContentBlock.Thinking(text, sig, null));
             }
             case REDACTED_THINKING ->
                     b.getString("data").map(ContentBlock.RedactedThinking::new);
@@ -992,7 +994,7 @@ public final class AnthropicProvider implements Provider {
         private final Map<String, JsonValue> usage = new HashMap<>();
 
         private final Map<Long, String> blockKinds = new HashMap<>();
-        private final TextBlocks<Long> text = new TextBlocks<>();
+        private final StreamBlocks<Long> blocks = new StreamBlocks<>();
         /** The citations of the open text block, which arrive before its text. */
         private final List<Citation> citations = new ArrayList<>();
         /** The open provider tool block, and the fragments of its input. */
@@ -1046,12 +1048,6 @@ public final class AnthropicProvider implements Provider {
         }
 
         List<StreamingChunk> translate(SseEvent ev) {
-            List<StreamingChunk> chunks = translateEvent(ev);
-            text.after(chunks);
-            return chunks;
-        }
-
-        private List<StreamingChunk> translateEvent(SseEvent ev) {
             String data = ev.data().trim();
             if (data.isEmpty()) {
                 return List.of();
@@ -1077,6 +1073,7 @@ public final class AnthropicProvider implements Provider {
                     // Other events (ping) carry nothing the stream reports.
                 }
             }
+            blocks.after(chunks, blockIndex(val));
             return chunks;
         }
 
@@ -1119,7 +1116,7 @@ public final class AnthropicProvider implements Provider {
                 case "text_delta" ->
                         delta.getString("text")
                                 .filter(t -> !t.isEmpty())
-                                .ifPresent(t -> text.push(chunks, idx, t));
+                                .ifPresent(t -> blocks.push(chunks, idx, t));
                 case "citations_delta" ->
                         delta.getObject("citation")
                                 .flatMap(AnthropicProvider::parseCitation)
@@ -1157,7 +1154,7 @@ public final class AnthropicProvider implements Provider {
             if (TOOL_USE.equals(blockKinds.remove(idx))) {
                 chunks.add(StreamingChunk.TOOL_USE_STOP);
             }
-            if (text.isOpen(idx)) {
+            if (blocks.isOpen(idx)) {
                 for (Citation citation : citations) {
                     chunks.add(new StreamingChunk.CitationChunk(citation));
                 }

@@ -588,6 +588,7 @@
         "vectors/aggregator/err-invalid-tool-args-integer-overflows-double",
         "vectors/aggregator/text-stop-citation-and-provider-tool",
         "vectors/aggregator/citation-without-text-dropped",
+        "vectors/aggregator/thinking-stop",
         "vectors/aggregator/tool-use-namespace"
       ]
     },
@@ -976,6 +977,8 @@
         "wire/gemini/replay-strips-minted-ids-tool-name-with-colon",
         "wire/gemini/replay-keeps-ids-that-are-not-minted-by-gemini",
         "wire/gemini/replay-keeps-ids-with-a-uuid-in-another-form",
+        "wire/gemini/unary-adjacent-parts",
+        "wire/gemini/streaming-adjacent-parts",
         "wire/gemini/unary-function-calls-without-ids",
         "wire/gemini/streaming-function-calls-without-ids",
         "wire/gemini/vertex-gcp-adc-streaming-path-and-bearer",
@@ -1175,6 +1178,8 @@
         "wire/openai-responses/streaming-done-after-completed",
         "wire/openai-responses/streaming-completed-usage-null",
         "wire/openai-responses/streaming-completed-without-status",
+        "wire/openai-responses/unary-adjacent-reasoning-items",
+        "wire/openai-responses/streaming-adjacent-reasoning-items",
         "wire/openai-responses/streaming-refusal",
         "wire/openai-responses/stream-retry-429-resends-the-request",
         "wire/openai-responses/retry-429-then-ok",

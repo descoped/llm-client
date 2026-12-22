@@ -66,7 +66,7 @@ import {
   rateLimitReason,
   setOptions,
   sumTokenCounts,
-  TextBlocks,
+  StreamBlocks,
   wireLocation,
   textAndMedia,
 } from "./shared.js";
@@ -874,6 +874,9 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
     case "thinking": {
       const text = asString(b["thinking"]) ?? "";
       const signature = asNonEmptyString(b["signature"]);
+      if (text.length === 0 && signature === undefined) {
+        return undefined;
+      }
       return {
         kind: "thinking",
         text,
@@ -977,7 +980,7 @@ function serverToolInput(json: string): JsonObject {
 class AnthropicStreamTranslator {
   readonly #model: string;
   #counts: AnthropicCounts = {};
-  readonly #text = new TextBlocks();
+  readonly #blocks = new StreamBlocks();
   /** The citations of the open text block, which arrive before its text. */
   #citations: Citation[] = [];
   /** The open provider tool block and the joined fragments of its input. */
@@ -1020,7 +1023,7 @@ class AnthropicStreamTranslator {
         break;
     }
 
-    this.#text.after(chunks);
+    this.#blocks.after(chunks, nonNegIntField(root, "index") ?? 0);
     return chunks;
   }
 
@@ -1076,7 +1079,7 @@ class AnthropicStreamTranslator {
       case "text_delta": {
         const t = asNonEmptyString(delta["text"]);
         if (t !== undefined) {
-          this.#text.push(chunks, String(nonNegIntField(root, "index") ?? 0), t);
+          this.#blocks.push(chunks, String(nonNegIntField(root, "index") ?? 0), t);
         }
         break;
       }
@@ -1125,7 +1128,7 @@ class AnthropicStreamTranslator {
     if (kind === "tool_use") {
       chunks.push({ kind: "tool_use_stop" });
     }
-    if (this.#text.isOpen(String(idx))) {
+    if (this.#blocks.isOpen(String(idx))) {
       for (const held of this.#citations) {
         chunks.push({ kind: "citation", citation: held });
       }

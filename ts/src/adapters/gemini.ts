@@ -66,6 +66,7 @@ import {
   noAnswer,
   NO_ERROR_MESSAGE,
   publishedFacts,
+  StreamBlocks,
   sumTokenCounts,
   citation,
   citationsIn,
@@ -1049,11 +1050,27 @@ function parsePart(p: Record<string, unknown>, grounding: Grounding): ContentBlo
   }
   const text = asNonEmptyString(p["text"]);
   if (text !== undefined) {
-    grounding.closeText();
     grounding.addText(text);
     return { kind: "text", text };
   }
   return isProviderToolPart(p) ? providerToolBlock("gemini", p) : undefined;
+}
+
+/** Adds the block of one part: parts are pieces, so text joins text, and a thought one without a signature. */
+function addPiece(content: ContentBlock[], block: ContentBlock, grounding: Grounding): void {
+  const open = content.at(-1);
+  if (block.kind === "text" && open?.kind === "text") {
+    content[content.length - 1] = { kind: "text", text: open.text + block.text };
+    return;
+  }
+  if (block.kind === "thinking" && open?.kind === "thinking" && open.signature === undefined) {
+    content[content.length - 1] = { ...block, text: open.text + block.text };
+    return;
+  }
+  if (block.kind !== "text") {
+    grounding.closeText();
+  }
+  content.push(block);
 }
 
 function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
@@ -1083,7 +1100,7 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
   for (const p of candidateParts(cand)) {
     const block = parsePart(p, grounding);
     if (block !== undefined) {
-      content.push(block);
+      addPiece(content, block, grounding);
     }
   }
   grounding.add(cand);
@@ -1129,6 +1146,9 @@ function messageDelta(
 class GeminiStreamTranslator {
   readonly #model: string;
   readonly #grounding = new Grounding();
+  readonly #blocks = new StreamBlocks();
+  /** How many signatures the thoughts had: each ends a thinking block. */
+  #signatures = 0;
 
   constructor(model: string) {
     this.#model = model;
@@ -1171,7 +1191,13 @@ class GeminiStreamTranslator {
    */
   #candidate(cand: Record<string, unknown>, chunks: StreamingChunk[]): FinishReason | undefined {
     for (const p of candidateParts(cand)) {
-      this.#part(p, chunks);
+      const part: StreamingChunk[] = [];
+      this.#part(p, part);
+      this.#blocks.after(part, this.#signatures);
+      if (part.at(-1)?.kind === "thinking_signature") {
+        this.#signatures += 1;
+      }
+      chunks.push(...part);
     }
     this.#grounding.add(cand);
     const fr = asString(cand["finishReason"]);

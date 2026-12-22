@@ -1,8 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    NO_ERROR_MESSAGE, canonical_json, embeddings, encode_path_segment, encode_query_value,
-    event_object, extract_single_system_text, images, json_object, no_answer, non_empty, put,
-    speech, token_count, token_sum, transcription,
+    NO_ERROR_MESSAGE, StreamBlocks, canonical_json, embeddings, encode_path_segment,
+    encode_query_value, event_object, extract_single_system_text, images, json_object, no_answer,
+    non_empty, put, speech, token_count, token_sum, transcription,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -312,6 +312,8 @@ impl Chat for Connection {
         let mut translator = GeminiStreamTranslator {
             model: request.model,
             grounding: Grounding::default(),
+            blocks: StreamBlocks::default(),
+            signatures: 0,
         };
         Ok(self
             .egress
@@ -1186,7 +1188,17 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                if !text.is_empty() || sig.is_some() {
+                // Parts up to a signature are one block (spec §7).
+                if let Some(ContentBlock::Thinking {
+                    text: open,
+                    signature: signature @ None,
+                    ..
+                }) = content.last_mut()
+                {
+                    open.push_str(&text);
+                    *signature = sig;
+                } else if !text.is_empty() || sig.is_some() {
+                    grounding.close_text();
                     content.push(ContentBlock::Thinking {
                         text,
                         signature: sig,
@@ -1195,6 +1207,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
                 }
             } else if let Some(fc) = p.get("functionCall").and_then(Value::as_object) {
                 saw_tool_call = true;
+                grounding.close_text();
                 let name = fc
                     .get("name")
                     .and_then(Value::as_str)
@@ -1226,12 +1239,16 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
             } else if let Some(text) = p.get("text").and_then(Value::as_str)
                 && !text.is_empty()
             {
-                grounding.close_text();
                 grounding.add_text(text);
-                content.push(ContentBlock::text(text));
+                if let Some(ContentBlock::Text { text: open, .. }) = content.last_mut() {
+                    open.push_str(text);
+                } else {
+                    content.push(ContentBlock::text(text));
+                }
             } else if let Some(part) = p.as_object()
                 && is_provider_tool_part(part)
             {
+                grounding.close_text();
                 content.push(ContentBlock::ProviderTool {
                     provider: ProviderKind::Gemini,
                     data: part.clone(),
@@ -1268,6 +1285,9 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
 struct GeminiStreamTranslator {
     model: String,
     grounding: Grounding,
+    blocks: StreamBlocks<()>,
+    /// How many signatures the thoughts had: each ends a thinking block.
+    signatures: u64,
 }
 
 impl GeminiStreamTranslator {
@@ -1381,7 +1401,13 @@ impl GeminiStreamTranslator {
                 .and_then(Value::as_array)
             {
                 for p in parts {
-                    self.part(p, &mut chunks)?;
+                    let mut part = Vec::new();
+                    self.part(p, &mut part)?;
+                    self.blocks.after(&mut part, self.signatures);
+                    if let Some(StreamingChunk::ThinkingSignature { .. }) = part.last() {
+                        self.signatures += 1;
+                    }
+                    chunks.append(&mut part);
                 }
             }
             self.grounding.add(cand);

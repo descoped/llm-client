@@ -39,6 +39,7 @@ from descoped_llm_client.types import (
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    ThinkingStopChunk,
     TokenUsage,
     ToolUseBlock,
     ToolUseDeltaChunk,
@@ -151,6 +152,8 @@ class StreamAggregator:
             case ThinkingEncryptedChunk(encrypted=encrypted):
                 self._flush_text()
                 self._thinking_encrypted_buf = _extended(self._thinking_encrypted_buf, encrypted)
+            case ThinkingStopChunk():
+                self._flush_thinking()
             case RedactedThinkingChunk(data=data):
                 self._flush_text()
                 self._flush_thinking()

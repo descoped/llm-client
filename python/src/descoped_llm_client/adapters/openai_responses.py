@@ -8,7 +8,7 @@ from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     NO_ERROR_MESSAGE,
-    TextBlocks,
+    StreamBlocks,
     as_nonneg_int,
     as_token_count,
     citation_span,
@@ -1036,7 +1036,7 @@ class _ResponsesStreamTranslator:
         self._call_args: dict[int, list[str]] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
-        self._text = TextBlocks()
+        self._blocks = StreamBlocks()
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1086,7 +1086,7 @@ class _ResponsesStreamTranslator:
             case _:
                 # Any other event carries nothing the stream gives out.
                 pass
-        self._text.after(chunks)
+        self._blocks.after(chunks, as_nonneg_int(val.get("output_index")))
         return chunks
 
     def _response_created(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
@@ -1152,7 +1152,7 @@ class _ResponsesStreamTranslator:
 
     def _annotation_added(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A citation, given out only while the text block of its part is open."""
-        if self._text.is_open(_part_key(val)):
+        if self._blocks.is_open(_part_key(val)):
             chunks.extend(
                 CitationChunk(citation=c)
                 for c in citations_in([val.get("annotation")], _parse_annotation)
@@ -1162,7 +1162,7 @@ class _ResponsesStreamTranslator:
         """Text of an answer or of a refusal, in the text block of its part."""
         delta = non_empty_str(val.get("delta"))
         if delta is not None:
-            self._text.push(chunks, _part_key(val), delta)
+            self._blocks.push(chunks, _part_key(val), delta)
 
     def _function_call_arguments_delta(
         self, val: dict[str, Any], chunks: list[StreamingChunk]

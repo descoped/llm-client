@@ -75,7 +75,7 @@ import {
   providerToolBlock,
   mcpToken,
   setOptions,
-  TextBlocks,
+  StreamBlocks,
   urlCitation,
   wireLocation,
 } from "./shared.js";
@@ -1013,7 +1013,7 @@ class ResponsesStreamTranslator {
   readonly #openItems = new Map<number, { kind: string; args: string }>();
   #sawRefusal = false;
   #sawToolCall = false;
-  readonly #text = new TextBlocks();
+  readonly #blocks = new StreamBlocks();
 
   constructor(model: string) {
     this.#model = model;
@@ -1077,7 +1077,7 @@ class ResponsesStreamTranslator {
         break;
     }
 
-    this.#text.after(chunks);
+    this.#blocks.after(chunks, nonNegIntField(root, "output_index") ?? 0);
     return chunks;
   }
 
@@ -1162,13 +1162,13 @@ class ResponsesStreamTranslator {
   #textDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asNonEmptyString(root["delta"]);
     if (delta !== undefined) {
-      this.#text.push(chunks, partKey(root), delta);
+      this.#blocks.push(chunks, partKey(root), delta);
     }
   }
 
   /** `response.output_text.annotation.added`: a citation of the text block still open for its part. */
   #annotationAdded(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
-    if (!this.#text.isOpen(partKey(root))) {
+    if (!this.#blocks.isOpen(partKey(root))) {
       return;
     }
     for (const found of citationsIn([root["annotation"]], parseAnnotation)) {

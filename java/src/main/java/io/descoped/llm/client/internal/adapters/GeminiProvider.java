@@ -1035,7 +1035,7 @@ public final class GeminiProvider implements Provider {
         List<ContentBlock> content = new ArrayList<>();
         GeminiGrounding grounding = new GeminiGrounding();
         for (JsonValue.JsonObject p : candidateParts(cand)) {
-            parsePart(p, grounding).ifPresent(content::add);
+            parsePart(p, grounding).ifPresent(block -> addPiece(content, block, grounding));
         }
         grounding.add(cand);
         for (Citation citation : grounding.citations()) {
@@ -1055,6 +1055,30 @@ public final class GeminiProvider implements Provider {
             finishReason = FinishReason.TOOL_USE;
         }
         return new LlmResponse(content, finishReason, usage, modelId, null);
+    }
+
+    /**
+     * Adds the block of one part: parts are pieces, so text joins text, and a thought joins one
+     * without a signature.
+     */
+    private static void addPiece(
+            List<ContentBlock> content, ContentBlock block, GeminiGrounding grounding) {
+        ContentBlock last = content.isEmpty() ? null : content.getLast();
+        if (block instanceof ContentBlock.Text(var text, _)) {
+            if (last instanceof ContentBlock.Text(var open, _)) {
+                content.set(content.size() - 1, ContentBlock.text(open + text));
+                return;
+            }
+        } else if (block instanceof ContentBlock.Thinking(var text, var signature, _)
+                && last instanceof ContentBlock.Thinking(var open, var signed, _)
+                && signed == null) {
+            content.set(
+                    content.size() - 1, new ContentBlock.Thinking(open + text, signature, null));
+            return;
+        } else {
+            grounding.closeText();
+        }
+        content.add(block);
     }
 
     /** The parts of a candidate's content that are objects, in order. */
@@ -1089,7 +1113,6 @@ public final class GeminiProvider implements Provider {
         }
         String text = p.getString("text").orElse("");
         if (!text.isEmpty()) {
-            grounding.closeText();
             grounding.addText(text);
             return Optional.of(ContentBlock.text(text));
         }
@@ -1141,6 +1164,9 @@ public final class GeminiProvider implements Provider {
     private static final class GeminiStreamTranslator {
         private final String model;
         private final GeminiGrounding grounding = new GeminiGrounding();
+        private final StreamBlocks<Long> blocks = new StreamBlocks<>();
+        /** How many signatures the thoughts had: each ends a thinking block. */
+        private long signatures;
 
         GeminiStreamTranslator(String model) {
             this.model = model;
@@ -1191,7 +1217,14 @@ public final class GeminiProvider implements Provider {
         private @Nullable FinishReason translateCandidate(
                 JsonValue.JsonObject cand, List<StreamingChunk> chunks) {
             for (JsonValue.JsonObject p : candidateParts(cand)) {
-                translatePart(p, chunks);
+                List<StreamingChunk> part = new ArrayList<>();
+                translatePart(p, part);
+                blocks.after(part, signatures);
+                if (!part.isEmpty()
+                        && part.getLast() instanceof StreamingChunk.ThinkingSignature) {
+                    signatures++;
+                }
+                chunks.addAll(part);
             }
             grounding.add(cand);
             Optional<String> frOpt = cand.getString("finishReason");

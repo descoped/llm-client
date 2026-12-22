@@ -53,6 +53,10 @@ All notable changes to `descoped/llm-client` are documented here.
   a new target, `system_one`, for a decision server of one's own (`SMOKE_SYSTEM_ONE_BASE_URL` and
   `SMOKE_SYSTEM_ONE_MODEL`).
 
+- **All five languages:** `StreamingChunk` has a new variant, `thinking_stop`, which has no fields and closes the open
+  reasoning block ([the specification](spec/v0.1.md#41-streamingchunk-16-variants)). A stream has it only when another
+  reasoning block follows directly. Code that matches on every variant needs a branch for it.
+
 ### Changed
 
 - **Breaking, all five languages:** the provider is the connection, and chat is one of the calls it gives out, as
@@ -129,6 +133,14 @@ All notable changes to `descoped/llm-client` are documented here.
     ends as `tool_use`, and the item of a tool that OpenAI runs is passed on also when no event had added it.
   - Gemini gets back an id of the caller's that starts with `gemini:` but does not end in a UUID in its usual text form.
     Some languages took it for a minted one and left it out.
+- **All five languages:** a stream gives the same blocks as `dispatch` for the same answer
+  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)).
+  - Reasoning blocks that follow each other directly stay apart on a stream, with a `thinking_stop` between them. Two
+    `reasoning` items of the Responses API became one block when the first had no encrypted value, and the encrypted
+    values of two items without a summary were glued into one that OpenAI cannot read.
+  - Gemini's `text` parts that follow each other are one text block in `dispatch` too, and so are its `thought` parts
+    up to a signature.
+  - An Anthropic thinking block with no text and no signature is left out in `dispatch` too.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

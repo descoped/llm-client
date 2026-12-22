@@ -11,6 +11,7 @@ from urllib.parse import quote
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     NO_ERROR_MESSAGE,
+    StreamBlocks,
     as_token_count,
     as_token_count_or_none,
     classify_generic_status,
@@ -1047,7 +1048,7 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     for p in _candidate_parts(cand):
         block = _part_block(p, grounding)
         if block is not None:
-            content.append(block)
+            _add_piece(content, block, grounding)
     grounding.add(cand)
     for citation in grounding.citations():
         cite_last_text(content, citation)
@@ -1069,6 +1070,24 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     )
 
 
+def _add_piece(content: list[ContentBlock], block: ContentBlock, grounding: _Grounding) -> None:
+    """Add the block of one part: parts are pieces, so text joins text, and a thought joins one
+    without a signature."""
+    last = content[-1] if content else None
+    if isinstance(block, TextBlock):
+        if isinstance(last, TextBlock):
+            content[-1] = TextBlock(text=last.text + block.text)
+            return
+    elif isinstance(block, ThinkingBlock) and (
+        isinstance(last, ThinkingBlock) and last.signature is None
+    ):
+        content[-1] = replace(block, text=last.text + block.text)
+        return
+    else:
+        grounding.close_text()
+    content.append(block)
+
+
 def _part_block(p: dict[str, Any], grounding: _Grounding) -> ContentBlock | None:
     """One part of an answer as a content block; None for a part with nothing to keep."""
     sig = non_empty_str(p.get("thoughtSignature"))
@@ -1083,7 +1102,6 @@ def _part_block(p: dict[str, Any], grounding: _Grounding) -> ContentBlock | None
         return _tool_use_block(fc, sig)
     text = non_empty_str(p.get("text"))
     if text is not None:
-        grounding.close_text()
         grounding.add_text(text)
         return TextBlock(text=text)
     if _is_provider_tool_part(p):
@@ -1107,6 +1125,9 @@ class _GeminiStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         self._grounding = _Grounding()
+        self._blocks = StreamBlocks()
+        # How many signatures the thoughts had: each ends a thinking block.
+        self._signatures = 0
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1127,7 +1148,11 @@ class _GeminiStreamTranslator:
         cand = _first_candidate(val)
         if cand is not None:
             for p in _candidate_parts(cand):
-                chunks.extend(self._part_chunks(p))
+                part = self._part_chunks(p)
+                self._blocks.after(part, self._signatures)
+                if part and isinstance(part[-1], ThinkingSignatureChunk):
+                    self._signatures += 1
+                chunks.extend(part)
             self._grounding.add(cand)
             raw_fr = cand.get("finishReason")
             if isinstance(raw_fr, str):

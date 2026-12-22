@@ -1,6 +1,6 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    NO_ERROR_MESSAGE, TextBlocks, encode_query_value, event_object, extract_single_system_text,
+    NO_ERROR_MESSAGE, StreamBlocks, encode_query_value, event_object, extract_single_system_text,
     json_object, no_answer, non_empty, put, rate_limit_reason, text_and_media, token_count,
     wire_location,
 };
@@ -946,11 +946,13 @@ fn parse_anthropic_body(
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(ToOwned::to_owned);
-                content.push(ContentBlock::Thinking {
-                    text,
-                    signature,
-                    encrypted: None,
-                });
+                if !text.is_empty() || signature.is_some() {
+                    content.push(ContentBlock::Thinking {
+                        text,
+                        signature,
+                        encrypted: None,
+                    });
+                }
             }
             Some("redacted_thinking") => {
                 if let Some(data) = b.get("data").and_then(Value::as_str) {
@@ -1047,7 +1049,7 @@ struct AnthropicStreamTranslator {
     /// The `usage` object so far: counts of `message_delta` replace those of `message_start`.
     usage: Map<String, Value>,
     block_kinds: BTreeMap<u64, String>,
-    text: TextBlocks<u64>,
+    blocks: StreamBlocks<u64>,
     /// The citations of the open text block, which arrive before its text.
     citations: Vec<Citation>,
     /// The open provider tool block and the joined fragments of its input.
@@ -1118,7 +1120,7 @@ impl AnthropicStreamTranslator {
                     if let Some(t) = delta.get("text").and_then(Value::as_str)
                         && !t.is_empty()
                     {
-                        self.text.push(chunks, idx, t);
+                        self.blocks.push(chunks, idx, t);
                     }
                 }
                 Some("citations_delta") => {
@@ -1195,7 +1197,7 @@ impl AnthropicStreamTranslator {
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
                 let citations = std::mem::take(&mut self.citations);
-                if self.text.is_open(&idx) {
+                if self.blocks.is_open(&idx) {
                     chunks.extend(
                         citations
                             .into_iter()
@@ -1245,7 +1247,8 @@ impl AnthropicStreamTranslator {
             "error" => return Err(stream_error(&val, &self.model)),
             _ => {}
         }
-        self.text.after(&chunks);
+        let block = val.get("index").and_then(Value::as_u64).unwrap_or(0);
+        self.blocks.after(&mut chunks, block);
         Ok(chunks)
     }
 }

@@ -677,36 +677,51 @@ func setWireLocation(wire map[string]any, location *UserLocation) {
 // textBlockKey is what a vendor names a text block by: one index, or two.
 type textBlockKey [2]uint64
 
-// textBlocks keeps apart the text blocks of a stream that follow each other directly: it knows which
-// block the last text came from, until a block of another kind ends it (spec §7).
-type textBlocks struct {
-	open *textBlockKey
+// streamBlocks keeps apart the text blocks of a stream that follow each other directly, and its thinking
+// blocks: it knows which block the last text or thinking came from, until another kind ends it (spec §7).
+type streamBlocks struct {
+	text     *textBlockKey
+	thinking *uint64
 }
 
 // push appends text of the block key, after a text_stop when another one is open.
-func (b *textBlocks) push(chunks []StreamingChunk, key textBlockKey, text string) []StreamingChunk {
-	if b.open != nil && *b.open != key {
+func (b *streamBlocks) push(chunks []StreamingChunk, key textBlockKey, text string) []StreamingChunk {
+	if b.text != nil && *b.text != key {
 		chunks = append(chunks, TextStopChunk{})
 	}
-	b.open = &key
+	b.text = &key
 	return append(chunks, TextDeltaChunk{Text: text})
 }
 
-func (b *textBlocks) isOpen(key textBlockKey) bool {
-	return b.open != nil && *b.open == key
+func (b *streamBlocks) isOpen(key textBlockKey) bool {
+	return b.text != nil && *b.text == key
 }
 
-// after looks at the chunks of one event: one that closes the text leaves no block open.
-func (b *textBlocks) after(chunks []StreamingChunk) {
-	for _, chunk := range chunks {
+// after looks at the chunks of one event, whose thinking is of the block thinking: a thinking_stop goes
+// before it when another thinking block is still open, and a chunk of another kind leaves no block open.
+func (b *streamBlocks) after(chunks []StreamingChunk, thinking uint64) []StreamingChunk {
+	stopAt := -1
+	for at, chunk := range chunks {
 		switch chunk.(type) {
-		case ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk, RedactedThinkingChunk,
-			ProviderToolChunk, ToolUseStartChunk:
-			b.open = nil
-		case TextDeltaChunk, TextStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+		case ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk:
+			b.text = nil
+			if b.thinking != nil && *b.thinking != thinking {
+				stopAt = at
+			}
+			b.thinking = &thinking
+		case RedactedThinkingChunk, ProviderToolChunk, ToolUseStartChunk:
+			b.text = nil
+			b.thinking = nil
+		case TextDeltaChunk:
+			b.thinking = nil
+		case TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		}
 	}
+	if stopAt >= 0 {
+		chunks = slices.Insert(chunks, stopAt, StreamingChunk(ThinkingStopChunk{}))
+	}
+	return chunks
 }
 
 func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode ProviderAuthMode) string {

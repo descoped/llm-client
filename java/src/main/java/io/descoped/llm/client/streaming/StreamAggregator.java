@@ -87,6 +87,7 @@ public final class StreamAggregator {
                 }
                 thinkingEncryptedBuf.append(encrypted);
             }
+            case StreamingChunk.ThinkingStop _ -> flushThinking();
             case StreamingChunk.RedactedThinking(var data) -> {
                 flushText();
                 flushThinking();

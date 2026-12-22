@@ -960,7 +960,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 		if _, call := block.(ToolUseBlock); call {
 			sawToolCall = true
 		}
-		content = append(content, block)
+		content = addGeminiPiece(content, block, &grounding)
 	}
 	grounding.add(cand)
 	for _, citation := range grounding.citations() {
@@ -1043,7 +1043,6 @@ func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock
 		return parseGeminiFunctionCall(fc, sig)
 	}
 	if text, ok := jsonString(p, "text"); ok && text != "" {
-		grounding.closeText()
 		grounding.addText(text)
 		return TextBlock{Text: text}, nil
 	}
@@ -1051,6 +1050,30 @@ func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock
 		return ProviderToolBlock{Provider: ProviderKindGemini, Data: p}, nil
 	}
 	return nil, nil
+}
+
+// addGeminiPiece adds the block of one part: parts are pieces, so text joins text, and a thought joins one
+// without a signature.
+func addGeminiPiece(content []ContentBlock, block ContentBlock, grounding *geminiGrounding) []ContentBlock {
+	var last ContentBlock
+	if len(content) > 0 {
+		last = content[len(content)-1]
+	}
+	if text, ok := block.(TextBlock); ok {
+		if open, ok := last.(TextBlock); ok {
+			content[len(content)-1] = TextBlock{Text: open.Text + text.Text}
+			return content
+		}
+		return append(content, block)
+	}
+	if thought, ok := block.(ThinkingBlock); ok {
+		if open, ok := last.(ThinkingBlock); ok && open.Signature == nil {
+			content[len(content)-1] = ThinkingBlock{Text: open.Text + thought.Text, Signature: thought.Signature}
+			return content
+		}
+	}
+	grounding.closeText()
+	return append(content, block)
 }
 
 // parseGeminiFunctionCall reads a call of a caller's tool; a call without args has empty input.
@@ -1085,6 +1108,9 @@ func geminiStreamError(errObj map[string]any, model string) *LlmProviderError {
 type geminiStreamTranslator struct {
 	model     string
 	grounding geminiGrounding
+	blocks    streamBlocks
+	// signatures is how many signatures the thoughts had: each ends a thinking block.
+	signatures uint64
 }
 
 func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -1140,11 +1166,17 @@ func (t *geminiStreamTranslator) candidateChunks(
 	chunks []StreamingChunk, cand map[string]any,
 ) ([]StreamingChunk, FinishReason, error) {
 	for _, p := range geminiCandidateParts(cand) {
-		var err error
-		chunks, err = t.partChunks(chunks, p)
+		part, err := t.partChunks(nil, p)
 		if err != nil {
 			return nil, nil, err
 		}
+		part = t.blocks.after(part, t.signatures)
+		if len(part) > 0 {
+			if _, signed := part[len(part)-1].(ThinkingSignatureChunk); signed {
+				t.signatures++
+			}
+		}
+		chunks = append(chunks, part...)
 	}
 	t.grounding.add(cand)
 	frStr, ok := jsonString(cand, "finishReason")

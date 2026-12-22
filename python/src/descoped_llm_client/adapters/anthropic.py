@@ -8,7 +8,7 @@ from urllib.parse import quote
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     NO_ERROR_MESSAGE,
-    TextBlocks,
+    StreamBlocks,
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
@@ -832,7 +832,10 @@ def _content_block(b: dict[str, Any]) -> ContentBlock | None:
     if btype == "thinking":
         raw_t = b.get("thinking")
         text = raw_t if isinstance(raw_t, str) else ""
-        return ThinkingBlock(text=text, signature=non_empty_str(b.get("signature")), encrypted=None)
+        signature = non_empty_str(b.get("signature"))
+        if not text and signature is None:
+            return None
+        return ThinkingBlock(text=text, signature=signature, encrypted=None)
     if btype == "redacted_thinking":
         d = b.get("data")
         return RedactedThinkingBlock(data=d) if isinstance(d, str) else None
@@ -885,7 +888,7 @@ class _AnthropicStreamTranslator:
         # The `usage` object so far: counts of `message_delta` replace those of `message_start`.
         self._usage: dict[str, Any] = {}
         self._block_kinds: dict[int, str] = {}
-        self._text = TextBlocks()
+        self._blocks = StreamBlocks()
         # The citations of the open text block, which arrive before its text.
         self._citations: list[Citation] = []
         # The open provider tool block and the fragments of its input.
@@ -939,7 +942,7 @@ class _AnthropicStreamTranslator:
             self._message_delta(val, chunks)
         elif ty == "error":
             raise _stream_error(val, self._model)
-        self._text.after(chunks)
+        self._blocks.after(chunks, as_nonneg_int(val.get("index")))
         return chunks
 
     def _message_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
@@ -986,7 +989,7 @@ class _AnthropicStreamTranslator:
         dtype = delta.get("type")
         if dtype == "text_delta":
             if (text := non_empty_str(delta.get("text"))) is not None:
-                self._text.push(chunks, as_nonneg_int(val.get("index")), text)
+                self._blocks.push(chunks, as_nonneg_int(val.get("index")), text)
         elif dtype == "citations_delta":
             self._citations += citations_in([delta.get("citation")], _parse_citation)
         elif dtype == "thinking_delta":
@@ -1014,7 +1017,7 @@ class _AnthropicStreamTranslator:
         idx = as_nonneg_int(val.get("index"))
         if self._block_kinds.pop(idx, None) == "tool_use":
             chunks.append(ToolUseStopChunk())
-        if self._text.is_open(idx):
+        if self._blocks.is_open(idx):
             chunks.extend(CitationChunk(citation=c) for c in self._citations)
         self._citations = []
         self._close_provider_tool(chunks)

@@ -481,45 +481,64 @@ pub(crate) fn url_citation(obj: &Value) -> Option<Citation> {
     })
 }
 
-/// Keeps apart the text blocks of a stream that follow each other directly: it knows which block
-/// the last text came from, until a block of another kind ends it (spec §7).
+/// Keeps apart the text blocks of a stream that follow each other directly, and its thinking blocks:
+/// it knows which block the last text or thinking came from, until another kind ends it (spec §7).
 #[derive(Debug)]
-pub(crate) struct TextBlocks<K>(Option<K>);
+pub(crate) struct StreamBlocks<K> {
+    text: Option<K>,
+    thinking: Option<u64>,
+}
 
-impl<K> Default for TextBlocks<K> {
+impl<K> Default for StreamBlocks<K> {
     fn default() -> Self {
-        Self(None)
+        Self {
+            text: None,
+            thinking: None,
+        }
     }
 }
 
-impl<K: PartialEq> TextBlocks<K> {
+impl<K: PartialEq> StreamBlocks<K> {
     /// Adds text of the block `key`, after a `text_stop` when another text block is still open.
     pub(crate) fn push(&mut self, chunks: &mut Vec<StreamingChunk>, key: K, text: &str) {
-        if self.0.as_ref().is_some_and(|open| *open != key) {
+        if self.text.as_ref().is_some_and(|open| *open != key) {
             chunks.push(StreamingChunk::TextStop);
         }
-        self.0 = Some(key);
+        self.text = Some(key);
         chunks.push(StreamingChunk::TextDelta {
             text: text.to_string(),
         });
     }
 
     pub(crate) fn is_open(&self, key: &K) -> bool {
-        self.0.as_ref() == Some(key)
+        self.text.as_ref() == Some(key)
     }
 
-    /// Looks at the chunks of one event: one that closes the text leaves no block open.
-    pub(crate) fn after(&mut self, chunks: &[StreamingChunk]) {
-        for chunk in chunks {
+    /// Looks at the chunks of one event, whose thinking is of the block `thinking`: a
+    /// `thinking_stop` goes before it when another thinking block is still open, and a chunk of
+    /// another kind leaves no block open.
+    pub(crate) fn after(&mut self, chunks: &mut Vec<StreamingChunk>, thinking: u64) {
+        let mut stop_at = None;
+        for (at, chunk) in chunks.iter().enumerate() {
             match chunk {
                 StreamingChunk::ThinkingDelta { .. }
                 | StreamingChunk::ThinkingSignature { .. }
-                | StreamingChunk::ThinkingEncrypted { .. }
-                | StreamingChunk::RedactedThinking { .. }
+                | StreamingChunk::ThinkingEncrypted { .. } => {
+                    self.text = None;
+                    if self.thinking.is_some_and(|open| open != thinking) {
+                        stop_at = Some(at);
+                    }
+                    self.thinking = Some(thinking);
+                }
+                StreamingChunk::RedactedThinking { .. }
                 | StreamingChunk::ProviderTool { .. }
-                | StreamingChunk::ToolUseStart { .. } => self.0 = None,
-                StreamingChunk::TextDelta { .. }
-                | StreamingChunk::TextStop
+                | StreamingChunk::ToolUseStart { .. } => {
+                    self.text = None;
+                    self.thinking = None;
+                }
+                StreamingChunk::TextDelta { .. } => self.thinking = None,
+                StreamingChunk::TextStop
+                | StreamingChunk::ThinkingStop
                 | StreamingChunk::Citation { .. }
                 | StreamingChunk::ToolUseDelta { .. }
                 | StreamingChunk::ToolUseSignature { .. }
@@ -528,6 +547,9 @@ impl<K: PartialEq> TextBlocks<K> {
                 | StreamingChunk::ModelId { .. }
                 | StreamingChunk::UpstreamRoute { .. } => {}
             }
+        }
+        if let Some(at) = stop_at {
+            chunks.insert(at, StreamingChunk::ThinkingStop);
         }
     }
 }

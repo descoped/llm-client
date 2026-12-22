@@ -872,8 +872,8 @@ func smokeStreamCollect(ctx context.Context, chat Chat, req LlmRequest) (*LlmRes
 			seen = append(seen, "tool_use_delta")
 		case ToolUseSignatureChunk:
 			seen = append(seen, "tool_use_signature")
-		case TextDeltaChunk, TextStopChunk, CitationChunk, ProviderToolChunk, RedactedThinkingChunk,
-			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		case TextDeltaChunk, TextStopChunk, ThinkingStopChunk, CitationChunk, ProviderToolChunk,
+			RedactedThinkingChunk, ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		default:
 			return nil, nil, NewParseError(fmt.Sprintf("unknown streaming chunk %#v", c))
 		}

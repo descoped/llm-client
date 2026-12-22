@@ -1110,6 +1110,7 @@ impl StreamItem for StreamingChunk {
             | Self::Citation { .. }
             | Self::ThinkingSignature { .. }
             | Self::ThinkingEncrypted { .. }
+            | Self::ThinkingStop
             | Self::ToolUseDelta { .. }
             | Self::ToolUseSignature { .. }
             | Self::ToolUseStop

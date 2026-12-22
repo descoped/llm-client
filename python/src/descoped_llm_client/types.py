@@ -2249,7 +2249,7 @@ class ModelInfo:
     code_execution: bool | None = None
 
 
-# --- StreamingChunk (closed 15-variant union) ---
+# --- StreamingChunk (closed 16-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -2289,6 +2289,13 @@ class ThinkingSignatureChunk:
 class ThinkingEncryptedChunk:
     encrypted: str
     kind: Literal["thinking_encrypted"] = "thinking_encrypted"
+
+
+@dataclass(frozen=True, slots=True)
+class ThinkingStopChunk:
+    """Closes the current reasoning block; sent only when another one follows directly."""
+
+    kind: Literal["thinking_stop"] = "thinking_stop"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2358,6 +2365,7 @@ StreamingChunk: TypeAlias = (
     | ThinkingDeltaChunk
     | ThinkingSignatureChunk
     | ThinkingEncryptedChunk
+    | ThinkingStopChunk
     | RedactedThinkingChunk
     | ProviderToolChunk
     | ToolUseStartChunk
@@ -2380,6 +2388,9 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
         case "text_stop":
             _check_unknown_keys(data, frozenset({"kind"}), "StreamingChunk")
             return TextStopChunk()
+        case "thinking_stop":
+            _check_unknown_keys(data, frozenset({"kind"}), "StreamingChunk")
+            return ThinkingStopChunk()
         case "citation":
             _check_unknown_keys(data, frozenset({"kind", "citation"}), "StreamingChunk")
             return CitationChunk(citation=Citation.from_dict(data.get("citation")))

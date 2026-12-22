@@ -1114,7 +1114,7 @@ public final class OpenAiResponsesProvider implements Provider {
         private final Map<Long, StringBuilder> callArgs = new HashMap<>();
         private boolean sawRefusal;
         private boolean sawToolCall;
-        private final TextBlocks<Part> text = new TextBlocks<>();
+        private final StreamBlocks<Part> blocks = new StreamBlocks<>();
 
         /** The part an event is about. */
         private record Part(long outputIndex, long contentIndex) {
@@ -1130,12 +1130,6 @@ public final class OpenAiResponsesProvider implements Provider {
         }
 
         List<StreamingChunk> translate(SseEvent ev) {
-            List<StreamingChunk> chunks = translateEvent(ev);
-            text.after(chunks);
-            return chunks;
-        }
-
-        private List<StreamingChunk> translateEvent(SseEvent ev) {
             String data = ev.data().trim();
             // OpenRouter ends a stream with [DONE], after the event that ends the answer (spec §7).
             if (data.isEmpty() || "[DONE]".equals(data)) {
@@ -1233,9 +1227,9 @@ public final class OpenAiResponsesProvider implements Provider {
                 case "response.output_text.delta" ->
                         val.getString("delta")
                                 .filter(s -> !s.isEmpty())
-                                .ifPresent(d -> text.push(chunks, Part.of(val), d));
+                                .ifPresent(d -> blocks.push(chunks, Part.of(val), d));
                 case "response.output_text.annotation.added" -> {
-                    if (text.isOpen(Part.of(val))) {
+                    if (blocks.isOpen(Part.of(val))) {
                         val.getObject("annotation")
                                 .flatMap(OpenAiResponsesProvider::parseAnnotation)
                                 .ifPresent(c -> chunks.add(new StreamingChunk.CitationChunk(c)));
@@ -1245,7 +1239,7 @@ public final class OpenAiResponsesProvider implements Provider {
                     sawRefusal = true;
                     val.getString("delta")
                             .filter(s -> !s.isEmpty())
-                            .ifPresent(d -> text.push(chunks, Part.of(val), d));
+                            .ifPresent(d -> blocks.push(chunks, Part.of(val), d));
                 }
                 case "response.function_call_arguments.delta" -> {
                     long idx = val.getLong("output_index").orElse(0L);
@@ -1308,6 +1302,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 }
                 default -> {}
             }
+            blocks.after(chunks, val.getLong("output_index").orElse(0L));
             return chunks;
         }
     }

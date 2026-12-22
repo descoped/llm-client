@@ -394,39 +394,54 @@ export function providerToolBlock(
 }
 
 /**
- * Keeps apart the text blocks of a stream that follow each other directly: it knows which block
- * the last text came from, until a block of another kind ends it (spec §7).
+ * Keeps apart the text blocks of a stream that follow each other directly, and its thinking blocks: it
+ * knows which block the last text or thinking came from, until another kind ends it (spec §7).
  */
-export class TextBlocks {
-  #open: string | undefined;
+export class StreamBlocks {
+  #text: string | undefined;
+  #thinking: number | undefined;
 
   /** Adds text of the block `key`, after a `text_stop` when another text block is still open. */
   push(chunks: StreamingChunk[], key: string, text: string): void {
-    if (this.#open !== undefined && this.#open !== key) {
+    if (this.#text !== undefined && this.#text !== key) {
       chunks.push({ kind: "text_stop" });
     }
-    this.#open = key;
+    this.#text = key;
     chunks.push({ kind: "text_delta", text });
   }
 
   isOpen(key: string): boolean {
-    return this.#open === key;
+    return this.#text === key;
   }
 
-  /** Looks at the chunks of one event: one that closes the text leaves no block open. */
-  after(chunks: readonly StreamingChunk[]): void {
-    for (const chunk of chunks) {
+  /**
+   * Looks at the chunks of one event, whose thinking is of the block `thinking`: a `thinking_stop` goes
+   * before it when another thinking block is still open, and a chunk of another kind leaves no block open.
+   */
+  after(chunks: StreamingChunk[], thinking: number): void {
+    let stopAt: number | undefined;
+    for (const [at, chunk] of chunks.entries()) {
       switch (chunk.kind) {
         case "thinking_delta":
         case "thinking_signature":
         case "thinking_encrypted":
+          this.#text = undefined;
+          if (this.#thinking !== undefined && this.#thinking !== thinking) {
+            stopAt = at;
+          }
+          this.#thinking = thinking;
+          break;
         case "redacted_thinking":
         case "provider_tool":
         case "tool_use_start":
-          this.#open = undefined;
+          this.#text = undefined;
+          this.#thinking = undefined;
           break;
         case "text_delta":
+          this.#thinking = undefined;
+          break;
         case "text_stop":
+        case "thinking_stop":
         case "citation":
         case "tool_use_delta":
         case "tool_use_signature":
@@ -438,6 +453,9 @@ export class TextBlocks {
         default:
           assertNever(chunk, "unhandled StreamingChunk");
       }
+    }
+    if (stopAt !== undefined) {
+      chunks.splice(stopAt, 0, { kind: "thinking_stop" });
     }
   }
 }

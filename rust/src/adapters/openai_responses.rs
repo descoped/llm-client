@@ -1,7 +1,7 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, TextBlocks, canonical_json, citation_span, embeddings,
-    event_object, extract_single_system_text, images, is_openai_context_overflow,
+    DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, citation_span,
+    embeddings, event_object, extract_single_system_text, images, is_openai_context_overflow,
     is_openai_quota_code, json_object, media_url, no_answer, non_empty, openai_decisions,
     parse_openai_error, parse_openai_models_list, put, tool_result_output, transcription,
     url_citation, wire_location,
@@ -1173,8 +1173,8 @@ struct ResponsesStreamTranslator {
     call_args: BTreeMap<u64, String>,
     saw_refusal: bool,
     saw_tool_call: bool,
-    /// The open text part, by output and content index.
-    text: TextBlocks<(u64, u64)>,
+    /// The open text part, by output and content index, and the open reasoning item.
+    blocks: StreamBlocks<(u64, u64)>,
 }
 
 /// The output and content index of the part an event is about.
@@ -1345,11 +1345,11 @@ impl ResponsesStreamTranslator {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
-                    self.text.push(&mut chunks, part_key(&val), delta);
+                    self.blocks.push(&mut chunks, part_key(&val), delta);
                 }
             }
             "response.output_text.annotation.added" => {
-                if self.text.is_open(&part_key(&val))
+                if self.blocks.is_open(&part_key(&val))
                     && let Some(citation) = val.get("annotation").and_then(parse_annotation)
                 {
                     chunks.push(StreamingChunk::Citation { citation });
@@ -1360,7 +1360,7 @@ impl ResponsesStreamTranslator {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
-                    self.text.push(&mut chunks, part_key(&val), delta);
+                    self.blocks.push(&mut chunks, part_key(&val), delta);
                 }
             }
             "response.function_call_arguments.delta" => {
@@ -1405,7 +1405,8 @@ impl ResponsesStreamTranslator {
             }
             _ => {}
         }
-        self.text.after(&chunks);
+        let block = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+        self.blocks.after(&mut chunks, block);
         Ok(chunks)
     }
 }

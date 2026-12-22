@@ -2132,7 +2132,7 @@ type ModelInfo struct {
 	CodeExecution *bool
 }
 
-// StreamingChunk is a closed sum type (15 variants) sealed by an unexported marker method.
+// StreamingChunk is a closed sum type (16 variants) sealed by an unexported marker method.
 type StreamingChunk interface {
 	isStreamingChunk()
 	StreamingChunkKind() string
@@ -2164,6 +2164,10 @@ type ThinkingSignatureChunk struct {
 type ThinkingEncryptedChunk struct {
 	Encrypted string
 }
+
+// ThinkingStopChunk closes the current reasoning block; sent only when another one follows directly.
+type ThinkingStopChunk struct{}
+
 type RedactedThinkingChunk struct {
 	Data string
 }
@@ -2201,6 +2205,7 @@ func (ProviderToolChunk) isStreamingChunk()      { /* seals the StreamingChunk u
 func (ThinkingDeltaChunk) isStreamingChunk()     { /* seals the StreamingChunk union */ }
 func (ThinkingSignatureChunk) isStreamingChunk() { /* seals the StreamingChunk union */ }
 func (ThinkingEncryptedChunk) isStreamingChunk() { /* seals the StreamingChunk union */ }
+func (ThinkingStopChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
 func (RedactedThinkingChunk) isStreamingChunk()  { /* seals the StreamingChunk union */ }
 func (ToolUseStartChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
 func (ToolUseDeltaChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
@@ -2217,6 +2222,7 @@ func (ProviderToolChunk) StreamingChunkKind() string      { return "provider_too
 func (ThinkingDeltaChunk) StreamingChunkKind() string     { return "thinking_delta" }
 func (ThinkingSignatureChunk) StreamingChunkKind() string { return "thinking_signature" }
 func (ThinkingEncryptedChunk) StreamingChunkKind() string { return "thinking_encrypted" }
+func (ThinkingStopChunk) StreamingChunkKind() string      { return "thinking_stop" }
 func (RedactedThinkingChunk) StreamingChunkKind() string  { return "redacted_thinking" }
 func (ToolUseStartChunk) StreamingChunkKind() string      { return "tool_use_start" }
 func (ToolUseDeltaChunk) StreamingChunkKind() string      { return "tool_use_delta" }
@@ -2234,6 +2240,9 @@ func (c TextDeltaChunk) MarshalJSON() ([]byte, error) {
 }
 
 func (TextStopChunk) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"text_stop"}`), nil }
+func (ThinkingStopChunk) MarshalJSON() ([]byte, error) {
+	return []byte(`{"kind":"thinking_stop"}`), nil
+}
 
 func (c CitationChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
@@ -2342,6 +2351,11 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 			return nil, err
 		}
 		return TextStopChunk{}, nil
+	case "thinking_stop":
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
+			return nil, err
+		}
+		return ThinkingStopChunk{}, nil
 	case "citation":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "citation")); err != nil {
 			return nil, err

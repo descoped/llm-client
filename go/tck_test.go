@@ -2563,6 +2563,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ThinkingDeltaChunk{Text: "t"},
 		ThinkingSignatureChunk{Signature: "s"},
 		ThinkingEncryptedChunk{Encrypted: "e"},
+		ThinkingStopChunk{},
 		RedactedThinkingChunk{Data: "d"},
 		ToolUseStartChunk{ID: "1", Name: "f"},
 		ToolUseDeltaChunk{PartialArgs: "{}"},
@@ -2575,7 +2576,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	requireCanaryHandlesVariants[StreamingChunk](t, "StreamingChunk", chunks,
 		TextDeltaChunk{}, TextStopChunk{}, CitationChunk{}, ProviderToolChunk{},
 		ThinkingDeltaChunk{}, ThinkingSignatureChunk{}, ThinkingEncryptedChunk{},
-		RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
+		ThinkingStopChunk{}, RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
 		ToolUseStopChunk{}, MessageDeltaChunk{}, ModelIDChunk{}, UpstreamRouteChunk{})
 
 	requireCanaryHandlesVariants[SpeechChunk](t, "SpeechChunk",

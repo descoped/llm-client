@@ -45,6 +45,7 @@ from descoped_llm_client.types import (
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    ThinkingStopChunk,
     ToolResultBlock,
     ToolUseBlock,
     ToolUseDeltaChunk,
@@ -516,41 +517,49 @@ def citations_in(
     return tuple(citation for citation in found if citation is not None)
 
 
-class TextBlocks:
-    """Keeps apart the text blocks of a stream that follow each other directly.
+class StreamBlocks:
+    """Keeps apart the text blocks of a stream that follow each other directly, and its thinking
+    blocks.
 
-    It knows which block the last text came from, until a block of another kind ends it (spec §7).
+    It knows which block the last text or thinking came from, until another kind ends it (spec §7).
     """
 
     def __init__(self) -> None:
-        self._open: object = None
+        self._text: object = None
+        self._thinking: int | None = None
 
     def push(self, chunks: list[StreamingChunk], key: object, text: str) -> None:
         """Add text of the block ``key``, after a ``text_stop`` when another one is still open."""
-        if self._open is not None and self._open != key:
+        if self._text is not None and self._text != key:
             chunks.append(TextStopChunk())
-        self._open = key
+        self._text = key
         chunks.append(TextDeltaChunk(text=text))
 
     def is_open(self, key: object) -> bool:
-        return self._open == key
+        return self._text == key
 
-    def after(self, chunks: Sequence[StreamingChunk]) -> None:
-        """Look at the chunks of one event: one that closes the text leaves no block open."""
-        for chunk in chunks:
+    def after(self, chunks: list[StreamingChunk], thinking: int) -> None:
+        """Look at the chunks of one event, whose thinking is of the block ``thinking``.
+
+        A ``thinking_stop`` goes before it when another thinking block is still open, and a chunk of
+        another kind leaves no block open.
+        """
+        stop_at: int | None = None
+        for at, chunk in enumerate(chunks):
             match chunk:
+                case ThinkingDeltaChunk() | ThinkingSignatureChunk() | ThinkingEncryptedChunk():
+                    self._text = None
+                    if self._thinking is not None and self._thinking != thinking:
+                        stop_at = at
+                    self._thinking = thinking
+                case RedactedThinkingChunk() | ProviderToolChunk() | ToolUseStartChunk():
+                    self._text = None
+                    self._thinking = None
+                case TextDeltaChunk():
+                    self._thinking = None
                 case (
-                    ThinkingDeltaChunk()
-                    | ThinkingSignatureChunk()
-                    | ThinkingEncryptedChunk()
-                    | RedactedThinkingChunk()
-                    | ProviderToolChunk()
-                    | ToolUseStartChunk()
-                ):
-                    self._open = None
-                case (
-                    TextDeltaChunk()
-                    | TextStopChunk()
+                    TextStopChunk()
+                    | ThinkingStopChunk()
                     | CitationChunk()
                     | ToolUseDeltaChunk()
                     | ToolUseSignatureChunk()
@@ -559,11 +568,11 @@ class TextBlocks:
                     | ModelIdChunk()
                     | UpstreamRouteChunk()
                 ):
-                    # Text, its citations, the rest of a started tool call and what the answer
-                    # says of itself leave the open text block as it is.
                     pass
                 case _:
                     assert_never(chunk)
+        if stop_at is not None:
+            chunks.insert(stop_at, ThinkingStopChunk())
 
 
 def read_answer(raw_body: bytes, what: str) -> dict[str, Any]:

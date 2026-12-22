@@ -991,9 +991,13 @@ func parseAnthropicContentBlock(b map[string]any) (ContentBlock, error) {
 		}
 	case "thinking":
 		text, _ := jsonString(b, "thinking")
+		signature := nonEmptyString(b, "signature")
+		if text == "" && signature == nil {
+			return nil, nil
+		}
 		return ThinkingBlock{
 			Text:      text,
-			Signature: nonEmptyString(b, "signature"),
+			Signature: signature,
 		}, nil
 	case "redacted_thinking":
 		if data, ok := jsonString(b, "data"); ok {
@@ -1051,7 +1055,7 @@ type anthropicStreamTranslator struct {
 	// usage holds the counts so far: those of message_delta replace those before them.
 	usage      map[string]any
 	blockKinds map[uint64]string
-	text       textBlocks
+	blocks     streamBlocks
 	// citations are those of the open text block, which arrive before its text.
 	citations []Citation
 	// providerTool is the open provider tool block, and providerToolInput the fragments of its input.
@@ -1089,12 +1093,6 @@ func (t *anthropicStreamTranslator) closeProviderTool(chunks []StreamingChunk) (
 }
 
 func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
-	chunks, err := t.translateEvent(ev)
-	t.text.after(chunks)
-	return chunks, err
-}
-
-func (t *anthropicStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChunk, error) {
 	data := strings.TrimSpace(ev.Data)
 	if data == "" {
 		return nil, nil
@@ -1107,7 +1105,12 @@ func (t *anthropicStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 	if ty == "" && ev.Event != nil {
 		ty = *ev.Event
 	}
+	chunks, err := t.translateEvent(ty, val)
+	block, _ := jsonUint64(val, "index")
+	return t.blocks.after(chunks, block), err
+}
 
+func (t *anthropicStreamTranslator) translateEvent(ty string, val map[string]any) ([]StreamingChunk, error) {
 	switch ty {
 	case "message_start":
 		return t.messageStart(val), nil
@@ -1181,7 +1184,7 @@ func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) []Stre
 	case "text_delta":
 		if text, ok := jsonString(delta, "text"); ok && text != "" {
 			idx, _ := jsonUint64(val, "index")
-			return t.text.push(nil, textBlockKey{idx}, text)
+			return t.blocks.push(nil, textBlockKey{idx}, text)
 		}
 	case "citations_delta":
 		location, _ := jsonMap(delta, "citation")
@@ -1227,7 +1230,7 @@ func (t *anthropicStreamTranslator) contentBlockStop(val map[string]any) ([]Stre
 			chunks = append(chunks, ToolUseStopChunk{})
 		}
 	}
-	if t.text.isOpen(textBlockKey{idx}) {
+	if t.blocks.isOpen(textBlockKey{idx}) {
 		for _, citation := range t.citations {
 			chunks = append(chunks, CitationChunk{Citation: citation})
 		}

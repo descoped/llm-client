@@ -1091,7 +1091,7 @@ type responsesStreamTranslator struct {
 	callArgs    map[uint64]*strings.Builder
 	sawRefusal  bool
 	sawToolCall bool
-	text        textBlocks
+	blocks      streamBlocks
 }
 
 // responsesPart names the part an event is about.
@@ -1112,12 +1112,6 @@ func toolArgsObject(args string) (map[string]any, bool) {
 }
 
 func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
-	chunks, err := t.translateEvent(ev)
-	t.text.after(chunks)
-	return chunks, err
-}
-
-func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChunk, error) {
 	// OpenRouter ends a stream with [DONE], after the event that ends the answer (spec §7).
 	if data := strings.TrimSpace(ev.Data); data == "" || data == "[DONE]" {
 		return nil, nil
@@ -1135,7 +1129,12 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 	if eventName == "" {
 		return nil, nil
 	}
+	chunks, err := t.translateEvent(eventName, val)
+	block, _ := jsonUint64(val, "output_index")
+	return t.blocks.after(chunks, block), err
+}
 
+func (t *responsesStreamTranslator) translateEvent(eventName string, val map[string]any) ([]StreamingChunk, error) {
 	switch eventName {
 	case "error":
 		errObj, ok := jsonMap(val, "error")
@@ -1270,13 +1269,13 @@ func (t *responsesStreamTranslator) textDelta(val map[string]any) []StreamingChu
 	if !ok {
 		return nil
 	}
-	return t.text.push(nil, responsesPart(val), delta)
+	return t.blocks.push(nil, responsesPart(val), delta)
 }
 
 // annotationAdded is the citation of an annotation on a text part that is still open.
 func (t *responsesStreamTranslator) annotationAdded(val map[string]any) []StreamingChunk {
 	annotation, ok := jsonMap(val, "annotation")
-	if !ok || !t.text.isOpen(responsesPart(val)) {
+	if !ok || !t.blocks.isOpen(responsesPart(val)) {
 		return nil
 	}
 	citation, ok := parseResponsesAnnotation(annotation)

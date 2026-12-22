@@ -409,6 +409,7 @@ async fn smoke_stream_text(
         match &chunk {
             StreamingChunk::TextDelta { .. } => text_delta_chunks += 1,
             StreamingChunk::TextStop
+            | StreamingChunk::ThinkingStop
             | StreamingChunk::Citation { .. }
             | StreamingChunk::ProviderTool { .. }
             | StreamingChunk::ThinkingDelta { .. }
@@ -971,6 +972,7 @@ async fn stream_collect(
             StreamingChunk::ToolUseSignature { .. } => "tool_use_signature",
             StreamingChunk::TextDelta { .. }
             | StreamingChunk::TextStop
+            | StreamingChunk::ThinkingStop
             | StreamingChunk::Citation { .. }
             | StreamingChunk::ProviderTool { .. }
             | StreamingChunk::RedactedThinking { .. }

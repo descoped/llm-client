@@ -1571,6 +1571,125 @@
       }
     },
     {
+      "id": "wire/gemini/unary-adjacent-parts",
+      "description": "Gemini splits text and thoughts into parts as it likes: parts that follow each other are one block, and a signature ends a thought",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "thought": true, "text": "One " },
+                      { "thought": true, "text": "two", "thoughtSignature": "sig-1" },
+                      { "thought": true, "thoughtSignature": "sig-2" },
+                      { "text": "Hel" },
+                      { "text": "lo" }
+                    ]
+                  },
+                  "index": 0,
+                  "finishReason": "STOP"
+                }
+              ],
+              "modelVersion": "gemini-3.8-flash",
+              "usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 2, "thoughtsTokenCount": 7 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "One two", "signature": "sig-1" },
+            { "kind": "thinking", "text": "", "signature": "sig-2" },
+            { "kind": "text", "text": "Hello" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/streaming-adjacent-parts",
+      "description": "The same parts on a stream give the same blocks",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"thought\": true, \"text\": \"One \"}, {\"thought\": true, \"text\": \"two\", \"thoughtSignature\": \"sig-1\"}, {\"thought\": true, \"thoughtSignature\": \"sig-2\"}, {\"text\": \"Hel\"}, {\"text\": \"lo\"}]}, \"index\": 0, \"finishReason\": \"STOP\"}], \"modelVersion\": \"gemini-3.8-flash\", \"usageMetadata\": {\"promptTokenCount\": 5, \"candidatesTokenCount\": 2, \"thoughtsTokenCount\": 7}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "One two", "signature": "sig-1" },
+            { "kind": "thinking", "text": "", "signature": "sig-2" },
+            { "kind": "text", "text": "Hello" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "thinking_delta", "text": "One " },
+          { "kind": "thinking_delta", "text": "two" },
+          { "kind": "thinking_signature", "signature": "sig-1" },
+          { "kind": "thinking_stop" },
+          { "kind": "thinking_signature", "signature": "sig-2" },
+          { "kind": "text_delta", "text": "Hel" },
+          { "kind": "text_delta", "text": "lo" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/gemini/unary-function-calls-without-ids",
       "description": "A functionCall without an id gets a minted one that names its tool, different for each call",
       "mode": "unary",

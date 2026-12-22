@@ -67,6 +67,7 @@ impl StreamAggregator {
                     .get_or_insert_with(String::new)
                     .push_str(&encrypted);
             }
+            StreamingChunk::ThinkingStop => self.flush_thinking(),
             StreamingChunk::RedactedThinking { data } => {
                 self.flush_text();
                 self.flush_thinking();

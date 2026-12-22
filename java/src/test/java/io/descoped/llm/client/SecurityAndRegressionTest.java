@@ -1049,6 +1049,7 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.ThinkingDelta("b"),
                         new StreamingChunk.ThinkingSignature("s"),
                         new StreamingChunk.ThinkingEncrypted("e"),
+                        StreamingChunk.THINKING_STOP,
                         new StreamingChunk.RedactedThinking("r"),
                         new StreamingChunk.ToolUseStart("1", "n"),
                         new StreamingChunk.ToolUseDelta("{}"),
@@ -1057,7 +1058,7 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.MessageDelta(FinishReason.END_TURN, TokenUsage.ZERO),
                         new StreamingChunk.ModelId("m"),
                         new StreamingChunk.UpstreamRouteChunk(new UpstreamRoute("0.01", "id")));
-        assertEquals(15, chunks.size());
+        assertEquals(16, chunks.size());
     }
 
     @Test
