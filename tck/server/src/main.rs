@@ -1414,14 +1414,14 @@ mod tests {
             .join("smoke-selftest");
         let scenarios = load_scenarios(&smoke_dir).expect("load smoke-selftest scenarios");
         // Five checks, tool_roundtrip with two exchanges; anthropic, openai and gemini add
-        // prompt_cache's two and their edge checks (openai's top_k and
-        // gemini's reasoning none are refused before the network, openai has no web fetch, and
+        // prompt_cache's two and their edge checks (openai's top_k,
+        // anthropic's sampling and gemini's reasoning none are refused before the network, openai has no web fetch, and
         // anthropic has no embeddings, no speech to text and no images; only gemini has text to
         // speech, and only openai decisions, three calls). A System One server only decides.
         for (id, exchanges) in [
             ("smoke/openai", 52),
             ("smoke/gemini", 50),
-            ("smoke/anthropic", 46),
+            ("smoke/anthropic", 43),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),
             ("smoke/compat", 6),

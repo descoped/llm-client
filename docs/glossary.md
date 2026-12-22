@@ -142,7 +142,7 @@ Gemini, and computer use. See [Requests](guide/requests.md).
 ## Profile
 
 A validated, immutable, secret-free `ProviderProfile` describing one configured endpoint (`id`, `kind`, optional
-`base_url`, Azure fields, and `serves`). Construction rejects unknown fields and invalid or
+`base_url`, Azure fields, `reasoning_field`, and `serves`). Construction rejects unknown fields and invalid or
 non-loopback `http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
 
 ## Provider
