@@ -244,7 +244,9 @@ class AnswersTest {
                 new Case("a server tool's call before an empty text, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"text\",\"text\":\"\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool]"),
                 new Case("a server tool's call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"),
                 new Case("a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool]"),
-                new Case("a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"));
+                new Case("a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"),
+                new Case("a response.incomplete without a status, in a stream", "openai", true, "{\"type\":\"response.incomplete\",\"response\":{\"output\":[],\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}", "ok max_tokens 0/0 []"));
+
     }
 
     /** A call of a provider, as text. */
@@ -328,7 +330,24 @@ class AnswersTest {
                 new Call("a finishReason of STOP", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}", "audio end"),
                 new Call("two parts with audio in one event, the second not base64", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}},{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"A!\"}}]},\"finishReason\":\"STOP\"}]}", "audio parse"),
                 new Call("an error object in a body that is not JSON", "openai_compatible", "generate_speech", "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"},\"x\":NaN}", "parse"),
-                new Call("an error object in a body", "openai_compatible", "generate_speech", "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"}}", "transient 500 server_error: m"));
+                new Call("an error object in a body", "openai_compatible", "generate_speech", "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"}}", "transient 500 server_error: m"),
+                new Call("more vectors than inputs", "openai", "embed", "{\"model\":\"m\",\"data\":[{\"index\":0,\"embedding\":[1]},{\"index\":1,\"embedding\":[1]}]}", "parse"),
+                new Call("a number over the range of a vector's type", "openai", "embed", "{\"model\":\"m\",\"data\":[{\"index\":0,\"embedding\":[1e39]}]}", "parse"),
+                new Call("a base64 vector that holds no number", "openai", "embed", "{\"model\":\"m\",\"data\":[{\"index\":0,\"embedding\":\"AADAfw==\"}]}", "parse"),
+                new Call("a word that starts before the recording", "openai_compatible", "transcribe", "{\"text\":\"a\",\"words\":[{\"word\":\"a\",\"start\":-1,\"end\":1}]}", "parse"),
+                new Call("a word whose time is a string", "openai_compatible", "transcribe", "{\"text\":\"a\",\"words\":[{\"word\":\"a\",\"start\":\"0\",\"end\":1}]}", "parse"),
+                new Call("an entry without an id", "openai", "list_models", "{\"data\":[{\"id\":\"a\"},{\"object\":\"model\"}]}", "parse"),
+                new Call("an entry without an id", "openai_compatible", "list_models", "{\"data\":[{\"id\":\"a\"},{\"object\":\"model\"}]}", "parse"),
+                new Call("an entry without an id", "openrouter", "list_models", "{\"data\":[{\"id\":\"a\"},{\"name\":\"b\"}]}", "parse"),
+                new Call("an entry without an id", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\"},{\"display_name\":\"b\"}],\"has_more\":false}", "parse"),
+                new Call("an entry without an id", "gemini", "list_models", "{\"models\":[{\"name\":\"models/a\"},{\"displayName\":\"b\"}]}", "parse"),
+                new Call("an entry without an id", "system_one", "list_models", "{\"models\":[{\"name\":\"a\"},{\"description\":\"b\"}]}", "parse"),
+                new Call("an entry whose id is empty", "openai", "list_models", "{\"data\":[{\"id\":\"\"}]}", "parse"),
+                new Call("a fact of another type", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\",\"display_name\":3,\"max_input_tokens\":\"many\"}],\"has_more\":false}", "ok a:-"),
+                new Call("one of the two booleans of the input", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\",\"capabilities\":{\"image_input\":{\"supported\":true}}}],\"has_more\":false}", "ok a:-"),
+                new Call("a further page without a place to start", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\"}],\"has_more\":true,\"last_id\":\"\"}", "parse"),
+                new Call("a kind of data with a name of its own", "openrouter", "list_models", "{\"data\":[{\"id\":\"a\",\"architecture\":{\"input_modalities\":[\"text\",\"file\",\"smell\"]}}]}", "ok a:text+document+smell"));
+
     }
 
     @ParameterizedTest
@@ -357,6 +376,14 @@ class AnswersTest {
                                 .generateSpeechStream(speech, cancel)) {
                     return describeChunks(chunks::next);
                 }
+            }
+            case "list_models" -> {
+                StringJoiner told = new StringJoiner(" ").add("ok");
+                for (ModelInfo model : provider.listModels(cancel)) {
+                    List<String> kinds = model.inputModalities();
+                    told.add(model.id() + ":" + (kinds == null ? "-" : String.join("+", kinds)));
+                }
+                return told.toString();
             }
             case "embed" ->
                     provider.embedder()
