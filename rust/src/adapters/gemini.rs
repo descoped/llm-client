@@ -69,7 +69,6 @@ impl GeminiProvider {
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
-                    ChatCapability::MultiTurnReasoning,
                     ChatCapability::PromptCaching,
                     ChatCapability::WebSearch,
                     ChatCapability::WebFetch,
@@ -727,7 +726,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     put(&mut gen_cfg, "topK", request.sampling.top_k.as_ref());
     if let Some(effort) = request.reasoning {
         let tc = match effort {
-            // Refused pre-flight (spec §2.5 step 8): Gemini has no level that turns thinking off.
+            // Refused pre-flight (spec §2.5 step 7): Gemini has no level that turns thinking off.
             ReasoningEffort::None => {
                 return Err(LlmProviderError::configuration(
                     "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",

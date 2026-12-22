@@ -29,8 +29,6 @@ public final class ProviderProfile {
     private static final String DEPLOYMENT_KEY = "deployment";
     private static final String REASONING_FIELD_KEY = "reasoning_field";
     private static final String SERVES_KEY = "serves";
-    private static final String DEFAULT_MODEL_KEY = "default_model";
-    private static final String DEFAULT_REASONING_KEY = "default_reasoning";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -40,9 +38,7 @@ public final class ProviderProfile {
                     API_VERSION_KEY,
                     DEPLOYMENT_KEY,
                     REASONING_FIELD_KEY,
-                    SERVES_KEY,
-                    DEFAULT_MODEL_KEY,
-                    DEFAULT_REASONING_KEY);
+                    SERVES_KEY);
 
     private final String id;
     private final ProviderKind kind;
@@ -52,8 +48,6 @@ public final class ProviderProfile {
     private final @Nullable String deployment;
     private final @Nullable ReasoningField reasoningField;
     private final List<String> serves;
-    private final @Nullable String defaultModel;
-    private final @Nullable ReasoningEffort defaultReasoning;
 
     /** A profile of {@code params}, which {@link #of} has validated. */
     private ProviderProfile(
@@ -65,8 +59,6 @@ public final class ProviderProfile {
         this.deployment = params.deployment();
         this.reasoningField = params.reasoningField();
         this.serves = params.serves().stream().distinct().toList();
-        this.defaultModel = params.defaultModel();
-        this.defaultReasoning = params.defaultReasoning();
         this.allowsAuthless = allowsAuthless;
     }
 
@@ -214,7 +206,6 @@ public final class ProviderProfile {
         String baseUrl = optString(obj.get(BASE_URL_KEY), BASE_URL_KEY);
         String apiVersion = optString(obj.get(API_VERSION_KEY), API_VERSION_KEY);
         String deployment = optString(obj.get(DEPLOYMENT_KEY), DEPLOYMENT_KEY);
-        String defaultModel = optString(obj.get(DEFAULT_MODEL_KEY), DEFAULT_MODEL_KEY);
 
         List<String> serves = List.of();
         JsonValue servesVal = obj.get(SERVES_KEY);
@@ -242,8 +233,6 @@ public final class ProviderProfile {
 
         ReasoningField reasoningField =
                 optionalWireValue(obj, REASONING_FIELD_KEY, ReasoningField::fromWireValue);
-        ReasoningEffort defaultReasoning =
-                optionalWireValue(obj, DEFAULT_REASONING_KEY, ReasoningEffort::fromWireValue);
 
         return of(
                 new ProviderProfileParams(
@@ -253,9 +242,7 @@ public final class ProviderProfile {
                         apiVersion,
                         deployment,
                         reasoningField,
-                        serves,
-                        defaultModel,
-                        defaultReasoning));
+                        serves));
     }
 
     /**
@@ -276,10 +263,6 @@ public final class ProviderProfile {
             servesJson.add(JsonValue.of(s));
         }
         b.put(SERVES_KEY, JsonValue.array(servesJson));
-        b.put(DEFAULT_MODEL_KEY, defaultModel);
-        b.put(
-                DEFAULT_REASONING_KEY,
-                defaultReasoning == null ? null : defaultReasoning.wireValue());
         return b.build();
     }
 
@@ -365,24 +348,6 @@ public final class ProviderProfile {
      */
     public List<String> serves() {
         return serves;
-    }
-
-    /**
-     * Returns the optional convenience default model ID.
-     *
-     * @return optional default model
-     */
-    public Optional<String> defaultModel() {
-        return Optional.ofNullable(defaultModel);
-    }
-
-    /**
-     * Returns the optional convenience default reasoning effort.
-     *
-     * @return optional default reasoning effort
-     */
-    public Optional<ReasoningEffort> defaultReasoning() {
-        return Optional.ofNullable(defaultReasoning);
     }
 
     private static @Nullable String optString(@Nullable JsonValue val, String field) {
@@ -632,9 +597,7 @@ public final class ProviderProfile {
                 && Objects.equals(apiVersion, other.apiVersion)
                 && Objects.equals(deployment, other.deployment)
                 && reasoningField == other.reasoningField
-                && Objects.equals(serves, other.serves)
-                && Objects.equals(defaultModel, other.defaultModel)
-                && defaultReasoning == other.defaultReasoning;
+                && Objects.equals(serves, other.serves);
     }
 
     @Override
@@ -646,9 +609,7 @@ public final class ProviderProfile {
                 apiVersion,
                 deployment,
                 reasoningField,
-                serves,
-                defaultModel,
-                defaultReasoning);
+                serves);
     }
 
     @Override

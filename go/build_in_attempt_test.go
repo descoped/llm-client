@@ -191,7 +191,7 @@ func (l *countingRefusal) Acquire(context.Context, CallInfo) (Permit, error) {
 	return nil, NewRateLimitedErrorWithReason(RateLimitReasonLimiter, nil)
 }
 
-// spec §2.5, step 13: ProviderOptions that cannot be merged into the body are refused pre-flight,
+// spec §2.5, step 12: ProviderOptions that cannot be merged into the body are refused pre-flight,
 // before any attempt is admitted, so a limiter that would refuse is never asked. An MCP server in
 // the request changes nothing.
 func TestProviderOptionsRefusalComesBeforeAdmission(t *testing.T) {

@@ -63,9 +63,8 @@ Invalid inputs fail closed before any HTTP request is sent. Profile construction
 non-loopback `http://` base URLs, incomplete Azure settings, and Azure fields on non-`openai_compatible` kinds.
 
 Provider construction rejects incompatible credentials. Pre-flight validation rejects empty or duplicate tool names,
-unadvertised capabilities, invalid structured-output schemas, and `sampling.top_k` on `openai`. Model routing
-rejects ambiguous routes. See [Errors](guide/errors.md) for error types and [`spec/v0.3.md`](../spec/v0.3.md) for the
-normative rules.
+unadvertised capabilities, and `sampling.top_k` on `openai`. Model routing rejects ambiguous routes. See
+[Errors](guide/errors.md) for error types and [`spec/v0.3.md`](../spec/v0.3.md) for the normative rules.
 
 ## Secret isolation and wiping
 

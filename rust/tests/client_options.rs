@@ -175,7 +175,7 @@ fn every_kind_advertises_its_own_capabilities() {
         (openrouter("k"), vec![WebSearch, WebFetch]),
     ] {
         let provider = provider.unwrap();
-        let every = [Streaming, ToolUse, StructuredOutputs, MultiTurnReasoning];
+        let every = [Streaming, ToolUse, StructuredOutputs];
         let expected = every.into_iter().chain(more).collect();
         let kind = provider.kind();
         assert_eq!(

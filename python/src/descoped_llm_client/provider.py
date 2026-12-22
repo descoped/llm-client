@@ -25,7 +25,6 @@ from descoped_llm_client.limiter import Limiter
 from descoped_llm_client.observer import LlmObserver
 from descoped_llm_client.profile import WHITE_SPACE, _is_blank
 from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
-from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     MAX_COUNT,
     Base64Source,
@@ -428,7 +427,6 @@ def preflight_check(
     _check_counts(request)
     _check_tool_definitions(request)
     _check_capabilities(chat.capabilities(), kind, request, streaming)
-    _check_schema_dialect(request)
     _check_sampling_and_reasoning(kind, request)
     for message in request.messages:
         for block in message.content:
@@ -516,21 +514,9 @@ def _check_capabilities(
         raise LlmProviderError.capability_unsupported(ChatCapability.COMPUTER_USE)
 
 
-def _check_schema_dialect(request: LlmRequest) -> None:
-    """A structured-output schema keeps to the dialect of §5.2 (§2.5, step 6)."""
-    if isinstance(request.response_format, ResponseFormatJsonSchema):
-        try:
-            validate_dialect(request.response_format.schema)
-        except DialectViolationError as exc:
-            v = exc.violation
-            raise LlmProviderError.configuration(
-                f"response_format schema violation at '{v.path}': {v.reason}"
-            ) from exc
-
-
 def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> None:
-    """Refuse sampling and reasoning settings this provider kind cannot take (§2.5, steps 7
-    and 8)."""
+    """Refuse sampling and reasoning settings this provider kind cannot take (§2.5, steps 6
+    and 7)."""
     for field, value in (
         ("temperature", request.sampling.temperature),
         ("top_p", request.sampling.top_p),
@@ -573,7 +559,7 @@ def _has_computer_use(kind: ProviderKind) -> bool:
 
 
 def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
-    """Refuse computer use this provider cannot be sent (§2.5, step 12)."""
+    """Refuse computer use this provider cannot be sent (§2.5, step 11)."""
     computer_use = request.computer_use
     if computer_use is None:
         return
@@ -601,7 +587,7 @@ def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
 
 
 def _check_result_data(kind: ProviderKind, request: LlmRequest) -> None:
-    """Refuse a tool result whose own form this provider cannot be sent (§2.5, step 12)."""
+    """Refuse a tool result whose own form this provider cannot be sent (§2.5, step 11)."""
     toolsets = toolsets_by_id(request.messages)
     results = (
         block
@@ -737,7 +723,7 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
 def _check_provider_tool(
     kind: ProviderKind, auth_mode: ProviderAuthMode, request: LlmRequest, tool: ProviderTool
 ) -> None:
-    """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 10)."""
+    """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 9)."""
     if kind is ProviderKind.GEMINI and isinstance(request.tool_choice, ToolChoiceNone):
         raise LlmProviderError.configuration(
             "Gemini uses a provider tool even when tool_choice is none; leave the tool out"
@@ -762,7 +748,7 @@ def _check_provider_tool(
 
 
 def _check_file_search(kind: ProviderKind, tool: FileSearch) -> None:
-    """Refuse file_search options this provider cannot be sent (§2.5, step 10)."""
+    """Refuse file_search options this provider cannot be sent (§2.5, step 9)."""
     if not tool.stores or "" in tool.stores:
         raise LlmProviderError.configuration(
             "file_search needs at least one store, and none may be empty"
@@ -774,7 +760,7 @@ def _check_file_search(kind: ProviderKind, tool: FileSearch) -> None:
 
 
 def _check_deferred(request: LlmRequest) -> None:
-    """Refuse a deferred tool or MCP server without a tool search to load it (§2.5, step 10)."""
+    """Refuse a deferred tool or MCP server without a tool search to load it (§2.5, step 9)."""
     deferred = any(tool.defer_loading is True for tool in request.tools)
     searched = False
     for provider_tool in request.provider_tools:
@@ -795,7 +781,7 @@ def _check_deferred(request: LlmRequest) -> None:
 
 
 def _check_mcp(kind: ProviderKind, auth_mode: ProviderAuthMode, mcp: Mcp) -> None:
-    """Refuse MCP servers this provider cannot be sent (§2.5, step 10)."""
+    """Refuse MCP servers this provider cannot be sent (§2.5, step 9)."""
     if not mcp.servers:
         raise LlmProviderError.configuration("mcp needs at least one server")
     if kind is ProviderKind.GEMINI and auth_mode is ProviderAuthMode.GCP_ADC:
@@ -849,7 +835,7 @@ def _check_mcp_authorization(server: McpServer) -> None:
 def _is_https_url(url: str) -> bool:
     """``https://`` (the scheme in any ASCII case) and a non-empty authority, which ends at the
     first ``/``, ``?`` or ``#``, with no whitespace or control character anywhere (§2.5, step
-    10)."""
+    9)."""
     if any(ch in WHITE_SPACE or unicodedata.category(ch) == "Cc" for ch in url):
         return False
     scheme, separator, rest = url.partition("://")
@@ -893,7 +879,7 @@ def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | W
 
 
 def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bool) -> None:
-    """Refuse media a tool result cannot carry to a provider of this kind (§2.5, step 9)."""
+    """Refuse media a tool result cannot carry to a provider of this kind (§2.5, step 8)."""
     if not isinstance(block, (ImageBlock, DocumentBlock)):
         raise LlmProviderError.configuration(
             "the media of a tool result holds only image and document blocks"
@@ -923,7 +909,7 @@ def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bo
 def _check_media(
     kind: ProviderKind, auth_mode: ProviderAuthMode, role: Role, block: ContentBlock
 ) -> None:
-    """Refuse an image or a document no provider of this kind can be sent (§2.5, step 9)."""
+    """Refuse an image or a document no provider of this kind can be sent (§2.5, step 8)."""
     match block:
         case ImageBlock() | DocumentBlock():
             # Checked below the match: the role of the message, then the source.

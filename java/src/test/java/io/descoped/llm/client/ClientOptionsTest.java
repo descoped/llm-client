@@ -221,7 +221,7 @@ class ClientOptionsTest {
                             LlmProviders.create(ProviderProfile.of(params.build()), credential)) {
                 Set<String> expected =
                         new TreeSet<>(
-                                List.of("streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"));
+                                List.of("streaming", "tool_use", "structured_outputs"));
                 expected.addAll(entry.getValue().isEmpty() ? List.of() : List.of(entry.getValue().split(" ")));
                 Set<String> got = new TreeSet<>();
                 provider.chat()

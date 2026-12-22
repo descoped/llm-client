@@ -15,8 +15,6 @@ import org.jspecify.annotations.Nullable;
  * @param reasoningField optional message field in which the server takes its reasoning text back
  *     (only on {@code openai_compatible}, not with the Azure fields)
  * @param serves explicit canonical model IDs served by this profile (empty = wildcard)
- * @param defaultModel optional convenience default model ID
- * @param defaultReasoning optional convenience default reasoning effort
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ProviderProfileParams(
@@ -26,9 +24,7 @@ public record ProviderProfileParams(
         @Nullable String apiVersion,
         @Nullable String deployment,
         @Nullable ReasoningField reasoningField,
-        List<String> serves,
-        @Nullable String defaultModel,
-        @Nullable ReasoningEffort defaultReasoning) {
+        List<String> serves) {
 
     /** Compact constructor defaulting {@code serves} to an empty immutable list. */
     public ProviderProfileParams {
@@ -55,8 +51,6 @@ public record ProviderProfileParams(
         private @Nullable String deployment;
         private @Nullable ReasoningField reasoningField;
         private List<String> serves = List.of();
-        private @Nullable String defaultModel;
-        private @Nullable ReasoningEffort defaultReasoning;
 
         private Builder(String id, ProviderKind kind) {
             this.id = Objects.requireNonNull(id, "id");
@@ -119,28 +113,6 @@ public record ProviderProfileParams(
         }
 
         /**
-         * Sets the optional default model.
-         *
-         * @param defaultModel default model ID
-         * @return this builder
-         */
-        public Builder defaultModel(@Nullable String defaultModel) {
-            this.defaultModel = defaultModel;
-            return this;
-        }
-
-        /**
-         * Sets the optional default reasoning effort.
-         *
-         * @param defaultReasoning default reasoning effort
-         * @return this builder
-         */
-        public Builder defaultReasoning(@Nullable ReasoningEffort defaultReasoning) {
-            this.defaultReasoning = defaultReasoning;
-            return this;
-        }
-
-        /**
          * Builds {@link ProviderProfileParams}.
          *
          * @return params record
@@ -153,9 +125,7 @@ public record ProviderProfileParams(
                     apiVersion,
                     deployment,
                     reasoningField,
-                    serves,
-                    defaultModel,
-                    defaultReasoning);
+                    serves);
         }
     }
 }

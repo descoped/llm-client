@@ -73,7 +73,7 @@ trailing slashes from `base_url` before appending its wire path.
 ## Profiles and endpoint rules
 
 `ProviderProfile` is immutable and secret-free. Its fields are `id`, `kind`, `base_url`, `deployment`, `api_version`,
-`reasoning_field`, `serves`, `default_model`, and `default_reasoning`.
+`reasoning_field`, and `serves`.
 
 Validation enforces these rules at construction and rejects violations with `ProfileError`:
 
@@ -99,9 +99,6 @@ Validation enforces these rules at construction and rejects violations with `Pro
   replay.
 - `serves` stores deduplicated canonical model IDs in first-seen order for [Models and routing](models-and-routing.md).
 - JSON and map parsers reject any unknown key with `ProfileError`.
-
-`default_model` and `default_reasoning` are stored on the profile as caller metadata. Neither `dispatch` nor
-`dispatch_stream` applies them implicitly, because every `LlmRequest` requires an explicit `model`.
 
 ## Direct factories and create_provider
 

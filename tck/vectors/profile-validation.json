@@ -17,9 +17,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -40,9 +38,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -128,9 +124,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -151,9 +145,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -174,9 +166,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -189,9 +179,7 @@
         "base_url": "https://example.openai.azure.com/",
         "api_version": "2025-04-01-preview",
         "deployment": "gpt-prod",
-        "serves": ["gpt-6.2-sol"],
-        "default_model": "gpt-6.2-sol",
-        "default_reasoning": "low"
+        "serves": ["gpt-6.2-sol"]
       },
       "expected": {
         "ok": true,
@@ -202,9 +190,7 @@
           "api_version": "2025-04-01-preview",
           "deployment": "gpt-prod",
           "reasoning_field": null,
-          "serves": ["gpt-6.2-sol"],
-          "default_model": "gpt-6.2-sol",
-          "default_reasoning": "low"
+          "serves": ["gpt-6.2-sol"]
         }
       }
     },
@@ -225,9 +211,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": ["gpt-6-luna", "gpt-6.2-sol"],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": ["gpt-6-luna", "gpt-6.2-sol"]
         }
       }
     },
@@ -320,9 +304,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -732,9 +714,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1047,9 +1027,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": "reasoning_content",
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1098,38 +1076,12 @@
       }
     },
     {
-      "id": "vectors/profile/err-default-model-not-a-string",
-      "description": "A default_model that is not a string is refused",
-      "input": {
-        "id": "openai-main",
-        "kind": "openai",
-        "default_model": 6
-      },
-      "expected": {
-        "ok": false,
-        "error_kind": "invalid_id"
-      }
-    },
-    {
       "id": "vectors/profile/err-serves-not-a-list",
       "description": "A serves that is one string instead of a list is refused",
       "input": {
         "id": "openai-main",
         "kind": "openai",
         "serves": "gpt-6.2-sol"
-      },
-      "expected": {
-        "ok": false,
-        "error_kind": "invalid_id"
-      }
-    },
-    {
-      "id": "vectors/profile/err-unknown-default-reasoning",
-      "description": "A default_reasoning outside the ReasoningEffort vocabulary is refused",
-      "input": {
-        "id": "openai-main",
-        "kind": "openai",
-        "default_reasoning": "maximum"
       },
       "expected": {
         "ok": false,
@@ -1164,9 +1116,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1187,9 +1137,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1305,9 +1253,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1406,9 +1352,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1429,9 +1373,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1478,9 +1420,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1501,9 +1441,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1628,9 +1566,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1677,9 +1613,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1700,9 +1634,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1801,9 +1733,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1850,9 +1780,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -1990,9 +1918,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -2004,8 +1930,6 @@
         "api_version": null,
         "deployment": null,
         "reasoning_field": null,
-        "default_model": null,
-        "default_reasoning": null,
         "id": "openai-main",
         "kind": "openai",
         "serves": null
@@ -2019,9 +1943,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -2123,34 +2045,6 @@
       }
     },
     {
-      "id": "vectors/profile/err-wrong-type-default-model",
-      "description": "A default_model of the wrong JSON type is invalid_id",
-      "input": {
-        "id": "gw-1",
-        "kind": "openai_compatible",
-        "base_url": "https://gw.example.com",
-        "default_model": 7
-      },
-      "expected": {
-        "ok": false,
-        "error_kind": "invalid_id"
-      }
-    },
-    {
-      "id": "vectors/profile/err-wrong-type-default-reasoning",
-      "description": "A default_reasoning of the wrong JSON type is invalid_id",
-      "input": {
-        "id": "gw-1",
-        "kind": "openai_compatible",
-        "base_url": "https://gw.example.com",
-        "default_reasoning": 7
-      },
-      "expected": {
-        "ok": false,
-        "error_kind": "invalid_id"
-      }
-    },
-    {
       "id": "vectors/profile/valid-port-1",
       "description": "Port 1 is the lowest port",
       "input": {
@@ -2167,9 +2061,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -2203,9 +2095,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     },
@@ -2239,9 +2129,7 @@
           "api_version": null,
           "deployment": null,
           "reasoning_field": null,
-          "serves": [],
-          "default_model": null,
-          "default_reasoning": null
+          "serves": []
         }
       }
     }

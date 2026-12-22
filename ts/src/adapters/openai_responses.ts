@@ -102,7 +102,6 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
   "prompt_caching",
   "web_search",
   "code_execution",

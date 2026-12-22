@@ -388,7 +388,7 @@ answer: Hello! (out=42)
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, and tool coercion.
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, and tool coercion.
 
 `ResponseFormat` is an enum with variants `Auto` (the default) and `JsonSchema { name, schema }`.
 `validate_dialect(&schema)` returns `Result<(), DialectViolation>`; `DialectViolation` exposes `path` and `reason` and

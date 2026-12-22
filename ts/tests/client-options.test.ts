@@ -207,7 +207,7 @@ it.each([
 ] as const)("%s advertises its own capabilities", (kind, more) => {
   const base_url = kind === "openai_compatible" ? { base_url: "http://127.0.0.1:1" } : {};
   using provider = createProvider(ProviderProfile.create({ id: "p", kind, ...base_url }), ProviderCredential.apiKey("k"));
-  const every = ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"];
+  const every = ["streaming", "tool_use", "structured_outputs"];
   expect([...provider.chat!.capabilities()].sort()).toEqual([...every, ...more].sort());
 });
 

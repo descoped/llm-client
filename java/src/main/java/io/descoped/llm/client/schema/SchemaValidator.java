@@ -84,8 +84,8 @@ public final class SchemaValidator {
     private SchemaValidator() {}
 
     /**
-     * Validates a structured-output JSON Schema against the cross-provider strict dialect without
-     * mutating or polyfilling it.
+     * Checks a schema meant for several providers against the JSON Schema subset that OpenAI,
+     * Anthropic and Gemini all take, without changing it. No call runs it.
      *
      * @param schema JSON Schema value
      * @return empty if valid, otherwise the first depth-first {@link DialectViolation}

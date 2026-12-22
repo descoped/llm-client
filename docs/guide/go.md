@@ -388,11 +388,11 @@ See [Structured output](structured-output.md) for the cross-provider schema dial
 [Requests and responses](#requests-and-responses) demonstrates `ResponseFormatJSONSchema` and `DecodeJSON`. Call
 `ValidateDialect(schema)` to check a schema directly; it returns a `*DialectViolation` (`Path`, `Reason`), or `nil` when
 valid. Compare the result against `nil` before assigning it to an `error` variable to avoid a typed-nil interface value.
-Pre-flight runs the same check and returns `ErrKindConfiguration`.
+No call runs this check.
 
-For providers without native structured output or schemas outside the cross-provider dialect, use tool coercion.
-`CoerceViaToolUse(name, description, schema)` builds a `ToolDefinition` and forced `ToolChoice` without dialect
-validation, and `ExtractCoercedResponse(reply, name)` extracts the tool call arguments. Extraction failures return
+For providers without native structured output, or for a schema a provider refuses, use tool coercion.
+`CoerceViaToolUse(name, description, schema)` builds a `ToolDefinition` and forced `ToolChoice` without checking
+the schema, and `ExtractCoercedResponse(reply, name)` extracts the tool call arguments. Extraction failures return
 `*CoercionError` with `Kind` set to `CoercionErrNoToolUseBlock` or `CoercionErrToolNameMismatch` (the latter populating
 `Expected` and `Found`).
 

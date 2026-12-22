@@ -67,7 +67,7 @@ when invoked inside a provider call.
 | `AggregatorError` | 7 (`overlapping_tool_use_start`, `unstarted_tool_use_delta`, `unstarted_tool_use_signature`, `unstarted_tool_use_stop`, `invalid_tool_args`, `missing_finish_reason`, `unterminated_tool_use`) | Stream folding (maps to `parse`); see [Streaming](streaming.md) |
 | `CoercionError` | 2 (`no_tool_use_block`, `tool_name_mismatch`) | Tool-coercion extraction; see [Structured output](structured-output.md) |
 | `SseParseError` | 2 (`line_too_long` over 32 MiB, `event_too_large` over 32 MiB per event) | Bounded SSE framing (maps to `parse`); see [Streaming](streaming.md) |
-| `DialectViolation` | `path`, `reason` | Strict schema validation (maps to `configuration` in preflight); see [Structured output](structured-output.md) |
+| `DialectViolation` | `path`, `reason` | What `validate_dialect` finds in a schema; see [Structured output](structured-output.md) |
 
 ## Error hygiene
 

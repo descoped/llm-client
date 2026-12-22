@@ -153,7 +153,7 @@ if (toolCalls.length > 0) {
 
 ## Structured Outputs
 
-Schemas are validated against the cross-provider portable JSON Schema dialect before any outbound network call (`validateDialect`). `responseParseJson` strictly parses `responseText(response)` without stripping markdown fences.
+The schema goes out as you wrote it, and a provider that does not take it answers with its own `400`. `validateDialect(schema)` checks a schema meant for several providers. `responseParseJson` strictly parses `responseText(response)` without stripping markdown fences.
 
 ```ts
 import {

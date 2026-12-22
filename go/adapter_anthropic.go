@@ -62,7 +62,6 @@ func NewAnthropicProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
-		CapabilityMultiTurnReasoning,
 		CapabilityPromptCaching,
 		CapabilityWebSearch,
 		CapabilityWebFetch,
@@ -559,7 +558,7 @@ func anthropicComputerUse(use ComputerUse) (map[string]any, error) {
 	case ComputerEnvironmentDesktop:
 		wire["type"] = "computer_toolset_20260801"
 	case ComputerEnvironmentMobile:
-		// Refused pre-flight (spec §2.5 step 12).
+		// Refused pre-flight (spec §2.5 step 11).
 		return nil, NewConfigurationError("Anthropic's computer use has a desktop and a browser, no mobile")
 	}
 	if len(use.ExcludedActions) > 0 {

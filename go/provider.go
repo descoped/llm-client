@@ -493,9 +493,6 @@ func PreflightCheck(ctx context.Context, chat Chat, kind ProviderKind, authMode 
 	if err := preflightCapabilities(chat, kind, req, streaming); err != nil {
 		return err
 	}
-	if err := preflightSchemaDialect(req); err != nil {
-		return err
-	}
 	if err := preflightSamplingAndReasoning(kind, req); err != nil {
 		return err
 	}
@@ -614,24 +611,8 @@ func preflightCapabilities(chat Chat, kind ProviderKind, req LlmRequest, streami
 	return nil
 }
 
-// preflightSchemaDialect refuses a json_schema response format whose schema is outside the common
-// dialect (spec §2.5, step 6).
-func preflightSchemaDialect(req LlmRequest) error {
-	js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema)
-	if !isSchema {
-		return nil
-	}
-	if v := ValidateDialect(js.Schema); v != nil {
-		return NewConfigurationError(fmt.Sprintf(
-			"response_format schema violation at %q: %s",
-			v.Path, v.Reason,
-		))
-	}
-	return nil
-}
-
 // preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on OpenAI and
-// reasoning none on Gemini (spec §2.5, steps 7 and 8).
+// reasoning none on Gemini (spec §2.5, steps 6 and 7).
 func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 	if v := req.Sampling.Temperature; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 		return NewConfigurationError("sampling.temperature must be a finite number")
@@ -654,7 +635,7 @@ func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 }
 
 // preflightMedia refuses an image or a document of any message that the provider cannot be sent
-// (spec §2.5, step 9).
+// (spec §2.5, step 8).
 func preflightMedia(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
 	for _, msg := range req.Messages {
 		for _, block := range msg.Content {
@@ -667,7 +648,7 @@ func preflightMedia(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest
 }
 
 // preflightProviderTools refuses a provider tool whose options the provider cannot be sent, and a
-// deferred tool that nothing could load (spec §2.5, step 10).
+// deferred tool that nothing could load (spec §2.5, step 9).
 func preflightProviderTools(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
 	for _, tool := range req.ProviderTools {
 		if err := checkProviderTool(kind, authMode, req, tool); err != nil {
@@ -677,7 +658,7 @@ func preflightProviderTools(kind ProviderKind, authMode ProviderAuthMode, req Ll
 	return checkDeferred(req)
 }
 
-// preflightStrictTools refuses a strict tool on Gemini, which has no such field (spec §2.5, step 11).
+// preflightStrictTools refuses a strict tool on Gemini, which has no such field (spec §2.5, step 10).
 func preflightStrictTools(kind ProviderKind, req LlmRequest) error {
 	if kind != ProviderKindGemini {
 		return nil
@@ -760,7 +741,7 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 }
 
 // checkProviderTool refuses a provider tool whose options this provider cannot be sent (spec §2.5,
-// step 10).
+// step 9).
 func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, tool ProviderTool) error {
 	if _, none := req.ToolChoice.(ToolChoiceNone); none && kind == ProviderKindGemini {
 		return NewConfigurationError("Gemini uses a provider tool even when tool_choice is none; leave the tool out")
@@ -790,7 +771,7 @@ func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequ
 }
 
 // checkDeferred refuses a deferred tool or MCP server without a tool search to load it (spec §2.5,
-// step 10).
+// step 9).
 func checkDeferred(req LlmRequest) error {
 	deferred := false
 	for _, tool := range req.Tools {
@@ -843,7 +824,7 @@ func checkMCP(kind ProviderKind, authMode ProviderAuthMode, tool MCPTool) error 
 }
 
 // checkMCPServerAccess refuses an MCP server's url, allowed_tools or authorization that the provider
-// cannot be sent (spec §2.5, step 10).
+// cannot be sent (spec §2.5, step 9).
 func checkMCPServerAccess(kind ProviderKind, server MCPServer) error {
 	if !isHTTPSURL(server.URL) {
 		return NewConfigurationError(fmt.Sprintf("MCP server %q needs an https:// URL with a host", server.Name))
@@ -878,7 +859,7 @@ func namesEachOnce(names []string) bool {
 
 // isHTTPSURL reports whether url is https:// (the scheme in any ASCII case) and a non-empty
 // authority, which ends at the first /, ? or #, with no whitespace or control character anywhere
-// (spec §2.5, step 10).
+// (spec §2.5, step 9).
 func isHTTPSURL(url string) bool {
 	if strings.IndexFunc(url, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return false
@@ -948,7 +929,7 @@ func checkWebTool(kind ProviderKind, allowed, blocked []string, location *UserLo
 var imageMediaType = regexp.MustCompile(`^image/[A-Za-z0-9!#$&^_.+-]+$`)
 
 // checkMedia refuses an image or a document that no provider of this kind can be sent (spec §2.5,
-// step 9).
+// step 8).
 func checkMedia(kind ProviderKind, authMode ProviderAuthMode, role Role, block ContentBlock) error {
 	switch b := block.(type) {
 	case ImageBlock:
@@ -969,7 +950,7 @@ func checkMedia(kind ProviderKind, authMode ProviderAuthMode, role Role, block C
 	return nil
 }
 
-// checkImageType refuses the media type of an image's data that is not an image type (spec §2.5, step 9): the rule
+// checkImageType refuses the media type of an image's data that is not an image type (spec §2.5, step 8): the rule
 // every image keeps, in a chat, an image request and the state of a decision.
 func checkImageType(mediaType string) error {
 	if !imageMediaType.MatchString(mediaType) {
@@ -979,7 +960,7 @@ func checkImageType(mediaType string) error {
 }
 
 // checkMediaImage refuses an image outside a user message, of a media type that is not an image,
-// or by URL through Agent Platform (spec §2.5, step 9).
+// or by URL through Agent Platform (spec §2.5, step 8).
 func checkMediaImage(authMode ProviderAuthMode, role Role, image ImageBlock) error {
 	if role != RoleUser {
 		return errMediaOutsideUser()
@@ -996,7 +977,7 @@ func checkMediaImage(authMode ProviderAuthMode, role Role, image ImageBlock) err
 }
 
 // checkMediaDocument refuses a document outside a user message, that is not a PDF, or by URL to Chat
-// Completions (spec §2.5, step 9).
+// Completions (spec §2.5, step 8).
 func checkMediaDocument(kind ProviderKind, role Role, document DocumentBlock) error {
 	if role != RoleUser {
 		return errMediaOutsideUser()
@@ -1015,7 +996,7 @@ func checkMediaDocument(kind ProviderKind, role Role, document DocumentBlock) er
 }
 
 // checkResultMedia refuses media that a tool result cannot carry to a provider of this kind (spec
-// §2.5, step 9).
+// §2.5, step 8).
 func checkResultMedia(kind ProviderKind, media MediaBlock, isError bool) error {
 	switch kind {
 	case ProviderKindOpenAICompatible:

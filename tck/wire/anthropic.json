@@ -3520,6 +3520,118 @@
       }
     },
     {
+      "id": "wire/anthropic/err-400-schema-keyword",
+      "description": "Claude takes no minimum or maximum: the schema goes out as the caller wrote it, and Anthropic's own 400 names the keywords",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Rate the film Alien from 1 to 5."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "rating",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rating": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              }
+            },
+            "required": [
+              "rating"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Rate the film Alien from 1 to 5."
+                    }
+                  ]
+                }
+              ],
+              "output_config": {
+                "format": {
+                  "type": "json_schema",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "rating": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5
+                      }
+                    },
+                    "required": [
+                      "rating"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "output_config.format.schema: For 'integer' type, properties maximum, minimum are not supported"
+              },
+              "request_id": "req_tck_schema"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "invalid_request_error: output_config.format.schema: For 'integer' type, properties maximum, minimum are not supported"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/request-thinking-replayed",
       "description": "Signed and redacted thinking go back unchanged and in order, before the text and the tool calls",
       "mode": "unary",

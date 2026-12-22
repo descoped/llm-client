@@ -868,7 +868,6 @@ final class SecurityAndRegressionTest {
                         case STREAMING -> 1;
                         case TOOL_USE -> 2;
                         case STRUCTURED_OUTPUTS -> 3;
-                        case MULTI_TURN_REASONING -> 4;
                         case PROMPT_CACHING -> 5;
                         case WEB_SEARCH -> 6;
                         case WEB_FETCH -> 7;

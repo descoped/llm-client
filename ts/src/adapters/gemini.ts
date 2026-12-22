@@ -96,7 +96,6 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
   "prompt_caching",
   "web_search",
   "web_fetch",
@@ -658,7 +657,7 @@ const THINKING_LEVELS: Readonly<Record<Exclude<ReasoningEffort, "none">, string>
 
 function thinkingConfig(reasoning: ReasoningEffort): Record<string, unknown> {
   if (reasoning === "none") {
-    // Refused pre-flight (spec §2.5 step 8): Gemini has no level that turns thinking off.
+    // Refused pre-flight (spec §2.5 step 7): Gemini has no level that turns thinking off.
     throw LlmClientError.configuration(
       "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
     );

@@ -608,7 +608,7 @@ async def test_a_waiting_attempt_is_admitted_when_a_pause_set_while_it_waits_end
     assert 0.19 <= time.monotonic() - started < 1.5
 
 
-# spec §2.5, step 13: ``provider_options`` that cannot be merged into the body are refused
+# spec §2.5, step 12: ``provider_options`` that cannot be merged into the body are refused
 # pre-flight, before any attempt is admitted, so a limiter that would refuse is never asked. An MCP
 # server in the request changes nothing.
 

@@ -1,14 +1,14 @@
 ---
 title: Structured output
-description: Request JSON conforming to a strict schema dialect, parse responses strictly and use opt-in tool coercion.
+description: Request JSON that conforms to a schema, check a schema for several providers, parse strictly, and use tool coercion.
 order: 10
 section: Core
 ---
 
 # Structured output
 
-llm-client requests schema-constrained JSON through `ResponseFormat`, validates schemas locally before any network call,
-and parses JSON text without stripping Markdown fences. When a provider lacks native structured outputs, callers can opt
+llm-client requests schema-constrained JSON through `ResponseFormat`, sends the schema as the caller wrote it, and
+parses JSON text without stripping Markdown fences. When a provider lacks native structured outputs, callers can opt
 into tool coercion explicitly.
 
 ## Response format
@@ -20,14 +20,16 @@ into tool coercion explicitly.
   Its keys are sent in the order given, and models write the fields in that order, so put `reasoning` before `answer`.
   A Go `map` has no order; see [Go](go.md) for the forms that keep it.
 
-During preflight, `dispatch` and `dispatch_stream` check two gates before sending an HTTP request. First, the provider
-must advertise `structured_outputs`, or preflight fails with `capability_unsupported`. Second,
-preflight runs `validate_dialect` on `schema` and maps any violation to `configuration` (see [Errors](errors.md)).
+The chat must advertise `structured_outputs`, or preflight fails with `capability_unsupported`. The schema itself is not
+checked before the call. Each provider takes its own subset of JSON Schema: OpenAI and Gemini accept `minimum` and
+`maximum`, and Claude does not. A provider that refuses a schema answers with a `400`, which is a `status` error with
+the provider's message (see [Errors](errors.md)).
 
-## Strict JSON Schema dialect
+## One schema for several providers
 
-`validate_dialect` enforces a cross-provider JSON Schema subset ([dialect](../glossary.md#dialect)) without mutating or
-polyfilling the schema. It checks the following rules:
+`validate_dialect` checks a schema against the JSON Schema subset that OpenAI, Anthropic and Gemini all take (the
+[dialect](../glossary.md#dialect)). A schema that passes does not have to change with the provider. The function never
+changes the schema, and no call runs it. It checks the following rules:
 
 - The root schema and every nested schema node must be a JSON object.
 - `type`, when present, must be `object`, `array`, `string`, `integer`, `number`, `boolean` or `null`, or a list of them
@@ -62,7 +64,7 @@ every language spelling.
 
 ## Example
 
-The example validates a schema locally with `validate_dialect`, sends `ResponseFormatJsonSchema`, and parses the reply
+The example checks a schema with `validate_dialect`, sends `ResponseFormatJsonSchema`, and parses the reply
 with `response.parse_json()`.
 
 ```python
@@ -121,12 +123,12 @@ pointing at the session URL:
 
 ## Opt-in tool coercion
 
-When a provider does not advertise `structured_outputs`, a model does not support it, or a schema requires keywords
-outside the strict dialect, callers with no user tools can opt into [tool coercion](../glossary.md#tool-coercion).
+When a provider does not advertise `structured_outputs`, a model does not support it, or a provider refuses a keyword
+of the schema, callers with no user tools can opt into [tool coercion](../glossary.md#tool-coercion).
 llm-client never falls back to tool coercion automatically.
 
 `coerce_via_tool_use(name, description, schema)` returns a `(ToolDefinition, ToolChoice)` pair with `ToolChoice` forced
-to `name` (see [Tool use](tool-use.md)). It deliberately bypasses `validate_dialect`. Models that reject forced tool
+to `name` (see [Tool use](tool-use.md)). It does not check the schema. Models that reject forced tool
 selection fail with HTTP `400` (`status`); use `json_schema` for those models. After dispatch,
 `extract_coerced_response(response, expected_name)` returns the JSON object `input` of the first `tool_use` block
 matching `expected_name`.

@@ -203,7 +203,7 @@ selection time.
 
 Before any HTTP request is sent, every chat executes local guards in a fixed order. Cancellation runs first,
 followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces lifetime via `Drop`).
-`preflight_check` then validates request fields, capabilities, schema dialect, `sampling`, `reasoning`, `image` and
+`preflight_check` then validates request fields, capabilities, `sampling`, `reasoning`, `image` and
 `document` blocks, `provider_tools` options, and `computer_use`. Finally, the adapter merges `provider_options` into the
 request body and rejects key collisions.
 
@@ -214,8 +214,7 @@ flowchart LR
     M --> MT["max_tokens >= min"]
     MT --> TN["Non-empty unique tool names; each provider tool once"]
     TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools, computer_use"]
-    CAP --> SD["Schema dialect (json_schema)"]
-    SD --> TK["Finite temperature/top_p; no top_k on openai"]
+    CAP --> TK["Finite temperature/top_p; no top_k on openai"]
     TK --> RN["No reasoning none on Gemini"]
     RN --> MD["Images and PDFs the provider can be sent"]
     MD --> PT["Provider tool options the provider can be sent"]
@@ -231,7 +230,7 @@ preflight failures return `configuration`. See [Preflight](../glossary.md#prefli
 features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`) before network calls; an empty set is a chat
 that advertises nothing. A plain completion needs no capability. `capabilities()` reflects wire-adapter support across
 all models; per-model metadata is available via [live model discovery](models-and-routing.md#live-model-discovery).
-Every adapter's chat advertises `streaming`, `tool_use`, `structured_outputs`, and `multi_turn_reasoning`;
+Every adapter's chat advertises `streaming`, `tool_use`, and `structured_outputs`;
 `prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses); `computer_use` is advertised by
 `anthropic`, `openai`, and `gemini`; provider tools are advertised per adapter as listed in
 [Provider tools](provider-tools.md).

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 340" width="720" height="340" role="img" aria-labelledby="layers-title layers-desc">
   <title id="layers-title">Internal layers inside each language implementation</title>
-  <desc id="layers-desc">Vertical layers inside each language implementation: facade and factories flow down through profile, credential and routing, preflight and schema validation, wire adapters for the provider kinds, shared egress with SSE parsing and StreamAggregator, and the native HTTP stack. On the right, cassettes wrap the Provider boundary and an observer receives call-end events from the facade and attempt-end events from shared egress.</desc>
+  <desc id="layers-desc">Vertical layers inside each language implementation: facade and factories flow down through profile, credential and routing, preflight checks, wire adapters for the provider kinds, shared egress with SSE parsing and StreamAggregator, and the native HTTP stack. On the right, cassettes wrap the Provider boundary and an observer receives call-end events from the facade and attempt-end events from shared egress.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -44,7 +44,7 @@
   <text class="small" x="468" y="103" text-anchor="end">validation, wiping, model routes</text>
   <path class="edge" d="M252 114 V126" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="128" width="456" height="32" rx="6"/>
-  <text class="title" x="36" y="149">Preflight &amp; schema validation</text>
+  <text class="title" x="36" y="149">Preflight checks</text>
   <text class="small" x="468" y="149" text-anchor="end">capabilities, strict JSON Schema</text>
   <path class="edge" d="M252 160 V172" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="174" width="456" height="40" rx="6"/>

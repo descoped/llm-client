@@ -819,7 +819,7 @@ public final class AdapterSupport {
 
     /**
      * Refuses an image's data whose media type is not an image type ({@code spec/v0.3.md} §2.5,
-     * step 9): the rule of an image in a chat and in the state of a decision.
+     * step 8): the rule of an image in a chat and in the state of a decision.
      *
      * @param source where the image comes from
      */

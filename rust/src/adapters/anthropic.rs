@@ -69,7 +69,6 @@ impl AnthropicProvider {
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
-                    ChatCapability::MultiTurnReasoning,
                     ChatCapability::PromptCaching,
                     ChatCapability::WebSearch,
                     ChatCapability::WebFetch,
@@ -601,7 +600,7 @@ fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderErr
     let kind = match computer_use.environment {
         ComputerEnvironment::Browser => "browser_toolset_20260801",
         ComputerEnvironment::Desktop => "computer_toolset_20260801",
-        // Refused pre-flight (spec §2.5 step 12).
+        // Refused pre-flight (spec §2.5 step 11).
         ComputerEnvironment::Mobile => {
             return Err(LlmProviderError::configuration(
                 "Anthropic's computer use has a desktop and a browser, no mobile",

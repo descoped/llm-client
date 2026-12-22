@@ -141,7 +141,6 @@ const DEFAULT_CHAT_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
 ];
 
 const OPENROUTER_CAPABILITIES: readonly ChatCapability[] = [

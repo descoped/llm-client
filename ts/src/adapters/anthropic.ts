@@ -89,7 +89,6 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
   "prompt_caching",
   "web_search",
   "web_fetch",
@@ -519,7 +518,7 @@ function wireComputerUse(computerUse: ComputerUse): Record<string, unknown> {
     case "desktop":
       return { type: "computer_toolset_20260801", ...options };
     case "mobile":
-      // Refused pre-flight (spec §2.5 step 12).
+      // Refused pre-flight (spec §2.5 step 11).
       throw LlmClientError.configuration(
         "Anthropic's computer use has a desktop and a browser, no mobile",
       );

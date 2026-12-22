@@ -1749,7 +1749,7 @@ func TestOneCredentialBuildsManyProviders(t *testing.T) {
 // would be silently ignored (&ToolChoiceNone{} would not forbid tools). Requests that carry one, or a
 // nil content block, fail closed before any network call; a stream that carries one is a parse error,
 // not a panic.
-// A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
+// A non-finite sampling value is refused pre-flight (spec §2.5 step 6): JSON cannot carry it, and
 // json.Marshal would otherwise fail when the request is sent.
 func TestNonFiniteSamplingFailsPreflight(t *testing.T) {
 	prov, err := OpenAICompatible("http://127.0.0.1:1", "")

@@ -1,4 +1,4 @@
-"""A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it."""
+"""A non-finite sampling value is refused pre-flight (spec §2.5 step 6): JSON cannot carry it."""
 
 from __future__ import annotations
 

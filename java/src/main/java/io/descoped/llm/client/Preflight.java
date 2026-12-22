@@ -3,15 +3,12 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonValue;
-import io.descoped.llm.client.schema.DialectViolation;
-import io.descoped.llm.client.schema.SchemaValidator;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -129,18 +126,6 @@ public final class Preflight {
             throw new LlmProviderError.CapabilityUnsupported(ChatCapability.COMPUTER_USE)
                     .toException();
         }
-        if (request.responseFormat() instanceof ResponseFormat.JsonSchema(_, var schema)) {
-            Optional<DialectViolation> violation = SchemaValidator.validateDialect(schema);
-            if (violation.isPresent()) {
-                DialectViolation v = violation.get();
-                throw new LlmProviderError.Configuration(
-                                "response_format schema violation at '"
-                                        + v.path()
-                                        + "': "
-                                        + v.reason())
-                        .toException();
-            }
-        }
         switch (kind) {
             case OPENAI -> {
                 if (request.sampling().topK() != null) {
@@ -188,7 +173,7 @@ public final class Preflight {
         };
     }
 
-    /** Refuses computer use this provider cannot be sent (spec §2.5, step 12). */
+    /** Refuses computer use this provider cannot be sent (spec §2.5, step 11). */
     private static void checkComputerUse(ProviderKind kind, LlmRequest request) {
         ComputerUse computerUse = request.computerUse();
         if (computerUse == null) {
@@ -220,7 +205,7 @@ public final class Preflight {
         }
     }
 
-    /** Refuses a tool result whose own form this provider cannot be sent (spec §2.5, step 12). */
+    /** Refuses a tool result whose own form this provider cannot be sent (spec §2.5, step 11). */
     private static void checkResultData(ProviderKind kind, LlmRequest request) {
         Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
         for (Message message : request.messages()) {
@@ -305,7 +290,7 @@ public final class Preflight {
     }
 
     /**
-     * Refuses a deferred tool or MCP server without a tool search to load it (spec §2.5, step 10).
+     * Refuses a deferred tool or MCP server without a tool search to load it (spec §2.5, step 9).
      */
     private static void checkDeferred(LlmRequest request) {
         boolean deferredTool =
@@ -351,7 +336,7 @@ public final class Preflight {
         }
     }
 
-    /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 10). */
+    /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 9). */
     private static void checkProviderTool(
             ProviderKind kind, ProviderAuthMode authMode, LlmRequest request, ProviderTool tool) {
         if (kind == ProviderKind.GEMINI && request.toolChoice() instanceof ToolChoice.None) {
@@ -457,7 +442,7 @@ public final class Preflight {
     /**
      * {@code https://} (the scheme in any case) and a non-empty authority, which ends at the first
      * {@code /}, {@code ?} or {@code #}, with no whitespace or control character anywhere (spec
-     * §2.5, step 10).
+     * §2.5, step 9).
      */
     private static boolean isHttpsUrl(String url) {
         if (SPACE_OR_CONTROL.matcher(url).find()) {
@@ -523,7 +508,7 @@ public final class Preflight {
         }
     }
 
-    /** Refuses an image or a document no provider of this kind can be sent (spec §2.5, step 9). */
+    /** Refuses an image or a document no provider of this kind can be sent (spec §2.5, step 8). */
     private static void checkMedia(
             ProviderKind kind, ProviderAuthMode authMode, Role role, ContentBlock block) {
         switch (block) {
@@ -573,7 +558,7 @@ public final class Preflight {
         }
     }
 
-    /** Refuses media a tool result cannot carry to a provider of this kind (§2.5, step 9). */
+    /** Refuses media a tool result cannot carry to a provider of this kind (§2.5, step 8). */
     private static void checkResultMedia(
             ProviderKind kind, ContentBlock.Media media, boolean isError) {
         String refused =

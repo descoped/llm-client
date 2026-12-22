@@ -50,7 +50,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against the standalon
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |
 | `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, built-in and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, broken connections, `302` refusal, observer events, and stream abandonment. |
 | `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
-| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, reasoning `none` and `strict` tools on Gemini, images and documents, provider tools, computer use, closed providers, capabilities, and validation order. |
+| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, `top_k` on each OpenAI-family kind, reasoning `none` and `strict` tools on Gemini, images and documents, provider tools, computer use, closed providers, capabilities, and validation order. |
 
 Each language runner starts `llm-client-tck-server --wire-dir tck/wire --port 0`, reads `TCK_SERVER_URL` from stdout,
 and runs every scenario in an isolated HTTP session:

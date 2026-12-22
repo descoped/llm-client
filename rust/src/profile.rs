@@ -1,6 +1,5 @@
 use crate::error::ProfileError;
 use crate::punycode::is_ascii_or_punycode;
-use crate::types::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -67,8 +66,6 @@ pub struct ProviderProfileParams {
     pub deployment: Option<String>,
     pub reasoning_field: Option<ReasoningField>,
     pub serves: Vec<String>,
-    pub default_model: Option<String>,
-    pub default_reasoning: Option<ReasoningEffort>,
 }
 
 impl ProviderProfileParams {
@@ -81,8 +78,6 @@ impl ProviderProfileParams {
             deployment: None,
             reasoning_field: None,
             serves: Vec::new(),
-            default_model: None,
-            default_reasoning: None,
         }
     }
 
@@ -110,16 +105,6 @@ impl ProviderProfileParams {
         self.serves = serves.into_iter().map(Into::into).collect();
         self
     }
-
-    pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
-        self.default_model = Some(model.into());
-        self
-    }
-
-    pub fn with_default_reasoning(mut self, reasoning: ReasoningEffort) -> Self {
-        self.default_reasoning = Some(reasoning);
-        self
-    }
 }
 
 /// Validated, immutable, secret-free provider profile.
@@ -132,8 +117,6 @@ pub struct ProviderProfile {
     deployment: Option<String>,
     reasoning_field: Option<ReasoningField>,
     serves: Vec<String>,
-    default_model: Option<String>,
-    default_reasoning: Option<ReasoningEffort>,
     #[serde(skip)]
     allows_authless: bool,
 }
@@ -236,8 +219,6 @@ impl ProviderProfile {
             deployment,
             reasoning_field: params.reasoning_field,
             serves,
-            default_model: params.default_model,
-            default_reasoning: params.default_reasoning,
             allows_authless,
         })
     }
@@ -252,8 +233,6 @@ impl ProviderProfile {
             "deployment",
             "reasoning_field",
             "serves",
-            "default_model",
-            "default_reasoning",
         ];
         let obj = value.as_object().ok_or_else(|| ProfileError::InvalidId {
             detail: "profile must be a JSON object".into(),
@@ -289,7 +268,6 @@ impl ProviderProfile {
                     }
                 })?),
             };
-        let default_model = opt_string(obj.get("default_model"), "default_model")?;
         let serves = match obj.get("serves") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(arr)) => {
@@ -308,15 +286,6 @@ impl ProviderProfile {
                 });
             }
         };
-        let default_reasoning =
-            match obj.get("default_reasoning") {
-                None | Some(Value::Null) => None,
-                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| {
-                    ProfileError::InvalidId {
-                        detail: "invalid default_reasoning".into(),
-                    }
-                })?),
-            };
 
         Self::new(ProviderProfileParams {
             id,
@@ -326,8 +295,6 @@ impl ProviderProfile {
             deployment,
             reasoning_field,
             serves,
-            default_model,
-            default_reasoning,
         })
     }
 
@@ -368,14 +335,6 @@ impl ProviderProfile {
 
     pub fn serves(&self) -> &[String] {
         &self.serves
-    }
-
-    pub fn default_model(&self) -> Option<&str> {
-        self.default_model.as_deref()
-    }
-
-    pub fn default_reasoning(&self) -> Option<ReasoningEffort> {
-        self.default_reasoning
     }
 }
 
