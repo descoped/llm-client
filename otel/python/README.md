@@ -7,6 +7,10 @@ call as a span and as metrics: duration, time to the first output, tokens, retri
 The package depends on the OpenTelemetry API only. Your application chooses the SDK and where the data goes; without an
 SDK the observer does nothing. Prompts, answers, headers, URLs and credentials are never reported.
 
+Not on PyPI yet: until its first release there, build it from this folder of the
+[repository](https://github.com/descoped/llm-client/tree/main/otel/python). The command below is for the published
+package.
+
 ```sh
 uv add descoped-llm-client-otel opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
 ```

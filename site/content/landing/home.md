@@ -181,8 +181,8 @@ Hello end_turn
 ## Embeddings, transcription, speech and images
 
 The same provider exposes `embedder()`, `transcriber()`, `speech_generator()`, `image_generator()` and `decider()`
-wherever the vendor supports them. Every modality reuses the provider's credential, timeouts, retry policy, limiter, observer and
-pre-flight validation.
+wherever the vendor supports them. Every modality reuses the provider's credential, timeouts, retry policy, limiter,
+observer and pre-flight validation.
 
 Image generation also supports local diffusion servers such as FLUX via stable-diffusion.cpp `sd-server`. A decider
 asks typed questions about a text or a JSON value, on OpenAI also about images, and returns a probability for each
