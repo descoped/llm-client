@@ -26,6 +26,8 @@ import {
   type CallEndEvent,
   type ClientOptions,
   type ContentBlock,
+  type DecisionRequest,
+  type DecisionState,
   type FinishReason,
   type JsonObject,
   type LlmObserver,
@@ -185,6 +187,8 @@ interface EdgeVendor {
   readonly imageModel?: string;
   /** The model and voice of the `speech` check (OpenAI and Anthropic have no text to speech). */
   readonly speech?: { readonly model: string; readonly voice: string };
+  /** The model of the `decisions` check (Anthropic and Gemini have no decisions). */
+  readonly decisionModel?: string;
 }
 
 /**
@@ -233,6 +237,7 @@ const OPENAI_EDGES: EdgeVendor = {
   embeddingModel: "text-embedding-3-small",
   transcriptionModel: "gpt-transcribe",
   imageModel: "gpt-image-2.5-flare",
+  decisionModel: "gpt-6-luna",
 };
 
 const GEMINI_EDGES: EdgeVendor = {
@@ -281,6 +286,8 @@ const OPENROUTER_EDGES: EdgeVendor = {
   transcriptionModel: "elevenlabs/scribe-v2",
   imageModel: "openai/gpt-image-2.5-flare",
   speech: { model: "google/gemini-3.8-flash-lite-tts", voice: "Kore" },
+  // OpenRouter's alias for the newest release of the family.
+  decisionModel: "~typesafe/jev-latest",
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -815,7 +822,108 @@ async function runCompatExtras(recorded: Provider, targetName: string, model: st
   }
 }
 
-/** The provider's chat, which every adapter gives out. */
+/** The message the `decisions` check asks about. */
+const DECISION_TEXT =
+  "My parcel arrived today and the screen is cracked. I want to send it back and get my money back.";
+const DECISION_TEAMS: readonly string[] = ["billing", "shipping", "returns"];
+
+/**
+ * The three questions of the `decisions` check about a state, one of each kind. The yes/no question carries no
+ * definitions: OpenAI refuses them.
+ */
+function decisionRequest(model: string, state: DecisionState): DecisionRequest {
+  return {
+    model,
+    state,
+    questions: [
+      { kind: "yes_no", id: "complaint", instructions: "The customer is complaining." },
+      {
+        kind: "choice",
+        id: "team",
+        instructions: "Which team should handle this message?",
+        options: DECISION_TEAMS.map((name) => ({ name })),
+      },
+      {
+        kind: "score",
+        id: "urgency",
+        instructions: "How urgent is this message?",
+        levels: ["low", "medium", "high"],
+      },
+    ],
+  };
+}
+
+/**
+ * One call of the `decisions` check: the three questions about `state`, and what their answers must hold. The
+ * confidence, and the probabilities of a choice, may be absent. Returns the tokens, `undefined` when the provider
+ * counts none.
+ */
+async function decide(
+  provider: Provider,
+  decisionModel: string,
+  state: DecisionState,
+): Promise<TokenUsage | undefined> {
+  const decider = provider.decider;
+  if (decider === undefined) {
+    throw new Error("the provider gives out no decider");
+  }
+  const { answers, usage } = await decider
+    .decide(decisionRequest(decisionModel, state))
+    .catch((e: unknown) => {
+      throw new Error(`decide failed: ${errorText(e)}`);
+    });
+  const [complaint, team, urgency] = answers;
+  if (
+    answers.length !== 3 ||
+    complaint?.kind !== "yes_no" ||
+    team?.kind !== "choice" ||
+    urgency?.kind !== "score"
+  ) {
+    throw new Error(`not a yes/no, a choice and a score, each answered: ${JSON.stringify(answers)}`);
+  }
+  if (complaint.id !== "complaint" || team.id !== "team" || urgency.id !== "urgency") {
+    throw new Error(`the answers are not in question order: ${complaint.id}, ${team.id}, ${urgency.id}`);
+  }
+  if (complaint.probability === undefined || !(complaint.probability > 0.5)) {
+    throw new Error(`the complaint is not seen: yes ${complaint.probability}`);
+  }
+  const { choice: pick, probabilities } = team;
+  if (pick === undefined || !DECISION_TEAMS.includes(pick)) {
+    throw new Error(`the pick is no option: ${pick}`);
+  }
+  if (probabilities !== undefined) {
+    const seen = JSON.stringify(probabilities);
+    if (probabilities.map((p) => p.name).join() !== DECISION_TEAMS.join()) {
+      throw new Error(`the probabilities are not in option order: ${seen}`);
+    }
+    const highest = Math.max(...probabilities.map((p) => p.probability));
+    if (probabilities.find((p) => p.name === pick)?.probability !== highest) {
+      throw new Error(`the pick ${pick} is not the most probable: ${seen}`);
+    }
+  }
+  if (urgency.score === undefined || !(urgency.score >= 0 && urgency.score <= 2)) {
+    throw new Error(`the score is not from 0 to 2: ${urgency.score}`);
+  }
+  return (
+    usage && {
+      input_tokens: usage.input_tokens,
+      output_tokens: usage.output_tokens ?? 0,
+      cached_tokens: usage.cached_input_tokens ?? 0,
+    }
+  );
+}
+
+/**
+ * The `decisions` check of a System One server of one's own, its only check: it has no chat, and may count no tokens.
+ */
+async function runSystemOne(provider: Provider, targetName: string, model: string): Promise<void> {
+  const usage = await decide(provider, model, { kind: "text", text: DECISION_TEXT }).catch((e: unknown) => {
+    throw new Error(`${targetName}/decisions ${errorText(e)}`);
+  });
+  report(targetName, model, "decisions", usage === undefined ? [] : [usage]);
+}
+
+/** The provider's chat, which every adapter but `system_one` gives out. */
 function chatOf(provider: Provider): Chat {
   const chat = provider.chat;
   if (chat === undefined) {
@@ -1854,6 +1962,36 @@ export async function runEdges(
     report(targetName, model, "speech_stream", [streamed]);
   }
 
+  // decisions: a yes/no, a choice and a score about one text, a model the vendor does not have refused, and on OpenAI
+  // the same questions about a JSON object.
+  if (vendor.decisionModel !== undefined) {
+    const decisionModel = vendor.decisionModel;
+    const counted = async (state: DecisionState): Promise<TokenUsage> => {
+      const usage = await decide(recorded, decisionModel, state).catch((e: unknown) => {
+        throw fail("decisions", `${state.kind} state: ${errorText(e)}`);
+      });
+      if (!usage?.input_tokens) {
+        throw fail("decisions", `${state.kind} state: no token count`);
+      }
+      return usage;
+    };
+    const text: DecisionState = { kind: "text", text: DECISION_TEXT };
+    const usages = [await counted(text)];
+    const outcome = await recorded.decider?.decide(decisionRequest(vendor.unknownModel, text)).then(
+      () => "answers",
+      (e: unknown) => (e instanceof LlmClientError ? e.kind : errorText(e)),
+    );
+    if (outcome !== "status") {
+      throw fail("decisions", `expected a status error for an unknown model, got ${outcome}`);
+    }
+    if (vendor.kind === "openai") {
+      usages.push(
+        await counted({ kind: "json", value: { order: 4471, channel: "email", message: DECISION_TEXT } }),
+      );
+    }
+    report(targetName, model, "decisions", usages);
+  }
+
   // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
   const expectStatus = async (
     check: string,
@@ -1990,6 +2128,19 @@ const SELFTEST_SCENARIOS: readonly SelftestScenario[] = [
       credential: undefined,
     }),
   },
+  {
+    scenarioId: "smoke/system_one",
+    targetName: "selftest:system_one",
+    model: "laya",
+    build: (baseUrl) => ({
+      profile: ProviderProfile.create({
+        id: "smoke-system-one",
+        kind: "system_one",
+        base_url: baseUrl,
+      }),
+      credential: undefined,
+    }),
+  },
 ];
 
 interface LiveTargetConfig {
@@ -2001,7 +2152,7 @@ interface LiveTargetConfig {
   };
 }
 
-/** The edge checks of a live target, by its name: azure and compat have none. */
+/** The edge checks of a live target, by its name: azure, compat and system_one have none. */
 function liveEdgeVendor(targetName: string): EdgeVendor | undefined {
   switch (targetName) {
     case "anthropic":
@@ -2138,6 +2289,25 @@ function discoverLiveTargets(): LiveTargetConfig[] {
     });
   }
 
+  // 7. system_one
+  const systemOneBaseUrl = envNonEmpty("SMOKE_SYSTEM_ONE_BASE_URL");
+  const systemOneModel = envNonEmpty("SMOKE_SYSTEM_ONE_MODEL");
+  if (systemOneBaseUrl !== undefined && systemOneModel !== undefined) {
+    const systemOneKey = envNonEmpty("SMOKE_SYSTEM_ONE_API_KEY");
+    targets.push({
+      targetName: "system_one",
+      model: systemOneModel,
+      build: () => ({
+        profile: ProviderProfile.create({
+          id: "live-system-one",
+          kind: "system_one",
+          base_url: systemOneBaseUrl,
+        }),
+        credential: systemOneKey !== undefined ? ProviderCredential.apiKey(systemOneKey) : undefined,
+      }),
+    });
+  }
+
   return targets;
 }
 
@@ -2183,7 +2353,11 @@ describe("@descoped/llm-client live smoke harness", () => {
               smokeOptions(scenario.targetName, SELFTEST_OPTIONS),
             );
             const edges = edgeVendor(profile.kind);
-            await runSmokeTarget(provider, scenario.targetName, scenario.model, edges);
+            if (profile.kind === "system_one") {
+              await runSystemOne(provider, scenario.targetName, scenario.model);
+            } else {
+              await runSmokeTarget(provider, scenario.targetName, scenario.model, edges);
+            }
             if (edges !== undefined) {
               using badKey = badKeyProvider(edges, begin.base_url, SELFTEST_OPTIONS);
               await runEdges(edges, provider, provider, badKey, scenario.targetName, scenario.model);
@@ -2224,6 +2398,7 @@ describe("@descoped/llm-client live smoke harness", () => {
             "  - openrouter: OPENROUTER_API_KEY (optional: SMOKE_OPENROUTER_MODEL, SMOKE_OPENROUTER_BASE_URL)",
             "  - azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)",
             "  - compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL)",
+            "  - system_one: SMOKE_SYSTEM_ONE_BASE_URL + SMOKE_SYSTEM_ONE_MODEL (optional: SMOKE_SYSTEM_ONE_API_KEY)",
           ].join("\n"),
         );
         const requireAny = envNonEmpty("SMOKE_REQUIRE_ANY")?.toLowerCase();
@@ -2244,6 +2419,11 @@ describe("@descoped/llm-client live smoke harness", () => {
           // Closing the recorder closes `direct`, the provider it wraps.
           const direct = createProvider(profile, credential, smokeOptions(target.targetName));
           using recorder = new RecordingProvider(direct);
+          if (target.targetName === "system_one") {
+            // Decisions are not recorded, so this target leaves no cassette.
+            await runSystemOne(direct, target.targetName, target.model);
+            continue;
+          }
           // azure and compat (both openai_compatible) have no edge checks.
           const edges = liveEdgeVendor(target.targetName);
           await runSmokeTarget(recorder, target.targetName, target.model, edges);
