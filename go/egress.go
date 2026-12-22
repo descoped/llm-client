@@ -317,6 +317,20 @@ func isSafeASCIIHeaderValue(s string) bool {
 	return true
 }
 
+// isContentEncoded reports whether a response names a content coding other than identity. The body of such a
+// response is never read: identity was requested, and a small compressed body can hold any amount of data
+// (spec §6.1).
+func isContentEncoded(headers http.Header) bool {
+	for _, value := range headers.Values("Content-Encoding") {
+		for coding := range strings.SplitSeq(value, ",") {
+			if coding = strings.Trim(coding, " \t"); coding != "" && !strings.EqualFold(coding, "identity") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // asProviderError is err as the call's typed error; anything else is an internal error.
 func asProviderError(err error) *LlmProviderError {
 	var pe *LlmProviderError
@@ -749,31 +763,10 @@ func (e *httpEgress) stream(
 	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
-	// Stream idle is measured on raw wire bytes, so the body must not be content-encoded: an explicit
-	// Accept-Encoding also stops net/http from transparently decompressing.
-	identity := func(ctx context.Context) (*http.Request, error) {
-		req, err := build(ctx)
-		if err == nil && req.Header.Get("Accept-Encoding") == "" {
-			req.Header.Set("Accept-Encoding", "identity")
-		}
-		return req, err
-	}
 	b := bounds{phase: TimeoutPhaseAwaitingResponse}
-	resp, cancelReq, permit, err := e.attempts(ctx, call, b, identity, classify)
+	resp, cancelReq, permit, err := e.attempts(ctx, call, b, build, classify)
 	if err != nil {
 		return nil, err
-	}
-	// A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
-	for _, value := range resp.Header.Values("Content-Encoding") {
-		for _, token := range strings.Split(value, ",") {
-			if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "identity") {
-				_ = resp.Body.Close()
-				cancelReq()
-				refused := NewParseError("streaming response is content-encoded although identity was requested")
-				permit.release(refused, nil, nil)
-				return nil, refused
-			}
-		}
 	}
 	return &streamHead{resp: resp, cancelReq: cancelReq, permit: permit}, nil
 }
@@ -781,7 +774,7 @@ func (e *httpEgress) stream(
 // attempts is the attempt loop (spec §6.2.1): admit, send, classify (a 2xx head calls the policy's
 // OnSuccess), release, decide. It returns the
 // first response with a 2xx head, its request's cancel function and its still-held permit, or the
-// call's error.
+// call's error. A 2xx answer with a content coding ends the call as parse.
 func (e *httpEgress) attempts(
 	ctx context.Context,
 	call *callSpec,
@@ -810,12 +803,22 @@ func (e *httpEgress) attempts(
 			permit.release(asProviderError(err), nil, nil)
 			return nil, nil, nil, err
 		}
+		// Every request asks for a body as it is (spec §6.1); a header of our own also stops net/http from
+		// asking for gzip and inflating it.
+		req.Header.Set("Accept-Encoding", "identity")
 
 		sent := e.sendAttempt(req, stepTimeout, cancelReq)
 		f, failed := e.classifyAttempt(ctx, b, classify, permit, sent, cancelReq)
 		if !failed {
 			reportAttempt(ctx, sent.resp.StatusCode, sent.resp.Header, sent.duration, nil, queued)
 			e.onSuccess(call)
+			if isContentEncoded(sent.resp.Header) {
+				_ = sent.resp.Body.Close()
+				cancelReq()
+				refused := NewParseError("response is content-encoded although identity was requested")
+				permit.release(refused, nil, nil)
+				return nil, nil, nil, refused
+			}
 			return sent.resp, cancelReq, permit, nil
 		}
 		permit.release(f.err, f.retryAfter, nil)
@@ -916,7 +919,7 @@ func (e *httpEgress) classifyErrorResponse(
 	if hint, ok := ParseDelayHint(headers, time.Now()); ok {
 		f.retryAfter = &hint
 	}
-	body, readErr := e.readErrorBody(ctx, resp, cancelReq, b)
+	body, readErr := e.readErrorBody(ctx, resp, cancelReq, b, duration)
 	if readErr != nil {
 		f.err = readErr
 		return f
@@ -990,13 +993,15 @@ func checkDecision(decision RetryDecision) (*RetryDecisionRetry, *LlmProviderErr
 }
 
 // readErrorBody reads a non-2xx body, truncated at MaxErrorBodyBytes, within a unary call's deadline or
-// a stream attempt's awaiting_response. The status has already decided the error, so a body that breaks
-// off or is not there in time is what arrived of it; only a cancellation fails (spec §6.1).
+// what the wait for the head left of a stream attempt's awaiting_response. The status has already decided
+// the error, so a body that breaks off or is not there in time is what arrived of it, and one with a
+// content coding is not read, as if there were none; only a cancellation fails (spec §6.1).
 func (e *httpEgress) readErrorBody(
 	ctx context.Context,
 	resp *http.Response,
 	cancelReq context.CancelFunc,
 	b bounds,
+	untilHead time.Duration,
 ) ([]byte, *LlmProviderError) {
 	defer func() {
 		_ = resp.Body.Close()
@@ -1005,7 +1010,10 @@ func (e *httpEgress) readErrorBody(
 	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
-	timeout := e.options.AwaitingResponse
+	if isContentEncoded(resp.Header) {
+		return nil, nil
+	}
+	timeout := max(e.options.AwaitingResponse-untilHead, 0)
 	if !b.deadline.IsZero() {
 		timeout = max(time.Until(b.deadline), 0)
 	}

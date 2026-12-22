@@ -62,6 +62,90 @@
       }
     },
     {
+      "id": "wire/speech/err-content-encoded",
+      "description": "A 200 with Content-Encoding: gzip, although identity was requested, is parse on this operation too",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "body": {
+              "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+              "input": "Hello there.",
+              "response_format": "wav"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "audio/wav",
+              "content-encoding": "gzip"
+            },
+            "body_base64": "UklGRqQVAQBXQVZFZm10IBAAAAABAAEA"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-redirect-307-not-followed",
+      "description": "A 307 is refused as status; following it would send the text and the key again, to the Location (RFC 9110 section 15.4.8)",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "body": {
+              "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+              "input": "Hello there.",
+              "response_format": "wav"
+            }
+          },
+          "response": {
+            "status": 307,
+            "headers": {
+              "location": "moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Temporary Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 307,
+          "message": "Temporary Redirect"
+        }
+      }
+    },
+    {
       "id": "wire/speech/compat-every-field",
       "description": "Every field, and the media type with the parameters the server gives",
       "mode": "generate_speech",
@@ -2123,6 +2207,52 @@
             "has_usage": false,
             "has_ttft": true
           }
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-stream-redirect-307-not-followed",
+      "description": "A 307 on the speech stream is refused as status; following it would send the text and the key again, to the Location (RFC 9110 section 15.4.8)",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "required_headers": {
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+              "input": "Hello there.",
+              "response_format": "pcm"
+            }
+          },
+          "response": {
+            "status": 307,
+            "headers": {
+              "location": "moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Temporary Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 307,
+          "message": "Temporary Redirect"
         }
       }
     },

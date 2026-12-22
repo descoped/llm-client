@@ -10,6 +10,7 @@ import pytest
 
 from descoped_llm_client import (
     Base64Source,
+    CancellationToken,
     ComputerEnvironment,
     ComputerUse,
     EmbeddingRequest,
@@ -20,6 +21,7 @@ from descoped_llm_client import (
     LlmRequest,
     Message,
     Provider,
+    RecordingProvider,
     Sampling,
     TextBlock,
     ToolResultBlock,
@@ -179,3 +181,24 @@ def test_a_count_outside_its_range_is_refused_as_configuration(fields) -> None:
         with pytest.raises(LlmProviderError) as exc:
             check(n)
         assert exc.value.kind == "configuration"
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        LlmRequest("m", [Message.user("hi")], 16, sampling=Sampling(temperature=math.nan)),
+        LlmRequest("m", [Message.user("a\ud800b")], 16),
+    ],
+)
+async def test_a_recorder_refuses_with_the_error_of_its_provider(refused: LlmRequest) -> None:
+    """The digest of such a request cannot be written: the recorder leaves the refusal to the
+    provider it wraps."""
+    cancelled = CancellationToken()
+    cancelled.cancel()
+    async with RecordingProvider(openai_compatible("http://127.0.0.1:1")) as recorder:
+        chat = recorder.chat()
+        assert chat is not None
+        for cancel, kind in ((None, "configuration"), (cancelled, "cancelled")):
+            with pytest.raises(LlmProviderError) as exc:
+                await chat.dispatch(refused, cancel)
+            assert exc.value.kind == kind

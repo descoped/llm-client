@@ -73,10 +73,11 @@ impl ClientOptions {
             ("openrouter_title", &self.openrouter_title),
         ] {
             if let Some(v) = value
-                && (v.trim().is_empty() || v.bytes().any(|b| !(0x20..0x7f).contains(&b)))
+                // A header value has no space at either end (RFC 9110 §5.5).
+                && (v.is_empty() || v.starts_with(' ') || v.ends_with(' ') || v.bytes().any(|b| !(0x20..0x7f).contains(&b)))
             {
                 return Err(LlmProviderError::configuration(format!(
-                    "ClientOptions.{name} must be non-blank single-line printable ASCII"
+                    "ClientOptions.{name} must be non-blank single-line printable ASCII with no space at either end"
                 )));
             }
         }

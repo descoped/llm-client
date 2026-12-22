@@ -8,7 +8,7 @@ use crate::retry::{RetryContext, RetryDecision};
 use crate::sse::{SseEvent, SseParser};
 use crate::types::{SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage};
 use futures_core::{Future, Stream};
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -119,6 +119,18 @@ pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
         safe.insert(lower, rendered);
     }
     safe
+}
+
+/// Whether a response names a content coding other than `identity`. The body of such a response is never read:
+/// `identity` was requested, and a small compressed body can hold any amount of data (spec §6.1).
+fn is_content_encoded(headers: &HeaderMap) -> bool {
+    headers.get_all(CONTENT_ENCODING).iter().any(|value| {
+        value
+            .as_bytes()
+            .split(|b| *b == b',')
+            .map(<[u8]>::trim_ascii)
+            .any(|coding| !coding.is_empty() && !coding.eq_ignore_ascii_case(b"identity"))
+    })
 }
 
 /// The call an egress request belongs to: what the retry policy and the limiter are told.
@@ -418,12 +430,16 @@ async fn read_body(
 
 /// Reads a non-`2xx` body, up to `MAX_ERROR_BODY_BYTES`. The status has already decided the error, so a body that
 /// breaks off or is not there within `timeout` is what arrived of it; only a cancellation fails (spec §6.1). Bytes
-/// that are not UTF-8 are replaced, so that the rest stays readable (spec §7, "Encoding of vendor JSON").
+/// that are not UTF-8 are replaced, so that the rest stays readable (spec §7, "Encoding of vendor JSON"). A body with
+/// a content coding is not read, as if there were none.
 async fn read_error_body(
     mut resp: Response,
     cancel: &CancellationToken,
     timeout: Duration,
 ) -> Result<Vec<u8>, LlmProviderError> {
+    if is_content_encoded(resp.headers()) {
+        return Ok(Vec::new());
+    }
     cancel_or(cancel, async {
         let mut buf: Vec<u8> = Vec::new();
         let read = async {
@@ -609,7 +625,11 @@ impl HttpEgress {
                 "an observer is attached by create_provider or a direct vendor factory, not by a concrete adapter",
             ));
         }
+        // Every request asks for a body as it is (spec §6.1). No cookie store: none is kept or sent.
+        let identity =
+            HeaderMap::from_iter([(ACCEPT_ENCODING, HeaderValue::from_static("identity"))]);
         let mut builder = Client::builder()
+            .default_headers(identity)
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none());
         if profile
@@ -725,35 +745,9 @@ impl HttpEgress {
             deadline: None,
             phase: UpstreamTimeoutPhase::AwaitingResponse,
         };
-        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
-        let (response, mut permit) = self
-            .attempts(
-                cancel,
-                call,
-                bounds,
-                || {
-                    build_req(&self.client)
-                        .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
-                },
-                &classify,
-            )
+        let (response, permit) = self
+            .attempts(cancel, call, bounds, || build_req(&self.client), &classify)
             .await?;
-        // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
-        let encoded = response
-            .headers()
-            .get_all(reqwest::header::CONTENT_ENCODING)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(','))
-            .map(str::trim)
-            .any(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
-        if encoded {
-            let error = LlmProviderError::parse(
-                "streaming response is content-encoded although identity was requested",
-            );
-            permit.release(Some(error.clone()), None, None);
-            return Err(error);
-        }
         Ok(StreamHead { response, permit })
     }
 
@@ -773,7 +767,8 @@ impl HttpEgress {
     }
 
     /// The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first
-    /// response with a `2xx` head and its still-held permit, or the call's error.
+    /// response with a `2xx` head and its still-held permit, or the call's error. A `2xx` answer with a content
+    /// coding ends the call as `parse`.
     async fn attempts<B>(
         &self,
         cancel: &CancellationToken,
@@ -826,15 +821,23 @@ impl HttpEgress {
                     if (200..300).contains(&status) {
                         in_flight.report(Some(status), Some(resp.headers()), duration, None);
                         self.on_success(call);
+                        if is_content_encoded(resp.headers()) {
+                            let error = LlmProviderError::parse(
+                                "response is content-encoded although identity was requested",
+                            );
+                            permit.release(Some(error.clone()), None, None);
+                            return Err(error);
+                        }
                         return Ok((resp, permit));
                     }
                     let headers = resp.headers().clone();
                     let header_hint = parse_delay_hint(&headers, SystemTime::now());
+                    // What the wait for the head left of the attempt's bound.
                     let body_timeout = match bounds.deadline {
                         Some(deadline) => {
                             deadline.saturating_duration_since(tokio::time::Instant::now())
                         }
-                        None => self.options.awaiting_response,
+                        None => step_timeout.saturating_sub(in_flight.sent_at.elapsed()),
                     };
                     let (error, retry_after) = match read_error_body(resp, cancel, body_timeout)
                         .await
@@ -1128,7 +1131,21 @@ impl StreamItem for StreamingChunk {
     fn usage(&self) -> Option<TokenUsage> {
         match self {
             Self::MessageDelta { usage, .. } => *usage,
-            _ => None,
+            Self::TextDelta { .. }
+            | Self::TextStop
+            | Self::Citation { .. }
+            | Self::ThinkingDelta { .. }
+            | Self::ThinkingSignature { .. }
+            | Self::ThinkingEncrypted { .. }
+            | Self::ThinkingStop
+            | Self::RedactedThinking { .. }
+            | Self::ToolUseStart { .. }
+            | Self::ToolUseDelta { .. }
+            | Self::ToolUseSignature { .. }
+            | Self::ToolUseStop
+            | Self::ProviderTool { .. }
+            | Self::ModelId { .. }
+            | Self::UpstreamRoute { .. } => None,
         }
     }
 }

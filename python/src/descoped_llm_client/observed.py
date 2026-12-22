@@ -189,6 +189,7 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         self._call = call
         self._items = items
         self._ttft: float | None = None
+        self._closing = False
         #: The latest usage a chunk stated.
         self._usage = items.no_usage
 
@@ -202,7 +203,9 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
             self._call.finish(CallOutcome.OK, ttft=self._ttft, usage=self._usage)
             raise
         except BaseException as exc:
-            self._call.finish(CallOutcome.ERROR, exc, self._ttft)
+            # A read that ends because another task closed the stream does not report an error.
+            if not self._closing:
+                self._call.finish(CallOutcome.ERROR, exc, self._ttft)
             raise
         if self._ttft is None and self._items.is_output(chunk):
             self._ttft = time.monotonic() - self._call.started
@@ -212,6 +215,7 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         return chunk
 
     async def aclose(self) -> None:
+        self._closing = True
         try:
             closed: Any = getattr(self._inner, "aclose", None)
             if callable(closed):

@@ -1,7 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { inspect } from "node:util";
-import { brotliCompressSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { cloneCredential, exposeCredential } from "../src/credential.js";
 import {
@@ -720,75 +719,47 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     }
   });
 
-  it("decompresses gzip and brotli unary responses, sends accept-encoding: identity on streams, and refuses an encoded stream", async () => {
-    let encodingMode: "gzip" | "br" | "stream-gzip" = "gzip";
-    let capturedAcceptEncoding: string | string[] | undefined;
-
+  it("ends a read that waits when the stream is closed as cancelled, and the call as abandoned", async () => {
     await withMockServer(
-      (req, res) => {
-        capturedAcceptEncoding = req.headers["accept-encoding"];
-        if (encodingMode === "stream-gzip") {
-          const ssePayload =
-            'data: {"model":"m","choices":[{"index":0,"delta":{"content":"compressed stream"}}]}\n\n' +
-            'data: {"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n' +
-            "data: [DONE]\n\n";
-          const compressed = gzipSync(Buffer.from(ssePayload, "utf8"));
-          res.writeHead(200, {
-            "content-type": "text/event-stream",
-            "content-encoding": "gzip",
-          });
-          res.end(compressed);
-          return;
-        }
-        const jsonPayload = JSON.stringify({
-          model: "m",
-          choices: [
-            {
-              index: 0,
-              message: { role: "assistant", content: `decoded-${encodingMode}` },
-              finish_reason: "stop",
-            },
-          ],
-          usage: { prompt_tokens: 4, completion_tokens: 3 },
-        });
-        const buf =
-          encodingMode === "gzip"
-            ? gzipSync(Buffer.from(jsonPayload, "utf8"))
-            : brotliCompressSync(Buffer.from(jsonPayload, "utf8"));
-        res.writeHead(200, {
-          "content-type": "application/json",
-          "content-encoding": encodingMode,
-        });
-        res.end(buf);
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n');
       },
       async (baseUrl) => {
+        const outcomes: string[] = [];
         const profile = ProviderProfile.create({
-          id: "compat-zlib",
+          id: "local",
           kind: "openai_compatible",
           base_url: baseUrl,
         });
-        using provider = createProvider(profile, null);
-        const req = createRequest({
-          model: "m",
-          max_tokens: 32,
-          messages: [userMessage("hi")],
+        using provider = createProvider(profile, null, {
+          observer: { onAttemptEnd: () => {}, onCallEnd: (event) => outcomes.push(event.outcome) },
         });
-
-        encodingMode = "gzip";
-        const gzResp = await provider.chat!.dispatch(req);
-        expect(gzResp.content).toEqual([{ kind: "text", text: "decoded-gzip" }]);
-
-        encodingMode = "br";
-        const brResp = await provider.chat!.dispatch(req);
-        expect(brResp.content).toEqual([{ kind: "text", text: "decoded-br" }]);
-
-        encodingMode = "stream-gzip";
-        await expect(provider.chat!.dispatchStream(req)).rejects.toSatisfy(
-          (e: unknown) => e instanceof LlmClientError && e.kind === "parse",
-        );
-        expect(capturedAcceptEncoding).toBe("identity");
+        const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] });
+        const stream = await provider.chat!.dispatchStream(request);
+        const iterator = stream[Symbol.asyncIterator]();
+        const waiting = (async (): Promise<string> => {
+          try {
+            while ((await iterator.next()).done !== true) {
+              // Reads until the stream ends.
+            }
+            return "the end";
+          } catch (err) {
+            return (err as LlmClientError).error.kind;
+          }
+        })();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await iterator.return!();
+        expect(await waiting).toBe("cancelled");
+        expect(await iterator.next()).toEqual({ done: true, value: undefined });
+        expect(outcomes).toEqual(["abandoned"]);
       },
     );
+  }, 5_000);
+
+  it("reads the first of repeated headers as the delay hint", () => {
+    expect(parseDelayHint({ "retry-after": ["3", "60"] }, 0)).toBe(3_000);
+    expect(parseDelayHint({ "Retry-After-Ms": ["250", "9"], "Retry-After": "1" }, 0)).toBe(250);
   });
 
   it("handles HTTP 205 Reset Content without uncaught Response TypeError", async () => {

@@ -76,6 +76,10 @@ miss_kind=internal error=internal invariant error: cassette miss for request dig
 out. Only the chat is recorded: each successful unary `dispatch` appends a `CassetteEntry` containing the computed
 digest and a copy of the `LlmResponse`. Failed or cancelled `dispatch` calls are not recorded.
 
+A request without a digest (a number that is not finite, text that is not well-formed Unicode) is refused by every
+provider of the library. A `Chat` of your own that answers such a request does get the call, and the recorder then
+fails with `internal`.
+
 Calling `into_cassette(scenario)` (or `toCassette` in TypeScript and Java) snapshots the scenario label, the inner
 chat's `capabilities()`, and all recorded entries into an `LlmCassette`. Each cassette serializes to a JSON object
 with three fields (`scenario`, `capabilities`, and `entries`). Deserialization is strict: unknown fields, invalid

@@ -98,6 +98,135 @@
       }
     },
     {
+      "id": "wire/transcription/err-content-encoded",
+      "description": "A 200 with Content-Encoding: gzip, although identity was requested, is parse on this operation too",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "content-encoding": "gzip"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-redirect-307-not-followed",
+      "description": "A 307 is refused as status; following it would send the audio and the key again, to the Location (RFC 9110 section 15.4.8)",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 307,
+            "headers": {
+              "location": "moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Temporary Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 307,
+          "message": "Temporary Redirect"
+        }
+      }
+    },
+    {
       "id": "wire/transcription/openai-file-name-mp3",
       "description": "A recording of type audio/mp3 is a file named audio.mp3, by which the provider knows its format",
       "mode": "transcribe",

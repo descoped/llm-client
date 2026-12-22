@@ -41,7 +41,8 @@ struct ResponseSpec {
     /// `0` when the connection breaks before the head.
     status: u16,
     delay_headers_ms: u64,
-    headers: BTreeMap<String, String>,
+    /// Each name with its lines, in order: a list of values is a header sent more than once.
+    headers: BTreeMap<String, Vec<String>>,
     body_bytes: Option<Vec<u8>>,
     stream_chunks: Option<Vec<StreamChunkSpec>>,
     break_connection: Option<BreakConnection>,
@@ -197,7 +198,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 .ok_or_else(|| format!("response status out of HTTP range: {status_raw}"))?
         };
         let delay_headers_ms = optional_u64(resp_v, "delay_headers_ms")?;
-        let headers = string_map(resp_v.get("headers"), true)?;
+        let headers = header_lines(resp_v.get("headers"))?;
         let mut body_bytes = if let Some(bj) = resp_v.get("body_json") {
             Some(bj.to_json_string().into_bytes())
         } else if let Some(encoded) = resp_v.get("body_base64") {
@@ -308,6 +309,23 @@ fn string_map(
         map.insert(key, s);
     }
     Ok(map)
+}
+
+/// The headers of a response: each value is a string, or a list of strings for a header sent more than once.
+fn header_lines(val: Option<&JsonValue>) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let Some(v) = val else {
+        return Ok(BTreeMap::new());
+    };
+    let obj = v.as_object().ok_or("response headers must be an object")?;
+    obj.iter()
+        .map(|(name, value)| {
+            let values = match value.as_str() {
+                Some(one) => vec![one.to_string()],
+                None => string_list(Some(value), false)?,
+            };
+            Ok((name.to_ascii_lowercase(), values))
+        })
+        .collect()
 }
 
 /// `key_order`: a JSON object of dotted paths, each with the list of keys its object holds, in order.
@@ -559,6 +577,16 @@ fn verify_request_against_expectation(
     for problem in &actual.problems {
         errs.push(format!("exchange[{idx}]: {problem}"));
     }
+    // Two rules of every request (spec section 6.1), whatever the scenario states.
+    if actual.headers.get("accept-encoding").map(String::as_str) != Some("identity") {
+        errs.push(format!(
+            "exchange[{idx}]: header 'accept-encoding' must be 'identity', got {:?}",
+            actual.headers.get("accept-encoding")
+        ));
+    }
+    if actual.headers.contains_key("cookie") {
+        errs.push(format!("exchange[{idx}]: header 'cookie' was sent"));
+    }
     for (k, v) in &expected.query {
         match actual.query.get(k) {
             Some(av) if av == v => {}
@@ -781,6 +809,15 @@ fn next_exchange(
     Some(ex.response)
 }
 
+/// Writes each header into `head`, one line for each of its values.
+fn push_header_lines(head: &mut String, headers: &BTreeMap<String, Vec<String>>) {
+    for (name, values) in headers {
+        for value in values {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+    }
+}
+
 /// Sends a scripted response after its delay: chunked when it streams, with a `Content-Length`
 /// otherwise, and broken off where it says (RFC 9112 section 8).
 fn send_response(stream: &mut TcpStream, response_spec: ResponseSpec) {
@@ -798,9 +835,7 @@ fn send_response(stream: &mut TcpStream, response_spec: ResponseSpec) {
             response_spec.status,
             status_reason(response_spec.status)
         );
-        for (k, v) in &response_spec.headers {
-            head.push_str(&format!("{k}: {v}\r\n"));
-        }
+        push_header_lines(&mut head, &response_spec.headers);
         if !response_spec.headers.contains_key("content-type") {
             head.push_str("content-type: text/event-stream\r\n");
         }
@@ -834,9 +869,7 @@ fn send_response(stream: &mut TcpStream, response_spec: ResponseSpec) {
             status_reason(response_spec.status),
             body.len()
         );
-        for (k, v) in &response_spec.headers {
-            head.push_str(&format!("{k}: {v}\r\n"));
-        }
+        push_header_lines(&mut head, &response_spec.headers);
         head.push_str("\r\n");
         let _ = stream.write_all(head.as_bytes());
         let sent = body.len().saturating_sub(usize::from(cut));
@@ -1018,7 +1051,7 @@ mod tests {
         let vendor = raw_http(
             addr,
             &format!(
-                "POST /s/{sid}/v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{req_body}",
+                "POST /s/{sid}/v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept-Encoding: identity\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{req_body}",
                 req_body.len()
             ),
         );
@@ -1118,7 +1151,13 @@ mod tests {
     }
 
     fn sent(method: &str, raw_head: &str) -> ParsedHttpRequest {
-        let head = format!("{method} /v1/x{raw_head}\r\n\r\n");
+        sent_raw(&format!(
+            "{method} /v1/x{raw_head}\r\naccept-encoding: identity"
+        ))
+    }
+
+    fn sent_raw(raw_head: &str) -> ParsedHttpRequest {
+        let head = format!("{raw_head}\r\n\r\n");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let mut client = TcpStream::connect(addr).unwrap();
@@ -1180,6 +1219,39 @@ mod tests {
             errs.iter()
                 .any(|e| e.contains("expected method POST, got post")),
             "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn verify_refuses_a_request_for_another_coding_or_with_a_cookie() {
+        let exp = expect_post("/v1/x");
+        for (headers, refusal) in [
+            ("", "'accept-encoding' must be 'identity'"),
+            (
+                "\r\naccept-encoding: gzip, deflate",
+                "'accept-encoding' must be 'identity'",
+            ),
+            (
+                "\r\naccept-encoding: identity\r\ncookie: a=1",
+                "'cookie' was sent",
+            ),
+        ] {
+            let request = sent_raw(&format!("POST /v1/x HTTP/1.1{headers}"));
+            let errs = verify_request_against_expectation(0, &exp, &request, "/v1/x");
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains(refusal), "{errs:?}");
+        }
+    }
+
+    #[test]
+    fn a_response_header_with_a_list_is_sent_once_for_each_value() {
+        let headers =
+            json::parse(r#"{"Retry-After": ["1", "2"], "x-request-id": "r"}"#).expect("headers");
+        let mut head = String::new();
+        push_header_lines(&mut head, &header_lines(Some(&headers)).expect("lines"));
+        assert_eq!(
+            head,
+            "retry-after: 1\r\nretry-after: 2\r\nx-request-id: r\r\n"
         );
     }
 

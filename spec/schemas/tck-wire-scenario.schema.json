@@ -697,7 +697,13 @@
             "delay_headers_ms": { "type": "integer", "minimum": 0 },
             "headers": {
               "type": "object",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "oneOf": [
+                  { "type": "string" },
+                  { "type": "array", "items": { "type": "string" }, "minItems": 2 }
+                ]
+              },
+              "description": "Spec §8.2: a list is a header sent once for each value"
             },
             "body_json": {},
             "body_text": { "type": "string" },

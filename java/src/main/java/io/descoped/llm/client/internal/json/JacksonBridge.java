@@ -25,8 +25,21 @@ import tools.jackson.databind.node.ObjectNode;
  * Never exported from module {@code io.descoped.llm.client}.
  */
 public final class JacksonBridge {
+    /**
+     * The egress bounds what it reads (spec §6.1): a string or a name of that text has no other limit,
+     * such as the base64 of a large image, which Jackson's own limit for a string would refuse.
+     */
     private static final JsonMapper MAPPER =
-            JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+            JsonMapper.builder(
+                            JsonFactory.builder()
+                                    .streamReadConstraints(
+                                            StreamReadConstraints.builder()
+                                                    .maxStringLength(Integer.MAX_VALUE)
+                                                    .maxNameLength(Integer.MAX_VALUE)
+                                                    .build())
+                                    .build())
+                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .build();
 
     /**
      * As {@link #MAPPER}, refusing an object that holds a key twice, at any depth, and an object or an

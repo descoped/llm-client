@@ -44,6 +44,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -151,12 +152,14 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * Creates an {@link HttpRequest.Builder} with HTTP/1.1 pinned for {@code http://} loopback
      * endpoints (avoiding h2c upgrade headers) and default HTTP/2 negotiation for {@code https://}.
+     * Every request asks for a body as it is ({@code spec/v0.3.md} §6.1).
      *
      * @param uri target URI
      * @return configured request builder
      */
     public static HttpRequest.Builder newRequestBuilder(URI uri) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(uri);
+        HttpRequest.Builder builder =
+                HttpRequest.newBuilder(uri).header("Accept-Encoding", "identity");
         if ("http".equalsIgnoreCase(uri.getScheme())) {
             builder.version(HttpClient.Version.HTTP_1_1);
         }
@@ -460,30 +463,8 @@ public final class HttpEgress implements AutoCloseable {
         Objects.requireNonNull(requestFactory, "requestFactory");
         Objects.requireNonNull(classify, "classify");
         Bounds bounds = new Bounds(null, UpstreamTimeoutPhase.AWAITING_RESPONSE);
-        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
-        Head head =
-                attempts(
-                        cancel,
-                        call,
-                        bounds,
-                        () ->
-                                HttpRequest.newBuilder(requestFactory.get(), (name, value) -> true)
-                                        .setHeader("Accept-Encoding", "identity")
-                                        .build(),
-                        classify);
+        Head head = attempts(cancel, call, bounds, requestFactory, classify);
         HttpResponse<RawByteStream> resp = head.response();
-        // A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
-        if (resp.headers().allValues("content-encoding").stream()
-                .flatMap(value -> java.util.Arrays.stream(value.split(",")))
-                .map(String::trim)
-                .anyMatch(token -> !token.isEmpty() && !token.equalsIgnoreCase("identity"))) {
-            LlmProviderError error =
-                    new LlmProviderError.Parse(
-                            "streaming response is content-encoded although identity was requested");
-            head.permit().release(error, null, null);
-            resp.body().cancel();
-            throw error.toException();
-        }
         return new StreamHead(
                 resp.body(), head.permit(), resp.headers().firstValue("content-type").orElse(null));
     }
@@ -656,11 +637,45 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
+     * Whether a response names a content coding other than {@code identity}. The body of such a
+     * response is never read: {@code identity} was requested, and a small compressed body can hold
+     * any amount of data ({@code spec/v0.3.md} §6.1).
+     */
+    private static boolean isContentEncoded(HttpHeaders headers) {
+        return headers.allValues("content-encoding").stream()
+                .flatMap(value -> Arrays.stream(value.split(",")))
+                .map(String::trim)
+                .anyMatch(coding -> !coding.isEmpty() && !coding.equalsIgnoreCase("identity"));
+    }
+
+    /**
+     * Runs the attempt loop until a {@code 2xx} head arrives. One with a content coding ends the call
+     * as {@code parse}.
+     */
+    private Head attempts(
+            CancellationToken cancel,
+            CallSpec call,
+            Bounds bounds,
+            Supplier<HttpRequest> requestFactory,
+            ErrorClassifier classify) {
+        Head head = attemptLoop(cancel, call, bounds, requestFactory, classify);
+        if (isContentEncoded(head.response().headers())) {
+            LlmProviderError error =
+                    new LlmProviderError.Parse(
+                            "response is content-encoded although identity was requested");
+            head.permit().release(error, null, null);
+            head.response().body().cancel();
+            throw error.toException();
+        }
+        return head;
+    }
+
+    /**
      * The attempt loop ({@code spec/v0.3.md} §6.2.1): admit, send, classify, release, decide.
      * Returns the first response with a {@code 2xx} head and its still-held permit, or throws the
      * call's error.
      */
-    private Head attempts(
+    private Head attemptLoop(
             CancellationToken cancel,
             CallSpec call,
             Bounds bounds,
@@ -754,7 +769,8 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * Reads a non-{@code 2xx} response's bounded error body and classifies it. The delay hint is the
      * headers', else, for a {@code 429}, the body's ({@code spec/v0.3.md} §6.2.4); it reaches the
-     * error, the retry policy and the limiter alike.
+     * error, the retry policy and the limiter alike. A body with a content coding is not read, as if
+     * there were none.
      */
     private Failure readFailure(
             HttpResponse<RawByteStream> resp,
@@ -766,11 +782,17 @@ public final class HttpEgress implements AutoCloseable {
         HttpHeaders headers = resp.headers();
         Duration retryAfter = RetryPolicy.parseDelayHint(headers.map(), Instant.now()).orElse(null);
         Long deadline = bounds.deadlineNanos();
+        // A stream attempt has what the wait for its head left of awaitingResponse.
         long bodyDeadline =
-                deadline != null ? deadline : System.nanoTime() + options.awaitingResponse().toNanos();
+                deadline != null
+                        ? deadline
+                        : System.nanoTime() + options.awaitingResponse().minus(duration).toNanos();
         LlmProviderError error;
         try {
-            byte[] received = drainErrorBody(resp.body(), cancel, bodyDeadline);
+            byte[] received =
+                    isContentEncoded(headers)
+                            ? new byte[0]
+                            : drainErrorBody(resp.body(), cancel, bodyDeadline);
             // The status decides the error: bytes that are not UTF-8 are replaced, so that the rest
             // stays readable (spec §7, "Encoding of vendor JSON").
             byte[] body =
@@ -1368,7 +1390,8 @@ public final class HttpEgress implements AutoCloseable {
      * The consumer's side of a stream: pulls the raw body with {@code streamIdle} liveness, has
      * {@link StreamDecoder} turn it into chunks, and owns the attempt's permit, so the release
      * follows what the consumer saw: the end it read (with the decoder's usage), the error it read
-     * (after the chunks before it), or, when it closes the stream first, cancelled.
+     * (after the chunks before it), or, when it closes the stream first, cancelled. A read that
+     * waits when another thread closes the stream fails as cancelled; one after it finds the end.
      *
      * @param <C> the chunks of the stream
      */
@@ -1382,6 +1405,7 @@ public final class HttpEgress implements AutoCloseable {
         /** The error the body ended the stream with, thrown once the chunks before it are out. */
         private @Nullable LlmProviderError failure;
         private boolean finished;
+        private volatile boolean closed;
 
         DecodedStream(
                 StreamHead head,
@@ -1398,10 +1422,14 @@ public final class HttpEgress implements AutoCloseable {
         }
 
         public Optional<C> next() {
+            boolean closedBefore = closed;
             while (true) {
                 if (cancel.isCancelled()) {
                     close();
                     throw new LlmProviderError.Cancelled().toException();
+                }
+                if (closedBefore) {
+                    return Optional.empty();
                 }
                 if (!pending.isEmpty()) {
                     return Optional.of(pending.removeFirst());
@@ -1414,6 +1442,10 @@ public final class HttpEgress implements AutoCloseable {
                 }
 
                 RawItem item = rawStream.poll(idleTimeout.toNanos(), cancel);
+                if (closed) {
+                    // The answer was cut off, which is not its end.
+                    throw new LlmProviderError.Cancelled().toException();
+                }
                 if (item == null) {
                     throw fail(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.STREAM_IDLE));
                 }
@@ -1463,9 +1495,7 @@ public final class HttpEgress implements AutoCloseable {
         }
 
         public void close() {
-            finished = true;
-            failure = null;
-            pending.clear();
+            closed = true;
             rawStream.cancel();
             permit.releaseCancelled();
         }

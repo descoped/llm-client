@@ -1,9 +1,8 @@
 import http from "node:http";
 import https from "node:https";
 import { performance } from "node:perf_hooks";
-import { Readable, type Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { urlToHttpOptions } from "node:url";
-import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { bodyDelayHint, rateLimitReason, readableBody } from "./adapters/shared.js";
 import {
   LlmClientError,
@@ -177,6 +176,24 @@ export function parseUnsignedMs(value: string, scale: bigint): number | undefine
   return Number(ms < MAX_HINT_MS ? ms : MAX_HINT_MS);
 }
 
+/** The headers of a response: `Headers`, or each name with its value or, sent more than once, its values in order. */
+export type ResponseHeaders = Headers | Readonly<Record<string, string | readonly string[] | undefined>>;
+
+/** Every header line as its lowercase name and its value, in order. */
+function headerLines(headers: ResponseHeaders): Array<[string, string]> {
+  if (headers instanceof Headers) {
+    return [...headers];
+  }
+  return Object.entries(headers).flatMap(([name, value = []]) =>
+    (typeof value === "string" ? [value] : value).map((v): [string, string] => [name.toLowerCase(), v]),
+  );
+}
+
+/** The first value of a header, by its lowercase name; `null` when there is none. */
+export function firstHeader(headers: ResponseHeaders, name: string): string | null {
+  return headerLines(headers).find(([n]) => n === name)?.[1] ?? null;
+}
+
 function isAscii(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     if (value.codePointAt(i)! > 0x7f) {
@@ -189,18 +206,19 @@ function isAscii(value: string): boolean {
 /**
  * The delay hint of a non-`2xx` response (`spec/v0.3.md` §6.2.4), uncapped, in whole milliseconds: a
  * valid `retry-after-ms` wins over `Retry-After` (delta-seconds or HTTP-date; a past date is a `0 ms`
- * hint). A value that is absent, negative, decimal, non-ASCII or unparseable is no hint. Values beyond
+ * hint). Of a header sent more than once, the first value counts. A value that is absent, negative, decimal,
+ * non-ASCII or unparseable is no hint. Values beyond
  * `Number.MAX_SAFE_INTEGER` milliseconds saturate.
  */
-export function parseDelayHint(headers: Headers, nowEpochMs: number): number | undefined {
-  const ms = headers.get("retry-after-ms");
+export function parseDelayHint(headers: ResponseHeaders, nowEpochMs: number): number | undefined {
+  const ms = firstHeader(headers, "retry-after-ms");
   if (ms !== null && isAscii(ms)) {
     const hint = parseUnsignedMs(ms, 1n);
     if (hint !== undefined) {
       return hint;
     }
   }
-  const value = headers.get("retry-after");
+  const value = firstHeader(headers, "retry-after");
   if (value === null || !isAscii(value)) {
     return undefined;
   }
@@ -227,25 +245,20 @@ function isAsciiHeaderValue(value: string): boolean {
   return true;
 }
 
-/** Extracts only the safe diagnostic header allowlist (`spec/v0.3.md` §6.3). */
-export function captureSafeHeaders(
-  headers: Headers | Readonly<Record<string, string>>,
-): Record<string, string> {
-  const pairs: Array<[string, string]> = [];
-  if (headers instanceof Headers) {
-    headers.forEach((value, name) => {
-      pairs.push([name, value]);
-    });
-  } else {
-    for (const [name, value] of Object.entries(headers)) {
-      pairs.push([name, value]);
-    }
+/**
+ * Extracts only the safe diagnostic header allowlist (`spec/v0.3.md` §6.3). A header sent more than once is
+ * reported once, its values joined with `", "` in the order received.
+ */
+export function captureSafeHeaders(headers: ResponseHeaders): Record<string, string> {
+  const joined = new Map<string, string>();
+  for (const [name, value] of headerLines(headers)) {
+    const earlier = joined.get(name);
+    joined.set(name, earlier === undefined ? value : `${earlier}, ${value}`);
   }
 
   const safe: Record<string, string> = {};
   const entries: Array<[string, string]> = [];
-  for (const [name, value] of pairs) {
-    const lower = name.toLowerCase();
+  for (const [lower, value] of joined) {
     const allowed =
       lower === "retry-after" ||
       lower === "retry-after-ms" ||
@@ -311,7 +324,7 @@ export interface OutboundRequest {
 
 export interface RawHttpResponse {
   readonly status: number;
-  readonly headers: Headers;
+  readonly headers: ResponseHeaders;
   readonly body: ReadableStream<Uint8Array> | null;
 }
 
@@ -320,63 +333,16 @@ export interface StreamResponseHandle {
   readonly controller: AbortController;
 }
 
-/** Whether a response names a content coding other than `identity`. */
-function isContentEncoded(headers: Headers): boolean {
-  return (headers.get("content-encoding") ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .some((s) => s.length > 0 && s !== "identity");
-}
-
-function createDecompressionPipeline(res: http.IncomingMessage): {
-  stream: Readable;
-  decompressors: Transform[];
-} {
-  const rawEnc = res.headers["content-encoding"];
-  const encStr = Array.isArray(rawEnc) ? rawEnc.join(",") : (rawEnc ?? "");
-  const tokens = encStr
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter((s) => s.length > 0 && s !== "identity");
-
-  if (tokens.length === 0) {
-    return { stream: res, decompressors: [] };
-  }
-
-  const decompressors: Transform[] = [];
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const enc = tokens[i];
-    if (enc === "gzip" || enc === "x-gzip") {
-      decompressors.push(createGunzip());
-    } else if (enc === "deflate") {
-      decompressors.push(createInflate());
-    } else if (enc === "br") {
-      decompressors.push(createBrotliDecompress());
-    } else {
-      for (const d of decompressors) {
-        d.destroy();
-      }
-      return { stream: res, decompressors: [] };
-    }
-  }
-
-  let current: Readable = res;
-  for (const d of decompressors) {
-    const upstream = current;
-    upstream.on("error", (err) => {
-      if (!d.destroyed) {
-        d.destroy(err);
-      }
-    });
-    d.once("close", () => {
-      if (!upstream.destroyed && !upstream.readableEnded) {
-        upstream.destroy();
-      }
-    });
-    current = upstream.pipe(d);
-  }
-
-  return { stream: current, decompressors };
+/**
+ * Whether a response names a content coding other than `identity`. The body of such a response is never read:
+ * `identity` was requested, and a small compressed body can hold any amount of data (spec §6.1).
+ */
+function isContentEncoded(headers: ResponseHeaders): boolean {
+  return headerLines(headers)
+    .filter(([name]) => name === "content-encoding")
+    .flatMap(([, value]) => value.split(","))
+    .map((coding) => coding.trim().toLowerCase())
+    .some((coding) => coding.length > 0 && coding !== "identity");
 }
 
 function extractRawRequestTarget(rawUrl: string, parsedUrl: URL): string {
@@ -423,50 +389,12 @@ function transportStepFailure(
   return transportFailure(err);
 }
 
-/** A Node response head as Web `Headers`; a header Node gives as a list keeps every value. */
-function toWebHeaders(raw: http.IncomingHttpHeaders): Headers {
-  const webHeaders = new Headers();
-  for (const [k, v] of Object.entries(raw)) {
-    if (Array.isArray(v)) {
-      for (const item of v) {
-        webHeaders.append(k, item);
-      }
-    } else if (v !== undefined) {
-      webHeaders.set(k, v);
-    }
-  }
-  return webHeaders;
-}
-
-/**
- * A response's body: none for `204`, `205` and `304` (RFC 9110), the raw wire bytes for a `2xx`
- * stream, and the decoded bytes otherwise, with the decompressors that decode them.
- */
-function responseBody(
-  res: http.IncomingMessage,
-  status: number,
-  isStream: boolean,
-): { stream: Readable | null; decompressors: Transform[] } {
-  if (status === 204 || status === 205 || status === 304) {
-    res.on("error", () => {});
-    res.resume();
-    return { stream: null, decompressors: [] };
-  }
-  if (isStream && status >= 200 && status < 300) {
-    // Stream idle is measured on raw wire bytes: a stream is never decoded. One that is
-    // content-encoded all the same is refused after its head (`HttpEgress.stream`).
-    return { stream: res, decompressors: [] };
-  }
-  return createDecompressionPipeline(res);
-}
-
 function sendNodeHttpRequest(
   req: OutboundRequest,
   connectTimeoutMs: number,
   stepTimeoutMs: number,
   timeoutPhase: UpstreamTimeoutPhase,
   signal: AbortSignal | undefined,
-  isStream: boolean,
 ): Promise<StreamResponseHandle> {
   return new Promise<StreamResponseHandle>((resolve, reject) => {
     if (signal?.aborted) {
@@ -485,14 +413,10 @@ function sendNodeHttpRequest(
     const isHttps = parsedUrl.protocol === "https:";
     const transport = isHttps ? https : http;
     const bodyBuf = typeof req.body === "string" ? Buffer.from(req.body, "utf8") : req.body;
-    const headers: Record<string, string> = {
-      ...req.headers,
-    };
+    // Every request asks for a body as it is (spec §6.1).
+    const headers: Record<string, string> = { ...req.headers, "accept-encoding": "identity" };
     if (bodyBuf !== undefined) {
       headers["content-length"] = String(bodyBuf.byteLength);
-    }
-    if (isStream && !Object.keys(headers).some((k) => k.toLowerCase() === "accept-encoding")) {
-      headers["accept-encoding"] = "identity";
     }
 
     const controller = new AbortController();
@@ -501,7 +425,6 @@ function sendNodeHttpRequest(
     let connectTimer: ReturnType<typeof setTimeout> | undefined;
     let stepTimer: ReturnType<typeof setTimeout> | undefined;
     let activeRes: http.IncomingMessage | undefined;
-    let activeDecompressors: Transform[] = [];
 
     const clearTimers = (): void => {
       if (connectTimer !== undefined) {
@@ -511,13 +434,6 @@ function sendNodeHttpRequest(
       if (stepTimer !== undefined) {
         clearTimeout(stepTimer);
         stepTimer = undefined;
-      }
-    };
-
-    const destroyActiveStreams = (): void => {
-      activeRes?.destroy();
-      for (const d of activeDecompressors) {
-        d.destroy();
       }
     };
 
@@ -544,7 +460,7 @@ function sendNodeHttpRequest(
     const onExternalAbort = (): void => {
       controller.abort(CANCEL_SENTINEL);
       clientReq.destroy(new Error("cancelled"));
-      destroyActiveStreams();
+      activeRes?.destroy();
     };
     signal?.addEventListener("abort", onExternalAbort, { once: true });
 
@@ -552,7 +468,7 @@ function sendNodeHttpRequest(
       "abort",
       () => {
         clientReq.destroy();
-        destroyActiveStreams();
+        activeRes?.destroy();
       },
       { once: true },
     );
@@ -618,22 +534,20 @@ function sendNodeHttpRequest(
       }
 
       try {
-        const webHeaders = toWebHeaders(res.headers);
         const status = res.statusCode ?? 500;
-        const { stream, decompressors } = responseBody(res, status, isStream);
-        activeDecompressors = decompressors;
-        const webBody = stream === null ? null : (Readable.toWeb(stream) as ReadableStream<Uint8Array>);
-        resolve({
-          response: { status, headers: webHeaders, body: webBody },
-          controller,
-        });
+        let body: ReadableStream<Uint8Array> | null = null;
+        if (status === 204 || status === 205 || status === 304) {
+          // No body (RFC 9110).
+          res.on("error", () => {});
+          res.resume();
+        } else {
+          body = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+        }
+        // `headers` would drop the second line of some headers, `Retry-After` among them.
+        resolve({ response: { status, headers: res.headersDistinct, body }, controller });
       } catch (err) {
         res.on("error", () => {});
         res.destroy();
-        for (const d of activeDecompressors) {
-          d.on("error", () => {});
-          d.destroy();
-        }
         reject(transportFailure(err));
       }
     });
@@ -776,7 +690,7 @@ export class PermitGuard {
   }
 
   /** The attempt's response head arrived. */
-  head(status: number, headers: Headers): void {
+  head(status: number, headers: ResponseHeaders): void {
     if (this.#permit !== undefined) {
       this.#httpStatus = status;
       this.#safeHeaders = captureSafeHeaders(headers);
@@ -858,7 +772,7 @@ interface Bounds {
 interface Failure {
   readonly error: LlmClientError;
   readonly status: number | undefined;
-  readonly headers: Headers | undefined;
+  readonly headers: ResponseHeaders | undefined;
   readonly retryAfterMs: number | undefined;
   readonly durationMs: number;
 }
@@ -1026,7 +940,6 @@ export class HttpEgress {
       bounds,
       buildRequest,
       classify,
-      false,
     );
     try {
       if (signal?.aborted) {
@@ -1051,7 +964,7 @@ export class HttpEgress {
       if (body.length > call.bodyLimit) {
         throw LlmClientError.parse(`response body exceeds ${call.bodyLimit} bytes`);
       }
-      const value = parse(body, response.headers.get("content-type"));
+      const value = parse(body, firstHeader(response.headers, "content-type"));
       permit.release(undefined, undefined, usage(value));
       return value;
     } catch (err) {
@@ -1071,18 +984,7 @@ export class HttpEgress {
     classify: ClassifyError,
   ): Promise<StreamHead> {
     const bounds: Bounds = { deadlineMs: undefined, phase: "awaiting_response" };
-    const head = await this.#attempts(signal, call, bounds, buildRequest, classify, true);
-    // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
-    if (isContentEncoded(head.response.headers)) {
-      head.controller.abort(CANCEL_SENTINEL);
-      await head.response.body?.cancel().catch(() => {});
-      const error = LlmClientError.parse(
-        "streaming response is content-encoded although identity was requested",
-      );
-      head.permit.release(error.error, undefined, undefined);
-      throw error;
-    }
-    return head;
+    return this.#attempts(signal, call, bounds, buildRequest, classify);
   }
 
   /** The time left before a unary call's deadline, or the per-attempt `awaitingResponseMs`. */
@@ -1097,17 +999,35 @@ export class HttpEgress {
     return remaining;
   }
 
-  /**
-   * The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first response
-   * with a `2xx` head and its still-held permit, or throws the call's error.
-   */
+  /** Runs the attempt loop until a `2xx` head arrives. One with a content coding ends the call as `parse`. */
   async #attempts(
     signal: AbortSignal | undefined,
     call: CallSpec,
     bounds: Bounds,
     buildRequest: () => OutboundRequest,
     classify: ClassifyError,
-    isStream: boolean,
+  ): Promise<StreamHead> {
+    const head = await this.#attemptLoop(signal, call, bounds, buildRequest, classify);
+    if (isContentEncoded(head.response.headers)) {
+      const error = LlmClientError.parse("response is content-encoded although identity was requested");
+      head.permit.release(error.error, undefined, undefined);
+      head.controller.abort(CANCEL_SENTINEL);
+      await head.response.body?.cancel().catch(() => {});
+      throw error;
+    }
+    return head;
+  }
+
+  /**
+   * The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first response
+   * with a `2xx` head and its still-held permit, or throws the call's error.
+   */
+  async #attemptLoop(
+    signal: AbortSignal | undefined,
+    call: CallSpec,
+    bounds: Bounds,
+    buildRequest: () => OutboundRequest,
+    classify: ClassifyError,
   ): Promise<StreamHead> {
     for (let attempt = 1; ; attempt++) {
       if (signal?.aborted) {
@@ -1134,7 +1054,6 @@ export class HttpEgress {
           stepTimeoutMs,
           bounds.phase,
           signal,
-          isStream,
         );
         const status = response.status;
         const durationMs = performance.now() - sentAtMs;
@@ -1204,7 +1123,8 @@ export class HttpEgress {
 
   /**
    * A non-`2xx` response as the attempt's failure: its bounded body read, its delay hint (the
-   * headers', else a `429`'s body's, spec §6.2.4) and the adapter's classification of both.
+   * headers', else a `429`'s body's, spec §6.2.4) and the adapter's classification of both. A body with a
+   * content coding is not read, as if there were none.
    */
   async #errorResponseFailure(
     { response, controller }: StreamResponseHandle,
@@ -1218,7 +1138,8 @@ export class HttpEgress {
     const bodyTimeoutMs =
       bounds.deadlineMs !== undefined
         ? Math.max(0, bounds.deadlineMs - performance.now())
-        : this.#options.awaitingResponseMs;
+        : // What the wait for the head left of the attempt's bound.
+          Math.max(0, this.#options.awaitingResponseMs - durationMs);
     let error: LlmClientError;
     try {
       const received = await readBodyBounded(
@@ -1227,7 +1148,7 @@ export class HttpEgress {
         signal,
         bodyTimeoutMs,
         bounds.phase,
-        MAX_ERROR_BODY_BYTES,
+        isContentEncoded(response.headers) ? 0 : MAX_ERROR_BODY_BYTES,
         { keepPartial: true },
       );
       const body = readableBody(received);
@@ -1387,6 +1308,8 @@ export class HttpEgress {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let readerDone = false;
     let teardownPromise: Promise<void> | undefined;
+    // Closed by the consumer, which may have a read waiting.
+    let closed = false;
     // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
     let usage = reading.noUsage;
 
@@ -1471,6 +1394,10 @@ export class HttpEgress {
             throw LlmClientError.cancelled();
           }
           const readResult = await readChunkWithIdleAndCancel(reader, controller, idleMs, signal);
+          if (closed) {
+            // The answer was cut off, which is not its end.
+            throw LlmClientError.cancelled();
+          }
           if (readResult.done) {
             readerDone = true;
             break;
@@ -1498,24 +1425,19 @@ export class HttpEgress {
     const stream: AsyncIterable<C> = {
       [Symbol.asyncIterator](): AsyncIterator<C> {
         const inner = generate();
-        let started = false;
         // The iterator keeps the stream reachable, so a stream is only collected when no iterator of it is.
         const iterator: AsyncIterator<C> & { readonly owner: AsyncIterable<C> } = {
           owner: stream,
-          next(): Promise<IteratorResult<C>> {
-            started = true;
-            return inner.next();
-          },
+          next: () => inner.next(),
+          // The generator takes a close only after the read it waits in: the teardown ends that read.
           async return(value?: unknown): Promise<IteratorResult<C>> {
-            if (!started) {
-              await teardown();
-            }
+            closed = true;
+            await teardown();
             return inner.return(value as undefined);
           },
           async throw(err?: unknown): Promise<IteratorResult<C>> {
-            if (!started) {
-              await teardown();
-            }
+            closed = true;
+            await teardown();
             return inner.throw(err);
           },
         };

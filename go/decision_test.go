@@ -181,13 +181,21 @@ func TestOnlyKindsWithADeciderReadADecision(t *testing.T) {
 	}
 }
 
+func encodedSystemOneBody(req DecisionRequest, preferences any) ([]byte, error) {
+	body, err := systemOneBody(req, preferences)
+	if err != nil {
+		return nil, err
+	}
+	return attemptBody(body, "System One request")
+}
+
 func TestSystemOneBodyKeepsTheOrderOfQuestionsAndOptions(t *testing.T) {
 	req := textDecision(
 		ScoreQuestion{ID: "z", Instructions: "x", Levels: []string{"low", "high"}},
 		ChoiceQuestion{ID: "b", Instructions: "x", Options: []ChoiceOption{{Name: "zeta"}, {Name: "alpha", Description: new("A")}}},
 		YesNoQuestion{ID: "a", Instructions: "x"},
 	)
-	body, err := systemOneBody(req, nil)
+	body, err := encodedSystemOneBody(req, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +208,7 @@ func TestSystemOneBodyKeepsTheOrderOfQuestionsAndOptions(t *testing.T) {
 	req.ProviderOptions = map[string]any{"questions": map[string]any{
 		"b": map[string]any{"criteria": map[string]any{"beta": "B"}}, "y": map[string]any{},
 	}}
-	body, err = systemOneBody(req, map[string]any{"sort": "price"})
+	body, err = encodedSystemOneBody(req, map[string]any{"sort": "price"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -76,8 +76,8 @@ Every concrete adapter enforces identical safety, capability, and transport inva
   is checked by `preflight_check`. Per-model limits and features come exclusively from `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, every timeout, and the
   attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps (32 MiB
-  unary response, 256 MiB for `embed`, `generate_image`, and `generate_speech`, 1 MiB error body), streaming
-  `Accept-Encoding: identity`, safe diagnostic header capture, and attempt-level observer hooks.
+  unary response, 256 MiB for `embed`, `generate_image`, and `generate_speech`, 1 MiB error body),
+  `Accept-Encoding: identity` on every request, safe diagnostic header capture, and attempt-level observer hooks.
 - **Observer attachment in factories only**: call-level observation wraps the adapter inside `create_provider` (Java
   `LlmProviders.create`) and direct factories. Concrete adapter constructors never accept `ClientOptions.observer`
   directly. Rust, TypeScript, Python, and Go fail closed with a configuration error if `observer` is set on a concrete

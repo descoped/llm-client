@@ -262,7 +262,7 @@ func (d systemOneDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 		attemptPost{
 			request: req,
 			url:     func() (string, error) { return p.url("/v1/systemone"), nil },
-			encode:  func() ([]byte, error) { return body, nil },
+			encode:  func() ([]byte, error) { return attemptBody(body, "System One request") },
 			headers: func(r *http.Request) error {
 				if err := p.applyAuth(r); err != nil {
 					return err
@@ -280,7 +280,7 @@ func (d systemOneDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 // systemOneBody is the body of POST /v1/systemone (spec §7.6), with the members of questions and of a choice's
 // criteria in the order given, and any that ProviderOptions adds after them. provider, when not nil, is
 // OpenRouter's preferences object. The request has been checked.
-func systemOneBody(req DecisionRequest, provider any) ([]byte, error) {
+func systemOneBody(req DecisionRequest, provider any) (map[string]any, error) {
 	questions := make(map[string]any, len(req.Questions))
 	ids := make([]string, 0, len(req.Questions))
 	for _, question := range req.Questions {
@@ -326,7 +326,7 @@ func systemOneBody(req DecisionRequest, provider any) ([]byte, error) {
 		}
 		body["questions"] = orderedObject{first: ids, members: merged}
 	}
-	return attemptBody(body, "System One request")
+	return body, nil
 }
 
 // wireState is the state as the wire takes it: the text, or the JSON value. A state of parts was refused with the

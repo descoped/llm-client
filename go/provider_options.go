@@ -91,7 +91,7 @@ func mergeProviderOptions(body, options map[string]any, path string) (map[string
 		// The caller's OpenRouter preferences may be of any Go type.
 		plain, err := asPlainJSON(found)
 		if err != nil {
-			return nil, NewInternalError(fmt.Sprintf("marshal %s%s: %v", path, key, err))
+			return nil, encodeError(path+key, err)
 		}
 		inner, isObject := plain.(map[string]any)
 		if !isObject {

@@ -446,23 +446,31 @@ func parseOptProfileString(raw map[string]json.RawMessage, field string) (*strin
 	return &s, nil
 }
 
+// copyOf is a pointer to a copy of the value, or nil: a profile hands out none into itself.
+func copyOf[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	return new(*value)
+}
+
 func (p *ProviderProfile) ID() string          { return p.id }
 func (p *ProviderProfile) Kind() ProviderKind  { return p.kind }
-func (p *ProviderProfile) BaseURL() *string    { return p.baseURL }
-func (p *ProviderProfile) APIVersion() *string { return p.apiVersion }
-func (p *ProviderProfile) Deployment() *string { return p.deployment }
+func (p *ProviderProfile) BaseURL() *string    { return copyOf(p.baseURL) }
+func (p *ProviderProfile) APIVersion() *string { return copyOf(p.apiVersion) }
+func (p *ProviderProfile) Deployment() *string { return copyOf(p.deployment) }
 func (p *ProviderProfile) IsAzure() bool       { return p.apiVersion != nil && p.deployment != nil }
 
 // ReasoningField returns the assistant message field in which the server takes its reasoning text
 // back, or nil when it is sent none.
-func (p *ProviderProfile) ReasoningField() *ReasoningField { return p.reasoningField }
+func (p *ProviderProfile) ReasoningField() *ReasoningField { return copyOf(p.reasoningField) }
 
 // AllowsAuthless reports whether a provider may be built without a credential: a loopback system_one
 // profile, or a loopback openai_compatible one without Azure fields.
 func (p *ProviderProfile) AllowsAuthless() bool { return p.allowsAuthless }
 
-func (p *ProviderProfile) DefaultModel() *string              { return p.defaultModel }
-func (p *ProviderProfile) DefaultReasoning() *ReasoningEffort { return p.defaultReasoning }
+func (p *ProviderProfile) DefaultModel() *string              { return copyOf(p.defaultModel) }
+func (p *ProviderProfile) DefaultReasoning() *ReasoningEffort { return copyOf(p.defaultReasoning) }
 
 func (p *ProviderProfile) Serves() []string {
 	out := make([]string, len(p.serves))

@@ -130,6 +130,10 @@ function validatePrintableAsciiHeader(
   if (value.trim().length === 0) {
     throw LlmClientError.configuration(`ClientOptions.${field} must not be blank`);
   }
+  if (value.startsWith(" ") || value.endsWith(" ")) {
+    // A header value has none (RFC 9110 §5.5): it would not arrive as given.
+    throw LlmClientError.configuration(`ClientOptions.${field} must not start or end with a space`);
+  }
   for (let i = 0; i < value.length; i++) {
     const code = value.codePointAt(i)!;
     if (code < 0x20 || code > 0x7e) {

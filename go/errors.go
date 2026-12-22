@@ -243,7 +243,7 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// ProfileErrorKind is the closed discriminator for ProfileError (9 variants).
+// ProfileErrorKind is the closed discriminator for ProfileError.
 type ProfileErrorKind string
 
 const (
@@ -256,7 +256,7 @@ const (
 	ProfileErrFieldNotHonoured   ProfileErrorKind = "field_not_honoured"
 )
 
-// AllProfileErrorKinds returns all 9 closed ProfileErrorKind variants.
+// AllProfileErrorKinds returns every closed ProfileErrorKind variant.
 func AllProfileErrorKinds() []ProfileErrorKind {
 	return []ProfileErrorKind{
 		ProfileErrUnknownField,

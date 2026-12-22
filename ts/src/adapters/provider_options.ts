@@ -2,8 +2,9 @@
 // option adds a field and never replaces one.
 
 import { LlmClientError } from "../error.js";
+import { compareCodePoints } from "../routing.js";
 import { isPlainObject, readProviderOptions, type JsonObject, type JsonValue } from "../types.js";
-import { compareCodePoints, jsonInString } from "./shared.js";
+import { jsonInString } from "./shared.js";
 
 interface HasOptions {
   readonly provider_options?: JsonObject;

@@ -135,6 +135,16 @@ fn write_jcs_f64(val: f64, out: &mut String) -> Result<(), LlmProviderError> {
 
 /// Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest.
 pub fn request_digest(request: &LlmRequest) -> Result<String, LlmProviderError> {
+    // serde_json would write such a number as null.
+    if [request.sampling.temperature, request.sampling.top_p]
+        .into_iter()
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
+        return Err(LlmProviderError::internal(
+            "a number that is not finite has no JCS form",
+        ));
+    }
     let val = serde_json::to_value(request)
         .map_err(|e| LlmProviderError::internal(format!("serialize request failed: {e}")))?;
     let canonical = jcs_canonicalize(&val)?;
@@ -263,10 +273,11 @@ impl Chat for RecordingChat {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        let digest = request_digest(&request)?;
+        // Judged after the provider, so that a request it refuses fails with its error.
+        let digest = request_digest(&request);
         let resp = self.inner.dispatch(request, cancel).await?;
         self.entries.lock().unwrap().push(CassetteEntry {
-            request_digest: digest,
+            request_digest: digest?,
             response: resp.clone(),
         });
         Ok(resp)

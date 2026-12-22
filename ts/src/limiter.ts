@@ -9,6 +9,7 @@ import { assertNever } from "./exhaustive.js";
 import type { Operation } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { durationMsParam, requireParamsObject } from "./retry.js";
+import { compareCodePoints } from "./routing.js";
 import type { TokenUsage } from "./types.js";
 
 export const DEFAULT_MIN_LIMIT = 2;
@@ -227,23 +228,6 @@ function hasRoom(state: KeyState, nowMs: number): boolean {
 
 function ceilSeconds(ms: number): number {
   return Math.ceil(ms / 1000);
-}
-
-/** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
-function compareCodePoints(a: string, b: string): number {
-  const ia = a[Symbol.iterator]();
-  const ib = b[Symbol.iterator]();
-  for (;;) {
-    const ca = ia.next();
-    const cb = ib.next();
-    if (ca.done === true || cb.done === true) {
-      return (ca.done === true ? 0 : 1) - (cb.done === true ? 0 : 1);
-    }
-    const d = (ca.value.codePointAt(0) ?? 0) - (cb.value.codePointAt(0) ?? 0);
-    if (d !== 0) {
-      return d;
-    }
-  }
 }
 
 /** Keys in ascending (profile id, model) order by code point; no model sorts first. */

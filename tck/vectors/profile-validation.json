@@ -1462,6 +1462,130 @@
       }
     },
     {
+      "id": "vectors/profile/valid-ipv6-ipv4-tail",
+      "description": "An IPv6 address may write its last four bytes as an IPv4 address",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[64:ff9b::192.0.2.33]/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://[64:ff9b::192.0.2.33]/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/valid-ipv6-six-groups-ipv4-tail",
+      "description": "Six groups and an IPv4 tail are a whole IPv6 address",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[2001:db8:1:2:3:4:192.0.2.33]/v1"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-1",
+          "kind": "openai_compatible",
+          "base_url": "https://[2001:db8:1:2:3:4:192.0.2.33]/v1",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-ipv4-tail-leading-zero",
+      "description": "An IPv4 tail with a leading zero is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[::1.2.3.04]/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-ipv4-tail-three",
+      "description": "An IPv4 tail of three octets is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[::1.2.3]/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-ipv4-tail-256",
+      "description": "An IPv4 tail with an octet above 255 is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[::1.2.3.256]/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-ipv4-not-last",
+      "description": "An IPv4 address that is not at the end is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[1.2.3.4::]/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-ipv4-tail-too-long",
+      "description": "Seven groups and an IPv4 tail is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[1:2:3:4:5:6:7:1.2.3.4]/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-ipv6-ipv4-alone",
+      "description": "An IPv4 address in brackets is refused",
+      "input": {
+        "id": "gw-1",
+        "kind": "openai_compatible",
+        "base_url": "https://[1.2.3.4]/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-invalid-base-url-empty-label",
       "description": "A host with an empty label is refused",
       "input": {

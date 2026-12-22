@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -90,8 +92,9 @@ func (o ClientOptions) validate() *LlmProviderError {
 		if h.value == nil {
 			continue
 		}
-		if strings.TrimSpace(*h.value) == "" || !isPrintableASCIILine(*h.value) {
-			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII")
+		// A header value has no space at either end (RFC 9110 §5.5).
+		if v := *h.value; v == "" || v != strings.TrimSpace(v) || !isPrintableASCIILine(v) {
+			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII with no space at either end")
 		}
 	}
 	return nil
@@ -109,6 +112,7 @@ func isPrintableASCIILine(v string) bool {
 }
 
 func (o ClientOptions) withDefaults() ClientOptions {
+	o.OpenRouterReferer, o.OpenRouterTitle = copyOf(o.OpenRouterReferer), copyOf(o.OpenRouterTitle)
 	if o.ConnectTimeout <= 0 {
 		o.ConnectTimeout = DefaultConnectTimeout
 	}
@@ -164,6 +168,7 @@ var chatChunks = chunkKind[StreamingChunk]{
 type chunkReader[C any] struct {
 	ctx       context.Context // the caller's: once done, nothing but cancelled is delivered
 	done      bool            // the stream ended (EOF, an error or cancelled)
+	closed    atomic.Bool     // Close was called, by any goroutine
 	ch        <-chan chunkItem[C]
 	closeOnce sync.Once
 	closeFn   func()
@@ -248,8 +253,9 @@ func (s *chunkReader[C]) observe(call *observedCall) {
 
 // receive takes the next item, biased towards the caller's cancellation: once the caller's context is done, it
 // returns cancelled instead of a chunk already buffered or another error (spec §1.7). After the end it stays ended.
+// A close while it waits cuts the answer off, which is not its end: that is cancelled too.
 func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
-	if s.done {
+	if s.done || s.closed.Load() {
 		return chunkItem[C]{}, false
 	}
 	cancelled := chunkItem[C]{err: NewCancelledError()}
@@ -264,7 +270,7 @@ func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
 			panic(item.panicked)
 		}
 		s.done = !ok || item.err != nil
-		if s.ctx.Err() != nil {
+		if s.ctx.Err() != nil || s.closed.Load() {
 			s.done = true
 			return cancelled, true
 		}
@@ -298,9 +304,9 @@ func (s *chunkReader[C]) sawChunk(chunk C) {
 }
 
 // ended reports the end of an observed stream's call; the first report wins, so a Close() after the
-// stream ended does not turn it into an abandoned one.
+// stream ended does not turn it into an abandoned one. Once closed, only close reports.
 func (s *chunkReader[C]) ended(outcome CallOutcome, err error) {
-	if s.watch != nil {
+	if s.watch != nil && (outcome == CallOutcomeAbandoned || !s.closed.Load()) {
 		s.watch.finish(outcome, err)
 	}
 }
@@ -330,6 +336,7 @@ func (s *chunkReader[C]) all() iter.Seq2[C, error] {
 
 func (s *chunkReader[C]) close() error {
 	s.closeOnce.Do(func() {
+		s.closed.Store(true)
 		if s.closeFn != nil {
 			s.closeFn()
 		}
@@ -1028,6 +1035,9 @@ type visit struct {
 // credentialPointer is the type wellFormedText does not enter.
 var credentialPointer = reflect.TypeFor[*ProviderCredential]()
 
+// rawJSON is the byte slice wellFormedText reads as JSON text.
+var rawJSON = reflect.TypeFor[json.RawMessage]()
+
 // errProviderClosed is the configuration error for any operation on a closed provider (spec §2.5, step 2).
 const errProviderClosed = "provider has been closed"
 
@@ -1037,7 +1047,7 @@ const errNotWellFormed = "request is not encodable: a string is not well-formed 
 // wellFormedText reports whether every string reachable from v is valid UTF-8 (spec §7,
 // "Well-formed text"): encoding/json would send each invalid byte as U+FFFD without a word. Every
 // string of a request goes through here, in one pass as the request is built for an attempt; byte slices are
-// opaque values, not text. It reads values only, never through Interface, so unexported fields
+// opaque values, not text, but for json.RawMessage, which is JSON text. It reads values only, never through Interface, so unexported fields
 // are read too. seen holds the maps, slices and pointers already entered, so that a value that
 // contains itself ends the walk; encoding/json then reports the cycle. A credential, such as an MCP
 // server's authorization, is not entered: it holds a secret, not text of the request, its token is
@@ -1092,8 +1102,11 @@ func skipsWellFormedWalk(v reflect.Value, seen map[visit]bool) bool {
 }
 
 // wellFormedElements reports whether every element of the slice or array v is well-formed text; a
-// byte slice is an opaque value, not text.
+// byte slice is an opaque value, not text, and a json.RawMessage is JSON text.
 func wellFormedElements(v reflect.Value, seen map[visit]bool) bool {
+	if v.Type() == rawJSON {
+		return rawJSONWellFormed(v.Bytes())
+	}
 	if v.Type().Elem().Kind() == reflect.Uint8 {
 		return true
 	}

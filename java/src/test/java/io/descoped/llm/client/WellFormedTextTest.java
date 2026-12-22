@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.descoped.llm.client.cassette.JcsCanonicalizer;
+import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.RateLimitReason;
@@ -136,6 +138,65 @@ class WellFormedTextTest {
             assertInstanceOf(
                     LlmProviderError.Configuration.class, errorOf(() -> azure.chat().orElseThrow().dispatch(req)));
             assertInstanceOf(LlmProviderError.Configuration.class, errorOf(azure::listModels));
+        }
+    }
+
+    /** The digest of such a request cannot be written: the recorder leaves the refusal to its provider. */
+    @Test
+    void aRecorderRefusesWithTheErrorOfItsProvider() {
+        try (Provider recorder = new RecordingProvider(LlmProviders.openaiCompatible(CLOSED))) {
+            LlmRequest req = request("m", Message.user(LONE));
+            assertInstanceOf(
+                    LlmProviderError.Internal.class, errorOf(() -> JcsCanonicalizer.requestDigest(req)));
+            Chat chat = recorder.chat().orElseThrow();
+            assertInstanceOf(LlmProviderError.Configuration.class, errorOf(() -> chat.dispatch(req)));
+            CancellationToken cancelled = CancellationToken.create();
+            cancelled.cancel();
+            assertInstanceOf(
+                    LlmProviderError.Cancelled.class, errorOf(() -> chat.dispatch(req, cancelled)));
+        }
+    }
+
+    @Test
+    void loneSurrogateInOpenRoutersPreferencesIsConfigurationOnEveryOperation() {
+        ClientOptions options =
+                ClientOptions.builder()
+                        .openrouterProviderPreferences(
+                                JsonValue.fromJava(Map.of("order", List.of(LONE))))
+                        .build();
+        LlmRequest chat = request("m", Message.user("hi"));
+        Map<String, Call> calls =
+                Map.of(
+                        "dispatch", p -> p.chat().orElseThrow().dispatch(chat),
+                        "dispatch_stream", p -> p.chat().orElseThrow().dispatchStream(chat),
+                        "embed",
+                                p -> p.embedder().orElseThrow()
+                                        .embed(new EmbeddingRequest("m", List.of("ok"))),
+                        "transcribe",
+                                p -> p.transcriber().orElseThrow()
+                                        .transcribe(
+                                                new TranscriptionRequest(
+                                                        "m", MediaSource.base64("audio/wav", "UklGRg=="))),
+                        "generate_image",
+                                p -> p.imageGenerator().orElseThrow()
+                                        .generateImage(new ImageRequest("m", "a cat")),
+                        "generate_speech",
+                                p -> p.speechGenerator().orElseThrow()
+                                        .generateSpeech(new SpeechRequest("m", "hi", SpeechFormat.MP3)),
+                        "decide",
+                                p -> p.decider().orElseThrow()
+                                        .decide(
+                                                new DecisionRequest(
+                                                        "m",
+                                                        DecisionState.text("s"),
+                                                        List.of(Question.yesNo("q", "x")))));
+        try (Provider provider = LlmProviders.openrouter("sk-test", CLOSED, options)) {
+            calls.forEach(
+                    (operation, call) ->
+                            assertInstanceOf(
+                                    LlmProviderError.Configuration.class,
+                                    errorOf(() -> call.call(provider)),
+                                    operation));
         }
     }
 

@@ -19,6 +19,7 @@ import {
   type Citation,
   type ComputerUse,
   type ContentBlock,
+  hasLoneSurrogate,
   isPlainObject,
   type JsonObject,
   type JsonValue,
@@ -301,6 +302,10 @@ export function requestToJson(request: LlmRequest): JsonObject {
 /** Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest. */
 export function requestDigest(request: LlmRequest): string {
   const canonical = jcsCanonicalize(requestToJson(request));
+  // RFC 8785 takes I-JSON, whose text is well-formed.
+  if (hasLoneSurrogate(canonical)) {
+    throw LlmClientError.internal("request text is not well-formed Unicode");
+  }
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
@@ -412,8 +417,18 @@ class RecordingChat implements Chat {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    const digest = requestDigest(request);
+    // Of the request as it is now. Its error waits, so that a request the provider refuses fails with the provider's.
+    let digest: string | undefined;
+    let noDigest: unknown;
+    try {
+      digest = requestDigest(request);
+    } catch (err) {
+      noDigest = err;
+    }
     const resp = await this.#inner.dispatch(request, signal);
+    if (digest === undefined) {
+      throw noDigest;
+    }
     this.#entries.push({
       request_digest: digest,
       response: structuredClone(resp),

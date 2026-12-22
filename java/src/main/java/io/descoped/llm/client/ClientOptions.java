@@ -110,6 +110,10 @@ public record ClientOptions(
             throw new LlmProviderError.Configuration(name + " must not be empty or whitespace")
                     .toException();
         }
+        if (val.startsWith(" ") || val.endsWith(" ")) {
+            throw new LlmProviderError.Configuration(name + " must not start or end with a space")
+                    .toException();
+        }
         for (int i = 0; i < val.length(); i++) {
             char c = val.charAt(i);
             if (c < 0x20 || c >= 0x7f) {

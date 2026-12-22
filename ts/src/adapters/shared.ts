@@ -3,6 +3,7 @@ import { parseUnsignedMs } from "../egress.js";
 import { LlmClientError, type RateLimitReason } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind } from "../profile.js";
+import { compareCodePoints } from "../routing.js";
 import {
   isReasoningEffort,
   isPlainObject,
@@ -24,23 +25,6 @@ import {
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-/** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
-export function compareCodePoints(a: string, b: string): number {
-  const ia = a[Symbol.iterator]();
-  const ib = b[Symbol.iterator]();
-  for (;;) {
-    const ca = ia.next();
-    const cb = ib.next();
-    if (ca.done || cb.done) {
-      return (ca.done ? 0 : 1) - (cb.done ? 0 : 1);
-    }
-    const d = (ca.value.codePointAt(0) ?? 0) - (cb.value.codePointAt(0) ?? 0);
-    if (d !== 0) {
-      return d;
-    }
-  }
-}
 
 const NOT_WELL_FORMED = "request is not encodable: a string is not well-formed Unicode";
 

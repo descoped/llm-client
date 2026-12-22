@@ -108,6 +108,127 @@
       }
     },
     {
+      "id": "wire/images/err-content-encoded",
+      "description": "A 200 with Content-Encoding: gzip, although identity was requested, is parse on this operation too",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "body": {
+              "model": "gpt-image-2.5-flare",
+              "prompt": "a red circle on white"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "content-encoding": "gzip"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "background": "opaque",
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN",
+                  "encrypted_edit_state": "Z0FBQUFB",
+                  "generation_id": "b6c88bef"
+                }
+              ],
+              "model": "gpt-image-2.5-flare-2026-09-08",
+              "output_format": "png",
+              "quality": "low",
+              "size": "1024x1024",
+              "usage": {
+                "input_tokens": 12,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 12
+                },
+                "output_tokens": 196,
+                "output_tokens_details": {
+                  "image_tokens": 196,
+                  "text_tokens": 0
+                },
+                "total_tokens": 208
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-redirect-307-not-followed",
+      "description": "A 307 is refused as status; following it would send the prompt and the key again, to the Location (RFC 9110 section 15.4.8)",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "body": {
+              "model": "gpt-image-2.5-flare",
+              "prompt": "a red circle on white"
+            }
+          },
+          "response": {
+            "status": 307,
+            "headers": {
+              "location": "moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Temporary Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 307,
+          "message": "Temporary Redirect"
+        }
+      }
+    },
+    {
       "id": "wire/images/openai-every-field",
       "description": "Every field OpenAI has, and two images",
       "mode": "generate_image",

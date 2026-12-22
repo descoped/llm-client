@@ -15,6 +15,7 @@ import org.jspecify.annotations.Nullable;
 abstract class ObservedStream<C> {
     private final CallObservation call;
     private volatile boolean finished;
+    private volatile boolean closing;
     private @Nullable TokenUsage usage;
 
     /**
@@ -43,8 +44,11 @@ abstract class ObservedStream<C> {
         try {
             item = pull();
         } catch (RuntimeException | Error ex) {
-            finished = true;
-            call.endError(ex);
+            // A read that the close ended is no error of the call.
+            if (!closing) {
+                finished = true;
+                call.endError(ex);
+            }
             throw ex;
         }
         if (item.isEmpty()) {
@@ -64,6 +68,7 @@ abstract class ObservedStream<C> {
     }
 
     public void close() {
+        closing = true;
         try {
             closeInner();
         } finally {

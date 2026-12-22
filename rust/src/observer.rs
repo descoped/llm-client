@@ -266,7 +266,20 @@ impl Call {
             error_kind: error.map(LlmProviderError::kind_str),
             timeout_phase: match error {
                 Some(LlmProviderError::UpstreamTimeout { phase }) => Some(phase.as_str()),
-                _ => None,
+                None
+                | Some(
+                    LlmProviderError::Cancelled
+                    | LlmProviderError::Configuration { .. }
+                    | LlmProviderError::CapabilityUnsupported { .. }
+                    | LlmProviderError::ContextExceeded { .. }
+                    | LlmProviderError::Filtered { .. }
+                    | LlmProviderError::RateLimited { .. }
+                    | LlmProviderError::Transient { .. }
+                    | LlmProviderError::Status { .. }
+                    | LlmProviderError::Parse { .. }
+                    | LlmProviderError::Http { .. }
+                    | LlmProviderError::Internal { .. },
+                ) => None,
             },
         };
         contain(|| self.state.observer.on_call_end(&event));
