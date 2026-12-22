@@ -94,6 +94,7 @@ jobs:
       - name: The Java artifacts the release publishes
         id: artifacts
         run: |
+          git show "$GITHUB_SHA:CHANGELOG.md" > CHANGELOG.md  # from main, as in the publish workflows
           if published="$(.github/scripts/check-release.sh "$VERSION")"; then
             if ! grep -qxF -e Java -e "Java OpenTelemetry" <<< "$published"; then
               neither="$VERSION publishes neither Java nor Java OpenTelemetry (Published: $(paste -sd, <<< "$published"))"
@@ -281,6 +282,7 @@ jobs:
       # A release that publishes neither Java artifact has nothing to wait for: its packages are published in any order.
       - name: Are the Java artifacts on repo1.maven.org, when the release publishes them
         run: |
+          git show "$GITHUB_SHA:CHANGELOG.md" > CHANGELOG.md
           published="$(.github/scripts/check-release.sh "$VERSION")"
           missing=false
           for package in "Java:llm-client" "Java OpenTelemetry:llm-client-otel"; do
@@ -314,7 +316,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.sha }}  # the notes come from main, which can name a package that joined after the tag
           persist-credentials: false
 
       - name: Release notes from the CHANGELOG

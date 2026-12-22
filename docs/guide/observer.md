@@ -115,9 +115,8 @@ stream. Python catches `Exception` so `asyncio.CancelledError` still propagates,
 
 Each language ships an optional OpenTelemetry observer package that emits spans and metrics using the OpenTelemetry
 semantic conventions for generative AI. Your application configures the exporter and backend; sharing one observer
-across all providers instruments the entire process. The Java and Go packages are published; Rust, TypeScript, and
-Python packages are built from source in this repository. See [`otel/`](../../otel/README.md) for emitted attributes,
-setup instructions, and a Grafana dashboard.
+across all providers instruments the entire process. See [`otel/`](../../otel/README.md) for the packages, emitted
+attributes, setup instructions, and a Grafana dashboard.
 
 ## Example
 
