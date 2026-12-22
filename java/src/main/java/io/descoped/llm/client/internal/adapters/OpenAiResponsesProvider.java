@@ -1129,6 +1129,13 @@ public final class OpenAiResponsesProvider implements Provider {
         private final Map<Long, StringBuilder> callArgs = new HashMap<>();
         /** The output indexes of the open items whose text or summary came in deltas. */
         private final Set<Long> streamed = new HashSet<>();
+
+        /**
+         * How many line breaks between the parts of a summary are held back, by output index: they
+         * go before the next delta of the item, and are dropped when no delta came (spec §7).
+         */
+        private final Map<Long, Integer> heldBreaks = new HashMap<>();
+
         private boolean sawRefusal;
         private boolean sawToolCall;
         private final StreamBlocks<Part> blocks = new StreamBlocks<>();
@@ -1194,7 +1201,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
                 case "response.reasoning_summary_part.added" -> {
                     if (val.getLong("summary_index").orElse(0L) > 0) {
-                        chunks.add(new StreamingChunk.ThinkingDelta("\n"));
+                        heldBreaks.merge(outputIndex(val), 1, Integer::sum);
                     }
                 }
                 case "response.reasoning_summary_text.delta" ->
@@ -1203,6 +1210,7 @@ public final class OpenAiResponsesProvider implements Provider {
                                 .ifPresent(
                                         d -> {
                                             streamed.add(outputIndex(val));
+                                            sendBreaks(outputIndex(val), chunks);
                                             chunks.add(new StreamingChunk.ThinkingDelta(d));
                                         });
                 case "response.completed", "response.incomplete", "response.failed" -> {
@@ -1279,6 +1287,10 @@ public final class OpenAiResponsesProvider implements Provider {
         private void itemDone(long idx, JsonValue.JsonObject item, List<StreamingChunk> chunks) {
             String opened = openItems.remove(idx);
             boolean isStreamed = streamed.remove(idx);
+            if (isStreamed) {
+                sendBreaks(idx, chunks);
+            }
+            heldBreaks.remove(idx);
             String type =
                     opened == null || opened.isEmpty()
                             ? item.getString("type").orElse("")
@@ -1347,6 +1359,15 @@ public final class OpenAiResponsesProvider implements Provider {
                 chunks.add(
                         new StreamingChunk.ToolUseDelta(AdapterSupport.jsonInString(input.get())));
                 chunks.add(StreamingChunk.TOOL_USE_STOP);
+            }
+        }
+
+        /** Sends the line breaks held back for an item. */
+        private void sendBreaks(long idx, List<StreamingChunk> chunks) {
+            Integer held = heldBreaks.remove(idx);
+            if (held != null) {
+                chunks.addAll(
+                        Collections.nCopies(held, new StreamingChunk.ThinkingDelta("\n")));
             }
         }
 

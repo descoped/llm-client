@@ -1034,6 +1034,11 @@ class ResponsesStreamTranslator {
   readonly #openItems = new Map<number, { kind: string; args: string }>();
   /** The output indexes of the open items whose text or summary came in deltas. */
   readonly #streamed = new Set<number>();
+  /**
+   * How many line breaks between the parts of a summary are held back, by output index: they go before the
+   * next delta of the item, and are dropped when no delta came (spec §7).
+   */
+  readonly #heldBreaks = new Map<number, number>();
   #sawRefusal = false;
   #sawToolCall = false;
   readonly #blocks = new StreamBlocks();
@@ -1085,7 +1090,8 @@ class ResponsesStreamTranslator {
       // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
       case "response.reasoning_summary_part.added":
         if ((nonNegIntField(root, "summary_index") ?? 0) > 0) {
-          chunks.push({ kind: "thinking_delta", text: "\n" });
+          const idx = nonNegIntField(root, "output_index") ?? 0;
+          this.#heldBreaks.set(idx, (this.#heldBreaks.get(idx) ?? 0) + 1);
         }
         break;
       case "response.reasoning_summary_text.delta":
@@ -1139,6 +1145,10 @@ class ResponsesStreamTranslator {
     const open = this.#openItems.get(idx);
     this.#openItems.delete(idx);
     const isStreamed = this.#streamed.delete(idx);
+    if (isStreamed) {
+      this.#sendBreaks(idx, chunks);
+    }
+    this.#heldBreaks.delete(idx);
     const item = asRecord(root["item"]);
     const kind = asNonEmptyString(open?.kind) ?? asString(item?.["type"]) ?? "";
     if (kind === "function_call") {
@@ -1276,9 +1286,19 @@ class ResponsesStreamTranslator {
   #summaryTextDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asNonEmptyString(root["delta"]);
     if (delta !== undefined) {
-      this.#streamed.add(nonNegIntField(root, "output_index") ?? 0);
+      const idx = nonNegIntField(root, "output_index") ?? 0;
+      this.#streamed.add(idx);
+      this.#sendBreaks(idx, chunks);
       chunks.push({ kind: "thinking_delta", text: delta });
     }
+  }
+
+  /** Sends the line breaks held back for an item. */
+  #sendBreaks(idx: number, chunks: StreamingChunk[]): void {
+    for (let held = this.#heldBreaks.get(idx) ?? 0; held > 0; held--) {
+      chunks.push({ kind: "thinking_delta", text: "\n" });
+    }
+    this.#heldBreaks.delete(idx);
   }
 
   /**

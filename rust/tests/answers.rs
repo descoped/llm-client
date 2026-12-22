@@ -1287,6 +1287,62 @@ const CASES: &[(&str, &str, bool, &str, &str)] = &[
         "{\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n{\"choices\":[{\"delta\":{\"reasoning\":\"t\"}}]}\n{\"choices\":[{\"delta\":{\"refusal\":\"No.\"}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n[DONE]",
         "ok filtered 0/0 [text, thinking, text]",
     ),
+    (
+        "a summary of two parts",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}]}"#,
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":1,\"delta\":\"b\"}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts without deltas",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}]}"#,
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts without deltas, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary whose first part is empty",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":""},{"type":"summary_text","text":"b"}]}]}"#,
+        "ok end_turn 0/0 [thinking |b]",
+    ),
+    (
+        "a summary whose first part is empty, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":1,\"delta\":\"b\"}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"\"},{\"type\":\"summary_text\",\"text\":\"b\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok end_turn 0/0 [thinking |b]",
+    ),
+    (
+        "a summary whose last part is empty",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":""}]}]}"#,
+        "ok end_turn 0/0 [thinking a|]",
+    ),
+    (
+        "a summary whose last part is empty, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0}\n{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":1}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"a\"},{\"type\":\"summary_text\",\"text\":\"\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok end_turn 0/0 [thinking a|]",
+    ),
 ];
 
 /// Answers one request with `200` and the body; returns the base URL.
@@ -1358,6 +1414,9 @@ fn describe(result: Result<LlmResponse, LlmProviderError>) -> String {
         .iter()
         .map(|block| match text(&block["kind"]).as_str() {
             "tool_use" => format!("tool_use {}", masked(&text(&block["id"]))),
+            "thinking" if text(&block["text"]).contains('\n') => {
+                format!("thinking {}", text(&block["text"]).replace('\n', "|"))
+            }
             kind => kind.to_owned(),
         })
         .collect();

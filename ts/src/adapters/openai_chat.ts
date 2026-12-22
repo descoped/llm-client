@@ -1332,7 +1332,6 @@ function chatToolCalls(tcs: unknown, rawFinishReason: string | undefined): Conte
     }
     // Only the last call can be cut off (spec §7).
     const cutOff = endsMidCall(rawFinishReason) && i === tcs.length - 1;
-    const id = asNonEmptyString(tc["id"]) ?? mintedCallId();
     const func = asRecord(tc["function"]);
     const name = asString(func?.["name"]) ?? "";
     const args = toolArguments(func?.["arguments"]);
@@ -1343,6 +1342,7 @@ function chatToolCalls(tcs: unknown, rawFinishReason: string | undefined): Conte
     if (input === undefined) {
       continue;
     }
+    const id = asNonEmptyString(tc["id"]) ?? mintedCallId();
     calls.push({ kind: "tool_use", id, name, input });
   }
   return calls;

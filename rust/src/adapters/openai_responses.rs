@@ -1184,6 +1184,11 @@ fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
     }
 }
 
+/// The line breaks before the next part of a reasoning summary.
+fn push_breaks(chunks: &mut Vec<StreamingChunk>, breaks: usize) {
+    chunks.extend((0..breaks).map(|_| StreamingChunk::ThinkingDelta { text: "\n".into() }));
+}
+
 #[derive(Default)]
 struct ResponsesStreamTranslator {
     model: String,
@@ -1192,6 +1197,9 @@ struct ResponsesStreamTranslator {
     call_args: BTreeMap<u64, String>,
     /// The output indexes of the open items whose text or summary came in deltas.
     streamed: BTreeSet<u64>,
+    /// How many line breaks between the parts of a summary are held back, by output index: they go
+    /// before the next delta of the item, and are dropped when no delta came (spec §7).
+    held_breaks: BTreeMap<u64, usize>,
     saw_refusal: bool,
     saw_tool_call: bool,
     /// The open text part, by output and content index, and the open reasoning item.
@@ -1254,6 +1262,10 @@ impl ResponsesStreamTranslator {
         let idx = output_index(val);
         let opened = self.open_items.remove(&idx).filter(|ty| !ty.is_empty());
         let is_streamed = self.streamed.remove(&idx);
+        let breaks = self.held_breaks.remove(&idx).unwrap_or(0);
+        if is_streamed {
+            push_breaks(chunks, breaks);
+        }
         let item = val.get("item").unwrap_or(&Value::Null);
         let ty = opened
             .as_deref()
@@ -1495,14 +1507,16 @@ impl ResponsesStreamTranslator {
                     .unwrap_or(0)
                     > 0
                 {
-                    chunks.push(StreamingChunk::ThinkingDelta { text: "\n".into() });
+                    *self.held_breaks.entry(output_index(&val)).or_default() += 1;
                 }
             }
             "response.reasoning_summary_text.delta" => {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
-                    self.streamed.insert(output_index(&val));
+                    let idx = output_index(&val);
+                    self.streamed.insert(idx);
+                    push_breaks(&mut chunks, self.held_breaks.remove(&idx).unwrap_or(0));
                     chunks.push(StreamingChunk::ThinkingDelta {
                         text: delta.to_string(),
                     });

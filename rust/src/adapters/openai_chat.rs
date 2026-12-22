@@ -1358,11 +1358,6 @@ fn message_tool_calls(
     for (i, tc) in tcs.iter().enumerate() {
         // Only the last call can be cut off (spec §7).
         let cut_off = is_cut_off && i + 1 == tcs.len();
-        let id = tc
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map_or_else(minted_call_id, ToOwned::to_owned);
         let func = tc.get("function");
         let name = func
             .and_then(|f| f.get("name"))
@@ -1391,6 +1386,11 @@ fn message_tool_calls(
                 }
             }
         };
+        let id = tc
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map_or_else(minted_call_id, ToOwned::to_owned);
         calls.push(ContentBlock::ToolUse {
             id,
             name,

@@ -1259,9 +1259,6 @@ public final class OpenAiChatProvider implements Provider {
                         // Only the last call can be cut off (spec §7).
                         boolean cutOff = isCutOff && i == tcs.size() - 1;
                         JsonValue.JsonObject tc = tcOpt.get();
-                        String id =
-                                AdapterSupport.nonEmpty(tc, "id")
-                                        .orElseGet(OpenAiChatProvider::mintedCallId);
                         Optional<JsonValue.JsonObject> func = tc.getObject("function");
                         String name = func.flatMap(f -> f.getString("name")).orElse("");
                         String argsStr =
@@ -1302,6 +1299,9 @@ public final class OpenAiChatProvider implements Provider {
                             input = m;
                         }
                         sawToolCall = true;
+                        String id =
+                                AdapterSupport.nonEmpty(tc, "id")
+                                        .orElseGet(OpenAiChatProvider::mintedCallId);
                         content.add(new ContentBlock.ToolUse(id, name, input, null));
                     }
                 }

@@ -19,6 +19,7 @@ from descoped_llm_client import (
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    ThinkingBlock,
     ToolUseBlock,
     collect_stream,
     create_provider,
@@ -1200,6 +1201,62 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning":"t"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
         "ok filtered 0/0 [text, thinking, text]",
     ),
+    (
+        "a summary of two parts",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}]}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"a"}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"b"}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts without deltas",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}]}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts without deltas, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary whose first part is empty",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":""},{"type":"summary_text","text":"b"}]}]}',
+        "ok end_turn 0/0 [thinking |b]",
+    ),
+    (
+        "a summary whose first part is empty, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"b"}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":""},{"type":"summary_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking |b]",
+    ),
+    (
+        "a summary whose last part is empty",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":""}]}]}',
+        "ok end_turn 0/0 [thinking a|]",
+    ),
+    (
+        "a summary whose last part is empty, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"a"}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":""}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking a|]",
+    ),
 ]
 
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -1215,10 +1272,18 @@ def _describe_error(error: LlmProviderError) -> str:
             return detail.kind
 
 
+_LF = chr(10)
+
+
 def _describe(response: LlmResponse) -> str:
+    """The answer in short; a thinking text of several lines is shown, with ``|`` for each break."""
     usage = response.usage
     blocks = [
-        f"tool_use {_UUID.sub('*', block.id)}" if isinstance(block, ToolUseBlock) else block.kind
+        f"tool_use {_UUID.sub('*', block.id)}"
+        if isinstance(block, ToolUseBlock)
+        else f"thinking {block.text.replace(_LF, '|')}"
+        if isinstance(block, ThinkingBlock) and _LF in block.text
+        else block.kind
         for block in response.content
     ]
     finish = response.finish_reason.kind

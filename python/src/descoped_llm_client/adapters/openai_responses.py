@@ -1054,6 +1054,9 @@ class _ResponsesStreamTranslator:
         self._call_args: dict[int, list[str]] = {}
         # The output indexes of the open items whose text or summary came in deltas.
         self._streamed: set[int] = set()
+        # The line breaks between the parts of a summary that are held back, by output index: they
+        # go before the next delta of the item, and are dropped when no delta came (spec §7).
+        self._held_breaks: dict[int, list[StreamingChunk]] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
         self._blocks = StreamBlocks()
@@ -1098,11 +1101,14 @@ class _ResponsesStreamTranslator:
                 # Unary joins the parts of a summary with a line break; so does the stream
                 # (spec §7).
                 if as_nonneg_int(val.get("summary_index")) > 0:
-                    chunks.append(ThinkingDeltaChunk(text="\n"))
+                    held = self._held_breaks.setdefault(as_nonneg_int(val.get("output_index")), [])
+                    held.append(ThinkingDeltaChunk(text="\n"))
             case "response.reasoning_summary_text.delta":
                 delta = non_empty_str(val.get("delta"))
                 if delta is not None:
-                    self._streamed.add(as_nonneg_int(val.get("output_index")))
+                    idx = as_nonneg_int(val.get("output_index"))
+                    self._streamed.add(idx)
+                    chunks.extend(self._held_breaks.pop(idx, []))
                     chunks.append(ThinkingDeltaChunk(text=delta))
             case "response.completed" | "response.incomplete" | "response.failed":
                 self._response_finished(event_name, val, chunks)
@@ -1141,6 +1147,9 @@ class _ResponsesStreamTranslator:
         kind = self._open_items.pop(idx, None) or item.get("type")
         is_streamed = idx in self._streamed
         self._streamed.discard(idx)
+        breaks = self._held_breaks.pop(idx, [])
+        if is_streamed:
+            chunks.extend(breaks)
         if kind == "function_call":
             self._function_call_done(idx, item, chunks)
         elif not item:

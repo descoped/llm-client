@@ -1106,7 +1106,10 @@ type responsesStreamTranslator struct {
 	// callArgs holds the joined argument deltas of each open function_call, by output index.
 	callArgs map[uint64]*strings.Builder
 	// streamed holds the output indexes of the open items whose text or summary came in deltas.
-	streamed    map[uint64]bool
+	streamed map[uint64]bool
+	// heldBreaks holds back the line breaks between the parts of a summary, by output index: they go before
+	// the next delta of the item, and are dropped when no delta came (spec §7).
+	heldBreaks  map[uint64][]StreamingChunk
 	sawRefusal  bool
 	sawToolCall bool
 	blocks      streamBlocks
@@ -1181,12 +1184,19 @@ func (t *responsesStreamTranslator) translateEvent(eventName string, val map[str
 	case "response.reasoning_summary_part.added":
 		// Unary joins the parts of a summary with a line break; so does the stream (spec §7).
 		if index, _ := jsonUint64(val, "summary_index"); index > 0 {
-			return []StreamingChunk{ThinkingDeltaChunk{Text: "\n"}}, nil
+			idx, _ := jsonUint64(val, "output_index")
+			if t.heldBreaks == nil {
+				t.heldBreaks = map[uint64][]StreamingChunk{}
+			}
+			t.heldBreaks[idx] = append(t.heldBreaks[idx], ThinkingDeltaChunk{Text: "\n"})
 		}
 	case "response.reasoning_summary_text.delta":
 		if delta, ok := responsesEventDelta(val); ok {
 			t.markStreamed(val)
-			return []StreamingChunk{ThinkingDeltaChunk{Text: delta}}, nil
+			idx, _ := jsonUint64(val, "output_index")
+			breaks := t.heldBreaks[idx]
+			delete(t.heldBreaks, idx)
+			return append(breaks, ThinkingDeltaChunk{Text: delta}), nil
 		}
 	case "response.completed", "response.incomplete", eventResponseFailed:
 		return t.responseFinished(eventName, val)
@@ -1254,11 +1264,16 @@ func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]Stream
 	streamed := t.streamed[idx]
 	delete(t.openItems, idx)
 	delete(t.streamed, idx)
+	var breaks []StreamingChunk
+	if streamed {
+		breaks = t.heldBreaks[idx]
+	}
+	delete(t.heldBreaks, idx)
 	switch {
 	case ty == "function_call":
 		return t.functionCallDone(idx, item)
 	case !hasItem:
-		return nil, nil
+		return breaks, nil
 	case ty == openAIComputerCall:
 		return t.computerCallDone(item)
 	case isResponsesProviderTool(ty):
@@ -1274,7 +1289,7 @@ func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]Stream
 		whole.addReasoning(item)
 	}
 	t.sawRefusal = t.sawRefusal || whole.refused
-	return t.contentDone(idx, whole.content, streamed), nil
+	return append(breaks, t.contentDone(idx, whole.content, streamed)...), nil
 }
 
 // contentDone is what an item's blocks add at its end: the text and the summary when no delta came, and the
