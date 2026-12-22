@@ -809,8 +809,7 @@ fn next_exchange(
     Some(ex.response)
 }
 
-/// Sends a scripted response after its delay: chunked when it streams, with a `Content-Length`
-/// otherwise, and broken off where it says (RFC 9112 section 8).
+/// Writes each header into `head`, one line for each of its values.
 fn push_header_lines(head: &mut String, headers: &BTreeMap<String, Vec<String>>) {
     for (name, values) in headers {
         for value in values {
@@ -819,6 +818,8 @@ fn push_header_lines(head: &mut String, headers: &BTreeMap<String, Vec<String>>)
     }
 }
 
+/// Sends a scripted response after its delay: chunked when it streams, with a `Content-Length`
+/// otherwise, and broken off where it says (RFC 9112 section 8).
 fn send_response(stream: &mut TcpStream, response_spec: ResponseSpec) {
     if response_spec.delay_headers_ms > 0 {
         thread::sleep(Duration::from_millis(response_spec.delay_headers_ms));

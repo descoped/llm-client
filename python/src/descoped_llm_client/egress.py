@@ -624,6 +624,7 @@ class ResponseStream(AsyncIterator[C], Generic[C]):
         finally:
             self._reading = False
         # Closed while this read waited: the answer was cut off, which is not its end.
+        await self._gen.aclose()
         raise LlmProviderError.cancelled()
 
     async def aclose(self) -> None:

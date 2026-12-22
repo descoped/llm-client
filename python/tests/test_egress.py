@@ -12,9 +12,10 @@ import sys
 import threading
 import time
 import zlib
-from collections.abc import Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import contextmanager
 
+import httpx
 import pytest
 
 from descoped_llm_client import (
@@ -32,7 +33,7 @@ from descoped_llm_client import (
     openai_compatible,
     request_digest,
 )
-from descoped_llm_client.egress import ResponseStream, cancel_or
+from descoped_llm_client.egress import PermitGuard, ResponseStream, cancel_or
 
 ANSWER = json.dumps(
     {
@@ -347,6 +348,29 @@ async def test_closing_a_stream_ends_a_read_waiting_in_another_task() -> None:
             assert limiter.held == 0
             # Closed, it has nothing more to give.
             assert [chunk async for chunk in stream] == []
+
+
+async def test_a_read_that_gets_a_chunk_after_the_close_ends_the_decoder_too() -> None:
+    ready = asyncio.Event()
+    ended = False
+
+    async def chunks() -> AsyncGenerator[str]:
+        nonlocal ended
+        try:
+            await ready.wait()
+            yield "a"
+        finally:
+            ended = True
+
+    stream = ResponseStream(httpx.Response(200), chunks(), PermitGuard(None))
+    reader = asyncio.ensure_future(anext(stream))
+    await asyncio.sleep(0)
+    await stream.aclose()
+    ready.set()
+    with pytest.raises(LlmProviderError) as info:
+        await reader
+    assert info.value.kind == "cancelled"
+    assert ended
 
 
 async def test_a_recorder_digests_the_request_as_it_was_when_the_call_began() -> None:
