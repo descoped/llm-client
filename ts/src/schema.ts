@@ -345,7 +345,7 @@ const OPENAI_OBJECT_KEYS: ReadonlySet<string> = new Set([
   "additionalProperties",
 ]);
 const OPENAI_ARRAY_KEYS: ReadonlySet<string> = new Set(["items", "minItems", "maxItems"]);
-const OPENAI_STRING_KEYS: ReadonlySet<string> = new Set(["pattern", "format"]);
+const OPENAI_STRING_KEYS: ReadonlySet<string> = new Set(["minLength", "maxLength", "pattern", "format"]);
 const OPENAI_NUMBER_KEYS: ReadonlySet<string> = new Set([
   "multipleOf",
   "maximum",
@@ -363,61 +363,98 @@ const OPENAI_TYPED_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["integer", OPENAI_NUMBER_KEYS],
 ]);
 
-function checkOpenAiStrictNode(node: unknown): boolean {
+/** The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written. */
+const OPENAI_MAX_OBJECT_LEVELS = 10;
+const LOOKAROUND = /\(\?<?[=!]/;
+
+/** The types a node names, none when it has no `type`; `undefined` for a `type` OpenAI refuses. */
+function strictTypes(node: SchemaNode): readonly string[] | undefined {
+  if (!Object.hasOwn(node, "type")) {
+    return [];
+  }
+  const type = node["type"];
+  const types: unknown[] = Array.isArray(type) ? type : [type];
+  const known = types.every((name): name is string => typeof name === "string" && ALLOWED_SCHEMA_TYPES.has(name));
+  return known && types.length > 0 && new Set(types).size === types.length ? types : undefined;
+}
+
+/** Whether a node and all below it are in OpenAI's strict subset; `level` counts the objects around it. */
+function isStrictNode(node: unknown, definitions: SchemaNode, level: number): boolean {
   if (!isPlainObject(node)) {
     return false;
   }
-
-  const ty = typeof node["type"] === "string" ? node["type"] : undefined;
-  const typedKeys = ty === undefined ? undefined : OPENAI_TYPED_KEYS.get(ty);
-  for (const key of Object.keys(node)) {
-    if (!OPENAI_ANY_KEYS.has(key) && typedKeys?.has(key) !== true) {
-      return false;
-    }
+  if (Object.hasOwn(node, "$ref")) {
+    return Object.keys(node).length === 1 && isStrictRef(node["$ref"], definitions);
   }
-
-  if (Object.hasOwn(node, "format")) {
-    const fmt = node["format"];
-    if (typeof fmt !== "string" || !OPENAI_STRICT_FORMATS.has(fmt)) {
-      return false;
-    }
-  }
-
-  if (ty === "object" && !isOpenAiStrictObject(node)) {
+  const types = strictTypes(node);
+  if (types === undefined) {
     return false;
   }
-
-  return OPENAI_SUBSCHEMAS.every(
-    ([keyword, strict]) => !Object.hasOwn(node, keyword) || strict(node[keyword]),
+  if (types.length === 0 && !Object.hasOwn(node, "enum") && !Object.hasOwn(node, "anyOf")) {
+    return false;
+  }
+  if (types.includes("array") && !Object.hasOwn(node, "items")) {
+    return false;
+  }
+  const own = types.includes("object") ? level + 1 : level;
+  if (types.includes("object") && (own > OPENAI_MAX_OBJECT_LEVELS || !isStrictObject(node))) {
+    return false;
+  }
+  return Object.entries(node).every(
+    ([key, value]) =>
+      (OPENAI_ANY_KEYS.has(key) || types.some((type) => OPENAI_TYPED_KEYS.get(type)?.has(key) === true)) &&
+      isStrictValue(key, value, definitions, own),
   );
 }
 
-/** The keywords that hold subschemas, and whether a value of each holds only strict ones. */
-const OPENAI_SUBSCHEMAS: ReadonlyArray<readonly [string, (value: unknown) => boolean]> = [
-  ["items", checkOpenAiStrictNode],
-  ["anyOf", (value) => Array.isArray(value) && value.every(checkOpenAiStrictNode)],
-  ["$defs", (value) => isPlainObject(value) && Object.values(value).every(checkOpenAiStrictNode)],
-];
+/** Whether OpenAI's strict mode takes the value of a keyword; `level` counts the objects around it. */
+function isStrictValue(key: string, value: unknown, definitions: SchemaNode, level: number): boolean {
+  const strictAt = (at: number) => (node: unknown) => isStrictNode(node, definitions, at);
+  switch (key) {
+    case "enum":
+      return Array.isArray(value) && value.length > 0 && value.every((v) => v === null || typeof v !== "object");
+    case "format":
+      return typeof value === "string" && OPENAI_STRICT_FORMATS.has(value);
+    case "pattern":
+      return typeof value === "string" && !LOOKAROUND.test(value);
+    case "items":
+      return isStrictNode(value, definitions, level);
+    case "anyOf":
+      return Array.isArray(value) && value.length > 0 && value.every(strictAt(level));
+    case "properties":
+      return isPlainObject(value) && Object.values(value).every(strictAt(level));
+    case "$defs":
+      return isPlainObject(value) && Object.values(value).every(strictAt(0));
+    default:
+      return true;
+  }
+}
 
-/** An object node in OpenAI's strict mode: closed, and every property required and strict itself. */
-function isOpenAiStrictObject(node: SchemaNode): boolean {
-  if (node["additionalProperties"] !== false) {
-    return false;
-  }
+/** Whether an object is closed and requires exactly the properties it has. */
+function isStrictObject(node: SchemaNode): boolean {
   const props = node["properties"];
-  if (!isPlainObject(props)) {
-    return true;
-  }
-  const propEntries = Object.entries(props);
-  if (propEntries.length === 0) {
-    return true;
-  }
-  const rawReq = node["required"];
-  if (!Array.isArray(rawReq)) {
+  if (!isPlainObject(props) || node["additionalProperties"] !== false) {
     return false;
   }
-  const req = new Set<string>(rawReq.filter((x): x is string => typeof x === "string"));
-  return propEntries.every(([k, v]) => req.has(k) && checkOpenAiStrictNode(v));
+  const names = Object.keys(props);
+  if (!Object.hasOwn(node, "required")) {
+    return names.length === 0;
+  }
+  const required = node["required"];
+  if (!Array.isArray(required) || required.length !== names.length) {
+    return false;
+  }
+  const distinct = new Set<unknown>(required);
+  return distinct.size === required.length && names.every((name) => distinct.has(name));
+}
+
+/** Whether a `$ref` is the root or a definition of the root, by its name as written. */
+function isStrictRef(target: unknown, definitions: SchemaNode): boolean {
+  if (typeof target !== "string") {
+    return false;
+  }
+  const name = target.startsWith("#/$defs/") ? target.slice("#/$defs/".length) : undefined;
+  return target === "#" || (name !== undefined && !/[/~]/.test(name) && Object.hasOwn(definitions, name));
 }
 
 /** OpenAI strict function tool schema predicate (`spec/v0.3.md` §5.3). */
@@ -428,7 +465,8 @@ export function isStrictConformant(schema: JsonValue): boolean {
   if (schema["type"] !== "object" || Object.hasOwn(schema, "anyOf")) {
     return false;
   }
-  return checkOpenAiStrictNode(schema);
+  const definitions = schema["$defs"];
+  return isStrictNode(schema, isPlainObject(definitions) ? definitions : {}, 0);
 }
 
 /** Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). Deliberately bypasses `validateDialect`. */

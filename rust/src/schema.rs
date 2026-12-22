@@ -5,6 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const MAX_OPTIONAL_PARAMETERS: usize = 24;
 pub const MAX_ANY_OF_PARAMETERS: usize = 16;
+/// The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written.
+const MAX_STRICT_OBJECT_LEVELS: usize = 10;
+
+const ALLOWED_TYPES: &[&str] = &[
+    "object", "array", "string", "integer", "number", "boolean", "null",
+];
 
 const ALLOWED_FORMATS: &[&str] = &[
     "date-time",
@@ -243,7 +249,7 @@ fn check_dialect_keywords(
             .as_str()
             .ok_or_else(|| DialectViolation::new(path, "type must be a string"))?;
         match ty_str {
-            "object" | "array" | "string" | "integer" | "number" | "boolean" | "null" => {}
+            name if ALLOWED_TYPES.contains(&name) => {}
             other => {
                 return Err(DialectViolation::new(
                     path,
@@ -330,96 +336,128 @@ pub fn is_strict_conformant(schema: &Value) -> bool {
     if root.get("type").and_then(Value::as_str) != Some("object") || root.contains_key("anyOf") {
         return false;
     }
-    check_openai_strict_node(schema)
+    let no_definitions = Map::new();
+    let definitions = root
+        .get("$defs")
+        .and_then(Value::as_object)
+        .unwrap_or(&no_definitions);
+    is_strict_node(schema, definitions, 0)
 }
 
-/// A keyword OpenAI allows in a strict schema node of type `ty` (`spec/v0.3.md` §5.3).
-fn is_strict_keyword(ty: Option<&str>, key: &str) -> bool {
-    const ANY_KEYS: &[&str] = &[
-        "type",
-        "description",
-        "enum",
-        "const",
-        "anyOf",
-        "$ref",
-        "$defs",
-    ];
-    ANY_KEYS.contains(&key)
-        || match ty {
-            Some("object") => matches!(key, "properties" | "required" | "additionalProperties"),
-            Some("array") => matches!(key, "items" | "minItems" | "maxItems"),
-            Some("string") => matches!(key, "pattern" | "format"),
-            Some("number" | "integer") => matches!(
-                key,
-                "multipleOf" | "maximum" | "exclusiveMaximum" | "minimum" | "exclusiveMinimum"
-            ),
-            _ => false,
+/// A keyword OpenAI allows in a strict schema node that has one of `types` (`spec/v0.3.md` §5.3).
+fn is_strict_keyword(types: &[&str], key: &str) -> bool {
+    matches!(
+        key,
+        "type" | "description" | "enum" | "const" | "anyOf" | "$ref" | "$defs"
+    ) || types.iter().any(|ty| match *ty {
+        "object" => matches!(key, "properties" | "required" | "additionalProperties"),
+        "array" => matches!(key, "items" | "minItems" | "maxItems"),
+        "string" => matches!(key, "minLength" | "maxLength" | "pattern" | "format"),
+        "number" | "integer" => matches!(
+            key,
+            "multipleOf" | "maximum" | "exclusiveMaximum" | "minimum" | "exclusiveMinimum"
+        ),
+        _ => false,
+    })
+}
+
+/// The types a node names, none when it has no `type`; `None` for a `type` OpenAI refuses.
+fn strict_types(node: &Map<String, Value>) -> Option<Vec<&str>> {
+    let types: Vec<&str> = match node.get("type") {
+        None => return Some(Vec::new()),
+        Some(Value::String(name)) => vec![name],
+        Some(Value::Array(names)) if !names.is_empty() => {
+            names.iter().map(Value::as_str).collect::<Option<_>>()?
         }
+        Some(_) => return None,
+    };
+    let known = types.iter().all(|ty| ALLOWED_TYPES.contains(ty));
+    let distinct = types.iter().collect::<HashSet<_>>().len() == types.len();
+    (known && distinct).then_some(types)
 }
 
-fn check_openai_strict_node(node: &Value) -> bool {
+/// Whether a node and all below it are in OpenAI's strict subset; `level` counts the objects around it.
+fn is_strict_node(node: &Value, definitions: &Map<String, Value>, level: usize) -> bool {
     let Some(obj) = node.as_object() else {
         return false;
     };
-    let ty = obj.get("type").and_then(Value::as_str);
-    if !obj.keys().all(|key| is_strict_keyword(ty, key)) {
+    if let Some(target) = obj.get("$ref") {
+        return obj.len() == 1 && is_strict_ref(target, definitions);
+    }
+    let Some(types) = strict_types(obj) else {
+        return false;
+    };
+    if types.is_empty() && !obj.contains_key("enum") && !obj.contains_key("anyOf") {
         return false;
     }
-
-    if let Some(fmt) = obj.get("format") {
-        let Some(s) = fmt.as_str() else {
-            return false;
-        };
-        if !OPENAI_STRICT_FORMATS.contains(&s) {
-            return false;
-        }
-    }
-
-    if ty == Some("object") {
-        if obj.get("additionalProperties") != Some(&Value::Bool(false)) {
-            return false;
-        }
-        if let Some(props) = obj.get("properties").and_then(Value::as_object)
-            && !props.is_empty()
-        {
-            let Some(req_arr) = obj.get("required").and_then(Value::as_array) else {
-                return false;
-            };
-            let req: HashSet<&str> = req_arr.iter().filter_map(Value::as_str).collect();
-            if !props
-                .iter()
-                .all(|(k, v)| req.contains(k.as_str()) && check_openai_strict_node(v))
-            {
-                return false;
-            }
-        }
-    }
-
-    if let Some(items) = obj.get("items")
-        && (!items.is_object() || !check_openai_strict_node(items))
+    let is_object = types.contains(&"object");
+    let level = level + usize::from(is_object);
+    if is_object && (level > MAX_STRICT_OBJECT_LEVELS || !is_strict_object(obj))
+        || types.contains(&"array") && !obj.contains_key("items")
     {
         return false;
     }
+    obj.iter().all(|(key, value)| {
+        is_strict_keyword(&types, key)
+            && match key.as_str() {
+                "enum" => value.as_array().is_some_and(|values| {
+                    !values.is_empty() && !values.iter().any(|v| v.is_object() || v.is_array())
+                }),
+                "format" => value
+                    .as_str()
+                    .is_some_and(|name| OPENAI_STRICT_FORMATS.contains(&name)),
+                "pattern" => value.as_str().is_some_and(|pattern| {
+                    !["(?=", "(?!", "(?<=", "(?<!"]
+                        .iter()
+                        .any(|lookaround| pattern.contains(lookaround))
+                }),
+                "items" => is_strict_node(value, definitions, level),
+                "properties" => value.as_object().is_some_and(|props| {
+                    props
+                        .values()
+                        .all(|p| is_strict_node(p, definitions, level))
+                }),
+                "anyOf" => value.as_array().is_some_and(|branches| {
+                    !branches.is_empty()
+                        && branches
+                            .iter()
+                            .all(|b| is_strict_node(b, definitions, level))
+                }),
+                "$defs" => value
+                    .as_object()
+                    .is_some_and(|defs| defs.values().all(|d| is_strict_node(d, definitions, 0))),
+                _ => true,
+            }
+    })
+}
 
-    if let Some(any_of) = obj.get("anyOf") {
-        let Some(arr) = any_of.as_array() else {
-            return false;
-        };
-        if !arr.iter().all(check_openai_strict_node) {
-            return false;
-        }
+/// Whether an object is closed and requires exactly the properties it has.
+fn is_strict_object(obj: &Map<String, Value>) -> bool {
+    let Some(props) = obj.get("properties").and_then(Value::as_object) else {
+        return false;
+    };
+    if obj.get("additionalProperties") != Some(&Value::Bool(false)) {
+        return false;
     }
+    let Some(required) = obj.get("required") else {
+        return props.is_empty();
+    };
+    required.as_array().is_some_and(|names| {
+        let distinct: HashSet<&str> = names.iter().filter_map(Value::as_str).collect();
+        distinct.len() == names.len()
+            && names.len() == props.len()
+            && props.keys().all(|name| distinct.contains(name.as_str()))
+    })
+}
 
-    if let Some(defs) = obj.get("$defs") {
-        let Some(map) = defs.as_object() else {
-            return false;
-        };
-        if !map.values().all(check_openai_strict_node) {
-            return false;
-        }
-    }
-
-    true
+/// Whether a `$ref` is the root or a definition of the root, by its name as written.
+fn is_strict_ref(target: &Value, definitions: &Map<String, Value>) -> bool {
+    target.as_str().is_some_and(|target| {
+        target == "#"
+            || target
+                .strip_prefix("#/$defs/")
+                .is_some_and(|name| !name.contains(['/', '~']) && definitions.contains_key(name))
+    })
 }
 
 /// Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). Deliberately bypasses `validate_dialect`.

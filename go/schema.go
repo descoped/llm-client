@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -320,9 +321,7 @@ func checkDialectType(obj map[string]any, path string) *DialectViolation {
 	if !ok {
 		return &DialectViolation{Path: path, Reason: "type must be a string"}
 	}
-	switch tyStr {
-	case "object", "array", "string", "integer", "number", "boolean", "null":
-	default:
+	if !isSchemaType(tyStr) {
 		return &DialectViolation{Path: path, Reason: fmt.Sprintf("unsupported JSON Schema type %q", tyStr)}
 	}
 	if tyStr != "object" {
@@ -403,123 +402,184 @@ func IsStrictConformant(schema any) bool {
 	if _, hasAnyOf := root["anyOf"]; hasAnyOf {
 		return false
 	}
-	return checkOpenAIStrictNode(schema)
+	definitions, _ := root["$defs"].(map[string]any)
+	return strictSchema{definitions}.node(root, 0)
 }
 
-// checkOpenAIStrictNode reports whether one schema node and its subschemas meet OpenAI's strict
-// subset (spec §5.3).
-func checkOpenAIStrictNode(node any) bool {
+// maxStrictObjectLevels is the deepest OpenAI's strict mode takes objects nested in each other, as the schema is
+// written.
+const maxStrictObjectLevels = 10
+
+var lookaround = regexp.MustCompile(`\(\?<?[=!]`)
+
+func isSchemaType(name string) bool {
+	switch name {
+	case "object", "array", "string", "integer", "number", "boolean", "null":
+		return true
+	default:
+		return false
+	}
+}
+
+// strictTypes returns the types a node names, none when it has no type; false for a type OpenAI refuses.
+func strictTypes(node map[string]any) ([]string, bool) {
+	named, exists := node["type"]
+	if !exists {
+		return nil, true
+	}
+	names, isList := named.([]any)
+	if !isList {
+		names = []any{named}
+	}
+	types := make([]string, 0, len(names))
+	for _, name := range names {
+		ty, _ := name.(string)
+		if !isSchemaType(ty) || slices.Contains(types, ty) {
+			return nil, false
+		}
+		types = append(types, ty)
+	}
+	return types, len(types) > 0
+}
+
+// strictSchema judges the nodes of one schema by OpenAI's strict subset (spec §5.3); definitions are its root's $defs.
+type strictSchema struct{ definitions map[string]any }
+
+// node reports whether a node and all below it are in the subset; level counts the objects around it.
+func (s strictSchema) node(node any, level int) bool {
 	obj, ok := node.(map[string]any)
 	if !ok || obj == nil {
 		return false
 	}
-	ty, _ := obj["type"].(string)
-	for key := range obj {
-		if !isOpenAIStrictAllowedKey(ty, key) {
-			return false
-		}
+	if target, isRef := obj["$ref"]; isRef {
+		return len(obj) == 1 && s.ref(target)
 	}
-	return openAIStrictFormatAllowed(obj) &&
-		(ty != "object" || openAIStrictObjectConformant(obj)) &&
-		openAIStrictItemsConformant(obj) &&
-		openAIStrictAnyOfConformant(obj) &&
-		openAIStrictDefsConformant(obj)
-}
-
-// openAIStrictFormatAllowed: a format, when present, is one of OpenAI's strict string formats.
-func openAIStrictFormatAllowed(obj map[string]any) bool {
-	fmtVal, exists := obj["format"]
-	if !exists {
-		return true
-	}
-	s, ok := fmtVal.(string)
+	types, ok := strictTypes(obj)
 	if !ok {
 		return false
 	}
-	_, allowed := openaiStrictFormats[s]
-	return allowed
-}
-
-// openAIStrictObjectConformant: an object sets additionalProperties: false and lists every key of a
-// non-empty properties in required, and each property is conformant.
-func openAIStrictObjectConformant(obj map[string]any) bool {
-	if b, isBool := obj["additionalProperties"].(bool); !isBool || b {
+	_, hasEnum := obj["enum"]
+	_, hasAnyOf := obj["anyOf"]
+	if len(types) == 0 && !hasEnum && !hasAnyOf {
 		return false
 	}
+	if _, hasItems := obj["items"]; !hasItems && slices.Contains(types, "array") {
+		return false
+	}
+	if slices.Contains(types, "object") {
+		level++
+		if level > maxStrictObjectLevels || !isStrictObject(obj) {
+			return false
+		}
+	}
+	for key, value := range obj {
+		if !isStrictKeyword(types, key) || !s.value(key, value, level) {
+			return false
+		}
+	}
+	return true
+}
+
+// value reports whether the strict mode takes the value of a keyword; level counts the objects around it.
+func (s strictSchema) value(key string, value any, level int) bool {
+	switch key {
+	case "enum":
+		values, ok := value.([]any)
+		return ok && len(values) > 0 && !slices.ContainsFunc(values, isObjectOrArray)
+	case "format":
+		name, _ := value.(string)
+		_, allowed := openaiStrictFormats[name]
+		return allowed
+	case "pattern":
+		pattern, ok := value.(string)
+		return ok && !lookaround.MatchString(pattern)
+	case "items":
+		return s.node(value, level)
+	case "anyOf":
+		branches, ok := value.([]any)
+		return ok && len(branches) > 0 && !slices.ContainsFunc(branches, func(b any) bool { return !s.node(b, level) })
+	case "properties":
+		return s.nodes(value, level)
+	case "$defs":
+		return s.nodes(value, 0)
+	default:
+		return true
+	}
+}
+
+// nodes reports whether value is an object whose values are all in the subset.
+func (s strictSchema) nodes(value any, level int) bool {
+	byName, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, node := range byName {
+		if !s.node(node, level) {
+			return false
+		}
+	}
+	return true
+}
+
+// ref reports whether a $ref is the root or a definition of the root, by its name as written.
+func (s strictSchema) ref(target any) bool {
+	text, _ := target.(string)
+	if text == "#" {
+		return true
+	}
+	name, ok := strings.CutPrefix(text, "#/$defs/")
+	_, defined := s.definitions[name]
+	return ok && defined && !strings.ContainsAny(name, "/~")
+}
+
+func isObjectOrArray(value any) bool {
+	switch value.(type) {
+	case map[string]any, []any:
+		return true
+	default:
+		return false
+	}
+}
+
+// isStrictObject reports whether an object is closed and requires exactly the properties it has.
+func isStrictObject(obj map[string]any) bool {
 	props, ok := obj["properties"].(map[string]any)
-	if !ok || len(props) == 0 {
-		return true
-	}
-	required, ok := asStringSlice(obj["required"])
-	if !ok {
+	if closed, isBool := obj["additionalProperties"].(bool); !ok || !isBool || closed {
 		return false
 	}
-	for k, v := range props {
-		if !slices.Contains(required, k) || !checkOpenAIStrictNode(v) {
+	value, exists := obj["required"]
+	if !exists {
+		return len(props) == 0
+	}
+	required, ok := value.([]any)
+	if !ok || len(required) != len(props) {
+		return false
+	}
+	for name := range props {
+		if !slices.Contains(required, any(name)) {
 			return false
 		}
 	}
 	return true
 }
 
-// openAIStrictItemsConformant: items, when present, is a single conformant schema.
-func openAIStrictItemsConformant(obj map[string]any) bool {
-	items, exists := obj["items"]
-	if !exists {
-		return true
-	}
-	_, isObj := items.(map[string]any)
-	return isObj && checkOpenAIStrictNode(items)
-}
-
-// openAIStrictAnyOfConformant: anyOf, when present, is an array of conformant branches.
-func openAIStrictAnyOfConformant(obj map[string]any) bool {
-	anyOf, exists := obj["anyOf"]
-	if !exists {
-		return true
-	}
-	arr, ok := anyOf.([]any)
-	if !ok {
-		return false
-	}
-	for _, branch := range arr {
-		if !checkOpenAIStrictNode(branch) {
-			return false
-		}
-	}
-	return true
-}
-
-// openAIStrictDefsConformant: $defs, when present, is an object of conformant definitions.
-func openAIStrictDefsConformant(obj map[string]any) bool {
-	defsVal, exists := obj["$defs"]
-	if !exists {
-		return true
-	}
-	m, ok := defsVal.(map[string]any)
-	if !ok {
-		return false
-	}
-	for _, v := range m {
-		if !checkOpenAIStrictNode(v) {
-			return false
-		}
-	}
-	return true
-}
-
-func isOpenAIStrictAllowedKey(ty, key string) bool {
+// isStrictKeyword reports whether OpenAI allows a keyword in a strict node that has one of types.
+func isStrictKeyword(types []string, key string) bool {
 	switch key {
 	case "type", "description", "enum", "const", "anyOf", "$ref", "$defs":
 		return true
 	}
+	return slices.ContainsFunc(types, func(ty string) bool { return isStrictTypeKeyword(ty, key) })
+}
+
+func isStrictTypeKeyword(ty, key string) bool {
 	switch ty {
 	case "object":
 		return key == "properties" || key == "required" || key == "additionalProperties"
 	case "array":
 		return key == "items" || key == "minItems" || key == "maxItems"
 	case "string":
-		return key == "pattern" || key == "format"
+		return key == "minLength" || key == "maxLength" || key == "pattern" || key == "format"
 	case "number", "integer":
 		return key == "multipleOf" || key == "maximum" || key == "exclusiveMaximum" || key == "minimum" || key == "exclusiveMinimum"
 	default:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+import re
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -75,10 +76,13 @@ _OPENAI_ANY_KEYS: frozenset[str] = frozenset(
 )
 _OPENAI_OBJECT_KEYS: frozenset[str] = frozenset({"properties", "required", "additionalProperties"})
 _OPENAI_ARRAY_KEYS: frozenset[str] = frozenset({"items", "minItems", "maxItems"})
-_OPENAI_STRING_KEYS: frozenset[str] = frozenset({"pattern", "format"})
+_OPENAI_STRING_KEYS: frozenset[str] = frozenset({"minLength", "maxLength", "pattern", "format"})
 _OPENAI_NUMBER_KEYS: frozenset[str] = frozenset(
     {"multipleOf", "maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum"}
 )
+# The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written.
+_OPENAI_MAX_OBJECT_LEVELS = 10
+_LOOKAROUND = re.compile(r"\(\?<?[=!]")
 # The keywords OpenAI's strict subset allows besides `_OPENAI_ANY_KEYS`, by the node's `type`.
 _OPENAI_TYPE_KEYS: dict[str, frozenset[str]] = {
     "object": _OPENAI_OBJECT_KEYS,
@@ -310,46 +314,96 @@ def is_strict_conformant(schema: Any) -> bool:
         return False
     if schema.get("type") != "object" or "anyOf" in schema:
         return False
-    return _check_openai_strict_node(schema)
+    definitions = schema.get(_DEFS)
+    return _is_strict_node(schema, definitions if isinstance(definitions, Mapping) else {}, 0)
 
 
-def _check_openai_strict_node(node: Any) -> bool:
+def _strict_types(node: Mapping[str, Any]) -> list[str] | None:
+    """The types a node names, none when it has no ``type``; ``None`` for one OpenAI refuses."""
+    if "type" not in node:
+        return []
+    named = node["type"]
+    types = named if isinstance(named, list) else [named]
+    known = all(isinstance(name, str) and name in _VALID_SCHEMA_TYPES for name in types)
+    return types if known and types and len(set(types)) == len(types) else None
+
+
+def _is_strict_node(node: Any, definitions: Mapping[str, Any], level: int) -> bool:
+    """Whether a node and all below it are in OpenAI's strict subset; ``level`` counts the
+    objects around it."""
     if not isinstance(node, Mapping):
         return False
-
-    ty = node.get("type")
-    ty_str = ty if isinstance(ty, str) else ""
-    allowed = _OPENAI_TYPE_KEYS.get(ty_str, frozenset())
-    if any(key not in _OPENAI_ANY_KEYS and key not in allowed for key in node):
+    if "$ref" in node:
+        return len(node) == 1 and _is_strict_ref(node["$ref"], definitions)
+    types = _strict_types(node)
+    if types is None or not (types or "enum" in node or "anyOf" in node):
         return False
-
-    fmt = node.get("format")
-    if "format" in node and not (isinstance(fmt, str) and fmt in _OPENAI_STRICT_FORMATS):
+    if "array" in types and "items" not in node:
         return False
-
-    if ty_str == "object" and not _openai_strict_object(node):
-        return False
-    if "items" in node and not _check_openai_strict_node(node["items"]):
-        return False
-    any_of = node.get("anyOf", [])
-    if not isinstance(any_of, list) or not all(map(_check_openai_strict_node, any_of)):
-        return False
-    defs = node.get(_DEFS, {})
-    return isinstance(defs, Mapping) and all(map(_check_openai_strict_node, defs.values()))
+    if "object" in types:
+        level += 1
+        if level > _OPENAI_MAX_OBJECT_LEVELS or not _is_strict_object(node):
+            return False
+    allowed = _OPENAI_ANY_KEYS.union(*(_OPENAI_TYPE_KEYS.get(name, ()) for name in types))
+    return all(
+        key in allowed and _is_strict_value(key, value, definitions, level)
+        for key, value in node.items()
+    )
 
 
-def _openai_strict_object(node: Mapping[str, Any]) -> bool:
-    """An object in OpenAI's strict subset: closed, and every property required and strict."""
-    if node.get("additionalProperties") is not False:
-        return False
+def _is_strict_value(key: str, value: Any, definitions: Mapping[str, Any], level: int) -> bool:
+    """Whether OpenAI's strict mode takes the value of a keyword; ``level`` counts the objects
+    around it."""
+
+    def strict(nodes: Iterable[Any], at: int) -> bool:
+        return all(_is_strict_node(node, definitions, at) for node in nodes)
+
+    match key:
+        case "enum":
+            return (
+                isinstance(value, list)
+                and bool(value)
+                and not any(isinstance(item, (Mapping, list)) for item in value)
+            )
+        case "format":
+            return isinstance(value, str) and value in _OPENAI_STRICT_FORMATS
+        case "pattern":
+            return isinstance(value, str) and _LOOKAROUND.search(value) is None
+        case "items":
+            return _is_strict_node(value, definitions, level)
+        case "anyOf":
+            return isinstance(value, list) and bool(value) and strict(value, level)
+        case "properties":
+            return isinstance(value, Mapping) and strict(value.values(), level)
+        case "$defs":
+            return isinstance(value, Mapping) and strict(value.values(), 0)
+        case _:
+            return True
+
+
+def _is_strict_object(node: Mapping[str, Any]) -> bool:
+    """Whether an object is closed and requires exactly the properties it has."""
     props = node.get("properties")
-    if not isinstance(props, Mapping) or len(props) == 0:
-        return True
-    req_arr = node.get("required")
-    if not isinstance(req_arr, list):
+    if not isinstance(props, Mapping) or node.get("additionalProperties") is not False:
         return False
-    req = {item for item in req_arr if isinstance(item, str)}
-    return all(k in req and _check_openai_strict_node(v) for k, v in props.items())
+    if "required" not in node:
+        return not props
+    required = node["required"]
+    return (
+        isinstance(required, list)
+        and len(required) == len(props)
+        and all(name in required for name in props)
+    )
+
+
+def _is_strict_ref(target: Any, definitions: Mapping[str, Any]) -> bool:
+    """Whether a ``$ref`` is the root or a definition of the root, by its name as written."""
+    if not isinstance(target, str):
+        return False
+    prefix, _, name = target.partition("#/$defs/")
+    return target == "#" or (
+        not prefix and "/" not in name and "~" not in name and name in definitions
+    )
 
 
 def coerce_via_tool_use(
