@@ -1080,9 +1080,10 @@ impl HttpEgress {
         )
         .await
         {
-            Ok(body) => secrets.clean(refuse(&body)),
+            Ok(body) => refuse(&body),
             Err(e) => e,
         };
+        let error = secrets.clean(error);
         permit.release(Some(error.clone()), None, None);
         error
     }
