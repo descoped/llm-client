@@ -253,6 +253,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Parse request JSON | `serde_json::from_value` | `parseDecisionRequest` | `DecisionRequest.from_dict` | `DecisionRequest.fromJson`, `fromMap` | `json.Unmarshal` |
 | Text state | `DecisionState::text` | `{ kind: "text" }` | `TextState` | `DecisionState.text` | `TextState` |
 | JSON state | `DecisionState::json` | `{ kind: "json" }` | `JsonState` | `DecisionState.json` | `JSONState` |
+| State of parts | `DecisionState::parts` | `{ kind: "parts" }` | `PartsState` | `DecisionState.parts` | `PartsState` |
+| Part of a state | `StatePart::text`, `json`, `image` | `StatePart` (`{ kind: "text" \| "json" \| "image" }`) | `TextPart`, `JsonPart`, `ImagePart` | `StatePart.text`, `json`, `image` | `TextPart`, `JSONPart`, `ImagePart` |
 | Yes/no question | `Question::yes_no`, or `Question::YesNo { .. }` with `true_means`, `false_means` | `{ kind: "yes_no" }` | `YesNoQuestion` | `Question.yesNo` + `withDefinitions` | `YesNoQuestion` |
 | Choice question | `Question::choice` | `{ kind: "choice" }` | `ChoiceQuestion` | `Question.choice` | `ChoiceQuestion` |
 | Score question | `Question::score` | `{ kind: "score" }` | `ScoreQuestion` | `Question.score` | `ScoreQuestion` |

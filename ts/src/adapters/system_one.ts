@@ -20,6 +20,7 @@ import {
   type DecisionCapabilities,
   type DecisionRequest,
   type DecisionResponse,
+  type DecisionState,
   type DecisionUsage,
   type Question,
 } from "../decision.js";
@@ -211,12 +212,16 @@ export class SystemOneProvider implements Provider {
   }
 }
 
-/** Every question type, definitions, JSON state and refusals: the wire has a form for each. */
+/**
+ * Every question type, definitions, JSON state and refusals: the wire has a form for each. It has none for a state
+ * made of parts.
+ */
 export function systemOneCapabilities(): DecisionCapabilities {
   return {
     question_types: new Set(ALL_QUESTION_TYPES),
     yes_no_definitions: true,
     state_json: true,
+    state_parts: false,
     refusal: true,
   };
 }
@@ -231,9 +236,13 @@ export function systemOneBody(request: DecisionRequest, provider?: JsonValue): s
   const questions = Object.fromEntries(
     request.questions.map((question) => [question.id, wireQuestion(question)]),
   );
-  const state = request.state.kind === "text" ? request.state.text : request.state.value;
   const body = withOptions(
-    { model: request.model, state, questions, ...(provider !== undefined ? { provider } : {}) },
+    {
+      model: request.model,
+      state: wireState(request.state),
+      questions,
+      ...(provider !== undefined ? { provider } : {}),
+    },
     request,
   );
   const byId = new Map(request.questions.map((question) => [question.id, question]));
@@ -256,6 +265,21 @@ export function systemOneBody(request: DecisionRequest, provider?: JsonValue): s
         : JSON.stringify(value),
     ),
   );
+}
+
+function wireState(state: DecisionState): JsonValue {
+  switch (state.kind) {
+    case "text":
+      return state.text;
+    case "json":
+      return state.value;
+    case "parts":
+      throw LlmClientError.internal(
+        "a state of parts passed the pre-flight of a wire that has no form for it",
+      );
+    default:
+      return assertNever(state, "unhandled DecisionState");
+  }
 }
 
 function wireQuestion(question: Question): Record<string, unknown> {

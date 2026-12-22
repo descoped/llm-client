@@ -4184,6 +4184,60 @@
       }
     },
     {
+      "id": "wire/decisions/err-parts-not-offered",
+      "description": "The System One wire has no form for a state of parts, so an image is refused before any call",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "colour",
+            "instructions": "Which colour is the picture?",
+            "options": [
+              {
+                "name": "red"
+              },
+              {
+                "name": "blue"
+              },
+              {
+                "name": "green"
+              }
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/decisions/err-provider-options-taken",
       "description": "provider_options that would change what the library wrote are refused before any call",
       "mode": "decide",
@@ -5111,6 +5165,61 @@
       }
     },
     {
+      "id": "wire/decisions/err-openrouter-parts-not-offered",
+      "description": "OpenRouter's decision route takes System One's body, so a state of parts is refused before any call",
+      "mode": "decide",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "cloudflare/clairic",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "colour",
+            "instructions": "Which colour is the picture?",
+            "options": [
+              {
+                "name": "red"
+              },
+              {
+                "name": "blue"
+              },
+              {
+                "name": "green"
+              }
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/decisions/absent-openai-compatible",
       "description": "The openai_compatible kind has no decisions, so its provider has no decider",
       "mode": "decide",
@@ -5959,6 +6068,803 @@
         "outcome": "error",
         "error": {
           "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/openai-image-part",
+      "description": "An image alone is a state of one part: one input_image part of a user message, base64 data as a data URL",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "colour",
+            "instructions": "Which colour is the picture?",
+            "options": [
+              {
+                "name": "red"
+              },
+              {
+                "name": "blue"
+              },
+              {
+                "name": "green"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "apple",
+            "instructions": "The text or data mentions an apple."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_image",
+                      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "choice",
+                  "name": "colour",
+                  "instructions": "Which colour is the picture?",
+                  "choices": [
+                    {
+                      "value": "red"
+                    },
+                    {
+                      "value": "blue"
+                    },
+                    {
+                      "value": "green"
+                    }
+                  ]
+                },
+                {
+                  "type": "predicate",
+                  "name": "apple",
+                  "instructions": "The text or data mentions an apple."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "choice",
+                  "name": "colour",
+                  "choice": "red",
+                  "probabilities": [
+                    {
+                      "value": "red",
+                      "probability": 1.0
+                    },
+                    {
+                      "value": "blue",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": "green",
+                      "probability": 0.0
+                    }
+                  ],
+                  "confidence": 1.0
+                },
+                {
+                  "type": "predicate",
+                  "name": "apple",
+                  "probability": 0.01
+                }
+              ],
+              "usage": {
+                "input_tokens": 269,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 269
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "colour",
+              "choice": "red",
+              "probabilities": [
+                {
+                  "name": "red",
+                  "probability": 1.0
+                },
+                {
+                  "name": "blue",
+                  "probability": 0.0
+                },
+                {
+                  "name": "green",
+                  "probability": 0.0
+                }
+              ],
+              "confidence": 1.0
+            },
+            {
+              "kind": "yes_no",
+              "id": "apple",
+              "probability": 0.01
+            }
+          ],
+          "usage": {
+            "input_tokens": 269,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 269
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/openai-image-part-by-url",
+      "description": "An image by its address goes as that address: the library does not fetch it",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "url",
+                "url": "https://example.com/returns/4471.jpg"
+              }
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "subject",
+            "instructions": "What does the picture show?",
+            "options": [
+              {
+                "name": "logo"
+              },
+              {
+                "name": "tree"
+              },
+              {
+                "name": "car"
+              }
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_image",
+                      "image_url": "https://example.com/returns/4471.jpg"
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "choice",
+                  "name": "subject",
+                  "instructions": "What does the picture show?",
+                  "choices": [
+                    {
+                      "value": "logo"
+                    },
+                    {
+                      "value": "tree"
+                    },
+                    {
+                      "value": "car"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "choice",
+                  "name": "subject",
+                  "choice": "tree",
+                  "probabilities": [
+                    {
+                      "value": "logo",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": "tree",
+                      "probability": 1.0
+                    },
+                    {
+                      "value": "car",
+                      "probability": 0.0
+                    }
+                  ],
+                  "confidence": 1.0
+                }
+              ],
+              "usage": {
+                "input_tokens": 193,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 193
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "subject",
+              "choice": "tree",
+              "probabilities": [
+                {
+                  "name": "logo",
+                  "probability": 0.0
+                },
+                {
+                  "name": "tree",
+                  "probability": 1.0
+                },
+                {
+                  "name": "car",
+                  "probability": 0.0
+                }
+              ],
+              "confidence": 1.0
+            }
+          ],
+          "usage": {
+            "input_tokens": 193,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 193
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/openai-parts-in-order",
+      "description": "An image, a text and a JSON value are the parts of one user message, in the order given",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            },
+            {
+              "kind": "text",
+              "text": "Look."
+            },
+            {
+              "kind": "json",
+              "value": {
+                "fruit": "apple"
+              }
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "colour",
+            "instructions": "Which colour is the picture?",
+            "options": [
+              {
+                "name": "red"
+              },
+              {
+                "name": "blue"
+              },
+              {
+                "name": "green"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "apple",
+            "instructions": "The text or data mentions an apple."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_image",
+                      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                    },
+                    {
+                      "type": "input_text",
+                      "text": "Look."
+                    },
+                    {
+                      "type": "input_json",
+                      "data": {
+                        "fruit": "apple"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "choice",
+                  "name": "colour",
+                  "instructions": "Which colour is the picture?",
+                  "choices": [
+                    {
+                      "value": "red"
+                    },
+                    {
+                      "value": "blue"
+                    },
+                    {
+                      "value": "green"
+                    }
+                  ]
+                },
+                {
+                  "type": "predicate",
+                  "name": "apple",
+                  "instructions": "The text or data mentions an apple."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                {
+                  "type": "choice",
+                  "name": "colour",
+                  "choice": "red",
+                  "probabilities": [
+                    {
+                      "value": "red",
+                      "probability": 1.0
+                    },
+                    {
+                      "value": "blue",
+                      "probability": 0.0
+                    },
+                    {
+                      "value": "green",
+                      "probability": 0.0
+                    }
+                  ],
+                  "confidence": 1.0
+                },
+                {
+                  "type": "predicate",
+                  "name": "apple",
+                  "probability": 1.0
+                }
+              ],
+              "usage": {
+                "input_tokens": 275,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 275
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "decision_response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "choice",
+              "id": "colour",
+              "choice": "red",
+              "probabilities": [
+                {
+                  "name": "red",
+                  "probability": 1.0
+                },
+                {
+                  "name": "blue",
+                  "probability": 0.0
+                },
+                {
+                  "name": "green",
+                  "probability": 0.0
+                }
+              ],
+              "confidence": 1.0
+            },
+            {
+              "kind": "yes_no",
+              "id": "apple",
+              "probability": 1.0
+            }
+          ],
+          "usage": {
+            "input_tokens": 275,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 275
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-json-part-array-not-objects",
+      "description": "A json part follows OpenAI's rule for a JSON state: an array holding a number is refused before any call",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            },
+            {
+              "kind": "json",
+              "value": [
+                {
+                  "ticket_id": 4471
+                },
+                4472
+              ]
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "colour",
+            "instructions": "Which colour is the picture?",
+            "options": [
+              {
+                "name": "red"
+              },
+              {
+                "name": "blue"
+              },
+              {
+                "name": "green"
+              }
+            ]
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-image-bytes",
+      "description": "Image data OpenAI cannot read is its 400: status with its message",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "AAAA"
+              }
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "colour",
+            "instructions": "Which colour is the picture?",
+            "options": [
+              {
+                "name": "red"
+              },
+              {
+                "name": "blue"
+              },
+              {
+                "name": "green"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "apple",
+            "instructions": "The text or data mentions an apple."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_image",
+                      "image_url": "data:image/png;base64,AAAA"
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "choice",
+                  "name": "colour",
+                  "instructions": "Which colour is the picture?",
+                  "choices": [
+                    {
+                      "value": "red"
+                    },
+                    {
+                      "value": "blue"
+                    },
+                    {
+                      "value": "green"
+                    }
+                  ]
+                },
+                {
+                  "type": "predicate",
+                  "name": "apple",
+                  "instructions": "The text or data mentions an apple."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Invalid image data. Supply a supported image URL or base64 image data URL.",
+                "type": "invalid_request_error",
+                "param": "input[0].content[0].image_url",
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Invalid image data. Supply a supported image URL or base64 image data URL."
         }
       }
     },

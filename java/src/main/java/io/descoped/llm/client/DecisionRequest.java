@@ -68,8 +68,8 @@ public record DecisionRequest(
     }
 
     /**
-     * Strictly parses a request from JSON, refusing unknown fields in it, its state, a question
-     * and an option.
+     * Strictly parses a request from JSON, refusing unknown fields in it, its state, a part of
+     * the state, a question and an option.
      *
      * @param value JSON object
      * @return parsed request

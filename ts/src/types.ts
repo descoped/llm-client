@@ -998,7 +998,7 @@ const CONTENT_TOOL_RESULT_KEYS = new Set([
 const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted"]);
 const CONTENT_REDACTED_KEYS = new Set(["kind", "data"]);
 
-function parseMediaSource(value: unknown): MediaSource {
+export function parseMediaSource(value: unknown): MediaSource {
   const obj = assertObject(value, "MediaSource");
   const kind = requireString(obj, "kind", "MediaSource");
   switch (kind) {

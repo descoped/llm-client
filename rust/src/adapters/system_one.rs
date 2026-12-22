@@ -201,12 +201,14 @@ impl Decider for Connection {
     }
 }
 
-/// What the protocol can send: every question type, definitions of yes and no, a JSON state and a refusal.
+/// What the protocol can send: every question type, definitions of yes and no, a JSON state and a refusal, and no state
+/// made of parts.
 pub(crate) fn capabilities() -> DecisionCapabilities {
     DecisionCapabilities {
         question_types: QuestionType::ALL.into_iter().collect(),
         yes_no_definitions: true,
         state_json: true,
+        state_parts: false,
         refusal: true,
     }
 }
@@ -225,6 +227,11 @@ pub(crate) fn request_body(
     let state = match &request.state {
         DecisionState::Text { text } => Value::String(text.clone()),
         DecisionState::Json { value } => value.clone(),
+        DecisionState::Parts { .. } => {
+            return Err(LlmProviderError::internal(
+                "a state of parts passed the pre-flight of a wire that has no form for it",
+            ));
+        }
     };
     let mut body = json!({ "model": request.model, "state": state, "questions": questions });
     if let Some(provider) = provider {

@@ -509,13 +509,7 @@ public final class Preflight {
             case ContentBlock.Image(var source) -> {
                 requireUser(role);
                 switch (source) {
-                    case MediaSource.Base64(var mediaType, _) -> {
-                        if (!AdapterSupport.isImageType(mediaType)) {
-                            throw new LlmProviderError.Configuration(
-                                            "an image must have an image media type, such as image/png")
-                                    .toException();
-                        }
-                    }
+                    case MediaSource.Base64 _ -> AdapterSupport.checkImageSource(source);
                     case MediaSource.Url _ -> {
                         if (authMode == ProviderAuthMode.GCP_ADC) {
                             throw new LlmProviderError.Configuration(

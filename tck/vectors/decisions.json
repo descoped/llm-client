@@ -13,6 +13,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -72,6 +73,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -141,6 +143,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -206,6 +209,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -391,6 +395,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -581,6 +586,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -643,6 +649,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -705,6 +712,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -767,6 +775,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -829,6 +838,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -891,6 +901,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -920,6 +931,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -979,6 +991,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1041,6 +1054,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1103,6 +1117,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1165,6 +1180,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1227,6 +1243,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1289,6 +1306,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1351,6 +1369,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1410,6 +1429,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1472,6 +1492,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1533,6 +1554,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1593,6 +1615,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1656,6 +1679,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1719,6 +1743,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -1774,6 +1799,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -2588,6 +2614,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3408,6 +3435,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3466,6 +3494,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3527,6 +3556,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3586,6 +3616,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3646,6 +3677,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3712,6 +3744,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3782,6 +3815,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3844,6 +3878,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3902,6 +3937,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -3963,6 +3999,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -4012,6 +4049,7 @@
         ],
         "yes_no_definitions": false,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -4075,6 +4113,7 @@
         ],
         "yes_no_definitions": false,
         "state_json": true,
+        "state_parts": true,
         "refusal": true
       },
       "request": {
@@ -4134,6 +4173,7 @@
         ],
         "yes_no_definitions": true,
         "state_json": false,
+        "state_parts": true,
         "refusal": false
       },
       "request": {
@@ -4181,6 +4221,392 @@
       },
       "expected": {
         "ok": true
+      }
+    },
+    {
+      "id": "vectors/decisions/ok-parts-state",
+      "description": "A state of parts takes texts, JSON values and images, in any order and a kind more than once",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": true,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The photo shows the parcel as the customer got it."
+            },
+            {
+              "kind": "json",
+              "value": {
+                "order": 4471
+              }
+            },
+            {
+              "kind": "image",
+              "source": {
+                "kind": "url",
+                "url": "https://example.com/returns/4471.jpg"
+              }
+            },
+            {
+              "kind": "json",
+              "value": [
+                {
+                  "order": 4471
+                }
+              ]
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/decisions/ok-parts-json-64-levels",
+      "description": "The nesting of a json part is counted from its value: 64 levels are accepted",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": true,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            },
+            {
+              "kind": "json",
+              "value": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/decisions/err-parts-json-65-levels",
+      "description": "A json part follows the rules of a json state: nested 65 levels deep it is refused",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": true,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            },
+            {
+              "kind": "json",
+              "value": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-parts-json-scalar",
+      "description": "A json part follows the rules of a json state: a string is neither an object nor an array",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": true,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            },
+            {
+              "kind": "json",
+              "value": "damaged"
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-parts-empty",
+      "description": "A state of parts has at least one part",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": true,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": []
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-parts-blank-text",
+      "description": "A text part that is blank is refused beside a part that is not",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": true,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+              }
+            },
+            {
+              "kind": "text",
+              "text": " \n"
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-parts-image-media-type",
+      "description": "An image part keeps the rule of an image in a chat: base64 data whose media type is not an image type is refused",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": true,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "text",
+              "text": "The photo shows the parcel as the customer got it."
+            },
+            {
+              "kind": "image",
+              "source": {
+                "kind": "base64",
+                "media_type": "application/pdf",
+                "data": "JVBERi0xLjQK"
+              }
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-parts-not-offered",
+      "description": "A state of parts is refused where state_parts is false, also without an image: it is not rewritten",
+      "operation": "check_decision_request",
+      "capabilities": {
+        "question_types": [
+          "yes_no",
+          "choice",
+          "score"
+        ],
+        "yes_no_definitions": true,
+        "state_json": true,
+        "state_parts": false,
+        "refusal": true
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            {
+              "kind": "text",
+              "text": "The photo shows the parcel as the customer got it."
+            }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The parcel is damaged."
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "configuration"
+        }
       }
     },
     {

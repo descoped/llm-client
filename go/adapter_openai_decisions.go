@@ -21,13 +21,14 @@ const openAIDecisionOverContext = "decision input exceeds the token limit"
 // openAIDecider is what OpenAIResponsesProvider.Decider gives out: its calls go through the provider's connection.
 type openAIDecider struct{ p *OpenAIResponsesProvider }
 
-// Capabilities is every question type, with JSON states and refusals, and no definitions of yes and no, for which
-// OpenAI's predicate has no field.
+// Capabilities is every question type, with JSON states, states of parts and refusals, and no definitions of yes and
+// no, for which OpenAI's predicate has no field.
 func (openAIDecider) Capabilities() DecisionCapabilities {
 	return DecisionCapabilities{
 		QuestionTypes:    NewQuestionTypeSet(AllQuestionTypes()...),
 		YesNoDefinitions: false,
 		StateJSON:        true,
+		StateParts:       true,
 		Refusal:          true,
 	}
 }
@@ -84,25 +85,66 @@ func openAIDecisionBody(req DecisionRequest) ([]byte, error) {
 	return attemptBody(body, "OpenAI decision request")
 }
 
-// openAIDecisionInput is the state as input: the text, or a user message with one input_json part. OpenAI takes
-// JSON as an object or an array of objects, so an array that holds anything else is refused.
+// openAIDecisionInput is the state as input: the text, or a user message with the JSON value or the parts, in the
+// order given, as its content.
 func openAIDecisionInput(state DecisionState) (any, error) {
-	value, err := wireState(state)
+	switch s := state.(type) {
+	case TextState:
+		return s.Text, nil
+	case JSONState:
+		part, err := openAIJSONPart(s.Value)
+		if err != nil {
+			return nil, err
+		}
+		return openAIUserInput(part), nil
+	case PartsState:
+		content := make([]any, 0, len(s.Parts))
+		for _, part := range s.Parts {
+			wire, err := openAIStatePart(part)
+			if err != nil {
+				return nil, err
+			}
+			content = append(content, wire)
+		}
+		return openAIUserInput(content...), nil
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable decision state %T", state))
+}
+
+// openAIUserInput is the input of one user message with content as its parts.
+func openAIUserInput(content ...any) []any {
+	return []any{map[string]any{"role": "user", "content": content}}
+}
+
+// openAIStatePart is a part of a state as OpenAI takes it, by its type: input_text, input_json or input_image.
+func openAIStatePart(part StatePart) (map[string]any, error) {
+	switch p := part.(type) {
+	case TextPart:
+		return map[string]any{"type": "input_text", "text": p.Text}, nil
+	case JSONPart:
+		return openAIJSONPart(p.Value)
+	case ImagePart:
+		url, err := mediaURL(p.Source)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": "input_image", "image_url": url}, nil
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable state part %T", part))
+}
+
+// openAIJSONPart is JSON as an input_json part. OpenAI takes it as an object or an array of objects, so an array
+// that holds anything else is refused.
+func openAIJSONPart(value any) (map[string]any, error) {
+	plain, err := plainStateValue(value)
 	if err != nil {
 		return nil, err
 	}
-	switch v := value.(type) {
-	case string:
-		return v, nil
-	case []any:
-		if slices.ContainsFunc(v, func(item any) bool { _, isObject := item.(map[string]any); return !isObject }) {
-			return nil, NewConfigurationError("openai takes a JSON state as an object or an array of objects")
-		}
+	if items, ok := plain.([]any); ok &&
+		slices.ContainsFunc(items, func(item any) bool { _, isObject := item.(map[string]any); return !isObject }) {
+		return nil, NewConfigurationError("openai takes JSON in a state as an object or an array of objects")
 	}
-	return []any{map[string]any{
-		"role":    "user",
-		"content": []any{map[string]any{"type": "input_json", "data": value}},
-	}}, nil
+	return map[string]any{"type": "input_json", "data": plain}, nil
 }
 
 // openAIQuestion is a question as OpenAI takes it, by its type: predicate, choice or score.

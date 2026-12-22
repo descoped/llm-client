@@ -10,7 +10,7 @@ use descoped_llm_client::cassette::{
 use descoped_llm_client::credential::{ProviderAuthMode, ProviderCredential};
 use descoped_llm_client::decision::{
     Answer, DecisionCapabilities, DecisionRequest, DecisionResponse, DecisionState, Question,
-    QuestionType, check_decision_request, parse_decision,
+    QuestionType, StatePart, check_decision_request, parse_decision,
 };
 use descoped_llm_client::error::{
     AggregatorError, CoercionError, LlmProviderError, ModelRouteError, ProfileError,
@@ -27,8 +27,9 @@ use descoped_llm_client::schema::{
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
     ChatCapability, ContentBlock, EmbeddingRequest, FinishReason, ImageRequest, LlmRequest,
-    LlmResponse, Message, ModelInfo, ModelSpec, ProviderTool, ReasoningEffort, ResponseFormat,
-    SafetyCategory, SpeechChunk, SpeechRequest, StreamingChunk, ToolChoice, TranscriptionRequest,
+    LlmResponse, MediaSource, Message, ModelInfo, ModelSpec, ProviderTool, ReasoningEffort,
+    ResponseFormat, SafetyCategory, SpeechChunk, SpeechRequest, StreamingChunk, ToolChoice,
+    TranscriptionRequest,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -2721,9 +2722,25 @@ fn closed_vocabulary_exhaustive_canaries() {
             Question::YesNo { .. } | Question::Choice { .. } | Question::Score { .. } => {}
         }
     }
-    for s in [DecisionState::text("x"), DecisionState::json(json!({}))] {
+    let parts = [
+        StatePart::text("x"),
+        StatePart::json(json!({})),
+        StatePart::image(MediaSource::url("https://example.com/a.png")),
+    ];
+    for p in &parts {
+        match p {
+            StatePart::Text { .. } | StatePart::Json { .. } | StatePart::Image { .. } => {}
+        }
+    }
+    for s in [
+        DecisionState::text("x"),
+        DecisionState::json(json!({})),
+        DecisionState::parts(parts),
+    ] {
         match s {
-            DecisionState::Text { .. } | DecisionState::Json { .. } => {}
+            DecisionState::Text { .. }
+            | DecisionState::Json { .. }
+            | DecisionState::Parts { .. } => {}
         }
     }
     let answers: Vec<Answer> = serde_json::from_value(json!([

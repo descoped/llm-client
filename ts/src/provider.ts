@@ -26,6 +26,7 @@ import type {
   ProviderTool,
   StreamingChunk,
   ContentBlock,
+  MediaSource,
   Message,
   Role,
 } from "./types.js";
@@ -972,6 +973,26 @@ function checkMedia(
   checkMediaSource(kind, authMode, block);
 }
 
+/**
+ * Refuses an image's data whose media type is not an image type (§2.5, step 9): the rule every image a model reads
+ * keeps, in a chat and in the state of a decision.
+ */
+export function checkImageSource(source: MediaSource): void {
+  switch (source.kind) {
+    case "base64":
+      if (!IMAGE_TYPE.test(source.media_type)) {
+        throw LlmClientError.configuration(
+          "an image must have an image media type, such as image/png",
+        );
+      }
+      return;
+    case "url":
+      return;
+    default:
+      assertNever(source, "unhandled MediaSource");
+  }
+}
+
 /** An image's or document's source: its media type as data, and whether this provider takes it by URL. */
 function checkMediaSource(
   kind: ProviderKind,
@@ -984,10 +1005,8 @@ function checkMediaSource(
       if (block.kind === "document" && source.media_type !== "application/pdf") {
         throw LlmClientError.configuration("a document must have the media type application/pdf");
       }
-      if (block.kind === "image" && !IMAGE_TYPE.test(source.media_type)) {
-        throw LlmClientError.configuration(
-          "an image must have an image media type, such as image/png",
-        );
+      if (block.kind === "image") {
+        checkImageSource(source);
       }
       break;
     case "url":

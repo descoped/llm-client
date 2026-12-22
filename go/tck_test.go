@@ -2491,8 +2491,15 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		OperationDispatch, OperationDispatchStream, OperationListModels, OperationEmbed, OperationTranscribe,
 		OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream, OperationDecide)
 
+	parts := []StatePart{
+		TextPart{Text: "x"},
+		JSONPart{Value: map[string]any{}},
+		ImagePart{Source: URLSource{URL: "https://example.com/a.png"}},
+	}
+	requireCanaryHandlesVariants[StatePart](t, "StatePart", parts, TextPart{}, JSONPart{}, ImagePart{})
 	requireCanaryHandlesVariants[DecisionState](t, "DecisionState",
-		[]DecisionState{TextState{Text: "x"}, JSONState{Value: map[string]any{}}}, TextState{}, JSONState{})
+		[]DecisionState{TextState{Text: "x"}, JSONState{Value: map[string]any{}}, PartsState{Parts: parts}},
+		TextState{}, JSONState{}, PartsState{})
 	requireCanaryHandlesVariants[Question](t, "Question",
 		[]Question{
 			YesNoQuestion{ID: "a", Instructions: "x"},

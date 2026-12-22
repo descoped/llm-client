@@ -27,10 +27,12 @@ import {
 import { errorText, systemOneBody } from "../src/adapters/system_one.js";
 import { openRouterErrorMessage } from "../src/adapters/openai_chat.js";
 
-const ALL: DecisionCapabilities = {
+/** What a `system_one` or an `openrouter` decider can send. */
+const SYSTEM_ONE: DecisionCapabilities = {
   question_types: new Set(["yes_no", "choice", "score"]),
   yes_no_definitions: true,
   state_json: true,
+  state_parts: false,
   refusal: true,
 };
 
@@ -146,10 +148,29 @@ describe("checkDecisionRequest", () => {
   it("refuses a JSON state that holds a number JSON cannot carry", () => {
     for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
-        refusal(() => checkDecisionRequest({ ...base, state: { kind: "json", value: [value] } }, ALL))
+        refusal(() => checkDecisionRequest({ ...base, state: { kind: "json", value: [value] } }, SYSTEM_ONE))
           .message,
       ).toContain("not finite");
     }
+  });
+
+  it("refuses a JSON part that holds a number JSON cannot carry", () => {
+    const state: DecisionRequest["state"] = {
+      kind: "parts",
+      parts: [{ kind: "json", value: { a: Number.NaN } }],
+    };
+    expect(
+      refusal(() => checkDecisionRequest({ ...base, state }, { ...SYSTEM_ONE, state_parts: true })).message,
+    ).toContain("not finite");
+  });
+
+  it("checks a state of parts before it refuses it as not offered", () => {
+    const check = (state: DecisionRequest["state"]): string =>
+      refusal(() => checkDecisionRequest({ ...base, state }, SYSTEM_ONE)).message;
+    expect(check({ kind: "parts", parts: [] })).toContain("at least one part");
+    expect(check({ kind: "parts", parts: [{ kind: "text", text: "x" }] })).toContain(
+      "no state made of parts",
+    );
   });
 
   it("walks a deep state without recursion", () => {
@@ -158,11 +179,11 @@ describe("checkDecisionRequest", () => {
       deep = [deep];
     }
     const request = parseDecisionRequest({ ...base, state: { kind: "json", value: deep } });
-    expect(refusal(() => checkDecisionRequest(request, ALL)).message).toContain("64 levels");
+    expect(refusal(() => checkDecisionRequest(request, SYSTEM_ONE)).message).toContain("64 levels");
   });
 
   it("checks the structure before the capabilities", () => {
-    const none: DecisionCapabilities = { ...ALL, question_types: new Set() };
+    const none: DecisionCapabilities = { ...SYSTEM_ONE, question_types: new Set() };
     const bad = { ...base, questions: [{ kind: "yes_no" as const, id: "a b", instructions: "x" }] };
     expect(refusal(() => checkDecisionRequest(bad, none)).message).toContain("question id");
     expect(refusal(() => checkDecisionRequest(base, none)).message).toContain("no yes_no questions");
@@ -259,7 +280,7 @@ describe("a system_one provider", () => {
     expect(provider.transcriber).toBeUndefined();
     expect(provider.imageGenerator).toBeUndefined();
     expect(provider.speechGenerator).toBeUndefined();
-    expect(provider.decider?.capabilities()).toEqual(ALL);
+    expect(provider.decider?.capabilities()).toEqual(SYSTEM_ONE);
   });
 
   it("refuses a gcp_adc credential without showing its token", () => {
@@ -350,7 +371,7 @@ describe("an openrouter provider", () => {
   it("gives out a decider beside its chat; an openai_compatible provider gives out none", () => {
     using provider = openrouter("sk-or-canary");
     expect(provider.chat).toBeDefined();
-    expect(provider.decider?.capabilities()).toEqual(ALL);
+    expect(provider.decider?.capabilities()).toEqual(SYSTEM_ONE);
     using compatible = openaiCompatible("http://127.0.0.1:8080");
     expect(compatible.chat).toBeDefined();
     expect(compatible.decider).toBeUndefined();
@@ -439,7 +460,11 @@ describe("an openai provider", () => {
   it("gives out a decider beside its chat, without definitions of yes and no", () => {
     using provider = openai("sk-decide");
     expect(provider.chat).toBeDefined();
-    expect(provider.decider?.capabilities()).toEqual({ ...ALL, yes_no_definitions: false });
+    expect(provider.decider?.capabilities()).toEqual({
+      ...SYSTEM_ONE,
+      yes_no_definitions: false,
+      state_parts: true,
+    });
   });
 
   it("reads an option named __proto__ as a name of its own", () => {
