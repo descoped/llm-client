@@ -139,7 +139,7 @@ class HttpSpeechGenerator(SpeechGenerator):
             ),
             lambda resp: connection.classify_error(resp, req.model),
         )
-        answer_type = head.response.headers.get("content-type")
+        answer_type = head.content_type
         decoder = streaming.decoder(answer_type, req)
         if decoder is None:
 

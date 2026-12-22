@@ -81,43 +81,44 @@ MAX_MODEL_LIST_PAGES: int = 20
 
 
 class CancellationToken:
-    """Thread-safe cooperative cancellation token backed by asyncio.Event."""
+    """Thread-safe cooperative cancellation token: ``cancel`` wakes every waiter, whatever event
+    loop it waits in."""
 
-    __slots__ = ("_cancelled", "_event", "_lock", "_loop")
+    __slots__ = ("_cancelled", "_events", "_lock")
 
     def __init__(self) -> None:
         self._cancelled: bool = False
-        self._event: asyncio.Event | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
+        #: The event of each loop a waiter has waited in.
+        self._events: dict[asyncio.AbstractEventLoop, asyncio.Event] = {}
         self._lock: threading.Lock = threading.Lock()
 
     def _get_event(self) -> asyncio.Event:
         loop = asyncio.get_running_loop()
+        # Under the lock that sets the flag, so that no event is made between the flag and the wake.
         with self._lock:
-            if self._event is None or self._loop is not loop:
-                self._loop = loop
-                self._event = asyncio.Event()
+            event = self._events.get(loop)
+            if event is None:
+                for ended in [known for known in self._events if known.is_closed()]:
+                    del self._events[ended]
+                event = self._events[loop] = asyncio.Event()
                 if self._cancelled:
-                    self._event.set()
-            return self._event
+                    event.set()
+            return event
 
     def cancel(self) -> None:
-        with self._lock:
-            self._cancelled = True
-            event = self._event
-            loop = self._loop
-        if event is None:
-            return
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
             running = None
-        if loop is not None and running is not loop:
-            if not loop.is_closed():
-                with contextlib.suppress(RuntimeError):
-                    loop.call_soon_threadsafe(event.set)
-        else:
-            event.set()
+        with self._lock:
+            self._cancelled = True
+            for loop, event in self._events.items():
+                if loop is running:
+                    event.set()
+                else:
+                    # A loop that is closed has no waiter left.
+                    with contextlib.suppress(RuntimeError):
+                        loop.call_soon_threadsafe(event.set)
 
     @property
     def is_cancelled(self) -> bool:

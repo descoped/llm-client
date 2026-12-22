@@ -5,6 +5,7 @@ import {
   CallSpec,
   type ErrorResponse,
   type HttpEgress,
+  firstHeader,
   type OutboundRequest,
   type StreamDecoder,
 } from "../egress.js";
@@ -89,7 +90,7 @@ export class HttpSpeechGenerator implements SpeechGenerator {
       requestBuilder(connection, request, true),
       (resp) => connection.classifyError(resp, request.model),
     );
-    const contentType = head.response.headers.get("content-type");
+    const contentType = firstHeader(head.response.headers, "content-type");
     const decoder = connection.decoder(contentType, request);
     if (decoder === undefined) {
       throw await egress.refuseStream(signal, call, head, (raw) => {

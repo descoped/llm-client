@@ -63,6 +63,56 @@
       }
     },
     {
+      "id": "wire/list-models/err-content-encoded",
+      "description": "A 200 with Content-Encoding: gzip, although identity was requested, is parse on this operation too",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-models",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "content-encoding": "gzip"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "gpt-6-luna",
+                  "object": "model"
+                },
+                {
+                  "id": "gpt-6.2-sol",
+                  "object": "model"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/list-models/openai-compat-loopback-keyless",
       "description": "Keyless loopback openai_compatible calls GET /v1/models with no Authorization header",
       "mode": "list_models",
@@ -688,6 +738,109 @@
             "status": 200,
             "headers": {
               "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-sonnet-4-6",
+                  "display_name": "Claude Sonnet 4.6"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude/next+1"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "claude/next+1"
+            },
+            "required_headers": {
+              "authorization": "Bearer ant-oauth-tok",
+              "anthropic-version": "2023-06-01",
+              "anthropic-beta": "oauth-2025-04-20"
+            },
+            "forbidden_headers": [
+              "x-api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-haiku-4-5",
+                  "display_name": "Claude Haiku 4.5"
+                }
+              ],
+              "has_more": false,
+              "last_id": "claude-haiku-4-5"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "claude-sonnet-4-6",
+            "display_name": "Claude Sonnet 4.6",
+            "context_window": null,
+            "max_output": null
+          },
+          {
+            "id": "claude-haiku-4-5",
+            "display_name": "Claude Haiku 4.5",
+            "context_window": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/cookies-are-not-sent-back",
+      "description": "Cookies the first page sets are not sent with the request for the second",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-models",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "oauth_bearer",
+        "token": "ant-oauth-tok"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            },
+            "required_headers": {
+              "authorization": "Bearer ant-oauth-tok",
+              "anthropic-version": "2023-06-01",
+              "anthropic-beta": "oauth-2025-04-20"
+            },
+            "forbidden_headers": [
+              "x-api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "set-cookie": [
+                "route=a1; Path=/",
+                "__cf_bm=b2; Path=/; HttpOnly"
+              ]
             },
             "body_json": {
               "data": [

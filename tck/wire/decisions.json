@@ -239,6 +239,169 @@
       }
     },
     {
+      "id": "wire/decisions/err-content-encoded",
+      "description": "A 200 with Content-Encoding: gzip, although identity was requested, is parse on this operation too",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone",
+            "required_headers": {
+              "authorization": "Bearer ts-tck-key",
+              "content-type": "application/json"
+            },
+            "body": {
+              "model": "laya",
+              "state": "A customer writes: my parcel never arrived and I want my money back.",
+              "questions": {
+                "topic": {
+                  "type": "choice",
+                  "instructions": "What is the message about?",
+                  "criteria": {
+                    "delivery": "Shipping and delivery",
+                    "billing": null,
+                    "other": null
+                  }
+                },
+                "refund": {
+                  "type": "noul",
+                  "instructions": "Does the customer ask for a refund?"
+                },
+                "urgency": {
+                  "type": "score",
+                  "instructions": "How urgent is the message?",
+                  "criteria": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                }
+              }
+            },
+            "key_order": {
+              "questions": [
+                "topic",
+                "refund",
+                "urgency"
+              ],
+              "questions.topic.criteria": [
+                "delivery",
+                "billing",
+                "other"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-typesafe-request-id": "req_ts_1",
+              "content-encoding": "gzip"
+            },
+            "body_json": {
+              "model": "laya-2",
+              "answers": {
+                "refund": {
+                  "type": "noul",
+                  "noul": 0.875,
+                  "confidence": 0.75
+                },
+                "topic": {
+                  "type": "choice",
+                  "choice": "delivery",
+                  "probabilities": {
+                    "delivery": 0.75,
+                    "billing": 0.125,
+                    "other": 0.125
+                  },
+                  "confidence": 0.5
+                },
+                "urgency": {
+                  "type": "score",
+                  "score": 1.25,
+                  "legend": {
+                    "0": "low",
+                    "1": "medium",
+                    "2": "high"
+                  },
+                  "probabilities": {
+                    "0": 0.125,
+                    "1": 0.5,
+                    "2": 0.375
+                  },
+                  "confidence": 0.25
+                }
+              },
+              "usage": {
+                "input_tokens": 120,
+                "output_tokens": 3,
+                "input_tokens_details": {
+                  "cached_tokens": 64
+                },
+                "cost": 0.00017505
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/decisions/names-that-are-numbers",
       "description": "Ids and options whose names are numbers are sent in the order given too, not in the order of the numbers",
       "mode": "decide",

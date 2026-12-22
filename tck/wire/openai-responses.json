@@ -5045,6 +5045,74 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-stream-error-body-after-late-head",
+      "description": "awaiting_response bounds a stream attempt as a whole: the body of an error whose head came late gets what is left of it, not the whole time again",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "awaiting_response_ms": 1000
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "text/plain"
+            },
+            "stream_chunks": [
+              {
+                "data": "Unauthorized"
+              },
+              {
+                "delay_ms": 700,
+                "data": " request"
+              }
+            ],
+            "delay_headers_ms": 700
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "Unauthorized"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/retry-429-body-cut-off",
       "description": "A 429 whose body breaks off is still a rate limit, which RateLimitRetry sends again after its Retry-After",
       "mode": "unary",
@@ -5760,6 +5828,75 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-429-body-content-encoded",
+      "description": "A 429 with a content coding is a rate limit with the hint of its headers: the quota code in its body is not read",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "7",
+              "content-encoding": "gzip"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "insufficient_quota",
+                "code": "insufficient_quota"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 7
+        }
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "none"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/default-policy-does-not-retry-503",
       "description": "The default RateLimitRetry returns a 503 as transient after one attempt, even with Retry-After",
       "mode": "unary",
@@ -6044,6 +6181,94 @@
               "operation": "dispatch",
               "attempt": 1,
               "http_status": 429
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-429-repeated-headers",
+      "description": "A header sent more than once: the first Retry-After is the delay hint, and the observer gets the values joined in order",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "none"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": [
+                "3",
+                "60"
+              ],
+              "x-request-id": [
+                "req-a",
+                "req-b"
+              ]
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 3
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "safe_headers": {
+                "retry-after": "3, 60",
+                "x-request-id": "req-a, req-b"
+              }
             }
           ]
         }
