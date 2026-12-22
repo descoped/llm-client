@@ -23,8 +23,8 @@ flowchart LR
 
 1. Update [`spec/v0.3.md`](../../spec/v0.3.md) and any affected schema under `spec/schemas/`. See
    [Specification](specification.md) for the contract structure and schema layout.
-2. Add or update fixtures under `tck/vectors/` or `tck/wire/` and register new cases in `tck/manifest.json`. See
-   [TCK](tck.md) for pure vectors, loopback scenarios, and parity reports.
+2. Add or update fixtures under `tck/vectors/` or `tck/wire/`, register new cases in `tck/manifest.json`, and name them
+   under their rule in `tck/rules.json`. See [TCK](tck.md) for pure vectors, loopback scenarios, and parity reports.
 3. Implement the change in `rust/` first until `just tck-rust` passes at full manifest parity.
 4. Port the change to `ts/`, `python/`, `java/`, and `go/` until every language passes its TCK target. See
    [Wire adapters](wire-adapters.md) when modifying vendor request or response mappings.

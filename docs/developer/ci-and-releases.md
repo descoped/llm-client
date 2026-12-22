@@ -15,14 +15,15 @@ across every implementation, see [Changing behaviour](changing-behaviour.md).
 
 The main workflow in `.github/workflows/ci.yml` runs on manual dispatch and on pushes or pull requests targeting `main`
 that touch `spec/schemas/**`, `tck/**`, `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`, `otel/**`, or
-`.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `rust/README.md`, `ts/README.md`, and
-`python/README.md` (read directly by their quickstart tests). Changes limited to other Markdown files, `docs/**`,
-`site/**`, `.github/renovate.json`, or `justfile` skip `ci.yml` completely.
+`.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `spec/v0.3.md` (mapped to its cases by
+`tck/rules.json`), `rust/README.md`, `ts/README.md`, and `python/README.md` (read directly by their quickstart tests).
+Changes limited to other Markdown files, `docs/**`, `site/**`, `.github/renovate.json`, or `justfile` skip `ci.yml`
+completely.
 
 The `changes` job inspects the diff and enables only affected targets. A single-language change (or an edit to
-`rust/README.md`, `ts/README.md`, or `python/README.md`) runs that language's matrix alone, while
-changes to `spec/schemas/**`, `tck/**` (except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and
-every implementation. Each OpenTelemetry package under `otel/` has its own job triggered by changes to that package, its
+`rust/README.md`, `ts/README.md`, or `python/README.md`) runs that language's matrix alone, and a change to
+`spec/v0.3.md` runs `tck` alone. Changes to `spec/schemas/**`, `tck/**` (except `*.md`), `.github/workflows/ci.yml`, or
+manual dispatch enable `tck` and every implementation. Each OpenTelemetry package under `otel/` has its own job triggered by changes to that package, its
 client, or `otel/vectors.json`.
 
 Pull requests diff against their base branch. Pushes to `main` diff from the head commit of the last successful

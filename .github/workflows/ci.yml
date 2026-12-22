@@ -15,6 +15,7 @@ on:
       - 'otel/**'
       - '.github/workflows/ci.yml'
       - '!**/*.md'
+      - 'spec/v0.3.md'
       - 'rust/README.md'
       - 'ts/README.md'
       - 'python/README.md'
@@ -32,6 +33,7 @@ on:
       - 'otel/**'
       - '.github/workflows/ci.yml'
       - '!**/*.md'
+      - 'spec/v0.3.md'
       - 'rust/README.md'
       - 'ts/README.md'
       - 'python/README.md'
@@ -138,6 +140,7 @@ jobs:
                 rust/README.md) rust=true ;;
                 ts/README.md) ts=true ;;
                 python/README.md) python=true ;;
+                spec/v0.3.md) tck=true ;;
                 *.md) ;;
                 spec/schemas/*|tck/*|.github/workflows/ci.yml) run_all ;;
                 # An OpenTelemetry package is tested against the client in this repository.

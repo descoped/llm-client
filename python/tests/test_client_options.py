@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import socket
 from typing import Any
 
 import pytest
@@ -12,13 +13,18 @@ from descoped_llm_client import (
     ApiKeyCredential,
     ClientOptions,
     LlmProviderError,
+    LlmRequest,
+    Message,
     ProfileError,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
     RateLimitRetry,
     ResilientRetry,
+    UpstreamTimeoutErrorDetail,
+    UpstreamTimeoutPhase,
     create_provider,
+    openai_compatible,
 )
 from descoped_llm_client.adapters._call_body import form_call_body
 from descoped_llm_client.error import ConfigurationErrorDetail, InsecureBaseUrlErrorDetail
@@ -228,3 +234,22 @@ def test_every_form_has_a_random_boundary() -> None:
     assert len(one) >= 32
     assert one.isascii()
     assert one.isalnum()
+
+
+async def test_connect_timeout_ends_a_stalled_handshake() -> None:
+    """A server that takes the connection and never answers the TLS handshake (spec §6.1)."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        base_url = f"https://127.0.0.1:{server.getsockname()[1]}"
+        options = ClientOptions(connect_timeout=0.1)
+        async with openai_compatible(base_url, "k", options) as provider:
+            chat = provider.chat()
+            assert chat is not None
+            request = LlmRequest("m", [Message.user("hi")], 16)
+            with pytest.raises(LlmProviderError) as unary:
+                await chat.dispatch(request)
+            with pytest.raises(LlmProviderError) as stream:
+                async for _ in await chat.dispatch_stream(request):
+                    pass
+    phase = UpstreamTimeoutPhase
+    assert unary.value.detail == UpstreamTimeoutErrorDetail(phase.REQUEST_DEADLINE)
+    assert stream.value.detail == UpstreamTimeoutErrorDetail(phase.AWAITING_RESPONSE)
