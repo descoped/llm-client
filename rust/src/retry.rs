@@ -61,6 +61,11 @@ pub enum RetrySource {
     Backoff,
 }
 
+closed_names!(RetrySource, "retry source", {
+    RetryAfter => "retry_after",
+    Backoff => "backoff",
+});
+
 /// A policy's answer. A `Retry` delay that is not a whole number of milliseconds ends the call
 /// with `LlmProviderError::Internal` (spec §6.2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

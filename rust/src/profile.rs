@@ -18,16 +18,16 @@ pub enum ProviderKind {
     SystemOne,
 }
 
-impl ProviderKind {
-    pub const ALL: [ProviderKind; 6] = [
-        ProviderKind::Openai,
-        ProviderKind::OpenaiCompatible,
-        ProviderKind::Gemini,
-        ProviderKind::Anthropic,
-        ProviderKind::Openrouter,
-        ProviderKind::SystemOne,
-    ];
+closed_names!(ProviderKind, "provider kind", {
+    Openai => "openai",
+    OpenaiCompatible => "openai_compatible",
+    Gemini => "gemini",
+    Anthropic => "anthropic",
+    Openrouter => "openrouter",
+    SystemOne => "system_one",
+});
 
+impl ProviderKind {
     pub fn catalog_provider(self) -> &'static str {
         match self {
             Self::Openai | Self::OpenaiCompatible => "openai",
@@ -48,14 +48,10 @@ pub enum ReasoningField {
     Reasoning,
 }
 
-impl ReasoningField {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ReasoningContent => "reasoning_content",
-            Self::Reasoning => "reasoning",
-        }
-    }
-}
+closed_names!(ReasoningField, "reasoning field", {
+    ReasoningContent => "reasoning_content",
+    Reasoning => "reasoning",
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderProfileParams {

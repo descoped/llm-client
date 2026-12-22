@@ -1,6 +1,6 @@
 import type { ProviderCredential } from "./credential.js";
 import { LlmClientError } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import { isProviderKind, type ProviderKind } from "./profile.js";
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -12,7 +12,7 @@ export type JsonArray = readonly JsonValue[];
 
 export type Role = "system" | "user" | "assistant";
 
-export const ALL_ROLES: readonly Role[] = ["system", "user", "assistant"] as const;
+export const ALL_ROLES = allOf<Role>({ system: true, user: true, assistant: true });
 
 /**
  * Where the bytes of an image or a document come from: the bytes in standard base64 with padding
@@ -326,11 +326,7 @@ export type ProviderTool =
 /** The screen the caller has for the model. */
 export type ComputerEnvironment = "browser" | "mobile" | "desktop";
 
-export const ALL_COMPUTER_ENVIRONMENTS: readonly ComputerEnvironment[] = [
-  "browser",
-  "mobile",
-  "desktop",
-] as const;
+export const ALL_COMPUTER_ENVIRONMENTS = allOf<ComputerEnvironment>({ browser: true, mobile: true, desktop: true });
 
 /** Gives the model the provider's own actions on a screen. The caller carries them out. */
 export interface ComputerUse {
@@ -357,15 +353,15 @@ export interface Sampling {
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export const ALL_REASONING_EFFORTS: readonly ReasoningEffort[] = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+export const ALL_REASONING_EFFORTS = allOf<ReasoningEffort>({
+  none: true,
+  minimal: true,
+  low: true,
+  medium: true,
+  high: true,
+  xhigh: true,
+  max: true,
+});
 
 export interface LlmRequest {
   readonly model: string;
@@ -764,19 +760,19 @@ export type ChatCapability =
   | "tool_search"
   | "computer_use";
 
-export const ALL_CHAT_CAPABILITIES: readonly ChatCapability[] = [
-  "streaming",
-  "tool_use",
-  "structured_outputs",
-  "prompt_caching",
-  "web_search",
-  "web_fetch",
-  "code_execution",
-  "file_search",
-  "mcp",
-  "tool_search",
-  "computer_use",
-] as const;
+export const ALL_CHAT_CAPABILITIES = allOf<ChatCapability>({
+  streaming: true,
+  tool_use: true,
+  structured_outputs: true,
+  prompt_caching: true,
+  web_search: true,
+  web_fetch: true,
+  code_execution: true,
+  file_search: true,
+  mcp: true,
+  tool_search: true,
+  computer_use: true,
+});
 
 export interface ModelSpec {
   readonly provider: string;
@@ -1732,7 +1728,11 @@ export interface ImageSize {
 
 export type ImageBackground = "opaque" | "transparent";
 
+export const ALL_IMAGE_BACKGROUNDS = allOf<ImageBackground>({ opaque: true, transparent: true });
+
 export type ImageFormat = "png" | "jpeg" | "webp";
+
+export const ALL_IMAGE_FORMATS = allOf<ImageFormat>({ png: true, jpeg: true, webp: true });
 
 /** An image to make or to change with `ImageGenerator.generateImage` (`spec/v0.3.md` §7.4). */
 export interface ImageRequest {
@@ -1795,8 +1795,6 @@ const IMAGE_REQUEST_KEYS = new Set([
   "provider_options",
 ]);
 const IMAGE_SIZE_KEYS = new Set(["width", "height"]);
-const IMAGE_BACKGROUNDS = ["opaque", "transparent"] as const satisfies readonly ImageBackground[];
-const IMAGE_FORMATS = ["png", "jpeg", "webp"] as const satisfies readonly ImageFormat[];
 
 function parseImageSize(value: unknown): ImageSize {
   const label = "ImageSize";
@@ -1831,8 +1829,8 @@ export function parseImageRequest(value: unknown): ImageRequest {
     throw LlmClientError.configuration("ImageRequest.images must be an array");
   }
   const size = obj["size"];
-  const background = oneOf("background", IMAGE_BACKGROUNDS);
-  const output_format = oneOf("output_format", IMAGE_FORMATS);
+  const background = oneOf("background", ALL_IMAGE_BACKGROUNDS);
+  const output_format = oneOf("output_format", ALL_IMAGE_FORMATS);
   const count = optionalNonNegInt(obj, "count", label);
   const seed = optionalNonNegInt(obj, "seed", label);
   return {
@@ -1853,6 +1851,8 @@ export function parseImageRequest(value: unknown): ImageRequest {
 
 /** The audio format of a speech request; `pcm` is 16-bit samples without a header. */
 export type SpeechFormat = "wav" | "pcm" | "mp3";
+
+export const ALL_SPEECH_FORMATS = allOf<SpeechFormat>({ wav: true, pcm: true, mp3: true });
 
 /** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.3.md` §7.5). */
 export interface SpeechRequest {
@@ -1915,16 +1915,15 @@ const SPEECH_REQUEST_KEYS = new Set([
   "speed",
   "provider_options",
 ]);
-const SPEECH_FORMATS = ["wav", "pcm", "mp3"] as const satisfies readonly SpeechFormat[];
 
 export function parseSpeechRequest(value: unknown): SpeechRequest {
   const label = "SpeechRequest";
   const obj = assertObject(value, label);
   rejectUnknownKeys(obj, SPEECH_REQUEST_KEYS, label);
   const found = requireString(obj, "format", label);
-  const format = SPEECH_FORMATS.find((name) => name === found);
+  const format = ALL_SPEECH_FORMATS.find((name) => name === found);
   if (format === undefined) {
-    throw LlmClientError.configuration(`${label}.format must be one of ${SPEECH_FORMATS.join(", ")}`);
+    throw LlmClientError.configuration(`${label}.format must be one of ${ALL_SPEECH_FORMATS.join(", ")}`);
   }
   const voice = optionalString(obj, "voice", label);
   const instructions = optionalString(obj, "instructions", label);

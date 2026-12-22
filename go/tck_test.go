@@ -2552,6 +2552,9 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax)
 	requireCanaryHandles(t, "ComputerEnvironment", AllComputerEnvironments(),
 		ComputerEnvironmentBrowser, ComputerEnvironmentMobile, ComputerEnvironmentDesktop)
+	requireCanaryHandles(t, "ImageBackground", AllImageBackgrounds(), ImageBackgroundOpaque, ImageBackgroundTransparent)
+	requireCanaryHandles(t, "ImageFormat", AllImageFormats(), ImageFormatPNG, ImageFormatJPEG, ImageFormatWebP)
+	requireCanaryHandles(t, "SpeechFormat", AllSpeechFormats(), SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3)
 	requireCanaryHandles(t, "ReasoningField", AllReasoningFields(), ReasoningFieldReasoningContent, ReasoningFieldReasoning)
 	requireCanaryHandles(t, "ChatCapability", AllChatCapabilities(),
 		CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityPromptCaching,

@@ -36,6 +36,19 @@ OpenRouter also takes a limit in tokens in place of an effort level. Send it wit
 [`provider_options`](requests.md#provider-options), as `{"reasoning": {"max_tokens": 2000}}`, and leave `reasoning`
 unset: OpenRouter answers `400` to a request that has both.
 
+## Reasoning is paid from `max_tokens`
+
+`max_tokens` limits reasoning and answer together: the vendors count reasoning tokens as output, also when the response
+does not show them. A limit sized for the answer alone can be used up while the model still reasons. The response then
+ends with the finish reason `max_tokens` and holds little or no text, and the tokens are billed.
+
+- Set `max_tokens` well above the length of the answer when the model reasons. OpenAI advises at least 25,000 tokens
+  while you find out what a task needs. The limit is a ceiling, and only generated tokens are billed.
+- Check `finish_reason` before you read the answer. JSON cut off at the limit does not parse.
+- A model can reason when `reasoning` is unset, because the vendor's default applies. Lower the effort, or use `none`
+  where the model takes it, to spend less.
+- `usage.output_tokens` includes the reasoning, so it shows what a call used of its limit.
+
 ## Thinking blocks in responses
 
 Reasoning output is represented by dedicated `ContentBlock` variants alongside `text` and `tool_use` blocks. See
@@ -121,7 +134,7 @@ async def main() -> None:
             LlmRequest(
                 model="claude-opus-4-8",
                 messages=messages,
-                max_tokens=1024,
+                max_tokens=16000,
                 reasoning=ReasoningEffort.MEDIUM,
             )
         )
@@ -133,7 +146,7 @@ async def main() -> None:
             LlmRequest(
                 model="claude-opus-4-8",
                 messages=messages,
-                max_tokens=1024,
+                max_tokens=16000,
                 reasoning=ReasoningEffort.MEDIUM,
             )
         )

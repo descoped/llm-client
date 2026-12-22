@@ -58,6 +58,18 @@ default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
 | Auth mode projection | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` |
 | Secret storage backend | `Drop` zeroization | `Uint8Array` zeroed on `close` | `bytearray` zeroed on `close` | `SecretStorage` (`HEAP`, `SAFE_BUFFERS`) | `[]byte` cleared on `Close` |
 
+## Closed vocabularies by name
+
+Every closed vocabulary has a name for each value, the same in configuration, in JSON and in every language. The table
+shows `ReasoningEffort`. Every vocabulary that a caller sets a value from, such as `ProviderKind` and `ImageFormat`, has
+the same in Rust, Python, Java and Go. In TypeScript they are string unions with an `ALL_` list each.
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Read a name | `"high".parse::<ReasoningEffort>()` | `parseReasoningEffort("high")` | `ReasoningEffort("high")` | `ReasoningEffort.fromWireValue("high")` | `ReasoningEffort("high")`, then `IsValid()` |
+| Name of a value | `effort.as_str()` | The value itself | `effort.value` | `effort.wireValue()` | `string(effort)` |
+| List of values | `ReasoningEffort::ALL` | `ALL_REASONING_EFFORTS` | `list(ReasoningEffort)` | `ReasoningEffort.values()` | `AllReasoningEfforts()` |
+
 ## Core call interface
 
 Rust releases HTTP pools and zeroizes secrets automatically on `Drop`. TypeScript, Python, Java, and Go expose explicit

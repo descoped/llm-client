@@ -1,6 +1,6 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { ProfileValidationError } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import { isAsciiOrPunycode } from "./punycode.js";
 import { isPlainObject } from "./types.js";
 
@@ -19,14 +19,14 @@ export type ProviderKind =
   /** TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6): decisions and no chat. */
   | "system_one";
 
-export const ALL_PROVIDER_KINDS: readonly ProviderKind[] = [
-  "openai",
-  "openai_compatible",
-  "gemini",
-  "anthropic",
-  "openrouter",
-  "system_one",
-] as const;
+export const ALL_PROVIDER_KINDS = allOf<ProviderKind>({
+  openai: true,
+  openai_compatible: true,
+  gemini: true,
+  anthropic: true,
+  openrouter: true,
+  system_one: true,
+});
 
 const PROVIDER_KIND_SET: ReadonlySet<string> = new Set(ALL_PROVIDER_KINDS);
 
@@ -58,10 +58,7 @@ export function catalogProviderForKind(kind: ProviderKind): string {
  */
 export type ReasoningField = "reasoning_content" | "reasoning";
 
-export const ALL_REASONING_FIELDS: readonly ReasoningField[] = [
-  "reasoning_content",
-  "reasoning",
-] as const;
+export const ALL_REASONING_FIELDS = allOf<ReasoningField>({ reasoning_content: true, reasoning: true });
 
 const REASONING_FIELD_SET: ReadonlySet<string> = new Set(ALL_REASONING_FIELDS);
 

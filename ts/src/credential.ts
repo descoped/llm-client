@@ -1,16 +1,16 @@
 import { inspect } from "node:util";
 import { LlmClientError } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 
 /** Secret-free projection of outbound credential kind, safe for health/status output and logs. */
 export type ProviderAuthMode = "unspecified" | "api_key" | "oauth_bearer" | "gcp_adc";
 
-export const ALL_PROVIDER_AUTH_MODES: readonly ProviderAuthMode[] = [
-  "unspecified",
-  "api_key",
-  "oauth_bearer",
-  "gcp_adc",
-] as const;
+export const ALL_PROVIDER_AUTH_MODES = allOf<ProviderAuthMode>({
+  unspecified: true,
+  api_key: true,
+  oauth_bearer: true,
+  gcp_adc: true,
+});
 
 export type ProviderCredentialKind = "api_key" | "oauth_bearer" | "gcp_adc";
 

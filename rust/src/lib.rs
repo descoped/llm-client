@@ -1,3 +1,6 @@
+#[macro_use]
+mod names;
+
 pub mod adapters;
 pub mod aggregator;
 pub mod cassette;

@@ -51,6 +51,11 @@ const (
 	ImageBackgroundTransparent ImageBackground = "transparent"
 )
 
+// AllImageBackgrounds returns every closed variant of ImageBackground.
+func AllImageBackgrounds() []ImageBackground {
+	return []ImageBackground{ImageBackgroundOpaque, ImageBackgroundTransparent}
+}
+
 func (b ImageBackground) IsValid() bool {
 	switch b {
 	case ImageBackgroundOpaque, ImageBackgroundTransparent:
@@ -67,6 +72,11 @@ const (
 	ImageFormatJPEG ImageFormat = "jpeg"
 	ImageFormatWebP ImageFormat = "webp"
 )
+
+// AllImageFormats returns every closed variant of ImageFormat.
+func AllImageFormats() []ImageFormat {
+	return []ImageFormat{ImageFormatPNG, ImageFormatJPEG, ImageFormatWebP}
+}
 
 func (f ImageFormat) IsValid() bool {
 	switch f {

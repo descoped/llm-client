@@ -1,14 +1,14 @@
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type { ChatCapability, SafetyCategory } from "./types.js";
 
 export type UpstreamTimeoutPhase = "request_deadline" | "awaiting_response" | "stream_idle";
 
-export const ALL_UPSTREAM_TIMEOUT_PHASES: readonly UpstreamTimeoutPhase[] = [
-  "request_deadline",
-  "awaiting_response",
-  "stream_idle",
-] as const;
+export const ALL_UPSTREAM_TIMEOUT_PHASES = allOf<UpstreamTimeoutPhase>({
+  request_deadline: true,
+  awaiting_response: true,
+  stream_idle: true,
+});
 
 /** Why a call ended as `rate_limited` (`spec/v0.3.md` §2.6, §6.2.4). */
 export type RateLimitReason =
@@ -19,11 +19,7 @@ export type RateLimitReason =
   /** The caller's `Limiter` refused to admit the attempt. */
   | "limiter";
 
-export const ALL_RATE_LIMIT_REASONS: readonly RateLimitReason[] = [
-  "rate",
-  "quota",
-  "limiter",
-] as const;
+export const ALL_RATE_LIMIT_REASONS = allOf<RateLimitReason>({ rate: true, quota: true, limiter: true });
 
 export type LlmProviderError =
   | { readonly kind: "cancelled" }
