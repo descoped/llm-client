@@ -4,17 +4,36 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-23
+
+Published: Rust, TypeScript, Python, Java, Go
+
+This release makes `validate_dialect` a check you can rely on: a schema that passes has only what OpenAI, Anthropic and
+Gemini all take. It also stops sending a tool as strict when OpenAI's strict mode refuses its schema. Requests and
+responses are otherwise the same as in 0.3.1. The OpenTelemetry packages have no changes and stay at 0.3.0. Python and
+Java go from 0.3.0 to 0.3.2, because 0.3.1 had no changes for them.
+
+A schema that passed before can be refused now. Three changes cover most of them:
+
+- List every property in `required`, and write a value that may be missing as `"type": ["string", "null"]`.
+- Write an `enum` whose value may be missing as an `anyOf` of the `enum` and `{ "type": "null" }`.
+- Remove the keywords that are not in the [list][dialect], such as `allOf`, `not` and `format: "uri"`.
+
+What changed:
+
 - **`validate_dialect` refuses what a vendor refuses.** It passed schemas that OpenAI or Claude answers with an error,
   such as an `enum` beside a list of types, an optional property, an array without `items`, a keyword beside `$ref`, and
   `allOf`, `not` or `format: "uri"`. The check is now a closed list of what OpenAI, Anthropic and Gemini all take, and
-  any other keyword is refused. The list is in the
-  [structured output guide](docs/guide/structured-output.md#one-schema-for-several-providers). It was compared with live
-  answers of the three vendors.
+  any other keyword is refused. The list is in the [structured output guide][dialect]. It was compared with live answers
+  of the three vendors.
 - **Tools whose schema OpenAI's strict mode does not take are no longer sent as strict.** `is_strict_conformant` answered
   true for a `pattern` with a word boundary or a backreference, which OpenAI answers with HTTP `500`, and for an `enum`
   or `const` value that is not of the node's type. A lookaround written inside a character class or after a backslash is
   no longer taken for one.
-- **Documentation:** the reasoning page says how to get the text of Claude's thinking.
+- **Documentation:** the reasoning page says how to get the text of Claude's thinking. The structured output page shows
+  how to write a schema with many values that may be missing, and says that Claude does not enforce string lengths.
+
+[dialect]: https://llmc.descoped.io/docs/guide/structured-output/#one-schema-for-several-providers
 
 ## 0.3.1 - 2026-12-22
 
