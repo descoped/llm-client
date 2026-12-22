@@ -51,6 +51,7 @@ public final class AdapterSupport {
     private static final Set<String> OPENAI_QUOTA_CODES =
             Set.of(
                     "insufficient_quota",
+                    "billing_not_active",
                     "credit_balance_exhausted",
                     "project_spend_limit_exceeded",
                     "organization_spend_limit_exceeded",

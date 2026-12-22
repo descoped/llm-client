@@ -698,6 +698,7 @@ pub(crate) fn is_openai_quota_code(code: &str) -> bool {
     matches!(
         code,
         "insufficient_quota"
+            | "billing_not_active"
             | "credit_balance_exhausted"
             | "project_spend_limit_exceeded"
             | "organization_spend_limit_exceeded"

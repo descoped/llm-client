@@ -122,6 +122,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a `429` from OpenAI with the code `billing_not_active` is `rate_limited` with `reason: quota`
+  and is not retried ([the specification](spec/v0.3.md#62-retry-policy-and-limiter)). It was retried as a rate limit,
+  although the account's owner has to review the billing first.
 - **All five languages:** `parse_json` reads the JSON of an answer that comes after other text, as it does when a model
   searches the web first. It joined every text of the response and failed with `parse`. It now leaves out OpenAI's
   commentary and the text before the last call of a provider's tool
