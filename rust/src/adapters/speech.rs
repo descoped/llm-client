@@ -146,7 +146,6 @@ pub(crate) fn parse_audio(
     {
         return Err(classify_chat_error_body(
             &answer,
-            body,
             &request.model,
             is_openrouter,
         ));
@@ -313,7 +312,7 @@ impl GeminiSpeechDecoder {
                 ));
             }
             if let Some(err) = val.get("error").and_then(Value::as_object) {
-                return Err(stream_error(err, data, &self.model));
+                return Err(stream_error(err, &self.model));
             }
             if let Some(model) = non_empty(&val, "modelVersion") {
                 self.answer_model = Some(model);

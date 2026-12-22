@@ -1,8 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    canonical_json, embeddings, encode_path_segment, encode_query_value,
-    extract_single_system_text, images, non_empty, put, speech, token_count, token_sum,
-    transcription,
+    NO_ERROR_MESSAGE, canonical_json, embeddings, encode_path_segment, encode_query_value,
+    event_object, extract_single_system_text, images, json_object, no_answer, non_empty, put,
+    speech, token_count, token_sum, transcription,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -272,9 +272,7 @@ impl Chat for Connection {
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, model),
                 |raw_body| {
-                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
-                        LlmProviderError::parse(format!("invalid Gemini JSON: {e}"))
-                    })?;
+                    let val = json_object(raw_body, "Gemini")?;
                     parse_gemini_body(&val, model)
                 },
                 |response| Some(response.usage),
@@ -552,7 +550,12 @@ impl Embedder for Connection {
 fn is_minted_gemini_id(id: &str) -> bool {
     id.strip_prefix("gemini:")
         .and_then(|rest| rest.rsplit_once(':'))
-        .is_some_and(|(name, uuid)| !name.is_empty() && uuid::Uuid::parse_str(uuid).is_ok())
+        .is_some_and(|(name, uuid)| !name.is_empty() && is_uuid_text(uuid))
+}
+
+/// The text form of RFC 9562 section 4, the only one of 36 characters that `parse_str` takes.
+fn is_uuid_text(text: &str) -> bool {
+    text.len() == 36 && uuid::Uuid::parse_str(text).is_ok()
 }
 
 fn outbound_call_id(id: &str) -> Option<&str> {
@@ -883,9 +886,14 @@ pub(super) fn finished_candidate<'a>(
     }
 }
 
-/// An `error` event after the `2xx` head: it ends the stream as that body would end a non-`2xx`
+/// An `error` object after the `2xx` head: it ends the call as that body would end a non-`2xx`
 /// response whose status is its code (spec §7), without a delay hint; nothing is retried.
-pub(super) fn stream_error(err: &Map<String, Value>, data: &str, model: &str) -> LlmProviderError {
+pub(super) fn stream_error(err: &Map<String, Value>, model: &str) -> LlmProviderError {
+    let mut error = err.clone();
+    if !error.get("message").is_some_and(Value::is_string) {
+        error.insert("message".into(), json!(NO_ERROR_MESSAGE));
+    }
+
     let status = err
         .get("code")
         .and_then(Value::as_u64)
@@ -895,7 +903,7 @@ pub(super) fn stream_error(err: &Map<String, Value>, data: &str, model: &str) ->
     classify_gemini_error(
         &ErrorResponse {
             status,
-            body: data.as_bytes(),
+            body: json!({ "error": error }).to_string().as_bytes(),
             retry_after: None,
             kind: ProviderKind::Gemini,
         },
@@ -1124,6 +1132,9 @@ impl Grounding {
 }
 
 fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, LlmProviderError> {
+    if let Some(err) = val.get("error").and_then(Value::as_object) {
+        return Err(stream_error(err, fallback_model));
+    }
     let model_id = val
         .get("modelVersion")
         .and_then(Value::as_str)
@@ -1133,6 +1144,9 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
     let usage = parse_gemini_usage(val.get("usageMetadata"));
 
     let candidates = val.get("candidates").and_then(Value::as_array);
+    if candidates.is_none() && !val.get("promptFeedback").is_some_and(Value::is_object) {
+        return Err(no_answer("Gemini", "candidates"));
+    }
     let Some(cand) = candidates.and_then(|c| c.first()) else {
         let finish_reason = match val
             .get("promptFeedback")
@@ -1338,13 +1352,12 @@ impl GeminiStreamTranslator {
         if data.is_empty() {
             return Ok(Vec::new());
         }
-        let val: Value = serde_json::from_str(data)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Gemini SSE JSON: {e}")))?;
+        let val = event_object(data, "Gemini")?;
 
         // An error after the 2xx head ends the stream as that body would end a non-2xx response
         // whose status is its code (spec §7), without a delay hint; nothing is retried.
         if let Some(err) = val.get("error").and_then(Value::as_object) {
-            return Err(stream_error(err, data, &self.model));
+            return Err(stream_error(err, &self.model));
         }
 
         let mut chunks = Vec::new();
@@ -1398,6 +1411,7 @@ impl GeminiStreamTranslator {
 
         let usage = val
             .get("usageMetadata")
+            .filter(|u| !u.is_null())
             .map(|u| parse_gemini_usage(Some(u)));
 
         if finish_reason.is_some() || usage.is_some() {

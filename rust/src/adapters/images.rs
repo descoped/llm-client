@@ -264,9 +264,8 @@ pub(crate) fn parse_openai(
 ) -> Result<ImageResponse, LlmProviderError> {
     let answer = json_object(raw, "image")?;
     if answer.get("error").is_some_and(Value::is_object) {
-        return Err(refused_prompt(raw).unwrap_or_else(|| {
-            classify_chat_error_body(&answer, raw, &request.model, is_openrouter)
-        }));
+        return Err(refused_prompt(raw)
+            .unwrap_or_else(|| classify_chat_error_body(&answer, &request.model, is_openrouter)));
     }
     let format = answer.get("output_format").and_then(Value::as_str);
     let stated = format

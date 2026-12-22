@@ -1,9 +1,10 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, TextBlocks, canonical_json, citation_span, embeddings,
-    extract_single_system_text, images, is_openai_context_overflow, is_openai_quota_code,
-    media_url, non_empty, openai_decisions, parse_openai_error, parse_openai_models_list, put,
-    tool_result_output, transcription, url_citation, wire_location,
+    DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, TextBlocks, canonical_json, citation_span, embeddings,
+    event_object, extract_single_system_text, images, is_openai_context_overflow,
+    is_openai_quota_code, json_object, media_url, no_answer, non_empty, openai_decisions,
+    parse_openai_error, parse_openai_models_list, put, tool_result_output, transcription,
+    url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
@@ -236,9 +237,7 @@ impl Chat for Connection {
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_openai_error(resp, model),
                 |raw_body| {
-                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
-                        LlmProviderError::parse(format!("invalid Responses JSON: {e}"))
-                    })?;
+                    let val = json_object(raw_body, "Responses")?;
                     parse_responses_body(&val, model)
                 },
                 |response| Some(response.usage),
@@ -836,11 +835,18 @@ fn is_provider_tool_item(kind: &str) -> bool {
     )
 }
 
+/// The id of a call's item: its `call_id`, else its `id`, else a minted one (spec §7).
+fn call_id(item: &Value) -> String {
+    non_empty(item, "call_id")
+        .or_else(|| non_empty(item, "id"))
+        .unwrap_or_else(|| format!("openai-call:{}", uuid::Uuid::now_v7()))
+}
+
 /// The call of a `computer_call` item: its id and its actions, or `None` when it was cut off.
 fn computer_call(item: &Value) -> (String, Option<Map<String, Value>>) {
-    let id = item.get("call_id").and_then(Value::as_str).unwrap_or("");
+    let id = call_id(item);
     if item.get("status").and_then(Value::as_str) == Some("incomplete") {
-        return (id.to_owned(), None);
+        return (id, None);
     }
     let mut input = Map::new();
     let set = |key| item.get(key).filter(|v: &&Value| !v.is_null());
@@ -854,7 +860,7 @@ fn computer_call(item: &Value) -> (String, Option<Map<String, Value>>) {
         "pending_safety_checks",
         set("pending_safety_checks"),
     );
-    (id.to_owned(), Some(input))
+    (id, Some(input))
 }
 
 /// The name of a computer call, which has none on the wire.
@@ -936,13 +942,15 @@ fn parse_responses_body(
     if response_status == Some("failed") {
         return Err(failed_response_error(val, fallback_model));
     }
+    if let Some(error) = val.get("error").filter(|e| e.is_object()) {
+        return Err(classify_error_object(error, fallback_model));
+    }
     let is_incomplete = response_status == Some("incomplete");
 
     for item in val
         .get("output")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .ok_or_else(|| no_answer("Responses", "output"))?
     {
         let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
         match ty {
@@ -979,12 +987,7 @@ fn parse_responses_body(
                         "OpenAI function_call item after a cut-off function_call",
                     ));
                 }
-                let id = item
-                    .get("call_id")
-                    .or_else(|| item.get("id"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
+                let id = call_id(item);
                 let name = item
                     .get("name")
                     .and_then(Value::as_str)
@@ -1094,7 +1097,7 @@ fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
     let msg = error
         .get("message")
         .and_then(Value::as_str)
-        .unwrap_or("upstream stream error");
+        .unwrap_or(NO_ERROR_MESSAGE);
     if is_openai_context_overflow(code, ty, msg) {
         return LlmProviderError::ContextExceeded {
             model: model.to_string(),
@@ -1201,13 +1204,7 @@ impl ResponsesStreamTranslator {
             let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
             self.open_items.insert(idx, ty.to_string());
             if ty == "function_call" {
-                let id = item
-                    .get("call_id")
-                    .or_else(|| item.get("id"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-                    .unwrap_or_else(|| format!("openai-call:{}", uuid::Uuid::now_v7()));
+                let id = call_id(item);
                 let name = item
                     .get("name")
                     .and_then(Value::as_str)
@@ -1227,12 +1224,22 @@ impl ResponsesStreamTranslator {
     /// `response.output_item.done`: an output item ends, whole, by its type.
     fn item_done(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
         let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
-        if let Some(ty) = self.open_items.remove(&idx) {
+        let item = val.get("item");
+        // A provider's tool item is whole here, whether or not an `added` came before it.
+        if let Some(data) = item.and_then(Value::as_object)
+            && data
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(is_provider_tool_item)
+        {
+            self.open_items.remove(&idx);
+            chunks.push(StreamingChunk::ProviderTool {
+                provider: ProviderKind::Openai,
+                data: data.clone(),
+            });
+        } else if let Some(ty) = self.open_items.remove(&idx) {
             if ty == "function_call" {
-                let item_status = val
-                    .get("item")
-                    .and_then(|i| i.get("status"))
-                    .and_then(Value::as_str);
+                let item_status = item.and_then(|i| i.get("status")).and_then(Value::as_str);
                 let args = self.call_args.remove(&idx).unwrap_or_default();
                 // An incomplete or cut-off call stays open: the aggregator discards it
                 // under max_tokens or filtered and fails closed otherwise (spec §7).
@@ -1241,7 +1248,7 @@ impl ResponsesStreamTranslator {
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
             } else if ty == OPENAI_COMPUTER_CALL
-                && let Some(item) = val.get("item")
+                && let Some(item) = item
             {
                 let (id, input) = computer_call(item);
                 chunks.push(StreamingChunk::ToolUseStart {
@@ -1258,21 +1265,13 @@ impl ResponsesStreamTranslator {
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
             } else if ty == "reasoning"
-                && let Some(enc) = val
-                    .get("item")
+                && let Some(enc) = item
                     .and_then(|i| i.get("encrypted_content"))
                     .and_then(Value::as_str)
                 && !enc.is_empty()
             {
                 chunks.push(StreamingChunk::ThinkingEncrypted {
                     encrypted: enc.to_string(),
-                });
-            } else if is_provider_tool_item(&ty)
-                && let Some(data) = val.get("item").and_then(Value::as_object)
-            {
-                chunks.push(StreamingChunk::ProviderTool {
-                    provider: ProviderKind::Openai,
-                    data: data.clone(),
                 });
             }
         }
@@ -1300,7 +1299,10 @@ impl ResponsesStreamTranslator {
         }
         let incomplete = status == "incomplete" || event_name == "response.incomplete";
         let finish_reason = answer_finish(resp, incomplete, self.saw_refusal, self.saw_tool_call);
-        let usage = resp.get("usage").map(|u| parse_responses_usage(Some(u)));
+        let usage = resp
+            .get("usage")
+            .filter(|u| !u.is_null())
+            .map(|u| parse_responses_usage(Some(u)));
         chunks.push(StreamingChunk::MessageDelta {
             finish_reason: Some(finish_reason),
             usage,
@@ -1310,11 +1312,11 @@ impl ResponsesStreamTranslator {
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
-        if data.is_empty() {
+        // OpenRouter ends a stream with `[DONE]`, after the event that ends the answer (spec §7).
+        if data.is_empty() || data == "[DONE]" {
             return Ok(Vec::new());
         }
-        let val: Value = serde_json::from_str(data)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Responses SSE JSON: {e}")))?;
+        let val = event_object(data, "Responses")?;
         let Some(event_name) = ev
             .event
             .as_deref()

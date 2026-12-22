@@ -1,0 +1,538 @@
+//! What a `2xx` answer is read as (spec §7) where no provider's documentation has the input, so the
+//! TCK has no case.
+
+use descoped_llm_client::{
+    CancellationToken, ClientOptions, LlmProviderError, LlmRequest, LlmResponse, Message,
+    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, collect_stream,
+    create_provider,
+};
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+
+/// Name, kind, whether it is a stream, the body or one event a line, and what the call gives.
+const CASES: &[(&str, &str, bool, &str, &str)] = &[
+    (
+        "a body that is null",
+        "openai_compatible",
+        false,
+        "null",
+        "parse",
+    ),
+    (
+        "an event that is null",
+        "openai_compatible",
+        true,
+        "null",
+        "parse",
+    ),
+    (
+        "a body that is a list",
+        "openai_compatible",
+        false,
+        "[]",
+        "parse",
+    ),
+    (
+        "an event that is a list",
+        "openai_compatible",
+        true,
+        "[]",
+        "parse",
+    ),
+    (
+        "a body that is a string",
+        "openai_compatible",
+        false,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "an event that is a string",
+        "openai_compatible",
+        true,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "a body without an answer",
+        "openai_compatible",
+        false,
+        r#"{"id":"x"}"#,
+        "parse",
+    ),
+    ("a body that is null", "openrouter", false, "null", "parse"),
+    ("an event that is null", "openrouter", true, "null", "parse"),
+    ("a body that is a list", "openrouter", false, "[]", "parse"),
+    ("an event that is a list", "openrouter", true, "[]", "parse"),
+    (
+        "a body that is a string",
+        "openrouter",
+        false,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "an event that is a string",
+        "openrouter",
+        true,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "a body without an answer",
+        "openrouter",
+        false,
+        r#"{"id":"x"}"#,
+        "parse",
+    ),
+    ("a body that is null", "openai", false, "null", "parse"),
+    ("an event that is null", "openai", true, "null", "parse"),
+    ("a body that is a list", "openai", false, "[]", "parse"),
+    ("an event that is a list", "openai", true, "[]", "parse"),
+    (
+        "a body that is a string",
+        "openai",
+        false,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "an event that is a string",
+        "openai",
+        true,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "a body without an answer",
+        "openai",
+        false,
+        r#"{"id":"x"}"#,
+        "parse",
+    ),
+    ("a body that is null", "gemini", false, "null", "parse"),
+    ("an event that is null", "gemini", true, "null", "parse"),
+    ("a body that is a list", "gemini", false, "[]", "parse"),
+    ("an event that is a list", "gemini", true, "[]", "parse"),
+    (
+        "a body that is a string",
+        "gemini",
+        false,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "an event that is a string",
+        "gemini",
+        true,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "a body without an answer",
+        "gemini",
+        false,
+        r#"{"id":"x"}"#,
+        "parse",
+    ),
+    ("a body that is null", "anthropic", false, "null", "parse"),
+    ("an event that is null", "anthropic", true, "null", "parse"),
+    ("a body that is a list", "anthropic", false, "[]", "parse"),
+    ("an event that is a list", "anthropic", true, "[]", "parse"),
+    (
+        "a body that is a string",
+        "anthropic",
+        false,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "an event that is a string",
+        "anthropic",
+        true,
+        r#""x""#,
+        "parse",
+    ),
+    (
+        "a body without an answer",
+        "anthropic",
+        false,
+        r#"{"id":"x"}"#,
+        "parse",
+    ),
+    (
+        "an error object without a message",
+        "openai_compatible",
+        false,
+        r#"{"error":{"type":"server_error"}}"#,
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openai_compatible",
+        true,
+        r#"{"error":{"type":"server_error"}}"#,
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "openrouter",
+        false,
+        r#"{"error":{"code":502}}"#,
+        "transient 502 upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openrouter",
+        true,
+        r#"{"error":{"code":502}}"#,
+        "transient 502 upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "openai",
+        false,
+        r#"{"type":"error","error":{"type":"server_error"}}"#,
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openai",
+        true,
+        r#"{"type":"error","error":{"type":"server_error"}}"#,
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "gemini",
+        false,
+        r#"{"error":{"code":503}}"#,
+        "transient 503 upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "gemini",
+        true,
+        r#"{"error":{"code":503}}"#,
+        "transient 503 upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "anthropic",
+        false,
+        r#"{"type":"error","error":{"type":"api_error"}}"#,
+        "transient 500 api_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "anthropic",
+        true,
+        r#"{"type":"error","error":{"type":"api_error"}}"#,
+        "transient 500 api_error: upstream stream error",
+    ),
+    (
+        "an error code that is no error status",
+        "openai_compatible",
+        false,
+        r#"{"error":{"code":1234,"message":"boom"}}"#,
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status, in a stream",
+        "openai_compatible",
+        true,
+        r#"{"error":{"code":1234,"message":"boom"}}"#,
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status",
+        "openrouter",
+        false,
+        r#"{"error":{"code":1234,"message":"boom"}}"#,
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status, in a stream",
+        "openrouter",
+        true,
+        r#"{"error":{"code":1234,"message":"boom"}}"#,
+        "status 400 boom",
+    ),
+    (
+        "context_length_exceeded without a code",
+        "openrouter",
+        false,
+        r#"{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}"#,
+        "context_exceeded",
+    ),
+    (
+        "context_length_exceeded without a code, in a stream",
+        "openrouter",
+        true,
+        r#"{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}"#,
+        "context_exceeded",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        false,
+        r#"{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}"#,
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "anthropic",
+        false,
+        r#"{"type":"error","error":{"type":"overloaded_error","message":"busy"}}"#,
+        "transient 529 overloaded_error: busy",
+    ),
+    (
+        "an error object in a body",
+        "openai",
+        false,
+        r#"{"error":{"code":"server_error","message":"busy"}}"#,
+        "transient 500 server_error: busy",
+    ),
+    (
+        "an empty list of choices",
+        "openai_compatible",
+        false,
+        r#"{"choices":[]}"#,
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "an empty output",
+        "openai",
+        false,
+        r#"{"output":[]}"#,
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "an empty content",
+        "anthropic",
+        false,
+        r#"{"content":[]}"#,
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a prompt feedback without candidates",
+        "gemini",
+        false,
+        r#"{"promptFeedback":{}}"#,
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a null usageMetadata after a count",
+        "gemini",
+        true,
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2}}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":null}",
+        "ok end_turn 5/2 [text]",
+    ),
+    (
+        "a message_delta with null usage",
+        "anthropic",
+        true,
+        "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":null}\n{\"type\":\"message_stop\"}",
+        "ok end_turn 7/1 []",
+    ),
+    (
+        "a message_delta with no usage",
+        "anthropic",
+        true,
+        "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n{\"type\":\"message_stop\"}",
+        "ok end_turn 7/1 []",
+    ),
+    (
+        "a call without any id",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed"}]}"#,
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call without any id, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\"}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call with only an item id",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}]}"#,
+        "ok tool_use 0/0 [tool_use fc_1]",
+    ),
+    (
+        "a call with only an item id, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\",\"id\":\"fc_1\"}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\",\"id\":\"fc_1\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok tool_use 0/0 [tool_use fc_1]",
+    ),
+    (
+        "a call of the computer with only an item id",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}]}"#,
+        "ok tool_use 0/0 [tool_use cu_1]",
+    ),
+    (
+        "a call of the computer with only an item id, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok tool_use 0/0 [tool_use cu_1]",
+    ),
+    (
+        "a call of the computer without any id",
+        "openai",
+        false,
+        r#"{"status":"completed","output":[{"type":"computer_call","status":"completed","actions":[]}]}"#,
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call of the computer without any id, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a provider tool item that was never added",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"completed\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+        "ok end_turn 0/0 [provider_tool]",
+    ),
+    (
+        "an id before the name is not another call's",
+        "openai_compatible",
+        true,
+        "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"name\":\"g\",\"arguments\":\"{}\"}}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n[DONE]",
+        "ok tool_use 0/0 [tool_use chat-call:*]",
+    ),
+    (
+        "an id and no name is no call",
+        "openai_compatible",
+        true,
+        "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]",
+        "ok end_turn 0/0 []",
+    ),
+];
+
+/// Answers one request with `200` and the body; returns the base URL.
+fn answer_once(stream: bool, body: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let (content_type, body) = if stream {
+        let events = body.split('\n').map(|event| format!("data: {event}\n\n"));
+        ("text/event-stream", events.collect())
+    } else {
+        ("application/json", body.to_owned())
+    };
+    std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(conn.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim_end().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        reader.read_exact(&mut vec![0; length]).unwrap();
+        write!(
+            conn,
+            "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\n\
+             content-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    base_url
+}
+
+/// The id with its UUID, if it ends in one, as `*`.
+fn masked(id: &str) -> String {
+    match id.len().checked_sub(36).map(|at| id.split_at(at)) {
+        Some((prefix, end)) if uuid::Uuid::try_parse(end).is_ok() => format!("{prefix}*"),
+        _ => id.to_owned(),
+    }
+}
+
+fn describe(result: Result<LlmResponse, LlmProviderError>) -> String {
+    let response = match result {
+        Ok(response) => serde_json::to_value(response).unwrap(),
+        Err(LlmProviderError::Status { status, message }) => {
+            return format!("status {status} {message}");
+        }
+        Err(LlmProviderError::Transient { status, detail }) => {
+            return format!("transient {status} {detail}");
+        }
+        Err(error) => {
+            return serde_json::to_value(error).unwrap()["kind"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        }
+    };
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let blocks: Vec<String> = response["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| match text(&block["kind"]).as_str() {
+            "tool_use" => format!("tool_use {}", masked(&text(&block["id"]))),
+            kind => kind.to_owned(),
+        })
+        .collect();
+    let usage = &response["usage"];
+    format!(
+        "ok {} {}/{} [{}]",
+        text(&response["finish_reason"]["kind"]),
+        usage["input_tokens"],
+        usage["output_tokens"],
+        blocks.join(", ")
+    )
+}
+
+#[tokio::test]
+async fn answers_are_read_by_the_common_rules() {
+    let mut wrong = Vec::new();
+    for (name, kind_name, stream, body, expected) in CASES {
+        let kind: ProviderKind = serde_json::from_value(Value::from(*kind_name)).unwrap();
+        let profile = ProviderProfile::new(
+            ProviderProfileParams::new("loopback", kind).with_base_url(answer_once(*stream, body)),
+        )
+        .unwrap();
+        let credential = ProviderCredential::api_key("k").unwrap();
+        let provider =
+            create_provider(profile, Some(credential), ClientOptions::default()).unwrap();
+        let chat = provider.chat().expect("a chat provider");
+        let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
+        let cancel = CancellationToken::new();
+        let result = if *stream {
+            match chat.dispatch_stream(request, &cancel).await {
+                Ok(chunks) => collect_stream(chunks, |_| {}).await,
+                Err(error) => Err(error),
+            }
+        } else {
+            chat.dispatch(request, &cancel).await
+        };
+        let got = describe(result);
+        if got != *expected {
+            wrong.push(format!(
+                "{kind_name}, {name}: got {got}, expected {expected}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

@@ -721,17 +721,22 @@ fn parse_proto_duration(text: &str) -> Option<Duration> {
     Some(Duration::from_millis(millis))
 }
 
+/// The error text of an error object after a `2xx` head that has no message (spec §7).
+pub(crate) const NO_ERROR_MESSAGE: &str = "upstream stream error";
+
 /// The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
-/// `BadRequestError` is vLLM's type for every `400`, so there the message decides.
+/// `BadRequestError` is vLLM's type for every `400`, `invalid_request_error` older llama.cpp's, so there the
+/// message decides.
 pub(crate) fn is_openai_context_overflow(
     code: Option<&str>,
     ty: Option<&str>,
     message: &str,
 ) -> bool {
-    const PHRASES: [&str; 5] = [
+    const PHRASES: [&str; 6] = [
         "exceeds the available context size",
         "maximum context length",
         "maximum model length",
+        "longer than the model's context length",
         "context window",
         "n_ctx",
     ];
@@ -739,8 +744,26 @@ pub(crate) fn is_openai_context_overflow(
     code == Some("context_length_exceeded")
         || ty == Some("exceed_context_size_error")
         || (code.is_none()
-            && matches!(ty, None | Some("BadRequestError"))
+            && matches!(ty, None | Some("BadRequestError" | "invalid_request_error"))
             && PHRASES.iter().any(|phrase| lower.contains(phrase)))
+}
+
+/// An SSE event's data as the JSON object it must be (spec §7).
+pub(crate) fn event_object(data: &str, what: &str) -> Result<Value, LlmProviderError> {
+    let event: Value = serde_json::from_str(data)
+        .map_err(|e| LlmProviderError::parse(format!("invalid {what} SSE JSON: {e}")))?;
+    if event.is_object() {
+        Ok(event)
+    } else {
+        Err(LlmProviderError::parse(format!(
+            "a {what} SSE event is not a JSON object"
+        )))
+    }
+}
+
+/// The error of a `2xx` answer that lacks the field its content is in (spec §7).
+pub(crate) fn no_answer(what: &str, field: &str) -> LlmProviderError {
+    LlmProviderError::parse(format!("the {what} answer has no {field}"))
 }
 
 /// The JSON object an answer about `what` must be.

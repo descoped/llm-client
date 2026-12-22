@@ -1,7 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    TextBlocks, encode_query_value, extract_single_system_text, non_empty, put, rate_limit_reason,
-    text_and_media, token_count, wire_location,
+    NO_ERROR_MESSAGE, TextBlocks, encode_query_value, event_object, extract_single_system_text,
+    json_object, no_answer, non_empty, put, rate_limit_reason, text_and_media, token_count,
+    wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -240,9 +241,7 @@ impl Chat for Connection {
                 },
                 |resp| classify_anthropic_error(resp, model),
                 |raw_body| {
-                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
-                        LlmProviderError::parse(format!("invalid Anthropic JSON: {e}"))
-                    })?;
+                    let val = json_object(raw_body, "Anthropic")?;
                     parse_anthropic_body(&val, model)
                 },
                 |response| Some(response.usage),
@@ -911,88 +910,93 @@ fn parse_anthropic_body(
     val: &Value,
     fallback_model: &str,
 ) -> Result<LlmResponse, LlmProviderError> {
+    if val.get("error").is_some_and(Value::is_object) {
+        return Err(stream_error(val, fallback_model));
+    }
+    let blocks = val
+        .get("content")
+        .and_then(Value::as_array)
+        .ok_or_else(|| no_answer("Anthropic", "content"))?;
     let mut content = Vec::new();
-    if let Some(blocks) = val.get("content").and_then(Value::as_array) {
-        for b in blocks {
-            match b.get("type").and_then(Value::as_str) {
-                Some("text") => {
-                    if let Some(t) = b.get("text").and_then(Value::as_str)
-                        && !t.is_empty()
-                    {
-                        let citations = b
-                            .get("citations")
-                            .and_then(Value::as_array)
-                            .map(|c| c.iter().filter_map(parse_citation).collect())
-                            .unwrap_or_default();
-                        content.push(ContentBlock::Text {
-                            text: t.to_string(),
-                            citations,
-                        });
-                    }
-                }
-                Some("thinking") => {
-                    let text = b
-                        .get("thinking")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let signature = b
-                        .get("signature")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(ToOwned::to_owned);
-                    content.push(ContentBlock::Thinking {
-                        text,
-                        signature,
-                        encrypted: None,
+    for b in blocks {
+        match b.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(t) = b.get("text").and_then(Value::as_str)
+                    && !t.is_empty()
+                {
+                    let citations = b
+                        .get("citations")
+                        .and_then(Value::as_array)
+                        .map(|c| c.iter().filter_map(parse_citation).collect())
+                        .unwrap_or_default();
+                    content.push(ContentBlock::Text {
+                        text: t.to_string(),
+                        citations,
                     });
                 }
-                Some("redacted_thinking") => {
-                    if let Some(data) = b.get("data").and_then(Value::as_str) {
-                        content.push(ContentBlock::RedactedThinking {
-                            data: data.to_string(),
-                        });
-                    }
-                }
-                Some("tool_use") => {
-                    let id = b
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let name = b
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let input = match b.get("input") {
-                        None | Some(Value::Null) => Map::new(),
-                        Some(Value::Object(m)) => m.clone(),
-                        _ => {
-                            return Err(LlmProviderError::parse(
-                                "Anthropic tool_use.input must be a JSON object",
-                            ));
-                        }
-                    };
-                    content.push(ContentBlock::ToolUse {
-                        id,
-                        name,
-                        input,
-                        toolset: non_empty(b, "toolset_name"),
-                        signature: None,
-                        namespace: None,
-                    });
-                }
-                Some(kind) if is_provider_tool_block(kind) => {
-                    if let Some(data) = b.as_object() {
-                        content.push(ContentBlock::ProviderTool {
-                            provider: ProviderKind::Anthropic,
-                            data: data.clone(),
-                        });
-                    }
-                }
-                _ => {}
             }
+            Some("thinking") => {
+                let text = b
+                    .get("thinking")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let signature = b
+                    .get("signature")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                content.push(ContentBlock::Thinking {
+                    text,
+                    signature,
+                    encrypted: None,
+                });
+            }
+            Some("redacted_thinking") => {
+                if let Some(data) = b.get("data").and_then(Value::as_str) {
+                    content.push(ContentBlock::RedactedThinking {
+                        data: data.to_string(),
+                    });
+                }
+            }
+            Some("tool_use") => {
+                let id = b
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let name = b
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let input = match b.get("input") {
+                    None | Some(Value::Null) => Map::new(),
+                    Some(Value::Object(m)) => m.clone(),
+                    _ => {
+                        return Err(LlmProviderError::parse(
+                            "Anthropic tool_use.input must be a JSON object",
+                        ));
+                    }
+                };
+                content.push(ContentBlock::ToolUse {
+                    id,
+                    name,
+                    input,
+                    toolset: non_empty(b, "toolset_name"),
+                    signature: None,
+                    namespace: None,
+                });
+            }
+            Some(kind) if is_provider_tool_block(kind) => {
+                if let Some(data) = b.as_object() {
+                    content.push(ContentBlock::ProviderTool {
+                        provider: ProviderKind::Anthropic,
+                        data: data.clone(),
+                    });
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1157,58 +1161,12 @@ impl AnthropicStreamTranslator {
         }
     }
 
-    /// The error an `error` event ends the stream with; `data` is the event's data.
-    fn stream_error(&self, val: &Value, data: &str) -> LlmProviderError {
-        let err_obj = val.get("error").and_then(Value::as_object);
-        let err_ty = err_obj
-            .and_then(|o| o.get("type"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let msg = err_obj
-            .and_then(|o| o.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or("upstream stream error");
-        match err_ty {
-            "overloaded_error" => LlmProviderError::Transient {
-                status: 529,
-                detail: format!("{err_ty}: {msg}"),
-            },
-            "api_error" => LlmProviderError::Transient {
-                status: 500,
-                detail: format!("{err_ty}: {msg}"),
-            },
-            "rate_limit_error" => LlmProviderError::RateLimited {
-                reason: rate_limit_reason(ProviderKind::Anthropic, data.as_bytes()),
-                retry_after_seconds: None,
-            },
-            "invalid_request_error" if is_anthropic_context_overflow(msg) => {
-                LlmProviderError::ContextExceeded {
-                    model: self.model.clone(),
-                    limit_tokens: None,
-                    requested_tokens: None,
-                }
-            }
-            _ => {
-                let formatted = if err_ty.is_empty() {
-                    msg.to_string()
-                } else {
-                    format!("{err_ty}: {msg}")
-                };
-                LlmProviderError::Status {
-                    status: 400,
-                    message: formatted,
-                }
-            }
-        }
-    }
-
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
         if data.is_empty() {
             return Ok(Vec::new());
         }
-        let val: Value = serde_json::from_str(data)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Anthropic SSE JSON: {e}")))?;
+        let val = event_object(data, "Anthropic")?;
         let ty = val
             .get("type")
             .and_then(Value::as_str)
@@ -1274,20 +1232,66 @@ impl AnthropicStreamTranslator {
                 let stop_details = delta.and_then(|d| d.get("stop_details"));
                 let finish_reason =
                     stop_reason.map(|sr| map_anthropic_stop_reason(Some(sr), stop_details));
-                let usage = val.get("usage").map(|u| {
-                    self.add_usage(Some(u));
-                    parse_anthropic_usage(Some(&Value::Object(self.usage.clone())))
-                });
+                let stated = val.get("usage").filter(|u| u.is_object());
+                self.add_usage(stated);
+                // Without a new count those of `message_start` stand (spec §7).
+                let usage = (stated.is_some() || !self.usage.is_empty())
+                    .then(|| parse_anthropic_usage(Some(&Value::Object(self.usage.clone()))));
                 chunks.push(StreamingChunk::MessageDelta {
                     finish_reason,
                     usage,
                 });
             }
-            "error" => return Err(self.stream_error(&val, data)),
+            "error" => return Err(stream_error(&val, &self.model)),
             _ => {}
         }
         self.text.after(&chunks);
         Ok(chunks)
+    }
+}
+
+/// The error of an `error` event, or of a unary `2xx` body with an `error` object (spec §7).
+fn stream_error(val: &Value, model: &str) -> LlmProviderError {
+    let err_obj = val.get("error").and_then(Value::as_object);
+    let err_ty = err_obj
+        .and_then(|o| o.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let msg = err_obj
+        .and_then(|o| o.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or(NO_ERROR_MESSAGE);
+    match err_ty {
+        "overloaded_error" => LlmProviderError::Transient {
+            status: 529,
+            detail: format!("{err_ty}: {msg}"),
+        },
+        "api_error" => LlmProviderError::Transient {
+            status: 500,
+            detail: format!("{err_ty}: {msg}"),
+        },
+        "rate_limit_error" => LlmProviderError::RateLimited {
+            reason: rate_limit_reason(ProviderKind::Anthropic, val.to_string().as_bytes()),
+            retry_after_seconds: None,
+        },
+        "invalid_request_error" if is_anthropic_context_overflow(msg) => {
+            LlmProviderError::ContextExceeded {
+                model: model.to_string(),
+                limit_tokens: None,
+                requested_tokens: None,
+            }
+        }
+        _ => {
+            let formatted = if err_ty.is_empty() {
+                msg.to_string()
+            } else {
+                format!("{err_ty}: {msg}")
+            };
+            LlmProviderError::Status {
+                status: 400,
+                message: formatted,
+            }
+        }
     }
 }
 

@@ -1,9 +1,10 @@
 use crate::adapters::multipart::Body;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, canonical_json, embeddings, encode_path_segment, encode_query_value,
-    images, is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put,
-    speech, system_one, tool_result_output, transcription, url_citation, wire_location,
+    DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, canonical_json, embeddings, encode_path_segment,
+    encode_query_value, event_object, images, is_openai_quota_code, json_object, media_url,
+    no_answer, parse_openai_error, parse_openai_models_list, put, speech, system_one,
+    tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -29,7 +30,7 @@ use crate::types::{
     TranscriptionUsage, UpstreamRoute,
 };
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use url::form_urlencoded;
@@ -400,25 +401,20 @@ impl Chat for Connection {
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| self.classify_error(resp, model),
                 |raw_body| {
-                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
-                        LlmProviderError::parse(format!("invalid Chat Completions JSON: {e}"))
-                    })?;
+                    let val = json_object(raw_body, "Chat Completions")?;
                     if val.get("error").is_some_and(Value::is_object) {
-                        return Err(classify_chat_error_body(
-                            &val,
-                            raw_body,
-                            model,
-                            is_openrouter,
-                        ));
+                        return Err(classify_chat_error_body(&val, model, is_openrouter));
                     }
                     // A provider that failed after part of the answer: the error is on the choice.
                     if is_openrouter
                         && let Some(err) = val.pointer("/choices/0/error")
                         && err.is_object()
                     {
-                        let val = json!({ "error": err });
-                        let raw = val.to_string();
-                        return Err(classify_chat_error_body(&val, raw.as_bytes(), model, true));
+                        return Err(classify_chat_error_body(
+                            &json!({ "error": err }),
+                            model,
+                            true,
+                        ));
                     }
                     parse_chat_body(&val, model, is_openrouter)
                 },
@@ -1337,6 +1333,11 @@ fn ends_mid_call(finish_reason: &str) -> bool {
     matches!(finish_reason, "length" | "content_filter")
 }
 
+/// The id of a call the server gave none (spec §7).
+fn minted_call_id() -> String {
+    format!("chat-call:{}", uuid::Uuid::now_v7())
+}
+
 /// A message's `tool_calls` as tool uses (spec §7). Arguments that are not a JSON object fail, except in
 /// the last call when the finish reason cut the answer off: that call is dropped.
 fn message_tool_calls(
@@ -1355,8 +1356,8 @@ fn message_tool_calls(
         let id = tc
             .get("id")
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+            .filter(|s| !s.is_empty())
+            .map_or_else(minted_call_id, ToOwned::to_owned);
         let func = tc.get("function");
         let name = func
             .and_then(|f| f.get("name"))
@@ -1406,7 +1407,8 @@ fn parse_chat_body(
     let choice = val
         .get("choices")
         .and_then(Value::as_array)
-        .and_then(|c| c.first());
+        .ok_or_else(|| no_answer("Chat Completions", "choices"))?
+        .first();
     let raw_finish_reason = choice
         .and_then(|c| c.get("finish_reason"))
         .and_then(Value::as_str)
@@ -1500,17 +1502,22 @@ fn parse_chat_body(
 /// of one failure get one kind (spec §7, Chat Completions).
 pub(super) fn classify_chat_error_body(
     val: &Value,
-    raw: &[u8],
     model: &str,
     is_openrouter: bool,
 ) -> LlmProviderError {
+    let mut body = val.clone();
+    if !body.pointer("/error/message").is_some_and(Value::is_string) {
+        body["error"]["message"] = json!(NO_ERROR_MESSAGE);
+    }
+    let raw = body.to_string().into_bytes();
+    // A code that is no error status counts as absent.
     let status = val
-        .get("error")
-        .and_then(|e| e.get("code"))
+        .pointer("/error/code")
         .and_then(Value::as_u64)
-        .and_then(|c| u16::try_from(c).ok());
-    let named = is_openrouter.then(|| with_provider_message(raw)).flatten();
-    let raw = named.as_deref().unwrap_or(raw);
+        .and_then(|c| u16::try_from(c).ok())
+        .filter(|c| (400..=599).contains(c));
+    let named = is_openrouter.then(|| with_provider_message(&raw)).flatten();
+    let raw = named.as_deref().unwrap_or(&raw);
     if is_openrouter {
         let status = status.unwrap_or(500);
         if let Some(err) = classify_openrouter_error(status, raw, model) {
@@ -1520,9 +1527,18 @@ pub(super) fn classify_chat_error_body(
     match parse_openai_error(status.unwrap_or(400), raw, model) {
         Ok(err) => err,
         Err(msg) => {
-            let err_obj = val.get("error").and_then(Value::as_object);
-            let code_str = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
-            let ty = err_obj.and_then(|o| o.get("type")).and_then(Value::as_str);
+            // An empty code or type counts as absent.
+            let stated = |field| {
+                val.pointer(field)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            };
+            let (code_str, ty) = (stated("/error/code"), stated("/error/type"));
+            // The text names the code, or else the type (spec §7).
+            let detail = match ty {
+                Some(ty) if code_str.is_none() => format!("{ty}: {msg}"),
+                _ => msg.clone(),
+            };
             let quota = !is_openrouter && code_str.is_some_and(is_openai_quota_code);
             if quota
                 || status == Some(429)
@@ -1540,21 +1556,12 @@ pub(super) fn classify_chat_error_body(
             } else if let Some(s) = status
                 && (500..=599).contains(&s)
             {
-                LlmProviderError::Transient {
-                    status: s,
-                    detail: match ty {
-                        Some(t) if !t.is_empty() => format!("{t}: {msg}"),
-                        _ => msg,
-                    },
-                }
+                LlmProviderError::Transient { status: s, detail }
             } else if let Some(t) = ty
                 && matches!(t, "server_error" | "api_error" | "overloaded_error")
             {
                 let s = if t == "overloaded_error" { 529 } else { 500 };
-                LlmProviderError::Transient {
-                    status: s,
-                    detail: format!("{t}: {msg}"),
-                }
+                LlmProviderError::Transient { status: s, detail }
             } else {
                 LlmProviderError::Status {
                     status: status.unwrap_or(400),
@@ -1571,6 +1578,8 @@ struct ChatStreamTranslator {
     model: String,
     /// The index, id and arguments so far of the tool call being streamed.
     open_tool: Option<(u64, String, String)>,
+    /// The last id of each call that has no name yet, by index.
+    early_ids: BTreeMap<u64, String>,
     saw_refusal: bool,
     finish_emitted: bool,
     reasoning_details: ReasoningDetails,
@@ -1611,8 +1620,8 @@ impl ChatStreamTranslator {
         Ok(())
     }
 
-    /// One entry of a delta's `tool_calls`: a name starts a call unless it continues the open one, and
-    /// argument pieces go to the open call.
+    /// One entry of a delta's `tool_calls`: a name starts a call unless it continues the open one, with the
+    /// last id its index had, and argument pieces go to the open call.
     fn tool_call_delta(&mut self, tc: &Value, chunks: &mut Vec<StreamingChunk>) {
         let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
         let tc_id = tc
@@ -1633,9 +1642,11 @@ impl ChatStreamTranslator {
                 if self.open_tool.take().is_some() {
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
+                let early_id = self.early_ids.remove(&idx);
                 let id = tc_id
                     .map(ToOwned::to_owned)
-                    .unwrap_or_else(|| format!("chat-call:{}", uuid::Uuid::now_v7()));
+                    .or(early_id)
+                    .unwrap_or_else(minted_call_id);
                 self.open_tool = Some((idx, id.clone(), String::new()));
                 chunks.push(StreamingChunk::ToolUseStart {
                     id,
@@ -1644,6 +1655,10 @@ impl ChatStreamTranslator {
                     namespace: None,
                 });
             }
+        } else if let Some(id) = tc_id
+            && !matches!(&self.open_tool, Some((open_idx, _, _)) if *open_idx == idx)
+        {
+            self.early_ids.insert(idx, id.to_owned());
         }
         if let Some((open_idx, _, open_args)) = &mut self.open_tool
             && *open_idx == idx
@@ -1698,13 +1713,11 @@ impl ChatStreamTranslator {
             return Ok(chunks);
         }
 
-        let val: Value = serde_json::from_str(data)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Chat SSE JSON: {e}")))?;
+        let val = event_object(data, "Chat")?;
 
         if val.get("error").is_some_and(Value::is_object) {
             return Err(classify_chat_error_body(
                 &val,
-                data.as_bytes(),
                 &self.model,
                 self.is_openrouter,
             ));
