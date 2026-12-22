@@ -88,15 +88,19 @@ func mergeProviderOptions(body, options map[string]any, path string) (map[string
 		if !isObject {
 			return nil, takenByLibrary(path + key)
 		}
-		// The caller's OpenRouter preferences may be of any Go type.
-		plain, err := asPlainJSON(found)
-		if err != nil {
-			return nil, encodeError(path+key, err)
-		}
-		inner, isObject := plain.(map[string]any)
+		// An object of the adapter is used as it is: read again, a schema in it would lose the order of its keys.
+		inner, isObject := found.(map[string]any)
 		if !isObject {
-			return nil, takenByLibrary(path + key)
+			// The caller's OpenRouter preferences may be of any Go type.
+			plain, err := asPlainJSON(found)
+			if err != nil {
+				return nil, encodeError(path+key, err)
+			}
+			if inner, isObject = plain.(map[string]any); !isObject {
+				return nil, takenByLibrary(path + key)
+			}
 		}
+		var err error
 		if merged[key], err = mergeProviderOptions(inner, more, path+key+"."); err != nil {
 			return nil, err
 		}

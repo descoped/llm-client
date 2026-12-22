@@ -96,6 +96,8 @@ final class JSpecifyContractTest {
         assertNullableReturn(LlmRequest.class.getMethod("reasoning"));
         assertNullableReturn(ClientOptions.class.getMethod("observer"));
         assertNullableReturn(ContentBlock.ToolUse.class.getMethod("signature"));
+        assertNullableReturn(ContentBlock.Text.class.getMethod("phase"));
+        assertNullableReturn(StreamingChunk.TextDelta.class.getMethod("phase"));
         assertNullableReturn(ModelInfo.class.getMethod("displayName"));
         assertNullableReturn(JsonValue.JsonObject.class.getMethod("get", String.class));
         assertNullableReturn(AttemptEndEvent.class.getMethod("httpStatus"));

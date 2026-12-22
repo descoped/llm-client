@@ -29,7 +29,8 @@ from descoped_llm_client import (
     collect_stream,
     create_provider,
 )
-from descoped_llm_client.error import StatusErrorDetail, TransientErrorDetail
+from descoped_llm_client.adapters._common import merge_counts
+from descoped_llm_client.error import ParseErrorDetail, StatusErrorDetail, TransientErrorDetail
 
 # Name, kind, whether it is a stream, the body or one event a line, and what the call gives.
 CASES: list[tuple[str, str, bool, str, str]] = [
@@ -1821,3 +1822,12 @@ async def test_call(kind: str, call: str, body: str, expected: str) -> None:
     stream = call in ("chunks", "generate_speech_stream")
     outcome = await _answered(kind, stream, body, lambda provider: _run(provider, call))
     assert outcome == expected
+
+
+def test_usage_nested_too_deeply_is_a_parse_error() -> None:
+    usage: dict[str, object] = {}
+    for _ in range(100_000):
+        usage = {"a": usage}
+    with pytest.raises(LlmProviderError) as raised:
+        merge_counts({}, usage)
+    assert isinstance(raised.value.detail, ParseErrorDetail)

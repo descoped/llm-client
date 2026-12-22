@@ -6345,6 +6345,280 @@
       }
     },
     {
+      "id": "wire/gemini/schema-keys-in-the-given-order-with-provider-options",
+      "description": "provider_options that add a key beside the schema leave the order of the schema's keys as given",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "reasoning": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "unit",
+                  "amount"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reasoning",
+              "answer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {
+          "top_k": 40
+        },
+        "tool_choice": {
+          "kind": "none"
+        },
+        "provider_options": {
+          "generationConfig": {
+            "seed": 7
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024,
+                "topK": 40,
+                "responseMimeType": "application/json",
+                "responseJsonSchema": {
+                  "type": "object",
+                  "properties": {
+                    "reasoning": {
+                      "type": "string"
+                    },
+                    "answer": {
+                      "type": "object",
+                      "properties": {
+                        "unit": {
+                          "type": "string"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "unit",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "reasoning",
+                    "answer"
+                  ],
+                  "additionalProperties": false
+                },
+                "seed": 7
+              },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get the weather in a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": {
+                          "city": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "city"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "name": "find_places",
+                      "description": "Find places near a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": {
+                          "near": {
+                            "type": "string"
+                          },
+                          "limit": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "near"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": {
+                "functionCallingConfig": {
+                  "mode": "NONE"
+                }
+              }
+            },
+            "key_order": {
+              "generationConfig.responseJsonSchema": [
+                "type",
+                "properties",
+                "required",
+                "additionalProperties"
+              ],
+              "generationConfig.responseJsonSchema.properties": [
+                "reasoning",
+                "answer"
+              ],
+              "generationConfig.responseJsonSchema.properties.answer.properties": [
+                "unit",
+                "amount"
+              ],
+              "tools.0.functionDeclarations.1.parametersJsonSchema.properties": [
+                "near",
+                "limit"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "{\"answer\":\"Sunny\"}"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 50,
+                "candidatesTokenCount": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"answer\":\"Sunny\"}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
       "id": "wire/gemini/json-schema-outside-the-dialect",
       "description": "A json_schema outside the common dialect (minimum, maximum) goes out as the caller wrote it",
       "mode": "unary",

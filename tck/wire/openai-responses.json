@@ -12102,6 +12102,283 @@
       }
     },
     {
+      "id": "wire/openai-responses/schema-keys-in-the-given-order-with-provider-options",
+      "description": "provider_options that add a key beside the schema leave the order of the schema's keys as given",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "reasoning": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "unit",
+                  "amount"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reasoning",
+              "answer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {},
+        "tool_choice": {
+          "kind": "none"
+        },
+        "provider_options": {
+          "text": {
+            "verbosity": "low"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                },
+                {
+                  "type": "function",
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "near": {
+                        "type": "string"
+                      },
+                      "limit": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "near"
+                    ]
+                  },
+                  "strict": false
+                }
+              ],
+              "tool_choice": "none",
+              "text": {
+                "format": {
+                  "type": "json_schema",
+                  "name": "answer",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "reasoning": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "object",
+                        "properties": {
+                          "unit": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "unit",
+                          "amount"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "reasoning",
+                      "answer"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                },
+                "verbosity": "low"
+              }
+            },
+            "key_order": {
+              "text.format.schema": [
+                "type",
+                "properties",
+                "required",
+                "additionalProperties"
+              ],
+              "text.format.schema.properties": [
+                "reasoning",
+                "answer"
+              ],
+              "text.format.schema.properties.answer.properties": [
+                "unit",
+                "amount"
+              ],
+              "tools.1.parameters.properties": [
+                "near",
+                "limit"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_req",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "{\"answer\":\"Sunny\"}"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"answer\":\"Sunny\"}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/json-schema-outside-the-dialect",
       "description": "A json_schema outside the common dialect (minimum, maximum) goes out as the caller wrote it",
       "mode": "unary",

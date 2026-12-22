@@ -29,7 +29,7 @@ from descoped_llm_client.error import (
 )
 from descoped_llm_client.limiter import CallInfo
 from descoped_llm_client.observer import Operation, RetrySource
-from descoped_llm_client.types import ProviderKind
+from descoped_llm_client.types import ProviderKind, is_finite
 
 DEFAULT_MAX_RETRIES: int = 6
 DEFAULT_BACKOFF_BASE: float = 0.5
@@ -112,7 +112,7 @@ def _duration(policy: str, name: str, value: object) -> int:
     """A finite, non-negative duration in seconds, honoured to the millisecond."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise LlmProviderError.configuration(f"{policy}.{name} must be a number")
-    if not (math.isfinite(value) and value >= 0):
+    if not (is_finite(value) and value >= 0):
         raise LlmProviderError.configuration(f"{policy}.{name} must be finite and not negative")
     return round(value * 1000)
 

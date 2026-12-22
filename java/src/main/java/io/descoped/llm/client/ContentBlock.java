@@ -462,7 +462,9 @@ public sealed interface ContentBlock
      * @param phase what OpenAI says the text is, as it names it: {@code commentary}, a remark on
      *     the way to the answer, or {@code final_answer}; {@code null} when it says nothing
      */
-    record Text(String text, List<Citation> citations, String phase) implements ContentBlock {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record Text(String text, List<Citation> citations, @Nullable String phase)
+            implements ContentBlock {
         static final String PHASE_KEY = "phase";
 
         /** Compact constructor checking non-null text and copying the citations defensively. */

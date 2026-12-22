@@ -440,6 +440,11 @@ class OpenAiChatProvider(Provider):
     def chat(self) -> Chat:
         return self._chat
 
+    def _text_too_long(self, resp: ErrorResponse, model: str) -> LlmProviderError | None:
+        if self._dialect is _ChatDialect.OPENROUTER:
+            resp = replace(resp, body=_with_provider_message(resp.body))
+        return openai_text_too_long(resp, model)
+
     def embedder(self) -> Embedder:
         return HttpEmbedder(
             EmbeddingConnection(
@@ -449,7 +454,7 @@ class OpenAiChatProvider(Provider):
                 url=lambda _model: self._endpoint_url("embeddings"),
                 headers=lambda: self._headers(stream=False),
                 body=self._embedding_body,
-                text_too_long=openai_text_too_long,
+                text_too_long=self._text_too_long,
                 classify_error=self._classify_error,
                 read=lambda raw_body, request: parse_openai_embeddings(
                     raw_body, request, is_openrouter=self._dialect is _ChatDialect.OPENROUTER

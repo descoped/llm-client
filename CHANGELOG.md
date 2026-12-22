@@ -122,6 +122,22 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a text that is too long for the model behind OpenRouter is `context_exceeded` in an
+  embeddings call also when OpenRouter keeps the provider's text in `error.metadata.raw`. It was `status` with `400`
+  ([the specification](spec/v0.3.md#72-embedder-contract)).
+- **Go:** `provider_options` that add a key beside a schema, such as `text.verbosity` on OpenAI, leave the schema's
+  keys in the caller's order. They were sorted, which changes the order in which the model writes its answer.
+- **Go:** the text of a `filtered` error names the reason (`request filtered: recitation`). It said
+  `request filtered: {}`.
+- **Java:** a cancellation is no longer lost when a wait begins in the same instant: a listener that
+  `CancellationToken.onCancel` registers while another thread cancels always runs. The call could wait for its whole
+  retry delay.
+- **Java:** `phase` of `ContentBlock.Text` and `StreamingChunk.TextDelta` is declared `@Nullable`, so Kotlin reads it
+  as `String?`.
+- **Python:** a duration, a sampling value or a speech speed that no double can hold is refused with `configuration`,
+  and a stream whose `usage` is nested too deeply ends with `parse`. They raised `OverflowError` and
+  `RecursionError`.
+- **Rust:** `parse_decision` no longer panics on a score question without levels.
 - **All five languages:** a `429` from OpenAI with the code `billing_not_active` is `rate_limited` with `reason: quota`
   and is not retried ([the specification](spec/v0.3.md#62-retry-policy-and-limiter)). It was retried as a rate limit,
   although the account's owner has to review the billing first.

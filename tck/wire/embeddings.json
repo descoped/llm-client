@@ -1953,6 +1953,59 @@
       }
     },
     {
+      "id": "wire/embeddings/err-openrouter-provider-message-too-long",
+      "description": "The provider's refusal of a too long text, passed on in metadata.raw, is context_exceeded as well: the rule reads the message with the provider's text",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Provider returned error",
+                "code": 400,
+                "metadata": {
+                  "raw": "{\"error\": {\"message\": \"Invalid 'input[2]': maximum input length is 8192 tokens.\", \"type\": \"invalid_request_error\", \"param\": null, \"code\": null}}",
+                  "provider_name": "OpenAI",
+                  "is_byok": false
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "openai/text-embedding-3-small"
+        }
+      }
+    },
+    {
       "id": "wire/embeddings/gemini-several-texts",
       "description": "Gemini gets one entry for each text, with taskType and outputDimensionality at its top level and autoTruncate false; the answer has no model",
       "mode": "embed",

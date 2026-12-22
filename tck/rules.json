@@ -1124,7 +1124,7 @@
       {"rule": "A timeout expired. `phase` is one of `\"request_deadline\"`, `\"awaiting_response\"`, or", "cases": ["wire/openai-responses/err-request-deadline-timeout", "wire/openai-responses/err-awaiting-response-timeout", "wire/openai-responses/err-stream-idle-timeout"]}
     ] },
     { "section": "2.6", "digest": "70a93f00c97e", "text": "| `status` | `status`, `message` | No | Any other non-2xx HTTP status (`400`, `4", "rules": [
-      {"rule": "Any other non-2xx HTTP status (`400`, `401`, `403`, `404`, and", "cases": ["wire/gemini/err-404-not-found", "wire/gemini/err-403-permission-denied", "wire/openai-chat/err-401-repeats-the-key", "wire/gemini/err-400-invalid-argument", "wire/anthropic/err-redirect-308-not-followed"]}
+      {"rule": "Any other non-2xx HTTP status (`400`, `401`, `403`, `404`, and", "cases": ["wire/gemini/err-404-not-found", "wire/gemini/err-403-permission-denied", "wire/openai-chat/err-401-repeats-the-key", "wire/gemini/err-400-invalid-argument", "wire/anthropic/err-redirect-308-not-followed", "wire/transcription/err-openai-not-audio", "wire/transcription/err-openrouter-speakers"]}
     ] },
     { "section": "2.6", "digest": "4247eecc0c22", "text": "| `parse` | `detail` | No | Malformed wire JSON (RFC 8259; the tokens `NaN`, `In", "rules": [
       {"rule": "Malformed wire JSON (RFC 8259; the tokens `NaN`, `Infinity` and", "cases": ["wire/anthropic/err-unary-tool-input-non-finite", "wire/openai-chat/err-unary-tool-args-non-finite", "wire/openai-chat/err-unary-body-byte-order-mark"]},
@@ -2087,7 +2087,7 @@
     ] },
     { "section": "7", "digest": "0dc14d89cb97", "text": "A model that refuses a form surfaces as the vendor's `400`." },
     { "section": "7", "digest": "39c287d8e037", "text": "- **Order of schema keys:** The keys of a `json_schema` and of a tool's `input_s", "rules": [
-      {"rule": "MUST be sent in the order the caller gave them, at every level", "cases": ["wire/anthropic/schema-keys-in-the-given-order", "wire/openai-chat/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order", "wire/openai-responses/schema-keys-in-the-given-order", "wire/openrouter/schema-keys-in-the-given-order"]}
+      {"rule": "MUST be sent in the order the caller gave them, at every level", "cases": ["wire/anthropic/schema-keys-in-the-given-order", "wire/openai-chat/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order-with-provider-options", "wire/openai-responses/schema-keys-in-the-given-order", "wire/openai-responses/schema-keys-in-the-given-order-with-provider-options", "wire/openrouter/schema-keys-in-the-given-order"]}
     ] },
     { "section": "7", "digest": "5cd02b88db50", "text": "- **`response_format` `json_schema`:** OpenAI Responses takes `text.format: { ty", "rules": [
       {"rule": "OpenAI Responses takes `text.format: { type: \"json_schema\", name, schema, strict:", "cases": ["wire/anthropic/request-no-tool-json-schema", "wire/openai-chat/request-no-tool-json-schema", "wire/gemini/request-no-tool-json-schema", "wire/openai-responses/request-no-tool-json-schema", "wire/openrouter/request-no-tool-json-schema"]}
@@ -2714,7 +2714,7 @@
     ] },
     { "section": "7.2", "digest": "b754126da6c3", "text": "**A text that is too long** is `LlmProviderError.context_exceeded`. Besides the " },
     { "section": "7.2", "digest": "1d824382f87f", "text": "- in OpenAI's dialect, when `code` is absent (`null`, an empty string and a valu", "rules": [
-      {"rule": "contains `\"maximum input length\"` or `\"maximum context length\"`;", "cases": ["wire/embeddings/err-openai-text-too-long", "wire/embeddings/err-openai-call-too-large", "wire/embeddings/err-compat-vllm-text-too-long", "wire/embeddings/err-openrouter-text-too-long"]}
+      {"rule": "contains `\"maximum input length\"` or `\"maximum context length\"`;", "cases": ["wire/embeddings/err-openai-text-too-long", "wire/embeddings/err-openai-call-too-large", "wire/embeddings/err-compat-vllm-text-too-long", "wire/embeddings/err-openrouter-text-too-long", "wire/embeddings/err-openrouter-provider-message-too-long"]}
     ] },
     { "section": "7.2", "digest": "a83f7bf6e853", "text": "- on Gemini, when `error.status` is `\"INVALID_ARGUMENT\"` and the lowercased mess", "rules": [
       {"rule": "on Gemini, when `error.status` is `\"INVALID_ARGUMENT\"` and the lowercased message", "cases": ["wire/embeddings/err-gemini-text-too-long"]}
@@ -2837,9 +2837,11 @@
     ] },
     { "section": "7.3", "digest": "d86fa0191215", "text": "- `audio_seconds` is `usage.seconds`, and absent when that is not a number of ze", "rules": [
       {"rule": "`audio_seconds` is `usage.seconds`, and absent when that is not a", "cases": ["wire/transcription/openai-plain", "wire/transcription/openai-usage-in-tokens"]},
-      {"rule": "`input_tokens` and `output_tokens` are those of `usage`, read as token counts (§7).", "cases": ["wire/transcription/err-openai-not-audio", "wire/transcription/err-openrouter-speakers", "wire/transcription/err-openrouter-error-in-200"]}
+      {"rule": "`input_tokens` and `output_tokens` are those of `usage`, read as token counts (§7).", "cases": ["wire/transcription/openai-usage-in-tokens"]}
     ] },
-    { "section": "7.3", "digest": "6b56b54e963d", "text": "- A `2xx` body with a top-level `error` object is an upstream failure, classifie" },
+    { "section": "7.3", "digest": "6b56b54e963d", "text": "- A `2xx` body with a top-level `error` object is an upstream failure, classifie", "rules": [
+      {"rule": "A `2xx` body with a top-level `error` object is an upstream failure", "cases": ["wire/transcription/err-openrouter-error-in-200"]}
+    ] },
     { "section": "7.3", "digest": "1016d55a5a1d", "text": "**Reading the answer** of Gemini: each part of the first candidate with an `audi", "rules": [
       {"rule": "is one segment, with its `text`, `speakerLabel` as `speaker` and", "cases": ["wire/transcription/gemini-speakers-and-words", "wire/transcription/gemini-plain"]},
       {"rule": "A candidate without parts that finished with `STOP` is a", "cases": ["wire/transcription/gemini-silence", "wire/transcription/openai-silence", "wire/transcription/err-gemini-blocked", "wire/transcription/err-gemini-safety", "wire/transcription/err-gemini-without-finish-reason"]}

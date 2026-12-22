@@ -58,7 +58,6 @@ public final class CancellationToken {
                     // Best-effort wakeup of all listeners.
                 }
             }
-            listeners.clear();
         }
     }
 

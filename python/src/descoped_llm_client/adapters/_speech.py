@@ -3,7 +3,6 @@ request bodies and the answer, whole or as a stream."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
@@ -48,6 +47,7 @@ from descoped_llm_client.types import (
     SpeechResponse,
     SpeechUsage,
     _loads_strict_json,
+    is_finite,
 )
 
 #: The parse error of an answer, whole or streamed, that holds no audio.
@@ -187,7 +187,7 @@ def _check_speed(kind: ProviderKind, speed: Any) -> None:
     if not (
         isinstance(speed, int | float)
         and not isinstance(speed, bool)
-        and math.isfinite(speed)
+        and is_finite(speed)
         and speed > 0
     ):
         raise LlmProviderError.configuration("request.speed must be a finite number above 0")

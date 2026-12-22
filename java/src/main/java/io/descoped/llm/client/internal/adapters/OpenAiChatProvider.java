@@ -536,7 +536,16 @@ public final class OpenAiChatProvider implements Provider {
         @Override
         public Optional<LlmProviderError> textTooLong(
                 HttpEgress.ErrorResponse resp, String model) {
-            return Embeddings.openAiTextTooLong(resp, model);
+            HttpEgress.ErrorResponse named =
+                    dialect == ChatDialect.OPENROUTER
+                            ? new HttpEgress.ErrorResponse(
+                                    resp.status(),
+                                    resp.headers(),
+                                    withProviderMessage(resp.body()),
+                                    resp.retryAfter(),
+                                    resp.kind())
+                            : resp;
+            return Embeddings.openAiTextTooLong(named, model);
         }
 
         @Override

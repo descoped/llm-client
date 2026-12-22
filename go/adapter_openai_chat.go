@@ -431,13 +431,18 @@ func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any
 
 func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
 	return &httpEmbedder{
-		kind:          p.Kind(),
-		egress:        p.egress,
-		checkOpen:     p.checkOpen,
-		url:           func(string) (string, error) { return p.endpointURL("embeddings") },
-		body:          p.embeddingBody,
-		applyHeaders:  p.applyHeaders,
-		textTooLong:   openAITextTooLong,
+		kind:         p.Kind(),
+		egress:       p.egress,
+		checkOpen:    p.checkOpen,
+		url:          func(string) (string, error) { return p.endpointURL("embeddings") },
+		body:         p.embeddingBody,
+		applyHeaders: p.applyHeaders,
+		textTooLong: func(r errorResponse, model string) *LlmProviderError {
+			if p.dialect == chatDialectOpenRouter {
+				r.body = withProviderMessage(r.body)
+			}
+			return openAITextTooLong(r, model)
+		},
 		classifyError: p.classifyError,
 		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
 			return parseOpenAIEmbeddings(raw, req, p.dialect == chatDialectOpenRouter)

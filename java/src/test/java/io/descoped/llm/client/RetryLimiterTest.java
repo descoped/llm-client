@@ -40,6 +40,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +51,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -772,5 +775,36 @@ final class RetryLimiterTest {
             assertInstanceOf(LlmProviderError.Cancelled.class, ex.error());
         }
         assertEquals(6, policy.budgetTokens());
+    }
+
+    /** A listener registered while another thread cancels runs, whichever comes first: a wait ends on it. */
+    @Test
+    void aListenerRegisteredDuringACancelRuns() throws Exception {
+        int rounds = 200_000;
+        CancellationToken[] tokens = new CancellationToken[rounds];
+        for (int i = 0; i < rounds; i++) {
+            tokens[i] = CancellationToken.create();
+        }
+        AtomicInteger round = new AtomicInteger(-1);
+        Thread canceller =
+                Thread.ofPlatform()
+                        .start(
+                                () -> {
+                                    for (int i = 0; i < rounds; i++) {
+                                        while (round.get() < i) {
+                                            Thread.onSpinWait();
+                                        }
+                                        tokens[i].cancel();
+                                    }
+                                });
+        AtomicBoolean[] heardBy = new AtomicBoolean[rounds];
+        for (int i = 0; i < rounds; i++) {
+            AtomicBoolean heard = new AtomicBoolean();
+            round.set(i);
+            tokens[i].onCancel(() -> heard.set(true));
+            heardBy[i] = heard;
+        }
+        canceller.join();
+        assertEquals(0, Arrays.stream(heardBy).filter(heard -> !heard.get()).count());
     }
 }

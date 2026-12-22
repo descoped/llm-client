@@ -253,3 +253,16 @@ async def test_connect_timeout_ends_a_stalled_handshake() -> None:
     phase = UpstreamTimeoutPhase
     assert unary.value.detail == UpstreamTimeoutErrorDetail(phase.REQUEST_DEADLINE)
     assert stream.value.detail == UpstreamTimeoutErrorDetail(phase.AWAITING_RESPONSE)
+
+
+def test_a_number_no_double_can_hold_is_refused() -> None:
+    """``math.isfinite`` raises ``OverflowError`` for such an ``int``."""
+    huge = 10**400
+    for build in (
+        lambda: openai_compatible("http://127.0.0.1:1", options=ClientOptions(unary_deadline=huge)),
+        lambda: RateLimitRetry(max_retry_after=huge),
+        lambda: AimdParams(max_queue_wait=huge),
+    ):
+        with pytest.raises(LlmProviderError) as refused:
+            build()
+        assert isinstance(refused.value.detail, ConfigurationErrorDetail)

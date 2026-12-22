@@ -2,10 +2,11 @@
 //! TCK has no case.
 
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, EmbeddingRequest, ImageRequest, LlmProviderError, LlmRequest,
-    LlmResponse, MediaSource, Message, Provider, ProviderCredential, ProviderKind, ProviderProfile,
-    ProviderProfileParams, SpeechFormat, SpeechRequest, TranscriptionRequest, collect_stream,
-    create_provider,
+    CancellationToken, ClientOptions, DecisionRequest, DecisionState, EmbeddingRequest,
+    ImageRequest, LlmProviderError, LlmRequest, LlmResponse, MediaSource, Message, Provider,
+    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, Question,
+    SpeechFormat, SpeechRequest, TranscriptionRequest, collect_stream, create_provider,
+    parse_decision,
 };
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1990,4 +1991,15 @@ async fn calls_are_read_by_the_common_rules() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `check_decision_request` refuses such a question; `parse_decision` is public and must not panic on one.
+#[test]
+fn a_score_question_without_levels_does_not_panic() {
+    let question = Question::score("q", "How good?", Vec::<String>::new());
+    let request = DecisionRequest::new("m", DecisionState::text("x"), vec![question]);
+    let body = br#"{"answers":{"q":{"type":"score","score":1}}}"#;
+    for kind in [ProviderKind::SystemOne, ProviderKind::Openai] {
+        assert!(parse_decision(kind, &request, body).is_err());
+    }
 }
