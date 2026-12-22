@@ -314,6 +314,7 @@ impl Chat for Connection {
             blocks: StreamBlocks::default(),
             usage: Map::new(),
             signatures: 0,
+            text_signed: false,
         };
         Ok(self
             .egress
@@ -598,27 +599,39 @@ fn media_part(source: &MediaSource, url_type: Option<&str>) -> Value {
     }
 }
 
-/// The Gemini part of one content block, `None` for a block that has none: redacted thinking, or
-/// another vendor's provider tool block.
+/// The `thoughtSignature` that Google documents for a call Gemini did not make (spec §7). Gemini
+/// refuses a conversation whose first call of an answer has none.
+const FOREIGN_CALL_SIGNATURE: &str = "skip_thought_signature_validator";
+
+fn put_signature(part: &mut Value, signature: Option<&str>) {
+    if let Some(signature) = signature.filter(|s| !s.is_empty()) {
+        part["thoughtSignature"] = json!(signature);
+    }
+}
+
+/// The Gemini part of one content block, `None` for a block that only another provider reads.
 fn wire_part(
     block: &ContentBlock,
     id_to_name: &HashMap<&str, &str>,
 ) -> Result<Option<Value>, LlmProviderError> {
     Ok(match block {
-        ContentBlock::Text { text, .. } => Some(json!({ "text": text })),
-        ContentBlock::Image { .. } | ContentBlock::Document { .. } => block_media(block),
-        ContentBlock::Thinking {
+        ContentBlock::Text {
             text, signature, ..
         } => {
-            let mut p = Map::new();
-            p.insert("thought".into(), json!(true));
-            p.insert("text".into(), json!(text));
-            if let Some(sig) = signature
-                && !sig.is_empty()
-            {
-                p.insert("thoughtSignature".into(), json!(sig));
-            }
-            Some(Value::Object(p))
+            let mut p = json!({ "text": text });
+            put_signature(&mut p, signature.as_deref());
+            Some(p)
+        }
+        ContentBlock::Image { .. } | ContentBlock::Document { .. } => block_media(block),
+        ContentBlock::Thinking {
+            text,
+            signature,
+            provider: None | Some(ProviderKind::Gemini),
+            ..
+        } => {
+            let mut p = json!({ "thought": true, "text": text });
+            put_signature(&mut p, signature.as_deref());
+            Some(p)
         }
         ContentBlock::ToolUse {
             id,
@@ -633,14 +646,9 @@ fn wire_part(
             }
             fc.insert("name".into(), json!(name));
             fc.insert("args".into(), Value::Object(input.clone()));
-            let mut p = Map::new();
-            p.insert("functionCall".into(), Value::Object(fc));
-            if let Some(sig) = signature
-                && !sig.is_empty()
-            {
-                p.insert("thoughtSignature".into(), json!(sig));
-            }
-            Some(Value::Object(p))
+            let mut p = json!({ "functionCall": fc });
+            put_signature(&mut p, signature.as_deref());
+            Some(p)
         }
         ContentBlock::ToolResult {
             tool_use_id,
@@ -673,7 +681,7 @@ fn wire_part(
             }
             Some(json!({ "functionResponse": Value::Object(fr) }))
         }
-        ContentBlock::RedactedThinking { .. } => None,
+        ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => None,
         ContentBlock::ProviderTool { provider, data } => {
             // The metadata of an answer is not a part, and Gemini refuses an MCP call back
             // (spec §7), so neither is sent.
@@ -709,8 +717,17 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
             Role::Assistant => "model",
         };
         let mut parts: Vec<Value> = Vec::new();
+        let mut called = false;
         for block in &msg.content {
-            parts.extend(wire_part(block, &id_to_name)?);
+            let mut part = wire_part(block, &id_to_name)?;
+            if let ContentBlock::ToolUse { signature, .. } = block
+                && let Some(call) = &mut part
+                && !std::mem::replace(&mut called, true)
+                && signature.as_deref().is_none_or(str::is_empty)
+            {
+                put_signature(call, Some(FOREIGN_CALL_SIGNATURE));
+            }
+            parts.extend(part);
         }
         contents.push(json!({ "role": role, "parts": parts }));
     }
@@ -1242,15 +1259,18 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
                 if let Some(ContentBlock::Thinking {
                     text: open,
                     signature: signature @ None,
+                    provider,
                     ..
                 }) = content.last_mut()
                 {
                     open.push_str(&text);
+                    *provider = sig.is_some().then_some(ProviderKind::Gemini);
                     *signature = sig;
                 } else if !text.is_empty() || sig.is_some() {
                     grounding.close_text();
                     content.push(ContentBlock::Thinking {
                         text,
+                        provider: sig.is_some().then_some(ProviderKind::Gemini),
                         signature: sig,
                         encrypted: None,
                     });
@@ -1279,13 +1299,28 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
                     signature: sig,
                 });
             } else if let Some(text) = p.get("text").and_then(Value::as_str)
-                && !text.is_empty()
+                && (!text.is_empty() || sig.is_some())
             {
                 grounding.add_text(text);
-                if let Some(ContentBlock::Text { text: open, .. }) = content.last_mut() {
+                // A signature ends the block, as in a thought.
+                if sig.is_some() {
+                    grounding.close_text();
+                }
+                if let Some(ContentBlock::Text {
+                    text: open,
+                    signature: signature @ None,
+                    ..
+                }) = content.last_mut()
+                {
                     open.push_str(text);
+                    *signature = sig;
                 } else {
-                    content.push(ContentBlock::text(text));
+                    content.push(ContentBlock::Text {
+                        text: text.to_string(),
+                        citations: Vec::new(),
+                        phase: None,
+                        signature: sig,
+                    });
                 }
             } else if let Some(part) = p.as_object()
                 && is_provider_tool_part(part)
@@ -1333,6 +1368,8 @@ struct GeminiStreamTranslator {
     usage: Map<String, Value>,
     /// How many signatures the thoughts had: each ends a thinking block.
     signatures: u64,
+    /// Whether the last block is a text that its signature ended.
+    text_signed: bool,
 }
 
 impl GeminiStreamTranslator {
@@ -1358,6 +1395,7 @@ impl GeminiStreamTranslator {
             if let Some(s) = sig {
                 self.grounding.close_text();
                 chunks.push(StreamingChunk::ThinkingSignature {
+                    provider: ProviderKind::Gemini,
                     signature: s.to_string(),
                 });
             }
@@ -1391,13 +1429,26 @@ impl GeminiStreamTranslator {
             }
             chunks.push(StreamingChunk::ToolUseStop);
         } else if let Some(text) = p.get("text").and_then(Value::as_str)
-            && !text.is_empty()
+            && (!text.is_empty() || sig.is_some())
         {
+            if std::mem::take(&mut self.text_signed) {
+                chunks.push(StreamingChunk::TextStop);
+            }
             self.grounding.add_text(text);
-            chunks.push(StreamingChunk::TextDelta {
-                text: text.to_string(),
-                phase: None,
-            });
+            if !text.is_empty() {
+                chunks.push(StreamingChunk::TextDelta {
+                    text: text.to_string(),
+                    phase: None,
+                });
+            }
+            if let Some(s) = sig {
+                self.grounding.close_text();
+                self.text_signed = true;
+                chunks.push(StreamingChunk::TextSignature {
+                    signature: s.to_string(),
+                });
+            }
+            return Ok(());
         } else if let Some(part) = p.as_object()
             && is_provider_tool_part(part)
         {
@@ -1406,6 +1457,9 @@ impl GeminiStreamTranslator {
                 provider: ProviderKind::Gemini,
                 data: part.clone(),
             });
+        }
+        if !chunks.is_empty() {
+            self.text_signed = false;
         }
         Ok(())
     }

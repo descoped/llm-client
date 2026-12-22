@@ -729,7 +729,7 @@ func (b *streamBlocks) closeText(chunks []StreamingChunk) {
 			ProviderToolChunk, ToolUseStartChunk:
 			b.text = nil
 			return
-		case TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+		case TextSignatureChunk, TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		}
 	}
@@ -749,7 +749,7 @@ func (b *streamBlocks) after(chunks []StreamingChunk, thinking uint64) []Streami
 			b.thinking = &thinking
 		case RedactedThinkingChunk, ProviderToolChunk, ToolUseStartChunk, TextDeltaChunk:
 			b.thinking = nil
-		case TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+		case TextSignatureChunk, TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		}
 	}

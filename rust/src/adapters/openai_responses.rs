@@ -585,6 +585,10 @@ fn message_items(
     };
     for block in &msg.content {
         match block {
+            // Only Gemini reads a signature, and without a text nothing else is there.
+            ContentBlock::Text {
+                text, signature, ..
+            } if text.is_empty() && signature.is_some() => {}
             ContentBlock::Text { text, phase, .. } => {
                 // OpenAI asks for the phase of every assistant message back (spec §7).
                 let phase = phase.as_deref().filter(|_| msg.role == Role::Assistant);
@@ -653,7 +657,10 @@ fn message_items(
                 input_items.push(Value::Object(item));
             }
             ContentBlock::Thinking {
-                text, encrypted, ..
+                text,
+                encrypted,
+                provider: None | Some(ProviderKind::Openai),
+                ..
             } => {
                 flush_parts(&mut pending_parts, pending_phase, input_items);
                 if text.is_empty() && encrypted.is_none() {
@@ -672,7 +679,7 @@ fn message_items(
                 put(&mut item, "encrypted_content", encrypted.as_ref());
                 input_items.push(Value::Object(item));
             }
-            ContentBlock::RedactedThinking { .. } => {}
+            ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
             ContentBlock::ProviderTool { provider, data } => {
                 if *provider == ProviderKind::Openai {
                     flush_parts(&mut pending_parts, pending_phase, input_items);
@@ -897,6 +904,7 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                             text: t.to_string(),
                             citations,
                             phase: phase.clone(),
+                            signature: None,
                         });
                     }
                 }
@@ -909,6 +917,7 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                             text: t.to_string(),
                             citations: Vec::new(),
                             phase: phase.clone(),
+                            signature: None,
                         });
                     }
                 }
@@ -1014,6 +1023,7 @@ fn parse_responses_body(
                 let encrypted = non_empty(item, "encrypted_content");
                 if !summary_text.is_empty() || encrypted.is_some() {
                     content.push(ContentBlock::Thinking {
+                        provider: encrypted.is_some().then_some(ProviderKind::Openai),
                         text: summary_text,
                         signature: None,
                         encrypted,
@@ -1310,7 +1320,10 @@ impl ResponsesStreamTranslator {
                     chunks.push(StreamingChunk::ThinkingDelta { text });
                 }
                 if let Some(encrypted) = non_empty(item, "encrypted_content") {
-                    chunks.push(StreamingChunk::ThinkingEncrypted { encrypted });
+                    chunks.push(StreamingChunk::ThinkingEncrypted {
+                        provider: ProviderKind::Openai,
+                        encrypted,
+                    });
                 }
             }
             "message" | "refusal" => {
@@ -1379,6 +1392,7 @@ impl ResponsesStreamTranslator {
                 text,
                 citations,
                 phase,
+                ..
             } = block
             {
                 self.blocks.push_in_phase(chunks, (idx, part), &text, phase);

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
@@ -544,11 +545,18 @@ def _wire_messages(conversation: Sequence[Message]) -> list[dict[str, Any]]:
     return messages
 
 
+def _wire_id(call_id: str) -> str:
+    """The id of a call as Anthropic takes it: it refuses every other character (spec §7)."""
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", call_id)
+
+
 def _wire_block(
     role: Role, block: ContentBlock, toolsets: Mapping[str, str]
 ) -> dict[str, Any] | None:
     """One block of a message as Anthropic takes it back; None for one it is not sent."""
     match block:
+        case TextBlock(text="", signature=str()):
+            return None
         case TextBlock(text=text, citations=citations):
             text_block: dict[str, Any] = {"type": "text", "text": text}
             # Anthropic refuses citations in a user message (spec §7).
@@ -564,7 +572,7 @@ def _wire_block(
         case ToolUseBlock(id=id_, name=name, input=inp, toolset=toolset):
             return {
                 "type": "tool_use",
-                "id": id_,
+                "id": _wire_id(id_),
                 "name": name,
                 "input": inp,
                 **_toolset_name(toolset),
@@ -577,16 +585,15 @@ def _wire_block(
                 media_blocks.append(own)
             return {
                 "type": "tool_result",
-                "tool_use_id": tid,
+                "tool_use_id": _wire_id(tid),
                 "content": text_and_media(output, "text", media_blocks),
                 "is_error": is_error,
                 **_toolset_name(toolsets.get(tid)),
             }
-        case ThinkingBlock(text=text, signature=sig):
-            if not sig:
-                raise LlmProviderError.configuration(
-                    "replayed Anthropic thinking block requires a non-empty signature"
-                )
+        case ThinkingBlock(text=text, signature=sig, provider=provider):
+            # Anthropic signs all its thinking and refuses a block without a signature.
+            if provider is not ProviderKind.ANTHROPIC or not sig:
+                return None
             return {"type": "thinking", "thinking": text, "signature": sig}
         case RedactedThinkingBlock(data=data):
             return {"type": "redacted_thinking", "data": data}
@@ -835,7 +842,8 @@ def _content_block(b: dict[str, Any]) -> ContentBlock | None:
         signature = non_empty_str(b.get("signature"))
         if not text and signature is None:
             return None
-        return ThinkingBlock(text=text, signature=signature, encrypted=None)
+        provider = None if signature is None else ProviderKind.ANTHROPIC
+        return ThinkingBlock(text=text, signature=signature, provider=provider)
     if btype == "redacted_thinking":
         d = b.get("data")
         return RedactedThinkingBlock(data=d) if isinstance(d, str) else None
@@ -972,7 +980,9 @@ class _AnthropicStreamTranslator:
             if (thinking := non_empty_str(cb.get("thinking"))) is not None:
                 chunks.append(ThinkingDeltaChunk(text=thinking))
             if (signature := non_empty_str(cb.get("signature"))) is not None:
-                chunks.append(ThinkingSignatureChunk(signature=signature))
+                chunks.append(
+                    ThinkingSignatureChunk(provider=ProviderKind.ANTHROPIC, signature=signature)
+                )
         elif kind == "tool_use":
             call = _tool_use_block(cb)
             self._calls[idx] = (cb, [])
@@ -1002,7 +1012,9 @@ class _AnthropicStreamTranslator:
                 chunks.append(ThinkingDeltaChunk(text=thinking))
         elif dtype == "signature_delta":
             if (signature := non_empty_str(delta.get("signature"))) is not None:
-                chunks.append(ThinkingSignatureChunk(signature=signature))
+                chunks.append(
+                    ThinkingSignatureChunk(provider=ProviderKind.ANTHROPIC, signature=signature)
+                )
         elif dtype == "input_json_delta":
             self._input_fragment(as_nonneg_int(val.get("index")), delta.get("partial_json"), chunks)
 

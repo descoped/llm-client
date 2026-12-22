@@ -150,6 +150,7 @@ public final class Preflight {
             }
             case OPENAI_COMPATIBLE, OPENROUTER, SYSTEM_ONE -> {}
         }
+        checkReasoningBlocks(request);
         for (Message message : request.messages()) {
             for (ContentBlock block : message.content()) {
                 checkMedia(kind, authMode, message.role(), block);
@@ -167,6 +168,31 @@ public final class Preflight {
         }
         checkComputerUse(kind, request);
         checkResultData(kind, request);
+    }
+
+    /**
+     * Refuses a signed or encrypted {@code thinking} block that does not say who can read it (spec
+     * §2.5, step 7).
+     */
+    private static void checkReasoningBlocks(LlmRequest request) {
+        for (Message message : request.messages()) {
+            for (ContentBlock block : message.content()) {
+                if (block
+                                instanceof
+                                ContentBlock.Thinking(
+                                        _, var signature, var encrypted, var provider)
+                        && provider == null
+                        && (isPresent(signature) || isPresent(encrypted))) {
+                    throw new LlmProviderError.Configuration(
+                                    "a thinking block with a signature or encrypted value needs its provider")
+                            .toException();
+                }
+            }
+        }
+    }
+
+    private static boolean isPresent(@Nullable String value) {
+        return value != null && !value.isEmpty();
     }
 
     /**

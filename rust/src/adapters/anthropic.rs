@@ -614,14 +614,26 @@ fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderErr
     Ok(wire)
 }
 
-/// The Anthropic form of one content block, `None` for a block that has none (another vendor's
-/// provider tool block).
+/// The id of a call as Anthropic takes it: it refuses every character but these (spec §7).
+fn wire_id(id: &str) -> String {
+    id.chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
+            _ => '_',
+        })
+        .collect()
+}
+
+/// The Anthropic form of one content block, `None` for a block that only another provider reads.
 fn wire_block(
     role: Role,
     block: &ContentBlock,
     toolsets: &HashMap<&str, &str>,
 ) -> Result<Option<Value>, LlmProviderError> {
     Ok(match block {
+        ContentBlock::Text {
+            text, signature, ..
+        } if text.is_empty() && signature.is_some() => None,
         ContentBlock::Text {
             text, citations, ..
         } => {
@@ -647,7 +659,7 @@ fn wire_block(
         } => {
             let mut wire = json!({
                 "type": "tool_use",
-                "id": id,
+                "id": wire_id(id),
                 "name": name,
                 "input": input,
             });
@@ -666,7 +678,7 @@ fn wire_block(
             let own = data.iter().cloned().map(Value::Object);
             let mut wire = json!({
                 "type": "tool_result",
-                "tool_use_id": tool_use_id,
+                "tool_use_id": wire_id(tool_use_id),
                 "content": text_and_media(
                     output.clone(),
                     "text",
@@ -679,23 +691,18 @@ fn wire_block(
             }
             Some(wire)
         }
+        // Anthropic signs all its thinking and refuses a block without a signature.
         ContentBlock::Thinking {
-            text, signature, ..
-        } => {
-            let sig = signature
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    LlmProviderError::configuration(
-                        "replayed Anthropic thinking block requires a non-empty signature",
-                    )
-                })?;
-            Some(json!({
-                "type": "thinking",
-                "thinking": text,
-                "signature": sig,
-            }))
-        }
+            text,
+            signature: Some(signature),
+            provider: Some(ProviderKind::Anthropic),
+            ..
+        } if !signature.is_empty() => Some(json!({
+            "type": "thinking",
+            "thinking": text,
+            "signature": signature,
+        })),
+        ContentBlock::Thinking { .. } => None,
         ContentBlock::RedactedThinking { data } => Some(json!({
             "type": "redacted_thinking",
             "data": data,
@@ -937,6 +944,7 @@ fn parse_anthropic_body(
                         text: t.to_string(),
                         citations,
                         phase: None,
+                        signature: None,
                     });
                 }
             }
@@ -953,6 +961,7 @@ fn parse_anthropic_body(
                     .map(ToOwned::to_owned);
                 if !text.is_empty() || signature.is_some() {
                     content.push(ContentBlock::Thinking {
+                        provider: signature.is_some().then_some(ProviderKind::Anthropic),
                         text,
                         signature,
                         encrypted: None,
@@ -1119,7 +1128,10 @@ impl AnthropicStreamTranslator {
                         chunks.push(StreamingChunk::ThinkingDelta { text });
                     }
                     if let Some(signature) = non_empty(cb, "signature") {
-                        chunks.push(StreamingChunk::ThinkingSignature { signature });
+                        chunks.push(StreamingChunk::ThinkingSignature {
+                            provider: ProviderKind::Anthropic,
+                            signature,
+                        });
                     }
                 }
                 "tool_use" => {
@@ -1214,6 +1226,7 @@ impl AnthropicStreamTranslator {
                         && !s.is_empty()
                     {
                         chunks.push(StreamingChunk::ThinkingSignature {
+                            provider: ProviderKind::Anthropic,
                             signature: s.to_string(),
                         });
                     }

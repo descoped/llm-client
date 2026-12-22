@@ -7,7 +7,7 @@
       "description": "text() and thinking() concatenate matching blocks in wire order (excluding redacted_thinking); tool_uses() preserves tool_use order",
       "response": {
         "content": [
-          { "kind": "thinking", "text": "Plan step 1. ", "signature": "sig-t1" },
+          { "kind": "thinking", "text": "Plan step 1. ", "signature": "sig-t1", "provider": "anthropic" },
           { "kind": "redacted_thinking", "data": "opaque-blob" },
           { "kind": "text", "text": "Hello, " },
           { "kind": "thinking", "text": "Plan step 2." },
@@ -211,7 +211,7 @@
       "description": "to_assistant_message() preserves thinking signatures, encrypted payloads, empty-text signed thinking, redacted_thinking, and tool_use signatures verbatim",
       "response": {
         "content": [
-          { "kind": "thinking", "text": "", "signature": "thought-sig-empty", "encrypted": "enc-blob-1" },
+          { "kind": "thinking", "text": "", "signature": "thought-sig-empty", "encrypted": "enc-blob-1", "provider": "anthropic" },
           { "kind": "redacted_thinking", "data": "redacted-xyz" },
           { "kind": "tool_use", "id": "call_9", "name": "get_weather", "input": { "city": "Oslo" }, "signature": "tool-sig-9" },
           { "kind": "text", "text": "Checking Oslo weather." }
@@ -224,7 +224,7 @@
         "assistant_message": {
           "role": "assistant",
           "content": [
-            { "kind": "thinking", "text": "", "signature": "thought-sig-empty", "encrypted": "enc-blob-1" },
+            { "kind": "thinking", "text": "", "signature": "thought-sig-empty", "encrypted": "enc-blob-1", "provider": "anthropic" },
             { "kind": "redacted_thinking", "data": "redacted-xyz" },
             { "kind": "tool_use", "id": "call_9", "name": "get_weather", "input": { "city": "Oslo" }, "signature": "tool-sig-9" },
             { "kind": "text", "text": "Checking Oslo weather." }

@@ -49,7 +49,7 @@ public record LlmResponse(
         StringBuilder out = new StringBuilder();
         for (ContentBlock block : content) {
             switch (block) {
-                case ContentBlock.Text(var text, _, _) -> out.append(text);
+                case ContentBlock.Text(var text, _, _, _) -> out.append(text);
                 case ContentBlock.Image _,
                         ContentBlock.Document _,
                         ContentBlock.ToolUse _,
@@ -72,7 +72,7 @@ public record LlmResponse(
         StringBuilder out = new StringBuilder();
         for (ContentBlock block : content) {
             switch (block) {
-                case ContentBlock.Thinking(var text, _, _) -> out.append(text);
+                case ContentBlock.Thinking(var text, _, _, _) -> out.append(text);
                 case ContentBlock.Text _,
                         ContentBlock.Image _,
                         ContentBlock.Document _,
@@ -152,7 +152,7 @@ public record LlmResponse(
         boolean afterTool = false;
         for (ContentBlock block : content) {
             switch (block) {
-                case ContentBlock.Text(var text, _, var phase) -> {
+                case ContentBlock.Text(var text, _, var phase, _) -> {
                     if (!"commentary".equals(phase)) {
                         if (afterTool) {
                             out.setLength(0);

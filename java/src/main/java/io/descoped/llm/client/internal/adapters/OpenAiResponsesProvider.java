@@ -611,7 +611,10 @@ public final class OpenAiResponsesProvider implements Provider {
 
             for (ContentBlock block : msg.content()) {
                 switch (block) {
-                    case ContentBlock.Text(var text, _, var blockPhase) -> {
+                    // Only Gemini reads a signature, and without a text nothing else is there.
+                    case ContentBlock.Text(var text, _, _, var signature)
+                            when text.isEmpty() && signature != null -> {}
+                    case ContentBlock.Text(var text, _, var blockPhase, _) -> {
                         // OpenAI asks for the phase of every assistant message back (spec §7).
                         String phase = msg.role() == Role.ASSISTANT ? blockPhase : null;
                         if (!Objects.equals(phase, pendingPhase)) {
@@ -678,9 +681,10 @@ public final class OpenAiResponsesProvider implements Provider {
                                         .put("output", wireOut)
                                         .build());
                     }
-                    case ContentBlock.Thinking(var text, _, var encrypted) -> {
+                    case ContentBlock.Thinking(var text, _, var encrypted, var provider) -> {
                         flushParts(roleStr, pendingPhase, pendingParts, inputItems);
-                        if (text.isEmpty() && encrypted == null) {
+                        boolean isForeign = provider != null && provider != ProviderKind.OPENAI;
+                        if (isForeign || (text.isEmpty() && encrypted == null)) {
                             continue;
                         }
                         JsonValue.JsonObject.Builder item =
@@ -911,7 +915,8 @@ public final class OpenAiResponsesProvider implements Provider {
                                                                         "annotations",
                                                                         OpenAiResponsesProvider
                                                                                 ::parseAnnotation),
-                                                                phase)));
+                                                                phase,
+                                                                null)));
                 case "refusal" -> {
                     refused = true;
                     addRefusal(part, phase, content);
@@ -928,7 +933,7 @@ public final class OpenAiResponsesProvider implements Provider {
     private static void addRefusal(
             JsonValue.JsonObject refusal, @Nullable String phase, List<ContentBlock> content) {
         AdapterSupport.nonEmpty(refusal, "refusal")
-                .ifPresent(text -> content.add(new ContentBlock.Text(text, List.of(), phase)));
+                .ifPresent(text -> content.add(new ContentBlock.Text(text, List.of(), phase, null)));
     }
 
     /**
@@ -943,7 +948,12 @@ public final class OpenAiResponsesProvider implements Provider {
         String encrypted = AdapterSupport.nonEmpty(item, "encrypted_content").orElse(null);
         return summary.isEmpty() && encrypted == null
                 ? Optional.empty()
-                : Optional.of(new ContentBlock.Thinking(summary, null, encrypted));
+                : Optional.of(
+                        new ContentBlock.Thinking(
+                                summary,
+                                null,
+                                encrypted,
+                                encrypted == null ? null : ProviderKind.OPENAI));
     }
 
     private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
@@ -1400,7 +1410,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 chunks.add(new StreamingChunk.ThinkingDelta(block.text()));
             }
             if (block.encrypted() != null) {
-                chunks.add(new StreamingChunk.ThinkingEncrypted(block.encrypted()));
+                chunks.add(new StreamingChunk.ThinkingEncrypted(ProviderKind.OPENAI, block.encrypted()));
             }
         }
 
@@ -1415,7 +1425,7 @@ public final class OpenAiResponsesProvider implements Provider {
             }
             for (int part = 0; part < content.size(); part++) {
                 if (content.get(part) instanceof ContentBlock.Text(
-                        var text, var citations, var phase)) {
+                        var text, var citations, var phase, _)) {
                     blocks.push(chunks, new Part(idx, part), text, phase);
                     for (Citation citation : citations) {
                         chunks.add(new StreamingChunk.CitationChunk(citation));

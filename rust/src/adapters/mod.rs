@@ -574,7 +574,8 @@ impl<K: PartialEq> StreamBlocks<K> {
                     self.text = None;
                     return;
                 }
-                StreamingChunk::TextStop
+                StreamingChunk::TextSignature { .. }
+                | StreamingChunk::TextStop
                 | StreamingChunk::ThinkingStop
                 | StreamingChunk::Citation { .. }
                 | StreamingChunk::ToolUseDelta { .. }
@@ -607,7 +608,8 @@ impl<K: PartialEq> StreamBlocks<K> {
                 | StreamingChunk::ProviderTool { .. }
                 | StreamingChunk::ToolUseStart { .. }
                 | StreamingChunk::TextDelta { .. } => self.thinking = None,
-                StreamingChunk::TextStop
+                StreamingChunk::TextSignature { .. }
+                | StreamingChunk::TextStop
                 | StreamingChunk::ThinkingStop
                 | StreamingChunk::Citation { .. }
                 | StreamingChunk::ToolUseDelta { .. }

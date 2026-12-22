@@ -638,6 +638,8 @@ class TextBlock:
     #: What OpenAI says the text is, as it names it: ``commentary``, a remark on the way to the
     #: answer, or ``final_answer``.
     phase: str | None = None
+    #: Gemini's opaque signature of the text, which Google recommends to send back.
+    signature: str | None = None
     kind: Literal["text"] = "text"
 
 
@@ -697,6 +699,8 @@ class ThinkingBlock:
     text: str
     signature: str | None = None
     encrypted: str | None = None
+    #: Whose ``signature`` or ``encrypted`` it is; there whenever one of them is.
+    provider: ProviderKind | None = None
     kind: Literal["thinking"] = "thinking"
 
 
@@ -732,8 +736,12 @@ ContentBlock: TypeAlias = (
 
 def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
     match block:
-        case TextBlock(text=text, citations=citations, phase=phase):
-            text_block: dict[str, Any] = {"kind": "text", "text": text, **_present(phase=phase)}
+        case TextBlock(text=text, citations=citations, phase=phase, signature=text_sig):
+            text_block: dict[str, Any] = {
+                "kind": "text",
+                "text": text,
+                **_present(phase=phase, signature=text_sig),
+            }
             if citations:
                 text_block["citations"] = [c.to_dict() for c in citations]
             return text_block
@@ -767,8 +775,14 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             if media:
                 result["media"] = [content_block_to_dict(item) for item in media]
             return result | _present(data=own)
-        case ThinkingBlock(text=text, signature=sig, encrypted=enc):
-            return {"kind": "thinking", "text": text, **_present(signature=sig, encrypted=enc)}
+        case ThinkingBlock(text=text, signature=sig, encrypted=enc, provider=owner):
+            return {
+                "kind": "thinking",
+                "text": text,
+                **_present(
+                    signature=sig, encrypted=enc, provider=None if owner is None else owner.value
+                ),
+            }
         case RedactedThinkingBlock(data=data):
             return {"kind": "redacted_thinking", "data": data}
         case ProviderToolBlock(provider=provider, data=tool_data):
@@ -777,15 +791,19 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             assert_never(block)
 
 
+def _provider_kind(data: Mapping[str, Any], context: str) -> ProviderKind:
+    raw_provider = _require_str(data, "provider", context)
+    try:
+        return ProviderKind(raw_provider)
+    except ValueError as exc:
+        raise _config_error(f"invalid {context}.provider '{raw_provider}'") from exc
+
+
 def _provider_tool_fields(
     data: Mapping[str, Any], context: str
 ) -> tuple[ProviderKind, dict[str, Any]]:
     _check_unknown_keys(data, frozenset({"kind", "provider", "data"}), context)
-    raw_provider = _require_str(data, "provider", context)
-    try:
-        provider = ProviderKind(raw_provider)
-    except ValueError as exc:
-        raise _config_error(f"invalid {context}.provider '{raw_provider}'") from exc
+    provider = _provider_kind(data, context)
     tool_data = data.get("data")
     if not isinstance(tool_data, dict):
         raise _config_error(f"{context}.data must be a JSON object")
@@ -805,7 +823,9 @@ def content_block_from_dict(value: Any) -> ContentBlock:
     match kind:
         case "text":
             _check_unknown_keys(
-                data, frozenset({"kind", "text", "citations", "phase"}), "ContentBlock"
+                data,
+                frozenset({"kind", "text", "citations", "phase", "signature"}),
+                "ContentBlock",
             )
             return TextBlock(
                 text=_require_str(data, "text", "ContentBlock"),
@@ -814,6 +834,7 @@ def content_block_from_dict(value: Any) -> ContentBlock:
                     for c in _optional_list(data, "citations", "ContentBlock") or ()
                 ),
                 phase=_optional_str(data, "phase", "ContentBlock"),
+                signature=_optional_str(data, "signature", "ContentBlock"),
             )
         case "image":
             _check_unknown_keys(data, frozenset({"kind", "source"}), "ContentBlock")
@@ -863,12 +884,17 @@ def content_block_from_dict(value: Any) -> ContentBlock:
             )
         case "thinking":
             _check_unknown_keys(
-                data, frozenset({"kind", "text", "signature", "encrypted"}), "ContentBlock"
+                data,
+                frozenset({"kind", "text", "signature", "encrypted", "provider"}),
+                "ContentBlock",
             )
             return ThinkingBlock(
                 text=_require_str(data, "text", "ContentBlock"),
                 signature=_optional_str(data, "signature", "ContentBlock"),
                 encrypted=_optional_str(data, "encrypted", "ContentBlock"),
+                provider=(
+                    None if data.get("provider") is None else _provider_kind(data, "ContentBlock")
+                ),
             )
         case "redacted_thinking":
             _check_unknown_keys(data, frozenset({"kind", "data"}), "ContentBlock")
@@ -2349,7 +2375,7 @@ class ModelInfo:
     code_execution: bool | None = None
 
 
-# --- StreamingChunk (closed 16-variant union) ---
+# --- StreamingChunk (closed 17-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -2358,6 +2384,14 @@ class TextDeltaChunk:
     #: The ``phase`` of the text block.
     phase: str | None = None
     kind: Literal["text_delta"] = "text_delta"
+
+
+@dataclass(frozen=True, slots=True)
+class TextSignatureChunk:
+    """The opaque signature of the current text block, which closes it (Gemini)."""
+
+    signature: str
+    kind: Literal["text_signature"] = "text_signature"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2383,12 +2417,14 @@ class ThinkingDeltaChunk:
 
 @dataclass(frozen=True, slots=True)
 class ThinkingSignatureChunk:
+    provider: ProviderKind
     signature: str
     kind: Literal["thinking_signature"] = "thinking_signature"
 
 
 @dataclass(frozen=True, slots=True)
 class ThinkingEncryptedChunk:
+    provider: ProviderKind
     encrypted: str
     kind: Literal["thinking_encrypted"] = "thinking_encrypted"
 
@@ -2462,6 +2498,7 @@ class UpstreamRouteChunk:
 
 StreamingChunk: TypeAlias = (
     TextDeltaChunk
+    | TextSignatureChunk
     | TextStopChunk
     | CitationChunk
     | ThinkingDeltaChunk
@@ -2490,6 +2527,9 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
                 text=_require_str(data, "text", "StreamingChunk"),
                 phase=_optional_str(data, "phase", "StreamingChunk"),
             )
+        case "text_signature":
+            _check_unknown_keys(data, frozenset({"kind", "signature"}), "StreamingChunk")
+            return TextSignatureChunk(signature=_require_str(data, "signature", "StreamingChunk"))
         case "text_stop":
             _check_unknown_keys(data, frozenset({"kind"}), "StreamingChunk")
             return TextStopChunk()
@@ -2503,14 +2543,20 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
             _check_unknown_keys(data, frozenset({"kind", "text"}), "StreamingChunk")
             return ThinkingDeltaChunk(text=_require_str(data, "text", "StreamingChunk"))
         case "thinking_signature":
-            _check_unknown_keys(data, frozenset({"kind", "signature"}), "StreamingChunk")
+            _check_unknown_keys(
+                data, frozenset({"kind", "provider", "signature"}), "StreamingChunk"
+            )
             return ThinkingSignatureChunk(
-                signature=_require_str(data, "signature", "StreamingChunk")
+                provider=_provider_kind(data, "StreamingChunk"),
+                signature=_require_str(data, "signature", "StreamingChunk"),
             )
         case "thinking_encrypted":
-            _check_unknown_keys(data, frozenset({"kind", "encrypted"}), "StreamingChunk")
+            _check_unknown_keys(
+                data, frozenset({"kind", "provider", "encrypted"}), "StreamingChunk"
+            )
             return ThinkingEncryptedChunk(
-                encrypted=_require_str(data, "encrypted", "StreamingChunk")
+                provider=_provider_kind(data, "StreamingChunk"),
+                encrypted=_require_str(data, "encrypted", "StreamingChunk"),
             )
         case "redacted_thinking":
             _check_unknown_keys(data, frozenset({"kind", "data"}), "StreamingChunk")

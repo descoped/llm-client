@@ -988,12 +988,11 @@ func chatAssistantMessage(msg Message, dialect chatDialect, reasoningField *Reas
 			})
 			continue
 		case ThinkingBlock:
-			// Never into the visible content. A block with another vendor's signature or
-			// encrypted value means nothing to this one, so it is left out.
+			// Never into the visible content. What another provider signed or encrypted is left out.
 			switch {
-			case b.Encrypted != nil:
+			case b.Encrypted != nil && b.Provider == ProviderKindOpenRouter:
 				details = append(details, parseReasoningDetails(*b.Encrypted)...)
-			case b.Signature == nil:
+			case b.Encrypted == nil && b.Signature == nil:
 				reasoning.WriteString(b.Text)
 			}
 			continue
@@ -1462,12 +1461,12 @@ func chatToolCallInput(argsStr string, cutOff bool) (map[string]any, bool, error
 func appendEncryptedReasoning(content []ContentBlock, encrypted string, called bool) []ContentBlock {
 	if last := len(content) - 1; !called && last >= 0 {
 		if thinking, ok := content[last].(ThinkingBlock); ok {
-			thinking.Encrypted = &encrypted
+			thinking.Encrypted, thinking.Provider = &encrypted, ProviderKindOpenRouter
 			content[last] = thinking
 			return content
 		}
 	}
-	return append(content, ThinkingBlock{Encrypted: &encrypted})
+	return append(content, ThinkingBlock{Encrypted: &encrypted, Provider: ProviderKindOpenRouter})
 }
 
 // classifyChatStreamError is the error an error object after a 2xx head gives, of a unary answer or a
@@ -1534,7 +1533,7 @@ func (t *chatStreamTranslator) appendReasoningDetails(chunks []StreamingChunk) (
 		return nil, err
 	}
 	if ok {
-		chunks = append(chunks, ThinkingEncryptedChunk{Encrypted: encrypted})
+		chunks = append(chunks, ThinkingEncryptedChunk{Provider: ProviderKindOpenRouter, Encrypted: encrypted})
 	}
 	return chunks, nil
 }

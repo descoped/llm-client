@@ -601,7 +601,12 @@ function wireRole(role: Role): "user" | "assistant" {
   }
 }
 
-/** One content block as Anthropic's block, or `undefined` for another provider's block or an answer's `container`. */
+/** The id of a call as Anthropic takes it: it refuses every character but these (spec §7). */
+function wireId(id: string): string {
+  return id.replaceAll(/[^a-zA-Z0-9_-]/gu, "_");
+}
+
+/** One content block as Anthropic's block, or `undefined` for one that only another provider reads or an answer's `container`. */
 function wireContentBlock(
   role: "user" | "assistant",
   block: ContentBlock,
@@ -609,6 +614,9 @@ function wireContentBlock(
 ): Record<string, unknown> | undefined {
   switch (block.kind) {
     case "text": {
+      if (block.text === "" && block.signature !== undefined) {
+        return undefined;
+      }
       // Anthropic refuses citations in a user message (spec §7).
       const citations = role === "assistant" ? wireCitations(block.citations ?? []) : [];
       return {
@@ -625,7 +633,7 @@ function wireContentBlock(
     case "tool_use":
       return {
         type: "tool_use",
-        id: block.id,
+        id: wireId(block.id),
         name: block.name,
         input: block.input,
         ...toolsetName(block.toolset),
@@ -633,7 +641,7 @@ function wireContentBlock(
     case "tool_result":
       return {
         type: "tool_result",
-        tool_use_id: block.tool_use_id,
+        tool_use_id: wireId(block.tool_use_id),
         content: textAndMedia(block.output, "text", [
           ...(block.media ?? []).map(mediaBlock),
           ...(block.data !== undefined ? [block.data] : []),
@@ -642,10 +650,9 @@ function wireContentBlock(
         ...toolsetName(toolsets.get(block.tool_use_id)),
       };
     case "thinking": {
-      if (block.signature === undefined || block.signature.length === 0) {
-        throw LlmClientError.configuration(
-          "replayed Anthropic thinking block requires a non-empty signature",
-        );
+      // Anthropic signs all its thinking and refuses a block without a signature.
+      if (block.provider !== "anthropic" || (block.signature ?? "") === "") {
+        return undefined;
       }
       return {
         type: "thinking",
@@ -863,7 +870,7 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
       return {
         kind: "thinking",
         text,
-        ...(signature !== undefined ? { signature } : {}),
+        ...(signature !== undefined ? { signature, provider: "anthropic" } : {}),
       };
     }
     case "redacted_thinking": {
@@ -1093,7 +1100,7 @@ class AnthropicStreamTranslator {
       case "signature_delta": {
         const s = asNonEmptyString(delta["signature"]);
         if (s !== undefined) {
-          chunks.push({ kind: "thinking_signature", signature: s });
+          chunks.push({ kind: "thinking_signature", provider: "anthropic", signature: s });
         }
         break;
       }

@@ -86,8 +86,9 @@ Tool results can also carry `data`, a provider-specific JSON object required by 
 ## Wire and replay guarantees
 
 - **Verbatim signature replay.** `response.to_assistant_message()` wraps `response.content` unchanged with role
-  `assistant`. It preserves `thinking` signatures and encrypted blobs, `redacted_thinking` data, and `tool_use`
-  signatures across turns. See [Reasoning](reasoning.md) and [Reasoning signature](../glossary.md#reasoning-signature).
+  `assistant`. It preserves `thinking` signatures and encrypted blobs, `redacted_thinking` data, and `tool_use` and
+  `text` signatures across turns. See [Reasoning](reasoning.md) and [Reasoning
+  signature](../glossary.md#reasoning-signature).
 - **Strict tools.** `ToolDefinition.strict` controls strict schema adherence for tool arguments. Explicit values pass
   through verbatim on `openai`, `openai_compatible`, `openrouter`, and `anthropic`; upstream rejection returns HTTP
   `400` (`status`). `gemini` has no strictness flag and rejects `strict: true` with `configuration` during preflight.

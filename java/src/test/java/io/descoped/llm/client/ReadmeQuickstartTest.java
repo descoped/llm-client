@@ -168,7 +168,7 @@ final class ReadmeQuickstartTest {
         LlmResponse scriptedTurn1 =
                 new LlmResponse(
                         List.of(
-                                new ContentBlock.Thinking("Need Oslo weather.", "sig-think-1", null),
+                                new ContentBlock.Thinking("Need Oslo weather.", "sig-think-1", null, ProviderKind.ANTHROPIC),
                                 new ContentBlock.ToolUse(
                                         "call_1",
                                         "get_weather",

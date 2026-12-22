@@ -78,7 +78,7 @@
         "outcome": "ok",
         "response": {
           "content": [
-            { "kind": "thinking", "text": "Short greeting.", "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ==" },
+            { "kind": "thinking", "text": "Short greeting.", "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ==", "provider": "openai" },
             { "kind": "text", "text": "Hello!" }
           ],
           "finish_reason": { "kind": "end_turn" },
@@ -245,7 +245,8 @@
             {
               "kind": "thinking",
               "text": "Short greeting.",
-              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ==",
+              "provider": "openai"
             },
             {
               "kind": "text",
@@ -505,7 +506,8 @@
             {
               "kind": "thinking",
               "text": "Short greeting.",
-              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ==",
+              "provider": "openai"
             },
             {
               "kind": "text",
@@ -1213,8 +1215,8 @@
           "content": [
             { "kind": "thinking", "text": "First" },
             { "kind": "thinking", "text": "Second" },
-            { "kind": "thinking", "text": "", "encrypted": "enc-3" },
-            { "kind": "thinking", "text": "", "encrypted": "enc-4" },
+            { "kind": "thinking", "text": "", "encrypted": "enc-3", "provider": "openai" },
+            { "kind": "thinking", "text": "", "encrypted": "enc-4", "provider": "openai" },
             { "kind": "text", "text": "Hi" }
           ],
           "finish_reason": { "kind": "end_turn" },
@@ -1328,8 +1330,8 @@
           "content": [
             { "kind": "thinking", "text": "First" },
             { "kind": "thinking", "text": "Second" },
-            { "kind": "thinking", "text": "", "encrypted": "enc-3" },
-            { "kind": "thinking", "text": "", "encrypted": "enc-4" },
+            { "kind": "thinking", "text": "", "encrypted": "enc-3", "provider": "openai" },
+            { "kind": "thinking", "text": "", "encrypted": "enc-4", "provider": "openai" },
             { "kind": "text", "text": "Hi" }
           ],
           "finish_reason": { "kind": "end_turn" },
@@ -1342,9 +1344,9 @@
           { "kind": "thinking_stop" },
           { "kind": "thinking_delta", "text": "Second" },
           { "kind": "thinking_stop" },
-          { "kind": "thinking_encrypted", "encrypted": "enc-3" },
+          { "kind": "thinking_encrypted", "encrypted": "enc-3", "provider": "openai" },
           { "kind": "thinking_stop" },
-          { "kind": "thinking_encrypted", "encrypted": "enc-4" },
+          { "kind": "thinking_encrypted", "encrypted": "enc-4", "provider": "openai" },
           { "kind": "text_delta", "text": "Hi" },
           { "kind": "model_id", "model": "gpt-6-luna" },
           {
@@ -4374,7 +4376,7 @@
           {
             "role": "assistant",
             "content": [
-              { "kind": "thinking", "text": "", "encrypted": "enc-reasoning-1" },
+              { "kind": "thinking", "text": "", "encrypted": "enc-reasoning-1", "provider": "openai" },
               { "kind": "text", "text": "Done step 1" }
             ]
           },
@@ -4445,7 +4447,7 @@
           {
             "role": "assistant",
             "content": [
-              { "kind": "thinking", "text": "", "signature": "sig-from-another-provider" },
+              { "kind": "thinking", "text": "", "signature": "sig-from-another-provider", "provider": "anthropic" },
               { "kind": "text", "text": "Done step 1" }
             ]
           },
@@ -4507,6 +4509,250 @@
       }
     },
     {
+      "id": "wire/openai-responses/conversation-of-another-provider",
+      "description": "An answer of Gemini sent on to OpenAI: its signed thinking, its signatures and its text block without text are left out; thinking that is plain text is sent as a summary",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Look it up."
+              },
+              {
+                "kind": "thinking",
+                "text": "Two calls.",
+                "signature": "sig-1",
+                "provider": "gemini"
+              },
+              {
+                "kind": "text",
+                "text": "",
+                "signature": "sig-2"
+              },
+              {
+                "kind": "text",
+                "text": "I will check.",
+                "signature": "sig-3"
+              },
+              {
+                "kind": "tool_use",
+                "id": "fc-1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                },
+                "signature": "sig-4"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "fc-1",
+                "output": "4 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "type": "reasoning",
+                  "summary": [
+                    {
+                      "type": "summary_text",
+                      "text": "Look it up."
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "I will check."
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "fc-1",
+                  "name": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "fc-1",
+                  "output": "4 C"
+                }
+              ],
+              "max_output_tokens": 32,
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_rep_1",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Done step 2"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 20,
+                "output_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done step 2"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-encrypted-thinking-without-provider",
+      "description": "An encrypted thinking block that does not say whose it is: configuration, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "",
+                "encrypted": "gAAAAABo"
+              },
+              {
+                "kind": "text",
+                "text": "Hello."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Bye"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/reasoning-and-search-replayed-in-place",
       "description": "A reasoning text goes back as a summary part, and a search keeps its place between the texts around it",
       "mode": "unary",
@@ -4536,7 +4782,8 @@
               {
                 "kind": "thinking",
                 "text": "I need to search.",
-                "encrypted": "gAAAAABo"
+                "encrypted": "gAAAAABo",
+                "provider": "openai"
               },
               {
                 "kind": "text",
@@ -4771,7 +5018,8 @@
             {
               "kind": "thinking",
               "text": "**Analyzing pair sums**\n**Considering proof strategies**",
-              "encrypted": "enc-1"
+              "encrypted": "enc-1",
+              "provider": "openai"
             },
             { "kind": "text", "text": "Two pairs." }
           ],
@@ -4839,7 +5087,7 @@
           { "kind": "thinking_delta", "text": "**Analyzing pair sums**" },
           { "kind": "thinking_delta", "text": "\n" },
           { "kind": "thinking_delta", "text": "**Considering proof strategies**" },
-          { "kind": "thinking_encrypted", "encrypted": "enc-1" },
+          { "kind": "thinking_encrypted", "encrypted": "enc-1", "provider": "openai" },
           { "kind": "text_delta", "text": "Two pairs." },
           { "kind": "model_id", "model": "gpt-6-luna" },
           {
@@ -4853,7 +5101,8 @@
             {
               "kind": "thinking",
               "text": "**Analyzing pair sums**\n**Considering proof strategies**",
-              "encrypted": "enc-1"
+              "encrypted": "enc-1",
+              "provider": "openai"
             },
             { "kind": "text", "text": "Two pairs." }
           ],
@@ -11222,7 +11471,8 @@
             {
               "kind": "thinking",
               "text": "Short greeting.",
-              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ==",
+              "provider": "openai"
             },
             {
               "kind": "text",

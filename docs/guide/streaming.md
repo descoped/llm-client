@@ -83,13 +83,14 @@ Each vendor adapter maps wire SSE frames into a closed set of `StreamingChunk` k
 | Chunk kind | Python class | Fields and meaning |
 | --- | --- | --- |
 | `text_delta` | `TextDeltaChunk` | `text`, optional [`phase`](responses.md#commentary-and-final-answer); answer text fragment |
+| `text_signature` | `TextSignatureChunk` | `signature`; opaque signature of the open text block, which it closes (Gemini) |
 | `text_stop` | `TextStopChunk` | Closes the open text block; emitted only when another text block follows directly |
 | `thinking_stop` | `ThinkingStopChunk` | Closes the open reasoning block; emitted only when another one follows directly |
 | `citation` | `CitationChunk` | `citation`; [citation source](provider-tools.md#citations-and-sources) attached to the open text block, or to the last text block when none is open |
 | `provider_tool` | `ProviderToolChunk` | `provider`, `data`; complete [`provider_tool` block](provider-tools.md#provider-tool-blocks-and-replay) |
 | `thinking_delta` | `ThinkingDeltaChunk` | `text`; reasoning text fragment |
-| `thinking_signature` | `ThinkingSignatureChunk` | `signature`; opaque signature fragment for the open thinking block |
-| `thinking_encrypted` | `ThinkingEncryptedChunk` | `encrypted`; encrypted reasoning fragment for the open thinking block |
+| `thinking_signature` | `ThinkingSignatureChunk` | `provider`, `signature`; opaque signature fragment for the open thinking block |
+| `thinking_encrypted` | `ThinkingEncryptedChunk` | `provider`, `encrypted`; encrypted reasoning fragment for the open thinking block |
 | `redacted_thinking` | `RedactedThinkingChunk` | `data`; opaque reasoning block withheld by the vendor |
 | `tool_use_start` | `ToolUseStartChunk` | `id`, `name`, optional `toolset`; opens a tool call |
 | `tool_use_delta` | `ToolUseDeltaChunk` | `partial_args`; JSON argument fragment for the open tool call |

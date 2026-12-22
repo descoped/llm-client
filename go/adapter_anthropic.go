@@ -672,6 +672,9 @@ func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, er
 	for _, block := range msg.Content {
 		switch b := block.(type) {
 		case TextBlock:
+			if b.Text == "" && b.Signature != nil {
+				continue
+			}
 			wire := map[string]any{"type": "text", "text": b.Text}
 			// Anthropic refuses citations in a user message (spec §7).
 			if citations := anthropicCitations(b.Citations); msg.Role == RoleAssistant && len(citations) > 0 {
@@ -697,8 +700,9 @@ func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, er
 			}
 			blocks = append(blocks, wire)
 		case ThinkingBlock:
-			if b.Signature == nil || *b.Signature == "" {
-				return nil, NewConfigurationError("replayed Anthropic thinking block requires a non-empty signature")
+			// Anthropic signs all its thinking and refuses a block without a signature.
+			if b.Provider != ProviderKindAnthropic || b.Signature == nil || *b.Signature == "" {
+				continue
 			}
 			blocks = append(blocks, map[string]any{
 				"type":      "thinking",
@@ -715,6 +719,16 @@ func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, er
 	return blocks, nil
 }
 
+// anthropicID is the id of a call as Anthropic takes it: it refuses every other character (spec §7).
+func anthropicID(id string) string {
+	return strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, id)
+}
+
 // anthropicToolUse is a call of a caller's tool as a tool_use block; a call without input has an empty one.
 func anthropicToolUse(b ToolUseBlock) map[string]any {
 	inp := b.Input
@@ -723,7 +737,7 @@ func anthropicToolUse(b ToolUseBlock) map[string]any {
 	}
 	wire := map[string]any{
 		"type":  "tool_use",
-		"id":    b.ID,
+		"id":    anthropicID(b.ID),
 		"name":  b.Name,
 		"input": inp,
 	}
@@ -744,7 +758,7 @@ func anthropicToolResult(b ToolResultBlock, toolset string) (map[string]any, err
 	}
 	wire := map[string]any{
 		"type":        "tool_result",
-		"tool_use_id": b.ToolUseID,
+		"tool_use_id": anthropicID(b.ToolUseID),
 		"content":     content,
 		"is_error":    b.IsError,
 	}
@@ -987,10 +1001,10 @@ func parseAnthropicContentBlock(b map[string]any) (ContentBlock, error) {
 		if text == "" && signature == nil {
 			return nil, nil
 		}
-		return ThinkingBlock{
-			Text:      text,
-			Signature: signature,
-		}, nil
+		if signature == nil {
+			return ThinkingBlock{Text: text}, nil
+		}
+		return ThinkingBlock{Text: text, Signature: signature, Provider: ProviderKindAnthropic}, nil
 	case "redacted_thinking":
 		if data, ok := jsonString(b, "data"); ok {
 			return RedactedThinkingBlock{Data: data}, nil
@@ -1170,7 +1184,7 @@ func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) ([]Str
 			chunks = append(chunks, ThinkingDeltaChunk{Text: *text})
 		}
 		if signature := nonEmptyString(cb, "signature"); signature != nil {
-			chunks = append(chunks, ThinkingSignatureChunk{Signature: *signature})
+			chunks = append(chunks, ThinkingSignatureChunk{Provider: ProviderKindAnthropic, Signature: *signature})
 		}
 	case "tool_use":
 		if _, err := anthropicToolInput(cb); err != nil {
@@ -1218,7 +1232,7 @@ func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) ([]Str
 		}
 	case "signature_delta":
 		if sig, ok := jsonString(delta, "signature"); ok && sig != "" {
-			return []StreamingChunk{ThinkingSignatureChunk{Signature: sig}}, nil
+			return []StreamingChunk{ThinkingSignatureChunk{Provider: ProviderKindAnthropic, Signature: sig}}, nil
 		}
 	case "input_json_delta":
 		idx, _ := jsonUint64(val, "index")

@@ -42,6 +42,15 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["kind", "signature"],
+      "properties": {
+        "kind": { "const": "text_signature" },
+        "signature": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["kind", "text"],
       "properties": {
         "kind": { "const": "thinking_delta" },
@@ -51,18 +60,20 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "signature"],
+      "required": ["kind", "provider", "signature"],
       "properties": {
         "kind": { "const": "thinking_signature" },
+        "provider": { "enum": ["openai", "openai_compatible", "gemini", "anthropic", "openrouter", "system_one"] },
         "signature": { "type": "string" }
       }
     },
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "encrypted"],
+      "required": ["kind", "provider", "encrypted"],
       "properties": {
         "kind": { "const": "thinking_encrypted" },
+        "provider": { "enum": ["openai", "openai_compatible", "gemini", "anthropic", "openrouter", "system_one"] },
         "encrypted": { "type": "string" }
       }
     },

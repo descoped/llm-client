@@ -843,7 +843,7 @@ public final class OpenAiChatProvider implements Provider {
                     StringBuilder text = new StringBuilder();
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
-                            case ContentBlock.Text(var t, _, _) -> text.append(t);
+                            case ContentBlock.Text(var t, _, _, _) -> text.append(t);
                             case ContentBlock.Image _,
                                     ContentBlock.Document _,
                                     ContentBlock.ToolUse _,
@@ -889,7 +889,7 @@ public final class OpenAiChatProvider implements Provider {
                                                 .put("content", content)
                                                 .build());
                             }
-                            case ContentBlock.Text(var text, _, _) -> {
+                            case ContentBlock.Text(var text, _, _, _) -> {
                                 textParts.append(text);
                                 parts.add(
                                         JsonValue.objectBuilder()
@@ -931,7 +931,7 @@ public final class OpenAiChatProvider implements Provider {
                     List<JsonValue> reasoningDetails = new ArrayList<>();
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
-                            case ContentBlock.Text(var text, _, _) -> textParts.append(text);
+                            case ContentBlock.Text(var text, _, _, _) -> textParts.append(text);
                             case ContentBlock.ToolUse(var id, var name, var input, _, _, _) -> {
                                 String args = AdapterSupport.jsonInString(input);
                                 toolCalls.add(
@@ -946,13 +946,13 @@ public final class OpenAiChatProvider implements Provider {
                                                                 .build())
                                                 .build());
                             }
-                            // Never into the visible content. A block with another vendor's
-                            // signature or encrypted value means nothing to this one, so it is
-                            // left out.
-                            case ContentBlock.Thinking(var text, var signature, var encrypted) -> {
-                                if (encrypted != null) {
+                            // Never into the visible content. What another provider signed or
+                            // encrypted is left out.
+                            case ContentBlock.Thinking(
+                                            var text, var signature, var encrypted, var provider) -> {
+                                if (encrypted != null && provider == ProviderKind.OPENROUTER) {
                                     reasoningDetails.addAll(parseReasoningDetails(encrypted));
-                                } else if (signature == null) {
+                                } else if (encrypted == null && signature == null) {
                                     reasoning.append(text);
                                 }
                             }
@@ -1261,7 +1261,7 @@ public final class OpenAiChatProvider implements Provider {
             if (msgOpt.isPresent()) {
                 JsonValue.JsonObject msg = msgOpt.get();
                 reasoningText(msg)
-                        .ifPresent(t -> content.add(new ContentBlock.Thinking(t, null, null)));
+                        .ifPresent(t -> content.add(new ContentBlock.Thinking(t, null, null, null)));
                 String refusal = msg.getString("refusal").orElse("");
                 if (!refusal.isEmpty()) {
                     sawRefusal = true;
@@ -1269,7 +1269,7 @@ public final class OpenAiChatProvider implements Provider {
                 }
                 String text = msg.getString("content").orElse("");
                 if (!text.isEmpty()) {
-                    content.add(new ContentBlock.Text(text, annotationCitations(msg), null));
+                    content.add(new ContentBlock.Text(text, annotationCitations(msg), null, null));
                 }
                 Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
                 if (tcsOpt.isPresent()) {
@@ -1340,11 +1340,11 @@ public final class OpenAiChatProvider implements Provider {
                                         .anyMatch(OpenAiChatProvider::isNamedCall);
                         if (!called
                                 && !content.isEmpty()
-                                && content.getLast() instanceof ContentBlock.Thinking(var t, _, _)) {
+                                && content.getLast() instanceof ContentBlock.Thinking(var t, _, _, _)) {
                             content.removeLast();
-                            content.add(new ContentBlock.Thinking(t, null, replay));
+                            content.add(new ContentBlock.Thinking(t, null, replay, ProviderKind.OPENROUTER));
                         } else {
-                            content.add(new ContentBlock.Thinking("", null, replay));
+                            content.add(new ContentBlock.Thinking("", null, replay, ProviderKind.OPENROUTER));
                         }
                     }
                 }
@@ -1561,7 +1561,7 @@ public final class OpenAiChatProvider implements Provider {
         private void addReasoningDetails(List<StreamingChunk> chunks) {
             String replay = reasoningDetails.take();
             if (replay != null) {
-                chunks.add(new StreamingChunk.ThinkingEncrypted(replay));
+                chunks.add(new StreamingChunk.ThinkingEncrypted(ProviderKind.OPENROUTER, replay));
             }
         }
 

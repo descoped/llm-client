@@ -423,6 +423,7 @@ async fn smoke_stream_text(
             | StreamingChunk::ToolUseStop
             | StreamingChunk::MessageDelta { .. }
             | StreamingChunk::ModelId { .. }
+            | StreamingChunk::TextSignature { .. }
             | StreamingChunk::UpstreamRoute { .. } => {}
         }
         agg.push(chunk)
@@ -983,6 +984,7 @@ async fn stream_collect(
             | StreamingChunk::ToolUseStop
             | StreamingChunk::MessageDelta { .. }
             | StreamingChunk::ModelId { .. }
+            | StreamingChunk::TextSignature { .. }
             | StreamingChunk::UpstreamRoute { .. } => "",
         };
         if !kind.is_empty() {

@@ -504,6 +504,10 @@ function messageItems(
   for (const block of content) {
     switch (block.kind) {
       case "text": {
+        // Only Gemini reads a signature, and without a text nothing else is there.
+        if (block.text === "" && block.signature !== undefined) {
+          break;
+        }
         // OpenAI asks for the phase of every assistant message back (spec §7).
         const phase = role === "assistant" ? block.phase : undefined;
         if (phase !== pendingPhase) {
@@ -585,11 +589,12 @@ function callOutputItem(
   };
 }
 
-/** A thinking block as a `reasoning` item, or `undefined` when it has neither text nor an encrypted value. */
+/** A thinking block as a `reasoning` item, or `undefined` when it has neither text nor an encrypted value or is another provider's. */
 function reasoningItem(
   block: Extract<ContentBlock, { kind: "thinking" }>,
 ): Record<string, unknown> | undefined {
-  if (block.text.length === 0 && block.encrypted === undefined) {
+  const isForeign = block.provider !== undefined && block.provider !== "openai";
+  if (isForeign || (block.text.length === 0 && block.encrypted === undefined)) {
     return undefined;
   }
   const item: Record<string, unknown> = {
@@ -881,7 +886,7 @@ class ResponsesOutput {
       this.content.push({
         kind: "thinking",
         text: summaryText,
-        ...(encrypted !== undefined ? { encrypted } : {}),
+        ...(encrypted !== undefined ? { encrypted, provider: "openai" } : {}),
       });
     }
   }
@@ -1217,7 +1222,7 @@ class ResponsesStreamTranslator {
           chunks.push({ kind: "thinking_delta", text: block.text });
         }
         if (block.encrypted !== undefined) {
-          chunks.push({ kind: "thinking_encrypted", encrypted: block.encrypted });
+          chunks.push({ kind: "thinking_encrypted", provider: "openai", encrypted: block.encrypted });
         }
       }
     }

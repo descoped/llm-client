@@ -52,7 +52,8 @@ final class StreamBlocks<K> {
                     text = null;
                     return;
                 }
-                case StreamingChunk.TextStop _,
+                case StreamingChunk.TextSignature _,
+                        StreamingChunk.TextStop _,
                         StreamingChunk.ThinkingStop _,
                         StreamingChunk.CitationChunk _,
                         StreamingChunk.ToolUseDelta _,
@@ -88,7 +89,8 @@ final class StreamBlocks<K> {
                         StreamingChunk.ToolUseStart _,
                         StreamingChunk.TextDelta _ ->
                         thinking = null;
-                case StreamingChunk.TextStop _,
+                case StreamingChunk.TextSignature _,
+                        StreamingChunk.TextStop _,
                         StreamingChunk.ThinkingStop _,
                         StreamingChunk.CitationChunk _,
                         StreamingChunk.ToolUseDelta _,

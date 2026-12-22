@@ -352,7 +352,8 @@
                   "kind": "thinking",
                   "text": "Plan the lookup.",
                   "signature": "sig-th-1",
-                  "encrypted": "enc-blob-1"
+                  "encrypted": "enc-blob-1",
+                  "provider": "anthropic"
                 },
                 {
                   "kind": "redacted_thinking",
@@ -469,7 +470,8 @@
                 "kind": "thinking",
                 "text": "Plan the lookup.",
                 "signature": "sig-th-1",
-                "encrypted": "enc-blob-1"
+                "encrypted": "enc-blob-1",
+                "provider": "anthropic"
               },
               {
                 "kind": "redacted_thinking",

@@ -38,12 +38,12 @@ values.
 
 | Block kind | Fields | Typical use |
 |---|---|---|
-| `text` | `text`, optional `citations`, optional [`phase`](responses.md#commentary-and-final-answer) | Plain text in `system`, `user`, or `assistant` turns |
+| `text` | `text`, optional `citations`, optional [`phase`](responses.md#commentary-and-final-answer), optional `signature` | Plain text in `system`, `user`, or `assistant` turns |
 | `image` | `source` | Image input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `document` | `source`, optional `filename` | PDF document input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `tool_use` | `id`, `name`, `input`, optional `toolset`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
 | `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media`, optional `data` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
-| `thinking` | `text`, optional `signature`, optional `encrypted` | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
+| `thinking` | `text`, optional `signature`, optional `encrypted`, `provider` when one of them is set | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
 | `provider_tool` | `provider`, `data` | Provider-executed tool output in `assistant` turns; see [Provider tools](provider-tools.md) |
 

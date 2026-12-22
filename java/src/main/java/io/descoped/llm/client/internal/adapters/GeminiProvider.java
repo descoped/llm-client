@@ -644,6 +644,12 @@ public final class GeminiProvider implements Provider {
         return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
+    /**
+     * The {@code thoughtSignature} that Google documents for a call Gemini did not make (spec §7).
+     * Gemini refuses a conversation whose first call of an answer has none.
+     */
+    private static final String FOREIGN_CALL_SIGNATURE = "skip_thought_signature_validator";
+
     /** The conversation without its system text, one {@code contents} entry per message. */
     private static List<JsonValue> wireContents(List<Message> messages) {
         // A function response repeats the name of the call it answers.
@@ -667,8 +673,11 @@ public final class GeminiProvider implements Provider {
                         case SYSTEM -> throw new AssertionError("unreachable");
                     };
             List<JsonValue> parts = new ArrayList<>();
+            boolean called = false;
             for (ContentBlock block : msg.content()) {
-                wirePart(block, callNames).ifPresent(parts::add);
+                boolean isCall = block instanceof ContentBlock.ToolUse;
+                wirePart(block, callNames, isCall && !called).ifPresent(parts::add);
+                called |= isCall;
             }
             contents.add(
                     JsonValue.objectBuilder()
@@ -681,15 +690,18 @@ public final class GeminiProvider implements Provider {
 
     /**
      * One content block as a part; empty for what Gemini is not sent back: a redacted thinking,
-     * another provider's tool block, an answer's metadata and an MCP call (spec §7).
+     * what only another provider reads, an answer's metadata and an MCP call (spec §7).
      */
     private static Optional<JsonValue> wirePart(
-            ContentBlock block, Map<String, String> callNames) {
+            ContentBlock block, Map<String, String> callNames, boolean isFirstCall) {
         return switch (block) {
-            case ContentBlock.Text(var text, _, _) ->
-                    Optional.of(JsonValue.objectBuilder().put("text", text).build());
+            case ContentBlock.Text(var text, _, _, var signature) ->
+                    Optional.of(
+                            withSignature(JsonValue.objectBuilder().put("text", text), signature)
+                                    .build());
             case ContentBlock.Media media -> Optional.of(blockMedia(media));
-            case ContentBlock.Thinking(var text, var signature, _) ->
+            case ContentBlock.Thinking(var text, var signature, _, var provider)
+                    when provider == null || provider == ProviderKind.GEMINI ->
                     Optional.of(
                             withSignature(
                                             JsonValue.objectBuilder()
@@ -697,7 +709,9 @@ public final class GeminiProvider implements Provider {
                                                     .put("text", text),
                                             signature)
                                     .build());
+            case ContentBlock.Thinking _ -> Optional.empty();
             case ContentBlock.ToolUse(var id, var name, var input, var signature, _, _) -> {
+                boolean isSigned = signature != null && !signature.isEmpty();
                 JsonValue.JsonObject.Builder fc = JsonValue.objectBuilder();
                 String realId = outboundCallId(id);
                 if (realId != null) {
@@ -707,7 +721,9 @@ public final class GeminiProvider implements Provider {
                 yield Optional.of(
                         withSignature(
                                         JsonValue.objectBuilder().put(FUNCTION_CALL, fc.build()),
-                                        signature)
+                                        isFirstCall && !isSigned
+                                                ? FOREIGN_CALL_SIGNATURE
+                                                : signature)
                                 .build());
             }
             case ContentBlock.ToolResult(
@@ -1071,22 +1087,25 @@ public final class GeminiProvider implements Provider {
     }
 
     /**
-     * Adds the block of one part: parts are pieces, so text joins text, and a thought joins one
-     * without a signature.
+     * Adds the block of one part: parts are pieces, so a text joins a text, and a thought a
+     * thought, without a signature.
      */
     private static void addPiece(
             List<ContentBlock> content, ContentBlock block, GeminiGrounding grounding) {
         ContentBlock last = content.isEmpty() ? null : content.getLast();
-        if (block instanceof ContentBlock.Text(var text, _, _)) {
-            if (last instanceof ContentBlock.Text(var open, _, _)) {
-                content.set(content.size() - 1, ContentBlock.text(open + text));
+        if (block instanceof ContentBlock.Text(var text, _, _, var signature)) {
+            if (last instanceof ContentBlock.Text(var open, _, _, var signed) && signed == null) {
+                content.set(
+                        content.size() - 1,
+                        new ContentBlock.Text(open + text, List.of(), null, signature));
                 return;
             }
-        } else if (block instanceof ContentBlock.Thinking(var text, var signature, _)
-                && last instanceof ContentBlock.Thinking(var open, var signed, _)
+        } else if (block instanceof ContentBlock.Thinking(var text, var signature, _, var provider)
+                && last instanceof ContentBlock.Thinking(var open, var signed, _, _)
                 && signed == null) {
             content.set(
-                    content.size() - 1, new ContentBlock.Thinking(open + text, signature, null));
+                    content.size() - 1,
+                    new ContentBlock.Thinking(open + text, signature, null, provider));
             return;
         } else {
             grounding.closeText();
@@ -1114,7 +1133,9 @@ public final class GeminiProvider implements Provider {
             String text = p.getString("text").orElse("");
             return text.isEmpty() && sig == null
                     ? Optional.empty()
-                    : Optional.of(new ContentBlock.Thinking(text, sig, null));
+                    : Optional.of(
+                            new ContentBlock.Thinking(
+                                    text, sig, null, sig == null ? null : ProviderKind.GEMINI));
         }
         Optional<JsonValue.JsonObject> call = p.getObject(FUNCTION_CALL);
         if (call.isPresent()) {
@@ -1124,10 +1145,14 @@ public final class GeminiProvider implements Provider {
                     new ContentBlock.ToolUse(
                             callId(fc, name), name, callArgs(fc.get("args")), sig));
         }
-        String text = p.getString("text").orElse("");
-        if (!text.isEmpty()) {
-            grounding.addText(text);
-            return Optional.of(ContentBlock.text(text));
+        Optional<String> text = p.getString("text").filter(t -> !t.isEmpty() || sig != null);
+        if (text.isPresent()) {
+            grounding.addText(text.get());
+            // A signature ends the block, as in a thought.
+            if (sig != null) {
+                grounding.closeText();
+            }
+            return Optional.of(new ContentBlock.Text(text.get(), List.of(), null, sig));
         }
         return isProviderToolPart(p)
                 ? Optional.of(new ContentBlock.ProviderTool(ProviderKind.GEMINI, p))
@@ -1190,6 +1215,8 @@ public final class GeminiProvider implements Provider {
         private final StreamBlocks<Long> blocks = new StreamBlocks<>();
         /** How many signatures the thoughts had: each ends a thinking block. */
         private long signatures;
+        /** Whether the last block is a text that its signature ended. */
+        private boolean isTextSigned;
         /** The counts of {@code usageMetadata} so far. */
         private final Map<String, JsonValue> usageCounts = new HashMap<>();
 
@@ -1248,6 +1275,12 @@ public final class GeminiProvider implements Provider {
             for (JsonValue.JsonObject p : candidateParts(cand)) {
                 List<StreamingChunk> part = new ArrayList<>();
                 translatePart(p, part);
+                if (!part.isEmpty()) {
+                    if (isTextSigned && isTextPiece(part.getFirst())) {
+                        part.addFirst(StreamingChunk.TEXT_STOP);
+                    }
+                    isTextSigned = part.getLast() instanceof StreamingChunk.TextSignature;
+                }
                 blocks.after(part, signatures);
                 if (!part.isEmpty()
                         && part.getLast() instanceof StreamingChunk.ThinkingSignature) {
@@ -1273,6 +1306,12 @@ public final class GeminiProvider implements Provider {
             return mapFinishReason(frOpt.get());
         }
 
+        /** Whether a chunk adds to a text block. */
+        private static boolean isTextPiece(StreamingChunk chunk) {
+            return chunk instanceof StreamingChunk.TextDelta
+                    || chunk instanceof StreamingChunk.TextSignature;
+        }
+
         /** The chunks of one part: a thought, a whole function call, a text or a tool part. */
         private void translatePart(JsonValue.JsonObject p, List<StreamingChunk> chunks) {
             String sig = p.getString(THOUGHT_SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
@@ -1284,7 +1323,7 @@ public final class GeminiProvider implements Provider {
                 }
                 if (sig != null) {
                     grounding.closeText();
-                    chunks.add(new StreamingChunk.ThinkingSignature(sig));
+                    chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.GEMINI, sig));
                 }
                 return;
             }
@@ -1302,10 +1341,16 @@ public final class GeminiProvider implements Provider {
                 chunks.add(StreamingChunk.TOOL_USE_STOP);
                 return;
             }
-            String text = p.getString("text").orElse("");
-            if (!text.isEmpty()) {
-                grounding.addText(text);
-                chunks.add(new StreamingChunk.TextDelta(text));
+            Optional<String> text = p.getString("text").filter(t -> !t.isEmpty() || sig != null);
+            if (text.isPresent()) {
+                grounding.addText(text.get());
+                if (!text.get().isEmpty()) {
+                    chunks.add(new StreamingChunk.TextDelta(text.get()));
+                }
+                if (sig != null) {
+                    grounding.closeText();
+                    chunks.add(new StreamingChunk.TextSignature(sig));
+                }
             } else if (isProviderToolPart(p)) {
                 grounding.closeText();
                 chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));

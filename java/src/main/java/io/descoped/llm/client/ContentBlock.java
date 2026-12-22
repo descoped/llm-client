@@ -154,7 +154,7 @@ public sealed interface ContentBlock
      */
     default JsonValue.JsonObject toJson() {
         return switch (this) {
-            case Text(var text, var citations, var phase) -> {
+            case Text(var text, var citations, var phase, var signature) -> {
                 var b = JsonValue.objectBuilder().put("kind", "text").put("text", text);
                 if (!citations.isEmpty()) {
                     b.put(
@@ -164,6 +164,9 @@ public sealed interface ContentBlock
                 }
                 if (phase != null) {
                     b.put(Text.PHASE_KEY, phase);
+                }
+                if (signature != null) {
+                    b.put(Text.SIGNATURE_KEY, signature);
                 }
                 yield b.build();
             }
@@ -218,13 +221,16 @@ public sealed interface ContentBlock
                 }
                 yield b.build();
             }
-            case Thinking(var text, var signature, var encrypted) -> {
+            case Thinking(var text, var signature, var encrypted, var provider) -> {
                 var b = JsonValue.objectBuilder().put("kind", "thinking").put("text", text);
                 if (signature != null) {
                     b.put(Thinking.SIGNATURE_KEY, signature);
                 }
                 if (encrypted != null) {
                     b.put(Thinking.ENCRYPTED_KEY, encrypted);
+                }
+                if (provider != null) {
+                    b.put("provider", provider.wireValue());
                 }
                 yield b.build();
             }
@@ -266,7 +272,9 @@ public sealed interface ContentBlock
         return switch (kind) {
             case "text" -> {
                 rejectUnknownFields(
-                        obj, Set.of("kind", "text", "citations", Text.PHASE_KEY), "ContentBlock.text");
+                        obj,
+                        Set.of("kind", "text", "citations", Text.PHASE_KEY, Text.SIGNATURE_KEY),
+                        "ContentBlock.text");
                 String text =
                         obj.getString("text")
                                 .orElseThrow(
@@ -278,7 +286,8 @@ public sealed interface ContentBlock
                         text,
                         new JsonFields(obj, "ContentBlock.text")
                                 .listOrEmpty("citations", Citation::fromJson),
-                        optString(obj.get(Text.PHASE_KEY), Text.PHASE_KEY));
+                        optString(obj.get(Text.PHASE_KEY), Text.PHASE_KEY),
+                        optString(obj.get(Text.SIGNATURE_KEY), Text.SIGNATURE_KEY));
             }
             case "image" -> {
                 rejectUnknownFields(obj, Set.of("kind", SharedKeys.SOURCE), "ContentBlock.image");
@@ -374,7 +383,12 @@ public sealed interface ContentBlock
             case "thinking" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", "text", Thinking.SIGNATURE_KEY, Thinking.ENCRYPTED_KEY),
+                        Set.of(
+                                "kind",
+                                "text",
+                                Thinking.SIGNATURE_KEY,
+                                Thinking.ENCRYPTED_KEY,
+                                "provider"),
                         "ContentBlock.thinking");
                 String text =
                         obj.getString("text")
@@ -385,7 +399,14 @@ public sealed interface ContentBlock
                                                         .toException());
                 String sig = optString(obj.get(Thinking.SIGNATURE_KEY), Thinking.SIGNATURE_KEY);
                 String enc = optString(obj.get(Thinking.ENCRYPTED_KEY), Thinking.ENCRYPTED_KEY);
-                yield new Thinking(text, sig, enc);
+                JsonValue provider = obj.get("provider");
+                yield new Thinking(
+                        text,
+                        sig,
+                        enc,
+                        provider == null || provider.isNull()
+                                ? null
+                                : new JsonFields(obj, "ContentBlock.thinking").provider());
             }
             case "redacted_thinking" -> {
                 rejectUnknownFields(
@@ -461,11 +482,18 @@ public sealed interface ContentBlock
      * @param citations sources the provider gives for this text
      * @param phase what OpenAI says the text is, as it names it: {@code commentary}, a remark on
      *     the way to the answer, or {@code final_answer}; {@code null} when it says nothing
+     * @param signature Gemini's opaque signature of the text, which Google recommends to send
+     *     back, or {@code null}
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record Text(String text, List<Citation> citations, @Nullable String phase)
+    record Text(
+            String text,
+            List<Citation> citations,
+            @Nullable String phase,
+            @Nullable String signature)
             implements ContentBlock {
         static final String PHASE_KEY = "phase";
+        static final String SIGNATURE_KEY = "signature";
 
         /** Compact constructor checking non-null text and copying the citations defensively. */
         public Text {
@@ -474,12 +502,12 @@ public sealed interface ContentBlock
         }
 
         /**
-         * Creates a text block without citations and phase.
+         * Creates a text block without citations, phase and signature.
          *
          * @param text text content
          */
         public Text(String text) {
-            this(text, List.of(), null);
+            this(text, List.of(), null, null);
         }
     }
 
@@ -605,9 +633,15 @@ public sealed interface ContentBlock
      * @param signature optional opaque signature (Anthropic / Gemini)
      * @param encrypted optional opaque payload to replay (OpenAI Responses encrypted
      *     content, OpenRouter {@code reasoning_details})
+     * @param provider whose {@code signature} or {@code encrypted} it is; there whenever one of
+     *     them is, else {@code null}
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record Thinking(String text, @Nullable String signature, @Nullable String encrypted)
+    record Thinking(
+            String text,
+            @Nullable String signature,
+            @Nullable String encrypted,
+            @Nullable ProviderKind provider)
             implements ContentBlock {
         private static final String SIGNATURE_KEY = "signature";
         private static final String ENCRYPTED_KEY = "encrypted";

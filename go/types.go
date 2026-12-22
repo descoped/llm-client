@@ -395,6 +395,8 @@ type TextBlock struct {
 	// Phase is what OpenAI says the text is, as it names it: "commentary", a remark on the way to the
 	// answer, or "final_answer".
 	Phase *string
+	// Signature is Gemini's opaque signature of the text, which Google recommends to send back.
+	Signature *string
 }
 
 func (TextBlock) isContentBlock()          { /* seals the ContentBlock union */ }
@@ -406,7 +408,8 @@ func (b TextBlock) MarshalJSON() ([]byte, error) {
 		Text      string     `json:"text"`
 		Citations []Citation `json:"citations,omitempty"`
 		Phase     *string    `json:"phase,omitempty"`
-	}{Kind: "text", Text: b.Text, Citations: b.Citations, Phase: b.Phase})
+		Signature *string    `json:"signature,omitempty"`
+	}{Kind: "text", Text: b.Text, Citations: b.Citations, Phase: b.Phase, Signature: b.Signature})
 }
 
 // MediaSource is where the bytes of an ImageBlock or a DocumentBlock come from: a closed sum type
@@ -607,6 +610,8 @@ type ThinkingBlock struct {
 	Text      string
 	Signature *string
 	Encrypted *string
+	// Provider is whose Signature or Encrypted it is; there whenever one of them is, else "".
+	Provider ProviderKind
 }
 
 func (ThinkingBlock) isContentBlock()          { /* seals the ContentBlock union */ }
@@ -614,15 +619,17 @@ func (ThinkingBlock) ContentBlockKind() string { return "thinking" }
 
 func (b ThinkingBlock) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind      string  `json:"kind"`
-		Text      string  `json:"text"`
-		Signature *string `json:"signature,omitempty"`
-		Encrypted *string `json:"encrypted,omitempty"`
+		Kind      string       `json:"kind"`
+		Text      string       `json:"text"`
+		Signature *string      `json:"signature,omitempty"`
+		Encrypted *string      `json:"encrypted,omitempty"`
+		Provider  ProviderKind `json:"provider,omitempty"`
 	}{
 		Kind:      "thinking",
 		Text:      b.Text,
 		Signature: b.Signature,
 		Encrypted: b.Encrypted,
+		Provider:  b.Provider,
 	})
 }
 
@@ -712,7 +719,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 
 // unmarshalTextBlock decodes the fields of a text block.
 func unmarshalTextBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
-	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "citations", "phase")); err != nil {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "citations", "phase", "signature")); err != nil {
 		return nil, err
 	}
 	textRaw, ok := raw["text"]
@@ -731,10 +738,15 @@ func unmarshalTextBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
 	if err != nil {
 		return nil, err
 	}
-	if citations == nil || len(*citations) == 0 {
-		return TextBlock{Text: text, Phase: phase}, nil
+	signature, err := decodeOptional[string](raw, "signature")
+	if err != nil {
+		return nil, err
 	}
-	return TextBlock{Text: text, Citations: *citations, Phase: phase}, nil
+	block := TextBlock{Text: text, Phase: phase, Signature: signature}
+	if citations != nil && len(*citations) > 0 {
+		block.Citations = *citations
+	}
+	return block, nil
 }
 
 // unmarshalImageBlock decodes the fields of an image block.
@@ -870,7 +882,7 @@ func unmarshalToolResultBlock(raw map[string]json.RawMessage) (ContentBlock, err
 
 // unmarshalThinkingBlock decodes the fields of a thinking block.
 func unmarshalThinkingBlock(raw map[string]json.RawMessage) (ContentBlock, error) {
-	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "signature", "encrypted")); err != nil {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "signature", "encrypted", "provider")); err != nil {
 		return nil, err
 	}
 	textRaw, ok := raw["text"]
@@ -896,7 +908,13 @@ func unmarshalThinkingBlock(raw map[string]json.RawMessage) (ContentBlock, error
 		}
 		enc = &s
 	}
-	return ThinkingBlock{Text: text, Signature: sig, Encrypted: enc}, nil
+	block := ThinkingBlock{Text: text, Signature: sig, Encrypted: enc}
+	if providerRaw, ok := raw["provider"]; ok && !isJSONNull(providerRaw) {
+		if err := json.Unmarshal(providerRaw, &block.Provider); err != nil {
+			return nil, err
+		}
+	}
+	return block, nil
 }
 
 // unmarshalRedactedThinkingBlock decodes the fields of a redacted_thinking block.
@@ -2182,7 +2200,7 @@ type ModelInfo struct {
 	CodeExecution *bool
 }
 
-// StreamingChunk is a closed sum type (16 variants) sealed by an unexported marker method.
+// StreamingChunk is a closed sum type (17 variants) sealed by an unexported marker method.
 type StreamingChunk interface {
 	isStreamingChunk()
 	StreamingChunkKind() string
@@ -2192,6 +2210,11 @@ type TextDeltaChunk struct {
 	Text string
 	// Phase is the phase of the text block.
 	Phase *string
+}
+
+// TextSignatureChunk is the opaque signature of the current text block, which closes it (Gemini).
+type TextSignatureChunk struct {
+	Signature string
 }
 
 // TextStopChunk closes the current text block; sent only when another one follows directly.
@@ -2211,9 +2234,11 @@ type ThinkingDeltaChunk struct {
 	Text string
 }
 type ThinkingSignatureChunk struct {
+	Provider  ProviderKind
 	Signature string
 }
 type ThinkingEncryptedChunk struct {
+	Provider  ProviderKind
 	Encrypted string
 }
 
@@ -2251,6 +2276,7 @@ type UpstreamRouteChunk struct {
 }
 
 func (TextDeltaChunk) isStreamingChunk()         { /* seals the StreamingChunk union */ }
+func (TextSignatureChunk) isStreamingChunk()     { /* seals the StreamingChunk union */ }
 func (TextStopChunk) isStreamingChunk()          { /* seals the StreamingChunk union */ }
 func (CitationChunk) isStreamingChunk()          { /* seals the StreamingChunk union */ }
 func (ProviderToolChunk) isStreamingChunk()      { /* seals the StreamingChunk union */ }
@@ -2268,6 +2294,7 @@ func (ModelIDChunk) isStreamingChunk()           { /* seals the StreamingChunk u
 func (UpstreamRouteChunk) isStreamingChunk()     { /* seals the StreamingChunk union */ }
 
 func (TextDeltaChunk) StreamingChunkKind() string         { return "text_delta" }
+func (TextSignatureChunk) StreamingChunkKind() string     { return "text_signature" }
 func (TextStopChunk) StreamingChunkKind() string          { return "text_stop" }
 func (CitationChunk) StreamingChunkKind() string          { return "citation" }
 func (ProviderToolChunk) StreamingChunkKind() string      { return "provider_tool" }
@@ -2290,6 +2317,13 @@ func (c TextDeltaChunk) MarshalJSON() ([]byte, error) {
 		Text  string  `json:"text"`
 		Phase *string `json:"phase,omitempty"`
 	}{Kind: "text_delta", Text: c.Text, Phase: c.Phase})
+}
+
+func (c TextSignatureChunk) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind      string `json:"kind"`
+		Signature string `json:"signature"`
+	}{Kind: "text_signature", Signature: c.Signature})
 }
 
 func (TextStopChunk) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"text_stop"}`), nil }
@@ -2317,16 +2351,18 @@ func (c ThinkingDeltaChunk) MarshalJSON() ([]byte, error) {
 
 func (c ThinkingSignatureChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind      string `json:"kind"`
-		Signature string `json:"signature"`
-	}{Kind: "thinking_signature", Signature: c.Signature})
+		Kind      string       `json:"kind"`
+		Provider  ProviderKind `json:"provider"`
+		Signature string       `json:"signature"`
+	}{Kind: "thinking_signature", Provider: c.Provider, Signature: c.Signature})
 }
 
 func (c ThinkingEncryptedChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind      string `json:"kind"`
-		Encrypted string `json:"encrypted"`
-	}{Kind: "thinking_encrypted", Encrypted: c.Encrypted})
+		Kind      string       `json:"kind"`
+		Provider  ProviderKind `json:"provider"`
+		Encrypted string       `json:"encrypted"`
+	}{Kind: "thinking_encrypted", Provider: c.Provider, Encrypted: c.Encrypted})
 }
 
 func (c RedactedThinkingChunk) MarshalJSON() ([]byte, error) {
@@ -2404,6 +2440,12 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 			return nil, err
 		}
 		return TextDeltaChunk{Text: s, Phase: phase}, nil
+	case "text_signature":
+		s, err := decodeChunkString(raw, kind, "signature")
+		if err != nil {
+			return nil, err
+		}
+		return TextSignatureChunk{Signature: s}, nil
 	case "text_stop":
 		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
@@ -2440,17 +2482,17 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ThinkingDeltaChunk{Text: s}, nil
 	case "thinking_signature":
-		s, err := decodeChunkString(raw, kind, "signature")
+		provider, s, err := decodeProviderChunkString(raw, kind, "signature")
 		if err != nil {
 			return nil, err
 		}
-		return ThinkingSignatureChunk{Signature: s}, nil
+		return ThinkingSignatureChunk{Provider: provider, Signature: s}, nil
 	case "thinking_encrypted":
-		s, err := decodeChunkString(raw, kind, "encrypted")
+		provider, s, err := decodeProviderChunkString(raw, kind, "encrypted")
 		if err != nil {
 			return nil, err
 		}
-		return ThinkingEncryptedChunk{Encrypted: s}, nil
+		return ThinkingEncryptedChunk{Provider: provider, Encrypted: s}, nil
 	case "redacted_thinking":
 		s, err := decodeChunkString(raw, kind, "data")
 		if err != nil {
@@ -2539,6 +2581,21 @@ func decodeChunkString(raw map[string]json.RawMessage, kind, field string) (stri
 		return "", fmt.Errorf("%s missing %q", kind, field)
 	}
 	return decodeExactString(v)
+}
+
+// decodeProviderChunkString decodes a chunk that has a provider and one string field besides kind.
+func decodeProviderChunkString(raw map[string]json.RawMessage, kind, field string) (ProviderKind, string, error) {
+	v, ok := raw["provider"]
+	if !ok {
+		return "", "", fmt.Errorf("%s missing \"provider\"", kind)
+	}
+	var provider ProviderKind
+	if err := json.Unmarshal(v, &provider); err != nil {
+		return "", "", err
+	}
+	delete(raw, "provider")
+	s, err := decodeChunkString(raw, kind, field)
+	return provider, s, err
 }
 
 // unmarshalMessageDeltaChunk decodes the fields of a message_delta chunk: a finish reason and usage,

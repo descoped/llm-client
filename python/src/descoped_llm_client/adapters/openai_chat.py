@@ -935,11 +935,11 @@ def _assistant_message(
                         "function": {"name": name, "arguments": json_in_string(inp)},
                     }
                 )
-            # Never into the visible `content`. A block with another vendor's signature
-            # or encrypted value means nothing to this one, so it is left out.
+            # Never into the visible `content`. What another provider signed or encrypted is left
+            # out.
             case ThinkingBlock(text=text, signature=None, encrypted=None):
                 reasoning_parts.append(text)
-            case ThinkingBlock(encrypted=str(encrypted)):
+            case ThinkingBlock(encrypted=str(encrypted), provider=ProviderKind.OPENROUTER):
                 reasoning_details.extend(_parse_reasoning_details(encrypted))
             case ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
                 # Another vendor's thinking, and a provider tool's block, which Chat Completions
@@ -1327,9 +1327,11 @@ def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> 
     called = isinstance(tcs, list) and any(_is_named_call(tc) for tc in tcs)
     last = content[-1] if content and not called else None
     if isinstance(last, ThinkingBlock):
-        content[-1] = replace(last, encrypted=encrypted)
+        content[-1] = replace(last, encrypted=encrypted, provider=ProviderKind.OPENROUTER)
     else:
-        content.append(ThinkingBlock(text="", encrypted=encrypted))
+        content.append(
+            ThinkingBlock(text="", encrypted=encrypted, provider=ProviderKind.OPENROUTER)
+        )
 
 
 def _message_content(
@@ -1539,7 +1541,9 @@ class _ChatStreamTranslator:
     def _take_reasoning_details(self) -> list[StreamingChunk]:
         """The collected ``reasoning_details``, sent once the answer's last block has ended."""
         encrypted = self._reasoning_details.take()
-        return [] if encrypted is None else [ThinkingEncryptedChunk(encrypted=encrypted)]
+        if encrypted is None:
+            return []
+        return [ThinkingEncryptedChunk(provider=ProviderKind.OPENROUTER, encrypted=encrypted)]
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()

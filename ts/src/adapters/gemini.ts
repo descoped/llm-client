@@ -49,6 +49,7 @@ import {
   parseWireJson,
   type MediaBlock,
   type MediaSource,
+  citedText,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -545,17 +546,29 @@ function wireRole(role: Exclude<Role, "system">): "user" | "model" {
   }
 }
 
+/**
+ * The `thoughtSignature` that Google documents for a call Gemini did not make (spec §7). Gemini refuses a
+ * conversation whose first call of an answer has none.
+ */
+const FOREIGN_CALL_SIGNATURE = "skip_thought_signature_validator";
+
 /** The parts of one message, in order; a block Gemini does not take back is left out. */
 function wireParts(
   content: readonly ContentBlock[],
   idToName: ReadonlyMap<string, string>,
 ): unknown[] {
   const parts: unknown[] = [];
+  let called = false;
   for (const block of content) {
     const part = wirePart(block, idToName);
-    if (part !== undefined) {
-      parts.push(part);
+    if (part === undefined) {
+      continue;
     }
+    if (block.kind === "tool_use" && !called) {
+      called = true;
+      part["thoughtSignature"] ??= FOREIGN_CALL_SIGNATURE;
+    }
+    parts.push(part);
   }
   return parts;
 }
@@ -566,12 +579,14 @@ function wirePart(
 ): Record<string, unknown> | undefined {
   switch (block.kind) {
     case "text":
-      return { text: block.text };
+      return { text: block.text, ...thoughtSignature(block.signature) };
     case "image":
     case "document":
       return blockMedia(block);
     case "thinking":
-      return { thought: true, text: block.text, ...thoughtSignature(block.signature) };
+      return block.provider === undefined || block.provider === "gemini"
+        ? { thought: true, text: block.text, ...thoughtSignature(block.signature) }
+        : undefined;
     case "tool_use":
       return { functionCall: wireFunctionCall(block), ...thoughtSignature(block.signature) };
     case "tool_result":
@@ -1051,25 +1066,33 @@ function parsePart(p: Record<string, unknown>, grounding: Grounding): ContentBlo
     if (text.length === 0 && sig === undefined) {
       return undefined;
     }
-    return { kind: "thinking", text, ...(sig !== undefined ? { signature: sig } : {}) };
+    return {
+      kind: "thinking",
+      text,
+      ...(sig !== undefined ? { signature: sig, provider: "gemini" } : {}),
+    };
   }
   const fc = asRecord(p["functionCall"]);
   if (fc !== undefined) {
     return parseFunctionCall(fc, sig);
   }
-  const text = asNonEmptyString(p["text"]);
-  if (text !== undefined) {
+  const text = asString(p["text"]);
+  if (text !== undefined && (text !== "" || sig !== undefined)) {
     grounding.addText(text);
-    return { kind: "text", text };
+    // A signature ends the block, as in a thought.
+    if (sig !== undefined) {
+      grounding.closeText();
+    }
+    return citedText(text, [], undefined, sig);
   }
   return isProviderToolPart(p) ? providerToolBlock("gemini", p) : undefined;
 }
 
-/** Adds the block of one part: parts are pieces, so text joins text, and a thought one without a signature. */
+/** Adds the block of one part: parts are pieces, so a text joins a text, and a thought a thought, without a signature. */
 function addPiece(content: ContentBlock[], block: ContentBlock, grounding: Grounding): void {
   const open = content.at(-1);
-  if (block.kind === "text" && open?.kind === "text") {
-    content[content.length - 1] = { kind: "text", text: open.text + block.text };
+  if (block.kind === "text" && open?.kind === "text" && open.signature === undefined) {
+    content[content.length - 1] = { ...block, text: open.text + block.text };
     return;
   }
   if (block.kind === "thinking" && open?.kind === "thinking" && open.signature === undefined) {
@@ -1162,6 +1185,8 @@ class GeminiStreamTranslator {
   readonly #blocks = new StreamBlocks();
   /** How many signatures the thoughts had: each ends a thinking block. */
   #signatures = 0;
+  /** Whether the last block is a text that its signature ended. */
+  #textSigned = false;
   /** The counts of `usageMetadata` so far. */
   #usage: Record<string, unknown> = {};
 
@@ -1209,6 +1234,13 @@ class GeminiStreamTranslator {
     for (const p of candidateParts(cand)) {
       const part: StreamingChunk[] = [];
       this.#part(p, part);
+      const first = part[0]?.kind;
+      if (this.#textSigned && (first === "text_delta" || first === "text_signature")) {
+        part.unshift({ kind: "text_stop" });
+      }
+      if (part.length > 0) {
+        this.#textSigned = part.at(-1)?.kind === "text_signature";
+      }
       this.#blocks.after(part, this.#signatures);
       if (part.at(-1)?.kind === "thinking_signature") {
         this.#signatures += 1;
@@ -1242,10 +1274,16 @@ class GeminiStreamTranslator {
       this.#functionCall(fc, sig, chunks);
       return;
     }
-    const text = asNonEmptyString(p["text"]);
-    if (text !== undefined) {
+    const text = asString(p["text"]);
+    if (text !== undefined && (text !== "" || sig !== undefined)) {
       this.#grounding.addText(text);
-      chunks.push({ kind: "text_delta", text });
+      if (text !== "") {
+        chunks.push({ kind: "text_delta", text });
+      }
+      if (sig !== undefined) {
+        this.#grounding.closeText();
+        chunks.push({ kind: "text_signature", signature: sig });
+      }
     } else if (isProviderToolPart(p)) {
       this.#grounding.closeText();
       chunks.push(providerToolBlock("gemini", p));
@@ -1260,7 +1298,7 @@ class GeminiStreamTranslator {
     }
     if (sig !== undefined) {
       this.#grounding.closeText();
-      chunks.push({ kind: "thinking_signature", signature: sig });
+      chunks.push({ kind: "thinking_signature", provider: "gemini", signature: sig });
     }
   }
 

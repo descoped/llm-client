@@ -349,10 +349,10 @@ See [Reasoning](reasoning.md) for effort mapping and thinking-block replay acros
 
 `reasoning` accepts a `ReasoningEffort` string (`"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or
 `"max"`). Use `isReasoningEffort(value)` to narrow configuration strings and `ALL_REASONING_EFFORTS` to enumerate valid
-values. Reasoning returns as `thinking` blocks (`text`, optional `signature`, and `encrypted`) and `redacted_thinking`
-blocks (`data`); `responseThinking(response)` concatenates thinking text, and `toAssistantMessage(response)` preserves
-every block for replay. For `openai_compatible`, set `reasoning_field` in `ProviderProfile.create` and construct the
-provider with `createProvider`.
+values. Reasoning returns as `thinking` blocks (`text`, optional `signature`, `encrypted` and `provider`) and
+`redacted_thinking` blocks (`data`); `responseThinking(response)` concatenates thinking text, and
+`toAssistantMessage(response)` preserves every block for replay. For `openai_compatible`, set `reasoning_field` in
+`ProviderProfile.create` and construct the provider with `createProvider`.
 
 ```ts
 import { createRequest, gemini, systemMessage, userMessage } from "@descoped/llm-client";

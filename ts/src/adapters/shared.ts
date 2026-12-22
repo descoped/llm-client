@@ -449,6 +449,7 @@ export class StreamBlocks {
         case "tool_use_start":
           this.#text = undefined;
           return;
+        case "text_signature":
         case "text_stop":
         case "thinking_stop":
         case "citation":
@@ -488,6 +489,7 @@ export class StreamBlocks {
         case "text_delta":
           this.#thinking = undefined;
           break;
+        case "text_signature":
         case "text_stop":
         case "thinking_stop":
         case "citation":

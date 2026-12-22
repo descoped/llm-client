@@ -216,6 +216,7 @@ function isChatOutput(chunk: StreamingChunk): boolean {
     case "redacted_thinking":
     case "provider_tool":
       return true;
+    case "text_signature":
     case "text_stop":
     case "citation":
     case "thinking_signature":

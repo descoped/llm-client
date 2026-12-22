@@ -4,6 +4,7 @@ import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.AggregatorError;
@@ -25,10 +26,12 @@ public final class StreamAggregator {
     private final List<ContentBlock> content = new ArrayList<>();
     private StringBuilder textBuf;
     private @Nullable String textPhaseBuf;
+    private @Nullable StringBuilder textSignatureBuf;
     private final List<Citation> citationsBuf = new ArrayList<>();
     private StringBuilder thinkingBuf;
     private StringBuilder thinkingSignatureBuf;
     private StringBuilder thinkingEncryptedBuf;
+    private @Nullable ProviderKind thinkingProviderBuf;
     private ToolUseInFlight toolUseBuf;
     private FinishReason finishReason;
     private TokenUsage usage;
@@ -50,7 +53,8 @@ public final class StreamAggregator {
         switch (chunk) {
             case StreamingChunk.TextDelta(var text, var phase) -> {
                 flushThinking();
-                if (!Objects.equals(phase, textPhaseBuf)) {
+                // A signature closes the text before it.
+                if (textSignatureBuf != null || !Objects.equals(phase, textPhaseBuf)) {
                     flushText();
                     textPhaseBuf = phase;
                 }
@@ -58,6 +62,13 @@ public final class StreamAggregator {
                     textBuf = new StringBuilder();
                 }
                 textBuf.append(text);
+            }
+            case StreamingChunk.TextSignature(var signature) -> {
+                flushThinking();
+                if (textSignatureBuf == null) {
+                    textSignatureBuf = new StringBuilder();
+                }
+                textSignatureBuf.append(signature);
             }
             case StreamingChunk.TextStop _ -> flushText();
             case StreamingChunk.CitationChunk(var citation) -> {
@@ -78,15 +89,17 @@ public final class StreamAggregator {
                 }
                 thinkingBuf.append(text);
             }
-            case StreamingChunk.ThinkingSignature(var signature) -> {
+            case StreamingChunk.ThinkingSignature(var provider, var signature) -> {
                 flushText();
+                thinkingProviderBuf = provider;
                 if (thinkingSignatureBuf == null) {
                     thinkingSignatureBuf = new StringBuilder();
                 }
                 thinkingSignatureBuf.append(signature);
             }
-            case StreamingChunk.ThinkingEncrypted(var encrypted) -> {
+            case StreamingChunk.ThinkingEncrypted(var provider, var encrypted) -> {
                 flushText();
+                thinkingProviderBuf = provider;
                 if (thinkingEncryptedBuf == null) {
                     thinkingEncryptedBuf = new StringBuilder();
                 }
@@ -219,14 +232,14 @@ public final class StreamAggregator {
     private void flushText() {
         String phase = textPhaseBuf;
         textPhaseBuf = null;
-        if (textBuf != null) {
-            String text = textBuf.toString();
-            textBuf = null;
-            if (!text.isEmpty()) {
-                content.add(new ContentBlock.Text(text, citationsBuf, phase));
-            }
-            citationsBuf.clear();
+        String text = textBuf == null ? "" : textBuf.toString();
+        textBuf = null;
+        String signature = textSignatureBuf == null ? null : textSignatureBuf.toString();
+        textSignatureBuf = null;
+        if (!text.isEmpty() || signature != null) {
+            content.add(new ContentBlock.Text(text, citationsBuf, phase, signature));
         }
+        citationsBuf.clear();
     }
 
     private void flushThinking() {
@@ -236,8 +249,10 @@ public final class StreamAggregator {
         thinkingSignatureBuf = null;
         String enc = thinkingEncryptedBuf == null ? null : thinkingEncryptedBuf.toString();
         thinkingEncryptedBuf = null;
+        ProviderKind provider = thinkingProviderBuf;
+        thinkingProviderBuf = null;
         if (!text.isEmpty() || sig != null || enc != null) {
-            content.add(new ContentBlock.Thinking(text, sig, enc));
+            content.add(new ContentBlock.Thinking(text, sig, enc, provider));
         }
     }
 

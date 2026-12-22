@@ -337,11 +337,11 @@ See [Reasoning](reasoning.md) for provider effort mappings and thinking-block re
 
 `LlmRequest.Reasoning` is a `*ReasoningEffort`: nil omits reasoning fields, while `new(llmclient.ReasoningMedium)`
 selects from `ReasoningNone`, `ReasoningMinimal`, `ReasoningLow`, `ReasoningMedium`, `ReasoningHigh`, `ReasoningXhigh`,
-and `ReasoningMax`. Responses contain `ThinkingBlock` (`Text`, plus `*string` `Signature` and `Encrypted`) and
-`RedactedThinkingBlock` (`Data`); `reply.Thinking()` concatenates the thinking text. For `openai_compatible` servers
-that accept replayed reasoning fields, set `ProviderProfileParams.ReasoningField` to `ReasoningFieldReasoningContent` or
-`ReasoningFieldReasoning` and construct the provider with `CreateProvider` (`OpenAICompatible` does not expose this
-option).
+and `ReasoningMax`. Responses contain `ThinkingBlock` (`Text`, `*string` `Signature` and `Encrypted`, and the `Provider`
+that can read them) and `RedactedThinkingBlock` (`Data`); `reply.Thinking()` concatenates the thinking text. For
+`openai_compatible` servers that accept replayed reasoning fields, set `ProviderProfileParams.ReasoningField` to
+`ReasoningFieldReasoningContent` or `ReasoningFieldReasoning` and construct the provider with `CreateProvider`
+(`OpenAICompatible` does not expose this option).
 
 ```go
 req := llmclient.LlmRequest{

@@ -615,6 +615,10 @@ func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, erro
 	for _, block := range msg.Content {
 		switch b := block.(type) {
 		case TextBlock:
+			// Only Gemini reads a signature, and without a text nothing else is there.
+			if b.Text == "" && b.Signature != nil {
+				continue
+			}
 			// OpenAI asks for the phase of every assistant message back (spec §7).
 			if msg.Role == RoleAssistant && !equalStrings(b.Phase, pendingPhase) {
 				flushParts()
@@ -707,9 +711,10 @@ func responsesToolResultItem(b ToolResultBlock, toolsets map[string]string) (map
 }
 
 // responsesReasoningItem is the reasoning item of a thinking block: its summary and encrypted
-// value; false for a block with neither.
+// value; false for a block with neither or of another provider.
 func responsesReasoningItem(b ThinkingBlock) (map[string]any, bool) {
-	if b.Text == "" && b.Encrypted == nil {
+	isForeign := b.Provider != "" && b.Provider != ProviderKindOpenAI
+	if isForeign || (b.Text == "" && b.Encrypted == nil) {
 		return nil, false
 	}
 	summary := []any{}
@@ -948,10 +953,11 @@ func (o *responsesOutput) addReasoning(item map[string]any) {
 	summaryText := strings.Join(summaryParts, "\n")
 	encrypted := nonEmptyString(item, "encrypted_content")
 	if summaryText != "" || encrypted != nil {
-		o.content = append(o.content, ThinkingBlock{
-			Text:      summaryText,
-			Encrypted: encrypted,
-		})
+		block := ThinkingBlock{Text: summaryText}
+		if encrypted != nil {
+			block.Encrypted, block.Provider = encrypted, ProviderKindOpenAI
+		}
+		o.content = append(o.content, block)
 	}
 }
 
@@ -1321,7 +1327,7 @@ func (t *responsesStreamTranslator) contentDone(idx uint64, content []ContentBlo
 				chunks = append(chunks, ThinkingDeltaChunk{Text: thinking.Text})
 			}
 			if thinking.Encrypted != nil {
-				chunks = append(chunks, ThinkingEncryptedChunk{Encrypted: *thinking.Encrypted})
+				chunks = append(chunks, ThinkingEncryptedChunk{Provider: ProviderKindOpenAI, Encrypted: *thinking.Encrypted})
 			}
 		}
 		part++
