@@ -222,7 +222,7 @@ public final class AnthropicProvider implements Provider {
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(AdapterSupport.parseJson(body, "Anthropic"), model),
+                    body -> parseBody(AdapterSupport.readAnswer(body, "Anthropic"), model),
                     LlmResponse::usage);
         }
 
@@ -902,17 +902,15 @@ public final class AnthropicProvider implements Provider {
         };
     }
 
-    private static LlmResponse parseBody(JsonValue val, String fallbackModel) {
-        JsonValue.JsonObject obj =
-                val.asObject()
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Parse(
-                                                        "Anthropic response body must be a JSON object")
-                                                .toException());
+    private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
+        if (obj.getObject("error").isPresent()) {
+            throw streamError(obj, fallbackModel);
+        }
         List<ContentBlock> content = new ArrayList<>();
         List<JsonValue> blocks =
-                obj.getArray(CONTENT).map(JsonValue.JsonArray::elements).orElse(List.of());
+                obj.getArray(CONTENT)
+                        .orElseThrow(() -> AdapterSupport.noAnswer("Anthropic", CONTENT))
+                        .elements();
         for (JsonValue bVal : blocks) {
             bVal.asObject().flatMap(AnthropicProvider::parseBlock).ifPresent(content::add);
         }
@@ -1058,14 +1056,7 @@ public final class AnthropicProvider implements Provider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val =
-                    AdapterSupport.parseJson(data, "Anthropic SSE")
-                            .asObject()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Parse(
-                                                            "Anthropic SSE frame must be a JSON object")
-                                                    .toException());
+            JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Anthropic");
 
             String ty =
                     val.getString("type").orElse(ev.event() == null ? "" : ev.event());
@@ -1081,7 +1072,7 @@ public final class AnthropicProvider implements Provider {
                                 .ifPresent(delta -> blockDelta(blockIndex(val), delta, chunks));
                 case "content_block_stop" -> blockStop(blockIndex(val), chunks);
                 case "message_delta" -> messageDelta(val, chunks);
-                case "error" -> throw streamError(val, data);
+                case "error" -> throw streamError(val, requestedModel);
                 default -> {
                     // Other events (ping) carry nothing the stream reports.
                 }
@@ -1188,43 +1179,48 @@ public final class AnthropicProvider implements Provider {
             Optional<JsonValue.JsonObject> stopDetails =
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);
-            TokenUsage total = null;
             Optional<JsonValue.JsonObject> latest = val.getObject(USAGE);
-            if (latest.isPresent()) {
-                addUsage(latest.get());
-                total = parseUsage(Optional.of(new JsonValue.JsonObject(usage)));
-            }
+            latest.ifPresent(this::addUsage);
+            // Without a new count those of message_start stand (spec §7).
+            TokenUsage total =
+                    latest.isPresent() || !usage.isEmpty()
+                            ? parseUsage(Optional.of(new JsonValue.JsonObject(usage)))
+                            : null;
             chunks.add(new StreamingChunk.MessageDelta(fr, total));
         }
+    }
 
-        /** An {@code error} event: the error that ends the stream. */
-        private LlmProviderException streamError(JsonValue.JsonObject val, String data) {
-            JsonValue.JsonObject err = val.getObject("error").orElse(val);
-            String errType = err.getString("type").orElse("");
-            String msg = err.getString("message").orElse(data);
-            String lower = msg.toLowerCase(Locale.ROOT);
-            LlmProviderError error =
-                    switch (errType) {
-                        case "overloaded_error" ->
-                                new LlmProviderError.Transient(529, errType + ": " + msg);
-                        case "api_error" ->
-                                new LlmProviderError.Transient(500, errType + ": " + msg);
-                        case "rate_limit_error" ->
-                                new LlmProviderError.RateLimited(
-                                        RetryPolicy.rateLimitReason(
-                                                ProviderKind.ANTHROPIC,
-                                                data.getBytes(StandardCharsets.UTF_8)),
-                                        null);
-                        case "invalid_request_error" ->
-                                isContextOverflowMessage(lower)
-                                        ? LlmProviderError.ContextExceeded.of(requestedModel)
-                                        : new LlmProviderError.Status(400, errType + ": " + msg);
-                        default ->
-                                new LlmProviderError.Status(
-                                        400, errType.isEmpty() ? msg : errType + ": " + msg);
-                    };
-            return error.toException();
-        }
+    /**
+     * The error of an {@code error} event, or of a unary {@code 2xx} body with an {@code error}
+     * object (spec §7).
+     */
+    private static LlmProviderException streamError(JsonValue.JsonObject val, String model) {
+        JsonValue.JsonObject err = val.getObject("error").orElseGet(JsonValue::emptyObject);
+        String errType = err.getString("type").orElse("");
+        String msg = err.getString("message").orElse(AdapterSupport.NO_ERROR_MESSAGE);
+        String lower = msg.toLowerCase(Locale.ROOT);
+        LlmProviderError error =
+                switch (errType) {
+                    case "overloaded_error" ->
+                            new LlmProviderError.Transient(529, errType + ": " + msg);
+                    case "api_error" ->
+                            new LlmProviderError.Transient(500, errType + ": " + msg);
+                    case "rate_limit_error" ->
+                            new LlmProviderError.RateLimited(
+                                    RetryPolicy.rateLimitReason(
+                                            ProviderKind.ANTHROPIC,
+                                            JsonCodec.stringify(val)
+                                                    .getBytes(StandardCharsets.UTF_8)),
+                                    null);
+                    case "invalid_request_error" ->
+                            isContextOverflowMessage(lower)
+                                    ? LlmProviderError.ContextExceeded.of(model)
+                                    : new LlmProviderError.Status(400, errType + ": " + msg);
+                    default ->
+                            new LlmProviderError.Status(
+                                    400, errType.isEmpty() ? msg : errType + ": " + msg);
+                };
+        return error.toException();
     }
 
     private static boolean isContextOverflowMessage(String lower) {

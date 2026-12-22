@@ -375,11 +375,11 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
      * and {@code usageMetadata} are those of the end chunk.
      *
      * @param finishReason maps Gemini's reasons, {@code null} included
-     * @param streamError the error of an {@code error} event: its object and the event's data
+     * @param streamError the error of an {@code error} event, from its object
      */
     static HttpEgress.StreamDecoder<SpeechChunk> geminiEvents(
             Function<@Nullable String, FinishReason> finishReason,
-            BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+            Function<JsonValue.JsonObject, LlmProviderError> streamError) {
         return new GeminiSpeechDecoder(finishReason, streamError);
     }
 
@@ -387,14 +387,14 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             implements HttpEgress.StreamDecoder<SpeechChunk> {
         private final SseParser parser = new SseParser();
         private final Function<@Nullable String, FinishReason> finishReason;
-        private final BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError;
+        private final Function<JsonValue.JsonObject, LlmProviderError> streamError;
         private @Nullable String model;
         private @Nullable SpeechUsage usage;
         private boolean heard;
 
         GeminiSpeechDecoder(
                 Function<@Nullable String, FinishReason> finishReason,
-                BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+                Function<JsonValue.JsonObject, LlmProviderError> streamError) {
             this.finishReason = finishReason;
             this.streamError = streamError;
         }
@@ -447,7 +447,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                             .orElseThrow(() -> malformed("Gemini SSE frame must be a JSON object"));
             Optional<JsonValue.JsonObject> error = answer.getObject("error");
             if (error.isPresent()) {
-                throw streamError.apply(error.get(), data).toException();
+                throw streamError.apply(error.get()).toException();
             }
             AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
             if (answer.containsKey("usageMetadata")) {

@@ -61,6 +61,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -238,7 +239,7 @@ public final class GeminiProvider implements Provider {
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(model, false), tokens.encode(wire), false),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(AdapterSupport.parseJson(body, "Gemini"), model),
+                    body -> parseBody(AdapterSupport.readAnswer(body, "Gemini"), model),
                     LlmResponse::usage);
         }
 
@@ -549,9 +550,14 @@ public final class GeminiProvider implements Provider {
                     cancel,
                     HttpSpeechGenerator.geminiEvents(
                             GeminiProvider::mapFinishReason,
-                            (error, data) -> streamError(error, data, request.model())));
+                            error -> streamError(error, request.model())));
         }
     }
+
+    /** A UUID in the text form of RFC 9562 section 4. */
+    private static final Pattern UUID_TEXT =
+            Pattern.compile(
+                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
     /**
      * A minted id is {@code gemini:<name>:<uuid>}. The name may itself contain colons and a UUID
@@ -562,16 +568,7 @@ public final class GeminiProvider implements Provider {
             return false;
         }
         int lastColon = id.lastIndexOf(':');
-        if (lastColon <= 7) {
-            return false;
-        }
-        String rest = id.substring(lastColon + 1);
-        try {
-            UUID.fromString(rest);
-            return true;
-        } catch (IllegalArgumentException _) {
-            return false;
-        }
+        return lastColon > 7 && UUID_TEXT.matcher(id.substring(lastColon + 1)).matches();
     }
 
     private static String outboundCallId(String id) {
@@ -1009,14 +1006,14 @@ public final class GeminiProvider implements Provider {
         return PROVIDER_TOOL_PARTS.stream().anyMatch(part::containsKey);
     }
 
-    private static LlmResponse parseBody(JsonValue val, String fallbackModel) {
-        JsonValue.JsonObject obj =
-                val.asObject()
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Parse(
-                                                        "Gemini response body must be a JSON object")
-                                                .toException());
+    private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
+        Optional<JsonValue.JsonObject> error = obj.getObject("error");
+        if (error.isPresent()) {
+            throw streamError(error.get(), fallbackModel).toException();
+        }
+        if (obj.getArray("candidates").isEmpty() && obj.getObject("promptFeedback").isEmpty()) {
+            throw AdapterSupport.noAnswer("Gemini", "candidates");
+        }
         String modelId =
                 obj.getString("modelVersion").filter(s -> !s.isEmpty()).orElse(fallbackModel);
         TokenUsage usage = parseUsage(obj.optional("usageMetadata"));
@@ -1121,12 +1118,11 @@ public final class GeminiProvider implements Provider {
     }
 
     /**
-     * An {@code error} event after the {@code 2xx} head: it ends the stream as that body would end
+     * An {@code error} object after the {@code 2xx} head: it ends the call as that body would end
      * a non-{@code 2xx} response whose status is its code (spec §7), without a delay hint; nothing
      * is retried.
      */
-    private static LlmProviderError streamError(
-            JsonValue.JsonObject error, String data, String model) {
+    private static LlmProviderError streamError(JsonValue.JsonObject error, String model) {
         int status =
                 error.getLong("code")
                         .filter(code -> code >= 400 && code <= 599)
@@ -1136,7 +1132,7 @@ public final class GeminiProvider implements Provider {
                 new HttpEgress.ErrorResponse(
                         status,
                         NO_HEADERS,
-                        data.getBytes(StandardCharsets.UTF_8),
+                        AdapterSupport.errorBody(error),
                         null,
                         ProviderKind.GEMINI),
                 model);
@@ -1155,18 +1151,11 @@ public final class GeminiProvider implements Provider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val =
-                    AdapterSupport.parseJson(data, "Gemini SSE")
-                            .asObject()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Parse(
-                                                            "Gemini SSE frame must be a JSON object")
-                                                    .toException());
+            JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Gemini");
 
             Optional<JsonValue.JsonObject> error = val.getObject("error");
             if (error.isPresent()) {
-                throw streamError(error.get(), data, model).toException();
+                throw streamError(error.get(), model).toException();
             }
 
             List<StreamingChunk> chunks = new ArrayList<>();
@@ -1186,7 +1175,7 @@ public final class GeminiProvider implements Provider {
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
 
-            Optional<JsonValue> metadata = val.optional("usageMetadata");
+            Optional<JsonValue> metadata = val.optional("usageMetadata").filter(m -> !m.isNull());
             TokenUsage usage = metadata.isPresent() ? parseUsage(metadata) : null;
             if (finishReason != null || usage != null) {
                 chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));

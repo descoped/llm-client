@@ -177,7 +177,7 @@ public final class OpenAiResponsesProvider implements Provider {
                     // then (spec §6.2.1).
                     () -> postRequest(endpointUri(), "application/json", tokens.encode(wire)),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(AdapterSupport.parseJson(body, "Responses"), model),
+                    body -> parseBody(AdapterSupport.readAnswer(body, "Responses"), model),
                     LlmResponse::usage);
         }
 
@@ -850,14 +850,14 @@ public final class OpenAiResponsesProvider implements Provider {
         return new TokenUsage(inputTokens, outputTokens, cachedTokens);
     }
 
-    private static LlmResponse parseBody(JsonValue val, String fallbackModel) {
-        JsonValue.JsonObject obj =
-                val.asObject()
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Parse(
-                                                        "OpenAI Responses body must be a JSON object")
-                                                .toException());
+    /** The id of a call's item: its {@code call_id}, else its {@code id}, else a minted one (spec §7). */
+    private static String callId(JsonValue.JsonObject item) {
+        return AdapterSupport.nonEmpty(item, "call_id")
+                .or(() -> AdapterSupport.nonEmpty(item, "id"))
+                .orElseGet(() -> "openai-call:" + UUID.randomUUID());
+    }
+
+    private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
         boolean sawToolCall = false;
@@ -868,134 +868,136 @@ public final class OpenAiResponsesProvider implements Provider {
         if ("failed".equals(status)) {
             throw failedResponseError(obj, fallbackModel).toException();
         }
+        Optional<JsonValue.JsonObject> error = obj.getObject("error");
+        if (error.isPresent()) {
+            throw classifyErrorObject(error.get(), fallbackModel).toException();
+        }
         boolean isIncomplete = "incomplete".equals(status);
 
-        Optional<JsonValue.JsonArray> outputsOpt = obj.getArray("output");
-        if (outputsOpt.isPresent()) {
-            for (JsonValue itemVal : outputsOpt.get().elements()) {
-                Optional<JsonValue.JsonObject> itemOpt = itemVal.asObject();
-                if (itemOpt.isEmpty()) {
-                    continue;
-                }
-                JsonValue.JsonObject item = itemOpt.get();
-                String ty = item.getString("type").orElse("");
-                switch (ty) {
-                    case "message" -> {
-                        Optional<JsonValue.JsonArray> partsOpt = item.getArray("content");
-                        if (partsOpt.isPresent()) {
-                            for (JsonValue pVal : partsOpt.get().elements()) {
-                                Optional<JsonValue.JsonObject> pOpt = pVal.asObject();
-                                if (pOpt.isEmpty()) {
-                                    continue;
+        List<JsonValue> outputs =
+                obj.getArray("output")
+                        .orElseThrow(() -> AdapterSupport.noAnswer("Responses", "output"))
+                        .elements();
+        for (JsonValue itemVal : outputs) {
+            Optional<JsonValue.JsonObject> itemOpt = itemVal.asObject();
+            if (itemOpt.isEmpty()) {
+                continue;
+            }
+            JsonValue.JsonObject item = itemOpt.get();
+            String ty = item.getString("type").orElse("");
+            switch (ty) {
+                case "message" -> {
+                    Optional<JsonValue.JsonArray> partsOpt = item.getArray("content");
+                    if (partsOpt.isPresent()) {
+                        for (JsonValue pVal : partsOpt.get().elements()) {
+                            Optional<JsonValue.JsonObject> pOpt = pVal.asObject();
+                            if (pOpt.isEmpty()) {
+                                continue;
+                            }
+                            JsonValue.JsonObject p = pOpt.get();
+                            String pty = p.getString("type").orElse("");
+                            if ("output_text".equals(pty)) {
+                                String t = p.getString("text").orElse("");
+                                if (!t.isEmpty()) {
+                                    content.add(
+                                            new ContentBlock.Text(
+                                                    t,
+                                                    AdapterSupport.citations(
+                                                            p,
+                                                            "annotations",
+                                                            OpenAiResponsesProvider
+                                                                    ::parseAnnotation)));
                                 }
-                                JsonValue.JsonObject p = pOpt.get();
-                                String pty = p.getString("type").orElse("");
-                                if ("output_text".equals(pty)) {
-                                    String t = p.getString("text").orElse("");
-                                    if (!t.isEmpty()) {
-                                        content.add(
-                                                new ContentBlock.Text(
-                                                        t,
-                                                        AdapterSupport.citations(
-                                                                p,
-                                                                "annotations",
-                                                                OpenAiResponsesProvider
-                                                                        ::parseAnnotation)));
-                                    }
-                                } else if ("refusal".equals(pty)) {
-                                    sawRefusal = true;
-                                    String t = p.getString("refusal").orElse("");
-                                    if (!t.isEmpty()) {
-                                        content.add(ContentBlock.text(t));
-                                    }
+                            } else if ("refusal".equals(pty)) {
+                                sawRefusal = true;
+                                String t = p.getString("refusal").orElse("");
+                                if (!t.isEmpty()) {
+                                    content.add(ContentBlock.text(t));
                                 }
                             }
                         }
                     }
-                    case "reasoning" -> {
-                        List<String> summaryParts = new ArrayList<>();
-                        item.getArray("summary")
-                                .ifPresent(
-                                        arr -> {
-                                            for (JsonValue sVal : arr.elements()) {
-                                                sVal.asObject()
-                                                        .flatMap(s -> s.getString("text"))
-                                                        .ifPresent(summaryParts::add);
-                                            }
-                                        });
-                        String summaryText = String.join("\n", summaryParts);
-                        String encrypted =
-                                item.getString("encrypted_content")
-                                        .filter(s -> !s.isEmpty())
-                                        .orElse(null);
-                        if (!summaryText.isEmpty() || encrypted != null) {
-                            content.add(new ContentBlock.Thinking(summaryText, null, encrypted));
-                        }
+                }
+                case "reasoning" -> {
+                    List<String> summaryParts = new ArrayList<>();
+                    item.getArray("summary")
+                            .ifPresent(
+                                    arr -> {
+                                        for (JsonValue sVal : arr.elements()) {
+                                            sVal.asObject()
+                                                    .flatMap(s -> s.getString("text"))
+                                                    .ifPresent(summaryParts::add);
+                                        }
+                                    });
+                    String summaryText = String.join("\n", summaryParts);
+                    String encrypted =
+                            item.getString("encrypted_content")
+                                    .filter(s -> !s.isEmpty())
+                                    .orElse(null);
+                    if (!summaryText.isEmpty() || encrypted != null) {
+                        content.add(new ContentBlock.Thinking(summaryText, null, encrypted));
                     }
-                    case "function_call" -> {
-                        // A cut-off call can only be the last one: the stream fails a later start
-                        // as overlapping_tool_use_start (spec §7).
-                        if (sawCutCall) {
-                            throw new LlmProviderError.Parse(
-                                            "OpenAI function_call item after a cut-off"
-                                                    + " function_call")
-                                    .toException();
-                        }
-                        String id =
-                                item.getString("call_id")
-                                        .or(() -> item.getString("id"))
-                                        .orElse("");
-                        String name = item.getString("name").orElse("");
-                        String argsStr = item.getString("arguments").orElse("");
-                        Optional<JsonValue.JsonObject> parsed = toolArgsObject(argsStr);
-                        if ("incomplete".equals(item.getString("status").orElse(null))
-                                || parsed.isEmpty()) {
-                            sawCutCall = true;
-                            break;
-                        }
-                        JsonValue.JsonObject input = parsed.get();
-                        sawToolCall = true;
-                        content.add(
-                                new ContentBlock.ToolUse(
-                                        id,
-                                        name,
-                                        input,
-                                        null,
-                                        null,
-                                        AdapterSupport.nonEmpty(item, "namespace").orElse(null)));
+                }
+                case "function_call" -> {
+                    // A cut-off call can only be the last one: the stream fails a later start
+                    // as overlapping_tool_use_start (spec §7).
+                    if (sawCutCall) {
+                        throw new LlmProviderError.Parse(
+                                        "OpenAI function_call item after a cut-off"
+                                                + " function_call")
+                                .toException();
                     }
-                    case AdapterSupport.OPENAI_COMPUTER_CALL -> {
-                        if (sawCutCall) {
-                            throw new LlmProviderError.Parse(
-                                            "OpenAI computer_call item after a cut-off call")
-                                    .toException();
-                        }
-                        Optional<JsonValue.JsonObject> input = computerInput(item);
-                        if (input.isEmpty()) {
-                            sawCutCall = true;
-                            break;
-                        }
-                        sawToolCall = true;
-                        content.add(
-                                new ContentBlock.ToolUse(
-                                        item.getString("call_id").orElse(""),
-                                        COMPUTER,
-                                        input.get(),
-                                        null,
-                                        AdapterSupport.OPENAI_COMPUTER_CALL,
-                                        null));
+                    String id = callId(item);
+                    String name = item.getString("name").orElse("");
+                    String argsStr = item.getString("arguments").orElse("");
+                    Optional<JsonValue.JsonObject> parsed = toolArgsObject(argsStr);
+                    if ("incomplete".equals(item.getString("status").orElse(null))
+                            || parsed.isEmpty()) {
+                        sawCutCall = true;
+                        break;
                     }
-                    case "refusal" -> {
-                        sawRefusal = true;
-                        String t = item.getString("refusal").orElse("");
-                        if (!t.isEmpty()) {
-                            content.add(ContentBlock.text(t));
-                        }
+                    JsonValue.JsonObject input = parsed.get();
+                    sawToolCall = true;
+                    content.add(
+                            new ContentBlock.ToolUse(
+                                    id,
+                                    name,
+                                    input,
+                                    null,
+                                    null,
+                                    AdapterSupport.nonEmpty(item, "namespace").orElse(null)));
+                }
+                case AdapterSupport.OPENAI_COMPUTER_CALL -> {
+                    if (sawCutCall) {
+                        throw new LlmProviderError.Parse(
+                                        "OpenAI computer_call item after a cut-off call")
+                                .toException();
                     }
-                    default -> {
-                        if (isProviderToolItem(ty)) {
-                            content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
-                        }
+                    Optional<JsonValue.JsonObject> input = computerInput(item);
+                    if (input.isEmpty()) {
+                        sawCutCall = true;
+                        break;
+                    }
+                    sawToolCall = true;
+                    content.add(
+                            new ContentBlock.ToolUse(
+                                    callId(item),
+                                    COMPUTER,
+                                    input.get(),
+                                    null,
+                                    AdapterSupport.OPENAI_COMPUTER_CALL,
+                                    null));
+                }
+                case "refusal" -> {
+                    sawRefusal = true;
+                    String t = item.getString("refusal").orElse("");
+                    if (!t.isEmpty()) {
+                        content.add(ContentBlock.text(t));
+                    }
+                }
+                default -> {
+                    if (isProviderToolItem(ty)) {
+                        content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
                     }
                 }
             }
@@ -1044,7 +1046,7 @@ public final class OpenAiResponsesProvider implements Provider {
         // The event's own type "error" is not an error type.
         String type =
                 error.getString("type").filter(t -> !"error".equals(t)).orElse("");
-        String message = error.getString("message").orElse("upstream stream error");
+        String message = error.getString("message").orElse(AdapterSupport.NO_ERROR_MESSAGE);
         if (AdapterSupport.isOpenAiContextOverflow(code, type, message)) {
             return LlmProviderError.ContextExceeded.of(model);
         }
@@ -1135,17 +1137,11 @@ public final class OpenAiResponsesProvider implements Provider {
 
         private List<StreamingChunk> translateEvent(SseEvent ev) {
             String data = ev.data().trim();
-            if (data.isEmpty()) {
+            // OpenRouter ends a stream with [DONE], after the event that ends the answer (spec §7).
+            if (data.isEmpty() || "[DONE]".equals(data)) {
                 return List.of();
             }
-            JsonValue.JsonObject val =
-                    AdapterSupport.parseJson(data, "Responses SSE")
-                            .asObject()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Parse(
-                                                            "Responses SSE event must be a JSON object")
-                                                    .toException());
+            JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Responses");
 
             String eventName =
                     (ev.event() != null && !ev.event().isEmpty())
@@ -1170,26 +1166,11 @@ public final class OpenAiResponsesProvider implements Provider {
                                         String ty = item.getString("type").orElse("");
                                         openItems.put(idx, ty);
                                         if ("function_call".equals(ty)) {
-                                            String id =
-                                                    item.getString("call_id")
-                                                            .filter(s -> !s.isEmpty())
-                                                            .or(
-                                                                    () ->
-                                                                            item.getString("id")
-                                                                                    .filter(
-                                                                                            s ->
-                                                                                                    !s
-                                                                                                            .isEmpty()))
-                                                            .orElseGet(
-                                                                    () ->
-                                                                            "openai-call:"
-                                                                                    + UUID
-                                                                                            .randomUUID());
                                             String name = item.getString("name").orElse("");
                                             callArgs.put(idx, new StringBuilder());
                                             chunks.add(
                                                     new StreamingChunk.ToolUseStart(
-                                                            id,
+                                                            callId(item),
                                                             name,
                                                             null,
                                                             AdapterSupport.nonEmpty(
@@ -1218,7 +1199,7 @@ public final class OpenAiResponsesProvider implements Provider {
                         JsonValue.JsonObject item = itemOpt.get();
                         chunks.add(
                                 new StreamingChunk.ToolUseStart(
-                                        item.getString("call_id").orElse(""),
+                                        callId(item),
                                         COMPUTER,
                                         AdapterSupport.OPENAI_COMPUTER_CALL,
                                         null));
@@ -1309,15 +1290,16 @@ public final class OpenAiResponsesProvider implements Provider {
                                         resp.getObject("incomplete_details")
                                                 .flatMap(d -> d.getString("reason"))
                                                 .orElse(null));
-                    } else if (sawToolCall && "completed".equals(status)) {
+                    } else if (sawToolCall) {
                         finishReason = FinishReason.TOOL_USE;
                     } else {
                         finishReason = FinishReason.END_TURN;
                     }
                     TokenUsage usage =
-                            resp.optional("usage").isPresent()
-                                    ? parseUsage(resp.optional("usage"))
-                                    : null;
+                            resp.optional("usage")
+                                    .filter(u -> !u.isNull())
+                                    .map(u -> parseUsage(Optional.of(u)))
+                                    .orElse(null);
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
                 }
                 case "error" -> {

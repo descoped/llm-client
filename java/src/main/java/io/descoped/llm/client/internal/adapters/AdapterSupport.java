@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -502,13 +503,14 @@ public final class AdapterSupport {
                     "exceeds the available context size",
                     "maximum context length",
                     "maximum model length",
+                    "longer than the model's context length",
                     "context window",
                     "n_ctx");
 
     /**
      * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error
-     * event. {@code BadRequestError} is vLLM's type for every {@code 400}, so there the message
-     * decides.
+     * event. {@code BadRequestError} is vLLM's type for every {@code 400}, {@code
+     * invalid_request_error} older llama.cpp's, so there the message decides.
      *
      * @param code the error's code, {@code null} or empty when absent
      * @param type the error's type, {@code null} or empty when absent
@@ -522,7 +524,10 @@ public final class AdapterSupport {
         }
         boolean unnamed =
                 (code == null || code.isEmpty())
-                        && (type == null || type.isEmpty() || "BadRequestError".equals(type));
+                        && (type == null
+                                || type.isEmpty()
+                                || "BadRequestError".equals(type)
+                                || "invalid_request_error".equals(type));
         String lower = message.toLowerCase(Locale.ROOT);
         return unnamed && OPENAI_OVERFLOW_PHRASES.stream().anyMatch(lower::contains);
     }
@@ -783,6 +788,32 @@ public final class AdapterSupport {
         return parseJson(body, what)
                 .asObject()
                 .orElseThrow(() -> malformed("the " + what + " answer is not a JSON object"));
+    }
+
+    /** An SSE event's data as the JSON object it must be (spec §7). */
+    static JsonValue.JsonObject readEvent(String data, String what) {
+        return parseJson(data, what + " SSE")
+                .asObject()
+                .orElseThrow(() -> malformed("a " + what + " SSE event is not a JSON object"));
+    }
+
+    /** The error of a {@code 2xx} answer that lacks the field its content is in (spec §7). */
+    static LlmProviderException noAnswer(String what, String field) {
+        return malformed("the " + what + " answer has no " + field);
+    }
+
+    /** The error text of an error object after a {@code 2xx} head that has no message (spec §7). */
+    static final String NO_ERROR_MESSAGE = "upstream stream error";
+
+    /** An error object after a {@code 2xx} head as the body of an error response, with a message. */
+    static byte[] errorBody(JsonValue.JsonObject error) {
+        Map<String, JsonValue> fields = new LinkedHashMap<>(error.fields());
+        if (error.getString("message").isEmpty()) {
+            fields.put("message", JsonValue.of(NO_ERROR_MESSAGE));
+        }
+        JsonValue body =
+                JsonValue.objectBuilder().put("error", new JsonValue.JsonObject(fields)).build();
+        return JsonCodec.stringify(body).getBytes(StandardCharsets.UTF_8);
     }
 
     /** The objects of a list; another entry is an empty object, so what it lacks is refused. */
