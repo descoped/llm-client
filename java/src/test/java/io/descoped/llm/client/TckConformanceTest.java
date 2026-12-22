@@ -80,11 +80,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
+import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -1738,8 +1738,11 @@ final class TckConformanceTest {
         }
     }
 
-    /** How many wire scenarios run side by side: most of their time is waiting that a scenario states. */
-    private static final int WIRE_SCENARIOS_AT_ONCE = 8;
+    /** How many of the scenarios that state a wait run side by side. */
+    private static final int WAITING_SCENARIOS_AT_ONCE = 8;
+
+    /** A wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes. */
+    private static final Pattern STATED_WAIT = Pattern.compile("_ms\":[1-9]");
 
     private static void runWireSuites(
             Path root,
@@ -1755,37 +1758,45 @@ final class TckConformanceTest {
                             .sorted(Comparator.comparing(Path::toString))
                             .toList();
         }
-        Map<String, Future<?>> runs = new LinkedHashMap<>();
-        Semaphore places = new Semaphore(WIRE_SCENARIOS_AT_ONCE);
-        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (Path wf : wireFiles) {
-                for (JsonValue scVal :
-                        loadJsonObject(wf).getArray("scenarios").orElseThrow().elements()) {
-                    JsonValue.JsonObject sc = scVal.asObject().orElseThrow();
-                    places.acquireUninterruptibly();
-                    runs.put(
-                            sc.getString("id").orElseThrow(),
-                            threads.submit(
-                                    () -> {
-                                        try {
-                                            executeWireScenario(controlHttp, serverUrl, sc);
-                                            return null;
-                                        } finally {
-                                            places.release();
-                                        }
-                                    }));
-                }
+        Map<String, JsonValue.JsonObject> scenarios = new LinkedHashMap<>();
+        for (Path wf : wireFiles) {
+            for (JsonValue sc : loadJsonObject(wf).getArray("scenarios").orElseThrow().elements()) {
+                JsonValue.JsonObject scenario = sc.asObject().orElseThrow();
+                scenarios.put(scenario.getString("id").orElseThrow(), scenario);
             }
         }
-        runs.forEach(
-                (id, run) -> {
-                    if (run.state() == Future.State.SUCCESS) {
-                        passed.add(id);
+        Map<String, Throwable> errors = new ConcurrentHashMap<>();
+        BiConsumer<String, JsonValue.JsonObject> run =
+                (id, sc) -> {
+                    try {
+                        executeWireScenario(controlHttp, serverUrl, sc);
+                    } catch (Throwable ex) {
+                        errors.put(id, ex);
+                    }
+                };
+        Map<String, JsonValue.JsonObject> waiting = new LinkedHashMap<>();
+        scenarios.forEach(
+                (id, sc) -> {
+                    if (STATED_WAIT.matcher(JsonCodec.stringify(sc)).find()) {
+                        waiting.put(id, sc);
                     } else {
-                        System.err.println("FAIL " + id + ": " + run.exceptionNow().getMessage());
-                        failed.add(id);
+                        run.accept(id, sc);
                     }
                 });
+        // The ones that wait run last, beside each other alone: a large body next to them would hold
+        // up their timers.
+        try (ExecutorService threads = Executors.newFixedThreadPool(WAITING_SCENARIOS_AT_ONCE)) {
+            waiting.forEach((id, sc) -> threads.execute(() -> run.accept(id, sc)));
+        }
+        for (String id : scenarios.keySet()) {
+            Throwable error = errors.get(id);
+            if (error == null) {
+                passed.add(id);
+            } else {
+                System.err.println("FAIL " + id + ": " + error.getMessage());
+                failed.add(id);
+            }
+        }
     }
 
     /** A UUID in the text form of RFC 9562 section 4. */

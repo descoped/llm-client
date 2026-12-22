@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -1440,8 +1441,11 @@ func wireRequestTexts(t *testing.T, path string) []json.RawMessage {
 	return texts
 }
 
-// wireScenariosAtOnce is how many wire scenarios run side by side: most of their time is waiting that a scenario states.
-const wireScenariosAtOnce = 8
+// waitingScenariosAtOnce is how many of the scenarios that state a wait run side by side.
+const waitingScenariosAtOnce = 8
+
+// statedWait is a wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes.
+var statedWait = regexp.MustCompile(`_ms":[1-9]`)
 
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
 	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
@@ -1471,13 +1475,26 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 		}
 	}
 	errs := make([]error, len(all))
-	places := make(chan struct{}, wireScenariosAtOnce)
-	var running sync.WaitGroup
+	var waiting []int
 	for i, sc := range all {
+		text, err := json.Marshal(sc)
+		if err != nil {
+			t.Fatalf("scenario %v: %v", sc["id"], err)
+		}
+		if statedWait.Match(text) {
+			waiting = append(waiting, i)
+			continue
+		}
+		errs[i] = executeWireScenario(httpClient, serverURL, sc)
+	}
+	// The ones that wait run last, beside each other alone: a large body next to them would hold up their timers.
+	places := make(chan struct{}, waitingScenariosAtOnce)
+	var running sync.WaitGroup
+	for _, i := range waiting {
 		places <- struct{}{}
 		running.Go(func() {
 			defer func() { <-places }()
-			errs[i] = executeWireScenario(httpClient, serverURL, sc)
+			errs[i] = executeWireScenario(httpClient, serverURL, all[i])
 		})
 	}
 	running.Wait()

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 from collections import deque
+from collections.abc import Iterator
 from typing import Any, assert_never, cast
 
 import httpx
@@ -1916,8 +1917,10 @@ async def _execute_wire_scenario(
     assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
 
 
-#: How many wire scenarios run side by side: most of their time is waiting that a scenario states.
-_WIRE_SCENARIOS_AT_ONCE = 8
+#: How many of the scenarios that state a wait run side by side.
+_WAITING_SCENARIOS_AT_ONCE = 8
+#: A wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes.
+_STATED_WAIT = re.compile(r'_ms": [1-9]')
 
 
 async def _run_wire_suites(
@@ -1928,25 +1931,29 @@ async def _run_wire_suites(
 ) -> None:
     wire_files = sorted((root / "tck" / "wire").glob("*.json"))
     scenarios = [sc for wf in wire_files for sc in _load_json(wf)["scenarios"]]
-    places = asyncio.Semaphore(_WIRE_SCENARIOS_AT_ONCE)
+    errors: dict[str, Exception] = {}
 
-    async def run(sc: dict[str, Any]) -> Exception | None:
-        async with places:
+    async def run(queue: Iterator[dict[str, Any]]) -> None:
+        for sc in queue:
             try:
                 await _execute_wire_scenario(http, server_url, sc)
             except Exception as exc:
-                return exc
-            return None
+                errors[sc["id"]] = exc
 
+    # The ones that wait run last, beside each other alone: a large body next to them would hold up
+    # their timers.
+    waiting = [sc for sc in scenarios if _STATED_WAIT.search(json.dumps(sc))]
     async with httpx.AsyncClient() as http:
-        errors = await asyncio.gather(*(run(sc) for sc in scenarios))
-    for sc, error in zip(scenarios, errors, strict=True):
+        await run(sc for sc in scenarios if sc not in waiting)
+        queue = iter(waiting)
+        await asyncio.gather(*(run(queue) for _ in range(_WAITING_SCENARIOS_AT_ONCE)))
+    for sc in scenarios:
         sid: str = sc["id"]
-        if error is None:
-            passed.append(sid)
-        else:
-            print(f"FAIL {sid}: {error}", file=sys.stderr)
+        if sid in errors:
+            print(f"FAIL {sid}: {errors[sid]}", file=sys.stderr)
             failed.append(sid)
+        else:
+            passed.append(sid)
 
 
 async def test_tck_conformance_100_percent() -> None:

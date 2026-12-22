@@ -2420,8 +2420,11 @@ async function executeWireScenario(
   }
 }
 
-/** How many wire scenarios run side by side: most of their time is waiting that a scenario states. */
-const WIRE_SCENARIOS_AT_ONCE = 8;
+/** How many of the scenarios that state a wait run side by side. */
+const WAITING_SCENARIOS_AT_ONCE = 8;
+
+/** A wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes. */
+const STATED_WAIT = /_ms":[1-9]/;
 
 async function runWireSuites(
   serverUrl: string,
@@ -2437,8 +2440,7 @@ async function runWireSuites(
     (file) => (loadJson(join(wireDir, file)) as { scenarios: Array<Record<string, unknown>> }).scenarios,
   );
   const errors = new Map<string, unknown>();
-  const queue = scenarios.values();
-  const work = async (): Promise<void> => {
+  const run = async (queue: Iterable<Record<string, unknown>>): Promise<void> => {
     for (const sc of queue) {
       try {
         await executeWireScenario(serverUrl, sc);
@@ -2447,7 +2449,11 @@ async function runWireSuites(
       }
     }
   };
-  await Promise.all(Array.from({ length: WIRE_SCENARIOS_AT_ONCE }, work));
+  // The ones that wait run last, beside each other alone: a large body next to them would hold up their timers.
+  const waits = (sc: Record<string, unknown>): boolean => STATED_WAIT.test(JSON.stringify(sc));
+  await run(scenarios.filter((sc) => !waits(sc)));
+  const waiting = scenarios.filter(waits).values();
+  await Promise.all(Array.from({ length: WAITING_SCENARIOS_AT_ONCE }, () => run(waiting)));
   for (const sc of scenarios) {
     const id = String(sc["id"]);
     if (errors.has(id)) {

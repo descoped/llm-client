@@ -1342,8 +1342,19 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// How many wire scenarios run side by side: most of their time is waiting that a scenario states.
-const WIRE_SCENARIOS_AT_ONCE: usize = 8;
+/// How many of the scenarios that state a wait run side by side.
+const WAITING_SCENARIOS_AT_ONCE: usize = 8;
+
+/// Whether a scenario states a wait: a delay of the server, a cancellation, a close, a limit that passes.
+fn states_a_wait(node: &Value) -> bool {
+    match node {
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            key.ends_with("_ms") && value.as_u64().is_some_and(|ms| ms > 0) || states_a_wait(value)
+        }),
+        Value::Array(items) => items.iter().any(states_a_wait),
+        _ => false,
+    }
+}
 
 async fn run_wire_suites(
     root: &Path,
@@ -1360,8 +1371,8 @@ async fn run_wire_suites(
         .collect();
     wire_files.sort();
 
-    let places = Arc::new(tokio::sync::Semaphore::new(WIRE_SCENARIOS_AT_ONCE));
-    let mut runs = Vec::new();
+    let mut results = Vec::new();
+    let mut waiting = Vec::new();
     for wf in wire_files {
         let doc = load_json(&wf);
         for sc in doc["scenarios"].as_array().unwrap() {
@@ -1380,17 +1391,32 @@ async fn run_wire_suites(
                 not_applicable.push(id);
                 continue;
             }
-            let (places, http) = (Arc::clone(&places), http.clone());
-            let (server_url, sc) = (server_url.to_string(), sc.clone());
-            let run = tokio::spawn(async move {
-                let _place = places.acquire_owned().await.unwrap();
-                execute_wire_scenario(&http, &server_url, &sc).await
-            });
-            runs.push((id, run));
+            if states_a_wait(sc) {
+                waiting.push((id, sc.clone()));
+            } else {
+                let result = execute_wire_scenario(&http, server_url, sc).await;
+                results.push((id, result));
+            }
         }
     }
+    // The ones that wait run last, beside each other alone: a large body next to them would hold up
+    // their timers.
+    let places = Arc::new(tokio::sync::Semaphore::new(WAITING_SCENARIOS_AT_ONCE));
+    let mut runs = Vec::new();
+    for (id, sc) in waiting {
+        let (places, http) = (Arc::clone(&places), http.clone());
+        let server_url = server_url.to_string();
+        let run = tokio::spawn(async move {
+            let _place = places.acquire_owned().await.unwrap();
+            execute_wire_scenario(&http, &server_url, &sc).await
+        });
+        runs.push((id, run));
+    }
     for (id, run) in runs {
-        match run.await.unwrap_or_else(|e| Err(e.to_string())) {
+        results.push((id, run.await.unwrap_or_else(|e| Err(e.to_string()))));
+    }
+    for (id, result) in results {
+        match result {
             Ok(()) => passed.push(id),
             Err(msg) => {
                 eprintln!("FAIL {id}: {msg}");
