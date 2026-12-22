@@ -19,8 +19,8 @@ use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ClientOptions, Decider, Provider};
 use crate::types::ModelInfo;
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
-use serde_json::{Map, Number, Value, json};
-use std::collections::HashMap;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -598,102 +598,103 @@ pub(crate) fn probability(value: &Value) -> Option<f64> {
     value.as_f64().filter(|p| (0.0..=1.0).contains(p))
 }
 
-/// A JSON body read with every object's keys checked and its depth bounded (`spec/v0.1.md` §7.6): a key given twice
-/// is an error, so a wrong answer is not read as a right one, and a body nested more than [`MAX_STATE_DEPTH`] levels
-/// is refused as its next level is entered, so the reader never descends further.
+/// A JSON body read with its depth bounded and every object's keys checked (`spec/v0.1.md` §7.6): a body nested more
+/// than [`MAX_STATE_DEPTH`] levels is refused before it is read, and a key given twice is an error, so a wrong answer
+/// is not read as a right one. `serde_json` builds the value itself: how it shows a number to a visitor depends on a
+/// feature (`arbitrary_precision`) that another crate of the build can turn on.
 fn read_unique_keys(raw: &[u8]) -> Result<Value, serde_json::Error> {
-    let mut deserializer = serde_json::Deserializer::from_slice(raw);
-    let value = UniqueKeys {
-        levels_left: MAX_STATE_DEPTH,
+    if nested_deeper_than(raw, MAX_STATE_DEPTH) {
+        return Err(serde_json::Error::custom(format!(
+            "the body is nested more than {MAX_STATE_DEPTH} levels deep"
+        )));
     }
-    .deserialize(&mut deserializer)?;
+    let mut deserializer = serde_json::Deserializer::from_slice(raw);
+    UniqueKeys.deserialize(&mut deserializer)?;
     deserializer.end()?;
-    Ok(value)
+    serde_json::from_slice(raw)
 }
 
-/// Reads one JSON value whose objects and arrays may nest `levels_left` levels more.
-#[derive(Clone, Copy)]
-struct UniqueKeys {
-    levels_left: usize,
-}
-
-impl UniqueKeys {
-    /// The seed of a value inside a container; refuses the container when it is one level too deep.
-    fn enter<E: serde::de::Error>(self) -> Result<Self, E> {
-        match self.levels_left.checked_sub(1) {
-            Some(levels_left) => Ok(Self { levels_left }),
-            None => Err(E::custom(format!(
-                "the body is nested more than {MAX_STATE_DEPTH} levels deep"
-            ))),
+/// Whether the objects and arrays of a JSON text nest more than `max` levels; brackets inside a string do not count.
+fn nested_deeper_than(raw: &[u8], max: usize) -> bool {
+    let (mut depth, mut in_string, mut escaped) = (0_usize, false, false);
+    for byte in raw {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' if in_string => escaped = true,
+            b'"' => in_string = !in_string,
+            _ if in_string => {}
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > max {
+                    return true;
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
         }
     }
+    false
 }
 
-impl<'de> DeserializeSeed<'de> for UniqueKeys {
-    type Value = Value;
+/// Reads past one JSON value and refuses an object that gives a key twice, at any depth.
+#[derive(Clone, Copy)]
+struct UniqueKeys;
 
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+impl<'de> DeserializeSeed<'de> for UniqueKeys {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
         deserializer.deserialize_any(self)
     }
 }
 
 impl<'de> Visitor<'de> for UniqueKeys {
-    type Value = Value;
+    type Value = ();
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a JSON value")
     }
 
-    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
-        Ok(Value::Bool(v))
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
     }
 
-    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
-        Ok(Value::Number(v.into()))
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
     }
 
-    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
-        Ok(Value::Number(v.into()))
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
     }
 
-    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Value, E> {
-        Number::from_f64(v)
-            .map(Value::Number)
-            .ok_or_else(|| E::custom("a number that is not finite"))
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
     }
 
-    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
-        Ok(Value::String(v.to_owned()))
+    fn visit_str<E>(self, _: &str) -> Result<(), E> {
+        Ok(())
     }
 
-    fn visit_string<E>(self, v: String) -> Result<Value, E> {
-        Ok(Value::String(v))
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
     }
 
-    fn visit_unit<E>(self) -> Result<Value, E> {
-        Ok(Value::Null)
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element_seed(self)?.is_some() {}
+        Ok(())
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let inner = self.enter()?;
-        let mut items = Vec::new();
-        while let Some(item) = seq.next_element_seed(inner)? {
-            items.push(item);
-        }
-        Ok(Value::Array(items))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
-        let inner = self.enter()?;
-        let mut map = Map::new();
+    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<(), A::Error> {
+        let mut keys = HashSet::new();
         while let Some(key) = access.next_key::<String>()? {
-            let value = access.next_value_seed(inner)?;
-            if map.contains_key(&key) {
-                return Err(A::Error::custom(format!("the key {key:?} is given twice")));
+            access.next_value_seed(self)?;
+            if let Some(twice) = keys.replace(key) {
+                return Err(A::Error::custom(format!(
+                    "the key {twice:?} is given twice"
+                )));
             }
-            map.insert(key, value);
         }
-        Ok(Value::Object(map))
+        Ok(())
     }
 }
 

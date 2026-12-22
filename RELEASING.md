@@ -109,7 +109,7 @@ publishing.
   moves the Rust OpenTelemetry package's requirement on the client to `<version>`: Cargo reads a `0.x` requirement as
   that minor version only, and checks it against the client beside it. The other four OpenTelemetry packages keep their
   lowest client (`client_floor` in `check-release.sh`). The same PR moves the install lines of the published packages to
-  the new version (the table in `README.md`, `java/README.md`, `go/README.md`).
+  the new version (the table in `README.md`, `rust/README.md`, `java/README.md`, `go/README.md`).
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,

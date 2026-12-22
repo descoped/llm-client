@@ -75,6 +75,15 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Rust, TypeScript and Java:** a `400` from an OpenAI-compatible server whose body is JSON but not an object, such as
   a bare string, is `status` with its text, as in Python and Go, also when the text names a context length. It was
   `context_exceeded`.
+- **Rust:** a decision's answer with a number in it no longer fails as `parse` when another crate of the build turns on
+  `serde_json`'s `arbitrary_precision` feature. The README's install line names the version its examples are written
+  for.
+- **TypeScript:** a connection refused by every address of a host, such as `localhost`, says so: the `http` error had
+  an empty detail. A model list that is not UTF-8 is `parse` on `openai`, `openai_compatible` and `openrouter` too;
+  the bad bytes were replaced in the model's id.
+- **Java:** `decide` encodes its body once the limiter has admitted the attempt, as every other call does.
+- **Go:** a stream whose context is cancelled ends its goroutine and gives its place in the limiter back also when the
+  caller does not call `Close` and chunks are still waiting.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

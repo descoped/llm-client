@@ -168,7 +168,7 @@ public final class SystemOneProvider implements Provider {
             Objects.requireNonNull(request, "request");
             lifecycle.enter(cancel);
             Decisions.checkRequest(request, CAPABILITIES);
-            byte[] body = AdapterSupport.jsonBody(requestBody(request, null));
+            JsonValue.JsonObject body = requestBody(request, null);
             String model = request.model();
             return egress.unary(
                     cancel,
@@ -178,7 +178,9 @@ public final class SystemOneProvider implements Provider {
                         HttpRequest.Builder builder =
                                 HttpEgress.newRequestBuilder(uri("/v1/systemone"))
                                         .header("content-type", "application/json")
-                                        .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofByteArray(
+                                                        AdapterSupport.jsonBody(body)));
                         authApplier.apply(builder);
                         return builder.build();
                     },

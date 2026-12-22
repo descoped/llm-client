@@ -193,7 +193,7 @@ export function parseOpenAiModelsList(
   rawBody: Uint8Array,
   includeOpenRouterFields: boolean,
 ): ModelInfo[] {
-  const val = parseVendorJson(decodeUtf8Lossy(rawBody), "models list");
+  const val = modelsPageJson(rawBody, "models list");
   const root = asRecord(val);
   const data = root?.["data"];
   if (!Array.isArray(data)) {
