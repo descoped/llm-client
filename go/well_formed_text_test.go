@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -343,5 +344,26 @@ func TestARecorderRefusesWithTheErrorOfItsProvider(t *testing.T) {
 		if _, err := chatOf(t, recorder).Dispatch(cancelled, req); errorKind(t, err) != ErrKindCancelled {
 			t.Errorf("%s, cancelled: got %v", name, err)
 		}
+	}
+}
+
+func TestARecorderDigestsTheRequestAsItWasWhenTheCallBegan(t *testing.T) {
+	req := wellFormedRequest("m", UserMessage("hi"))
+	digest, err := RequestDigest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		req.Messages[0] = UserMessage("the next question")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"m","choices":[{"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}`)
+	}))
+	defer server.Close()
+	recorder := NewRecordingProvider(mustProvider(t)(OpenAICompatible(server.URL, "")))
+	if _, err := chatOf(t, recorder).Dispatch(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if entries := recorder.IntoCassette("s").Entries; len(entries) != 1 || entries[0].RequestDigest != digest {
+		t.Errorf("recorded %+v, want the digest %s", entries, digest)
 	}
 }

@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import {
   anthropic,
@@ -161,5 +163,34 @@ it("refuses through a recorder what the provider refuses, with the same error", 
       AbortSignal.abort(),
     );
     await expect(cancelled).rejects.toMatchObject({ kind: "cancelled" });
+  }
+});
+
+it("records the digest of the request as it was when the call began", async () => {
+  const messages = [userMessage("hi")];
+  const request = createRequest({ model: "m", messages, max_tokens: 16, provider_options: { seed: 1 } });
+  const digest = requestDigest(request);
+  const server = createServer((_, res) => {
+    messages.push(userMessage("the next question"));
+    (request as { messages: unknown }).messages = messages;
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify({
+        model: "m",
+        choices: [{ message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+      }),
+    );
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  try {
+    using recorder = new RecordingProvider(
+      openaiCompatible(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+    );
+    await recorder.chat!.dispatch(request);
+    expect(requestDigest(request)).not.toBe(digest);
+    expect(recorder.toCassette("s").entries.map((entry) => entry.request_digest)).toEqual([digest]);
+  } finally {
+    server.close();
+    server.closeAllConnections();
   }
 });

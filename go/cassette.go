@@ -477,14 +477,14 @@ func (c *recordingChat) Capabilities() ChatCapabilitySet { return c.inner.Capabi
 func (c *recordingChat) MinOutputTokens() uint32         { return c.inner.MinOutputTokens() }
 
 func (c *recordingChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
-	// First, so that a request the provider refuses fails with the provider's error.
+	// Of the request as it is now. Its error waits, so that a request the provider refuses fails with the provider's.
+	digest, digestErr := RequestDigest(req)
 	resp, err := c.inner.Dispatch(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	digest, err := RequestDigest(req)
-	if err != nil {
-		return nil, err
+	if digestErr != nil {
+		return nil, digestErr
 	}
 	c.mu.Lock()
 	c.entries = append(c.entries, CassetteEntry{

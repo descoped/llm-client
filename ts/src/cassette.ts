@@ -417,10 +417,20 @@ class RecordingChat implements Chat {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    // First, so that a request the provider refuses fails with the provider's error.
+    // Of the request as it is now. Its error waits, so that a request the provider refuses fails with the provider's.
+    let digest: string | undefined;
+    let noDigest: unknown;
+    try {
+      digest = requestDigest(request);
+    } catch (err) {
+      noDigest = err;
+    }
     const resp = await this.#inner.dispatch(request, signal);
+    if (digest === undefined) {
+      throw noDigest;
+    }
     this.#entries.push({
-      request_digest: requestDigest(request),
+      request_digest: digest,
       response: structuredClone(resp),
     });
     return resp;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import gzip
 import json
 import socket
@@ -26,7 +27,10 @@ from descoped_llm_client import (
     LlmRequest,
     Message,
     Provider,
+    RecordingProvider,
+    ToolDefinition,
     openai_compatible,
+    request_digest,
 )
 from descoped_llm_client.egress import ResponseStream, cancel_or
 
@@ -343,3 +347,23 @@ async def test_closing_a_stream_ends_a_read_waiting_in_another_task() -> None:
             assert limiter.held == 0
             # Closed, it has nothing more to give.
             assert [chunk async for chunk in stream] == []
+
+
+async def test_a_recorder_digests_the_request_as_it_was_when_the_call_began() -> None:
+    schema = {"type": "object", "properties": {}}
+    tool = ToolDefinition(name="t", description="d", input_schema=schema)
+    request = dataclasses.replace(REQUEST, tools=[tool])
+    digest = request_digest(request)
+
+    def handle(conn: socket.socket) -> None:
+        if _read_request(conn):
+            request.tools[0].input_schema["title"] = "changed"
+            _answer(conn)
+
+    with _server(handle) as url:
+        async with RecordingProvider(openai_compatible(url)) as recorder:
+            await _chat(recorder).dispatch(request)
+            assert request_digest(request) != digest
+            assert [entry.request_digest for entry in recorder.into_cassette("s").entries] == [
+                digest
+            ]
