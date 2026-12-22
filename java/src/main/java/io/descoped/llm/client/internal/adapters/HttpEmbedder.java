@@ -17,7 +17,7 @@ import java.util.Objects;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
-/** The embedder of every adapter that has one ({@code spec/v0.1.md} §7.2). */
+/** The embedder of every adapter that has one ({@code spec/v0.3.md} §7.2). */
 public final class HttpEmbedder implements Embedder {
 
     /**

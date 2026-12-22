@@ -8,7 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Immutable conversation message ({@code spec/v0.1.md} §2.4).
+ * Immutable conversation message ({@code spec/v0.3.md} §2.4).
  *
  * @param role message role
  * @param content ordered list of content blocks
@@ -56,7 +56,7 @@ public record Message(Role role, List<ContentBlock> content) {
 
     /**
      * Creates a user message containing a single non-error {@link ContentBlock.ToolResult}
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param toolUseId identifier of the matching {@link ContentBlock.ToolUse}
      * @param output textual tool output
@@ -68,7 +68,7 @@ public record Message(Role role, List<ContentBlock> content) {
 
     /**
      * Creates a user message containing a single non-error {@link ContentBlock.ToolResult}
-     * referencing {@code call.id()} ({@code spec/v0.1.md} §4.3).
+     * referencing {@code call.id()} ({@code spec/v0.3.md} §4.3).
      *
      * @param call tool-use call being answered
      * @param output textual tool output
@@ -80,7 +80,7 @@ public record Message(Role role, List<ContentBlock> content) {
 
     /**
      * Creates a user message containing a single error {@link ContentBlock.ToolResult}
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param toolUseId identifier of the matching {@link ContentBlock.ToolUse}
      * @param error textual error message
@@ -92,7 +92,7 @@ public record Message(Role role, List<ContentBlock> content) {
 
     /**
      * Creates a user message containing a single error {@link ContentBlock.ToolResult}
-     * referencing {@code call.id()} ({@code spec/v0.1.md} §4.3).
+     * referencing {@code call.id()} ({@code spec/v0.3.md} §4.3).
      *
      * @param call tool-use call that failed
      * @param error textual error message
@@ -104,7 +104,7 @@ public record Message(Role role, List<ContentBlock> content) {
 
     /**
      * Creates a single user message bundling one or more {@link ContentBlock.ToolResult} blocks so
-     * parallel tool results travel in one turn ({@code spec/v0.1.md} §4.3). Fails closed with
+     * parallel tool results travel in one turn ({@code spec/v0.3.md} §4.3). Fails closed with
      * {@link LlmProviderError.Configuration} if {@code blocks} is null or empty.
      *
      * @param blocks non-empty list of tool-result blocks

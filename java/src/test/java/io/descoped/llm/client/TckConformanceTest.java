@@ -218,7 +218,7 @@ final class TckConformanceTest {
         List<JsonValue> failedJson = failed.stream().map(s -> (JsonValue) JsonValue.of(s)).toList();
         JsonValue.JsonObject report =
                 JsonValue.objectBuilder()
-                        .put("spec_version", "0.1")
+                        .put("spec_version", "0.3")
                         .put("language", "java")
                         .put("passed", JsonValue.array(passedJson))
                         .put("failed", JsonValue.array(failedJson))

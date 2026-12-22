@@ -1,4 +1,4 @@
-//! OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI): `POST {base}/v1/decisions`. The `openai` provider gives
+//! OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI): `POST {base}/v1/decisions`. The `openai` provider gives
 //! out the decider; this module writes its body and reads its answer, with System One's readers for the body, the
 //! usage and the numbers.
 
@@ -121,7 +121,7 @@ fn wire_question(question: &Question) -> Value {
     }
 }
 
-/// The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, OpenAI, "Reading the answer").
+/// The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, OpenAI, "Reading the answer").
 pub(crate) fn parse_answer(
     request: &DecisionRequest,
     raw: &[u8],
@@ -316,7 +316,7 @@ fn listed(
 }
 
 /// `context_exceeded` for OpenAI's `400` for a state longer than the model reads: no code, the type absent or
-/// `invalid_request_error`, and its message (`spec/v0.1.md` §7.6, OpenAI, "Errors").
+/// `invalid_request_error`, and its message (`spec/v0.3.md` §7.6, OpenAI, "Errors").
 pub(crate) fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmProviderError> {
     if resp.status != 400 {
         return None;

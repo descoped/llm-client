@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 import java.util.Objects;
 
-/** The closed kinds of {@link Question} ({@code spec/v0.1.md} §7.6). */
+/** The closed kinds of {@link Question} ({@code spec/v0.3.md} §7.6). */
 public enum QuestionType {
     /** {@link Question.YesNo}. */
     YES_NO("yes_no"),

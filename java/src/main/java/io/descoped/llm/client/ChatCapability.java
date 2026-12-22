@@ -3,7 +3,7 @@ package io.descoped.llm.client;
 import java.util.Objects;
 
 /**
- * What a provider's {@link Chat} can send, the same for every model ({@code spec/v0.1.md} §2.5).
+ * What a provider's {@link Chat} can send, the same for every model ({@code spec/v0.3.md} §2.5).
  * A plain completion needs no capability: a provider that has a {@link Provider#chat()} can do one.
  */
 public enum ChatCapability {

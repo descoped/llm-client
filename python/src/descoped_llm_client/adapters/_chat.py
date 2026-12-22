@@ -1,4 +1,4 @@
-"""The chat of every adapter (`spec/v0.1.md` §2.5): the checks before any HTTP call, in the
+"""The chat of every adapter (`spec/v0.3.md` §2.5): the checks before any HTTP call, in the
 spec's order, then the adapter's own request and answer."""
 
 from __future__ import annotations

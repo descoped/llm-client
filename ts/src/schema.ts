@@ -293,7 +293,7 @@ function walkDefinitions(
 }
 
 /**
- * Cross-provider JSON Schema strict-output gate (`spec/v0.1.md` §5.2).
+ * Cross-provider JSON Schema strict-output gate (`spec/v0.3.md` §5.2).
  * Throws `SchemaDialectError` on the first violation.
  */
 export function validateDialect(schema: JsonValue): void {
@@ -420,7 +420,7 @@ function isOpenAiStrictObject(node: SchemaNode): boolean {
   return propEntries.every(([k, v]) => req.has(k) && checkOpenAiStrictNode(v));
 }
 
-/** OpenAI strict function tool schema predicate (`spec/v0.1.md` §5.3). */
+/** OpenAI strict function tool schema predicate (`spec/v0.3.md` §5.3). */
 export function isStrictConformant(schema: JsonValue): boolean {
   if (!isPlainObject(schema)) {
     return false;
@@ -431,7 +431,7 @@ export function isStrictConformant(schema: JsonValue): boolean {
   return checkOpenAiStrictNode(schema);
 }
 
-/** Explicit opt-in tool-coercion helper (`spec/v0.1.md` §5.4). Deliberately bypasses `validateDialect`. */
+/** Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). Deliberately bypasses `validateDialect`. */
 export function coerceViaToolUse(
   name: string,
   description: string,

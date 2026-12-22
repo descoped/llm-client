@@ -40,7 +40,7 @@ pub fn sensitive_header_value(raw: Zeroizing<String>) -> Result<HeaderValue, Llm
     Ok(hv)
 }
 
-/// Biased cancellation race: `Cancelled` always wins same-poll ties (`spec/v0.1.md` §1.7).
+/// Biased cancellation race: `Cancelled` always wins same-poll ties (`spec/v0.3.md` §1.7).
 pub async fn cancel_or<T, F>(cancel: &CancellationToken, fut: F) -> Result<T, LlmProviderError>
 where
     F: Future<Output = Result<T, LlmProviderError>>,
@@ -67,7 +67,7 @@ pub(crate) fn parse_unsigned(value: &str) -> Option<u64> {
     Some(trimmed.parse().unwrap_or(u64::MAX))
 }
 
-/// The delay hint of a non-`2xx` response (`spec/v0.1.md` §6.2.4), uncapped and in whole
+/// The delay hint of a non-`2xx` response (`spec/v0.3.md` §6.2.4), uncapped and in whole
 /// milliseconds: a valid `retry-after-ms` wins over `Retry-After` (delta-seconds or HTTP-date; a
 /// past date is a `0 ms` hint). Anything else is no hint.
 pub fn parse_delay_hint(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
@@ -91,7 +91,7 @@ pub(crate) fn ceil_seconds(hint: Duration) -> u64 {
     u64::try_from(hint.as_millis().div_ceil(1000)).unwrap_or(u64::MAX)
 }
 
-/// Extracts only the safe diagnostic header allowlist (`spec/v0.1.md` §6.3).
+/// Extracts only the safe diagnostic header allowlist (`spec/v0.3.md` §6.3).
 pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
     let mut safe = BTreeMap::new();
     for name in headers.keys() {
@@ -223,7 +223,7 @@ pub(crate) fn classify_generic_status(
 
 /// An HTTP attempt not yet reported to the observer. If the call's future is dropped first (Rust's
 /// native task cancellation), dropping the guard reports the attempt without a status
-/// (`spec/v0.1.md` §6.5).
+/// (`spec/v0.3.md` §6.5).
 struct InFlightAttempt {
     sent_at: Instant,
     queued: Option<Duration>,

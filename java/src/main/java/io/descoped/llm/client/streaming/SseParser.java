@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.Objects;
 
 /**
- * Incremental bounded WHATWG-subset SSE parser ({@code spec/v0.1.md} §3).
+ * Incremental bounded WHATWG-subset SSE parser ({@code spec/v0.3.md} §3).
  *
  * <p>Enforces {@link #MAX_SSE_LINE_BYTES} (32 MiB) excluding the trailing {@code \r\n} or {@code \n}
  * terminator so exact 32 MiB CRLF lines succeed while 32 MiB + 1 byte fails immediately with

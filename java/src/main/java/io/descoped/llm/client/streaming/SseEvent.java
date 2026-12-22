@@ -4,7 +4,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Parsed Server-Sent Event frame ({@code spec/v0.1.md} §3).
+ * Parsed Server-Sent Event frame ({@code spec/v0.3.md} §3).
  *
  * @param event optional {@code event:} field value (null if omitted)
  * @param data joined {@code data:} lines

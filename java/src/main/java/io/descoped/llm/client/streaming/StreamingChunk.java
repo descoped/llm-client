@@ -12,7 +12,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 16-variant streaming chunk sum type ({@code spec/v0.1.md} §4.1).
+ * Closed 16-variant streaming chunk sum type ({@code spec/v0.3.md} §4.1).
  */
 public sealed interface StreamingChunk
         permits StreamingChunk.TextDelta,

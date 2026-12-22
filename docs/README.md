@@ -73,7 +73,7 @@ and coding assistants.
 ## Working on llm-client
 
 - [Architecture](developer/architecture.md): internal layers, per-language module layouts, and runtime dependencies.
-- [Specification](developer/specification.md): structure and validation of `spec/v0.1.md` and `spec/schemas/`.
+- [Specification](developer/specification.md): structure and validation of `spec/v0.3.md` and `spec/schemas/`.
 - [Conformance suite](developer/tck.md): Layer 1 vectors, Layer 2 wire scenarios, loopback server, and parity gate.
 - [Wire adapters](developer/wire-adapters.md): adapter translation rules and every closed union touched by a new
   provider kind.

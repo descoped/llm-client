@@ -1,4 +1,4 @@
-// OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI): `POST {base}/v1/decisions`. The `openai` provider gives out
+// OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI): `POST {base}/v1/decisions`. The `openai` provider gives out
 // the decider; this module writes its body and reads its answer, with System One's readers for what the two share.
 
 import {
@@ -153,7 +153,7 @@ function wireQuestion(question: Question): Record<string, unknown> {
   }
 }
 
-/** The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, OpenAI, "Reading the answer"). */
+/** The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, OpenAI, "Reading the answer"). */
 export function parseOpenAiDecision(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
   return readEnvelope(readDecisionBody(raw), (answers) => readNamedAnswers(request, answers));
 }
@@ -231,7 +231,7 @@ function shown(value: unknown): string {
 
 /**
  * `context_exceeded` for OpenAI's `400` for a state longer than the model reads: no code, the type absent or
- * `invalid_request_error`, and its message (`spec/v0.1.md` §7.6, OpenAI, "Errors"); `undefined` otherwise.
+ * `invalid_request_error`, and its message (`spec/v0.3.md` §7.6, OpenAI, "Errors"); `undefined` otherwise.
  */
 export function openAiDecisionOverContext(resp: ErrorResponse, model: string): LlmClientError | undefined {
   if (resp.status !== 400) {

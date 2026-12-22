@@ -399,7 +399,7 @@ class OpenAiResponsesProvider(Provider):
 
 
 class _OpenAiDecider(Decider):
-    """OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI): ``POST {base}/v1/decisions`` with the
+    """OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI): ``POST {base}/v1/decisions`` with the
     provider's key."""
 
     def __init__(self, provider: OpenAiResponsesProvider) -> None:

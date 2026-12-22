@@ -8,7 +8,7 @@ All notable changes to `descoped/llm-client` are documented here.
 
 - **Decisions, all five languages:** a sixth provider kind, `system_one`, speaks TypeSafe's System One decision
   protocol, and its provider gives out a `Decider` and no chat
-  ([the specification](spec/v0.1.md#76-decider-contract), [Decisions](docs/guide/decisions.md)).
+  ([the specification](spec/v0.3.md#76-decider-contract), [Decisions](docs/guide/decisions.md)).
   - `decide` asks typed questions about one state, text or JSON, in one call: `yes_no` (with optional definitions of
     yes and no), `choice` (2 to 255 options, in order) and `score` (2 to 10 levels). Each answer comes back typed, in
     question order, with the probabilities, pick, score and confidence the provider sent, a refusal as its own
@@ -25,7 +25,7 @@ All notable changes to `descoped/llm-client` are documented here.
   - `x-typesafe-request-id` joins the diagnostic headers the observer sees, and the observer has the operation
     `decide`; the OpenTelemetry observers name it `decision`. A cassette does not record decisions.
 - **Decisions through OpenRouter:** an `openrouter` provider gives out a `Decider` too, beside its chat
-  ([the specification](spec/v0.1.md#76-decider-contract)). `decide` sends the same questions and reads the same
+  ([the specification](spec/v0.3.md#76-decider-contract)). `decide` sends the same questions and reads the same
   answers as `system_one`, over `POST {base}/decisions` with the kind's key, attribution headers and provider
   preferences. `DecisionResponse.upstream_route` holds the settled cost and the receipt as chat reads them, while the
   raw `cost` fields stay in the usage's `vendor`. OpenRouter's capability `400` for a model that does not take a kind
@@ -33,7 +33,7 @@ All notable changes to `descoped/llm-client` are documented here.
   over-context error that OpenRouter wraps in its message is `context_exceeded`, and the over-context phrases of the
   decision protocol now also hold DeepInfra's `prompt tokens exceed max_num_batched_tokens`.
 - **Decisions through OpenAI:** an `openai` provider gives out a `Decider` too, beside its chat, over OpenAI's
-  generally available `POST /v1/decisions` route ([the specification](spec/v0.1.md#76-decider-contract)). The
+  generally available `POST /v1/decisions` route ([the specification](spec/v0.3.md#76-decider-contract)). The
   questions go as a list named by their ids (`predicate`, `choice` with its choices, `score` with its levels), a
   text state as `input` and a JSON state as one `input_json` part. Its capabilities have every question type, a
   JSON state and a refusal, and no definitions of yes and no, which OpenAI's predicate has no field for: a `yes_no`
@@ -43,7 +43,7 @@ All notable changes to `descoped/llm-client` are documented here.
   the token limit." is `context_exceeded`, and a model without decisions is its `404`, a `status` error.
 - **Images in the state of a decision:** a `DecisionState` can be `parts`, a list of `StatePart`s: `text`, `json` and
   `image` (a `MediaSource`, base64 data or an address), in any order; an image alone is one part
-  ([the specification](spec/v0.1.md#76-decider-contract)). An `openai` decider sends them as the parts of one user
+  ([the specification](spec/v0.3.md#76-decider-contract)). An `openai` decider sends them as the parts of one user
   message. The new `DecisionCapabilities.state_parts` says whether a decider takes such a state: it is `true` on
   `openai` and `false` on `system_one` and `openrouter`, which refuse one before the call. Also refused before the
   call are a state without parts, a blank text part, a JSON part that breaks a rule of a JSON state, and base64 data
@@ -54,14 +54,14 @@ All notable changes to `descoped/llm-client` are documented here.
   `SMOKE_SYSTEM_ONE_MODEL`).
 
 - **All five languages:** `StreamingChunk` has a new variant, `thinking_stop`, which has no fields and closes the open
-  reasoning block ([the specification](spec/v0.1.md#41-streamingchunk-16-variants)). A stream has it only when another
+  reasoning block ([the specification](spec/v0.3.md#41-streamingchunk-16-variants)). A stream has it only when another
   reasoning block follows directly. Code that matches on every variant needs a branch for it.
 
 ### Changed
 
 - **Breaking, all five languages:** the provider is the connection, and chat is one of the calls it gives out, as
   embeddings, transcription, images and speech already were
-  ([the specification](spec/v0.1.md#25-provider-chat-and-chatcapability)).
+  ([the specification](spec/v0.3.md#25-provider-chat-and-chatcapability)).
   - `LlmProvider` is now `Provider`: its name, kind, authentication mode, `list_models`, closing, and the optional
     call interfaces `chat()`, `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()`.
   - `Chat` holds `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`. A chat call is
@@ -78,11 +78,14 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** `context_exceeded` has no `limit_tokens` and `requested_tokens` any more: no provider's error
   filled them. In Go, `NewContextExceededError` takes the model only, and in Java `ContextExceeded` has one component.
 - **All five languages:** a `base_url` is judged as written, by the same rules everywhere ([the
-  specification](spec/v0.1.md#23-providerprofile-and-profileerror)). Port 0, a host that looks like an IPv4 address
+  specification](spec/v0.3.md#23-providerprofile-and-profileerror)). Port 0, a host that looks like an IPv4 address
   and is none (`1.2.3.999`), an empty label (`gw..example`), a label that starts or ends with `-`, a character no host
   name has, an `xn--` label that is not the Punycode of a name (`xn--a`), and a path with a broken percent escape or a
   character that must be percent-encoded are `invalid_base_url`. Each was accepted in some languages and refused in
   others. A label longer than 63 characters or a name longer than 253 is refused too.
+- **The specification is at 0.3:** [`spec/v0.3.md`](spec/v0.3.md) replaces `spec/v0.1.md`, and the `$id`s of the JSON
+  schemas and the `spec_version` of the shared cases follow it. It takes up everything under Unreleased, and its rules
+  are the ones the shared cases and all five languages are checked against.
 
 ### Fixed
 
@@ -91,7 +94,7 @@ All notable changes to `descoped/llm-client` are documented here.
   a bare string, is `status` with its text, as in Python and Go, also when the text names a context length. It was
   `context_exceeded`.
 - An empty `finish_reason` from a Chat Completions server counts as absent
-  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)). In Rust, TypeScript, Python
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). In Rust, TypeScript, Python
   and Java it ended a streamed tool call, so arguments that came in a later chunk were lost and the call had an empty
   input. In all five languages a whole answer with one was `filtered`.
 - **Releases:** a release stops when an OpenTelemetry package uses a name that the lowest client it accepts does not
@@ -124,7 +127,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
   event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.
 - **All five languages:** the chat adapters read an answer by the same rules
-  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)). Before, some of them, or
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). Before, some of them, or
   `dispatch` and a stream of one adapter, gave different results.
   - `data: [DONE]` at the end of a Responses stream, as OpenRouter sends it, is passed over. It was `parse`.
   - A tool call that comes without an id gets one in `dispatch` too, on Chat Completions and Responses. llama.cpp sends
@@ -148,7 +151,7 @@ All notable changes to `descoped/llm-client` are documented here.
   - Gemini gets back an id of the caller's that starts with `gemini:` but does not end in a UUID in its usual text form.
     Some languages took it for a minted one and left it out.
 - **All five languages:** a stream gives the same blocks as `dispatch` for the same answer
-  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)).
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)).
   - Reasoning blocks that follow each other directly stay apart on a stream, with a `thinking_stop` between them. Two
     `reasoning` items of the Responses API became one block when the first had no encrypted value, and the encrypted
     values of two items without a summary were glued into one that OpenAI cannot read.
@@ -179,7 +182,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **TypeScript, Python, Java and Go:** a vendor's JSON that writes a lone surrogate as an escape (`"\ud800"`) anywhere
   is malformed, as in Rust: an answer or a stream event is `parse`, a tool call's arguments are `invalid_tool_args` or
   `parse`, `parse_json` refuses it, and an error body is taken as text
-  ([the specification](spec/v0.1.md#common-response-rules)). Go put U+FFFD in its place without a word, and the others
+  ([the specification](spec/v0.3.md#common-response-rules)). Go put U+FFFD in its place without a word, and the others
   handed over a string that no UTF-8 text can hold. The halves of a pair split over two events are no longer joined.
 - **TypeScript, Python, Java and Go:** the body of an answer read as JSON must be UTF-8 without a byte order mark, on
   every operation; any other is `parse`, as in Rust. TypeScript and Go replaced the bytes that are not UTF-8, Python and
@@ -655,8 +658,8 @@ Breaking changes, by language. The entries below give the details.
 - **TypeScript:** `ClientOptions.capabilitiesOverride` that is not a `Set` (such as `null` from untyped code) fails as
   `configuration` instead of being read differently by each adapter.
 - **TypeScript, Python, Java and Go:** every operation builds its request inside the attempt, once the limiter has
-  admitted it, as the [attempt loop](spec/v0.1.md#621-the-attempt-loop) says: the URL, the headers and the body
-  encoded to bytes. Text that is not [well-formed](spec/v0.1.md#common-request-and-sampling-rules), such as a lone
+  admitted it, as the [attempt loop](spec/v0.3.md#621-the-attempt-loop) says: the URL, the headers and the body
+  encoded to bytes. Text that is not [well-formed](spec/v0.3.md#common-request-and-sampling-rules), such as a lone
   surrogate or bytes that are not UTF-8, now gives the same error on every operation and in every language: a limiter
   that refuses the attempt answers first with `rate_limited` (`limiter`), and an admitted attempt fails as
   `configuration`, sends nothing and releases its permit with that error. Until now TypeScript, Java and Go encoded the
@@ -672,7 +675,7 @@ Breaking changes, by language. The entries below give the details.
   vendor's answer no longer fail as `configuration` on one. Rust is not affected: a Rust `String` cannot hold such
   text.
 - **TypeScript, Java and Go:** an MCP server's `authorization` is read at every attempt of a call, as the
-  [spec](spec/v0.1.md#24-conversation-request-and-response-types) says. A credential the caller closes during the call,
+  [spec](spec/v0.3.md#24-conversation-request-and-response-types) says. A credential the caller closes during the call,
   such as while it waits to retry a `429`, ends the call as `configuration`, and that attempt is not sent. Until now
   the token was written into the body once per call, so a retry sent the token of a closed credential. Python already
   did this, and in Rust the request owns the credential, which has no close. The bytes on the wire are the same.
@@ -1110,7 +1113,7 @@ A patch release of the Go and Python clients. Rust, TypeScript and Java have no 
 
 Published: Rust, TypeScript, Python, Java, Go
 
-Initial public release of `descoped/llm-client`: a direct, zero-framework LLM wire client across five native implementations bound by one shared specification (`spec/v0.1.md`) and one executable conformance suite (`tck/`).
+Initial public release of `descoped/llm-client`: a direct, zero-framework LLM wire client across five native implementations bound by one shared specification (`spec/v0.3.md`) and one executable conformance suite (`tck/`).
 
 ### Packages
 

@@ -34,7 +34,7 @@
    Every language runner emits a `tck-report-<lang>.json` conforming to `spec/schemas/tck-manifest.schema.json#/$defs/TckReport`:
    ```json
    {
-     "spec_version": "0.1",
+     "spec_version": "0.3",
      "language": "rust",
      "passed": ["..."],
      "failed": [],

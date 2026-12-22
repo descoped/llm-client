@@ -20,14 +20,14 @@ import org.jspecify.annotations.Nullable;
 /**
  * Factory creating concrete {@link Provider} adapters from a validated {@link ProviderProfile},
  * optional {@link ProviderCredential}, and {@link ClientOptions}, failing closed on incompatible
- * or closed credentials ({@code spec/v0.1.md} §1.5, §7).
+ * or closed credentials ({@code spec/v0.3.md} §1.5, §7).
  *
  * <p>Each constructed provider copies secret bytes into its own provider-owned secret box using
  * the credential's {@link SecretStorage} backend so the caller may safely close its
  * {@link ProviderCredential} immediately after construction; calling {@link Provider#close()}
  * wipes the provider-owned secret memory. A chat call goes through the provider's {@link
  * Provider#chat()}, and a decision through the {@link Provider#decider()} of a {@code
- * system_one}, {@code openrouter} or {@code openai} provider ({@code spec/v0.1.md} §2.5).
+ * system_one}, {@code openrouter} or {@code openai} provider ({@code spec/v0.3.md} §2.5).
  */
 public final class LlmProviders {
     private static final String CREDENTIAL_CLOSED = "credential has been closed";
@@ -90,7 +90,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for vendor OpenAI (Responses API) using default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenAI API key
      * @return concrete OpenAI provider owning its own secret copy
@@ -112,7 +112,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for vendor OpenAI (Responses API) with optional base URL override and client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenAI API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -161,7 +161,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini (Developer API) using default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Gemini API key
      * @return concrete Gemini provider owning its own secret copy
@@ -183,7 +183,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini (Developer API) with optional base URL override and client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Gemini API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -232,7 +232,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) using default options
-     * ({@code spec/v0.1.md} §4.3). Requires a non-empty {@code accessToken} eagerly.
+     * ({@code spec/v0.3.md} §4.3). Requires a non-empty {@code accessToken} eagerly.
      *
      * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
      * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
@@ -259,7 +259,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) with optional base URL
-     * override and client options ({@code spec/v0.1.md} §4.3). Requires a non-empty
+     * override and client options ({@code spec/v0.3.md} §4.3). Requires a non-empty
      * {@code accessToken} eagerly.
      *
      * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
@@ -291,7 +291,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) from a char array with
-     * optional base URL override and client options ({@code spec/v0.1.md} §4.3). Requires a
+     * optional base URL override and client options ({@code spec/v0.3.md} §4.3). Requires a
      * non-empty {@code accessToken} eagerly; wipes {@code accessToken} in-place before returning,
      * including on error.
      *
@@ -332,7 +332,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Anthropic (Messages API) using default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Anthropic API key
      * @return concrete Anthropic provider owning its own secret copy
@@ -354,7 +354,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Anthropic (Messages API) with optional base URL override and client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Anthropic API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -402,7 +402,7 @@ public final class LlmProviders {
     }
 
     /**
-     * Direct factory for OpenRouter using default options ({@code spec/v0.1.md} §4.3).
+     * Direct factory for OpenRouter using default options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenRouter API key
      * @return concrete OpenRouter provider owning its own secret copy
@@ -424,7 +424,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for OpenRouter with optional base URL override and client options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenRouter API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -473,7 +473,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for keyless local loopback OpenAI-compatible servers (e.g. Ollama, vLLM, LM
-     * Studio) using default options ({@code spec/v0.1.md} §4.3). Non-loopback endpoints fail
+     * Studio) using default options ({@code spec/v0.3.md} §4.3). Non-loopback endpoints fail
      * closed requiring an API key.
      *
      * @param baseUrl server base URL without {@code /v1} suffix
@@ -485,7 +485,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for keyless local loopback OpenAI-compatible servers with custom client
-     * options ({@code spec/v0.1.md} §4.3). Non-loopback endpoints fail closed requiring an API
+     * options ({@code spec/v0.3.md} §4.3). Non-loopback endpoints fail closed requiring an API
      * key.
      *
      * @param baseUrl server base URL without {@code /v1} suffix
@@ -499,7 +499,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for OpenAI-compatible servers with an optional API key and default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param baseUrl server base URL without {@code /v1} suffix
      * @param apiKey optional API key (null allowed only for loopback endpoints)
@@ -527,7 +527,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for OpenAI-compatible servers with an optional API key and custom client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param baseUrl server base URL without {@code /v1} suffix
      * @param apiKey optional API key (null allowed only for loopback endpoints)
@@ -585,7 +585,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Azure OpenAI (Chat Completions and {@code /openai/models}) using default
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param endpoint Azure OpenAI endpoint URL
      * @param deployment Azure deployment name
@@ -614,7 +614,7 @@ public final class LlmProviders {
     }
 
     /**
-     * Direct factory for Azure OpenAI with custom client options ({@code spec/v0.1.md} §4.3).
+     * Direct factory for Azure OpenAI with custom client options ({@code spec/v0.3.md} §4.3).
      *
      * @param endpoint Azure OpenAI endpoint URL
      * @param deployment Azure deployment name
@@ -680,7 +680,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for TypeSafe's System One decisions at {@code https://api.typesafe.ai} using
-     * default options ({@code spec/v0.1.md} §7.6). The provider gives out a {@link Decider} and no
+     * default options ({@code spec/v0.3.md} §7.6). The provider gives out a {@link Decider} and no
      * chat.
      *
      * @param apiKey TypeSafe API key
@@ -703,7 +703,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for a keyless System One server, such as a local decision server ({@code
-     * spec/v0.1.md} §7.6). Without a key the base URL must be an exact loopback address; any other
+     * spec/v0.3.md} §7.6). Without a key the base URL must be an exact loopback address; any other
      * fails closed with {@link LlmProviderError.Configuration}.
      *
      * @param baseUrl server base URL without {@code /v1}, an exact loopback address
@@ -718,7 +718,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for a System One server: TypeSafe's without a base URL, or one that speaks
-     * its protocol, such as a local decision server ({@code spec/v0.1.md} §7.6). Without an API
+     * its protocol, such as a local decision server ({@code spec/v0.3.md} §7.6). Without an API
      * key the base URL must be an exact loopback address; {@link #systemOne(String, ClientOptions)}
      * builds a keyless one. An OAuth bearer token goes through {@link #create}, as for the other kinds that
      * take one.

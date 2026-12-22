@@ -1,4 +1,4 @@
-"""The image generator of every adapter that has one (`spec/v0.1.md` §7.4): the pre-flight, the
+"""The image generator of every adapter that has one (`spec/v0.3.md` §7.4): the pre-flight, the
 request bodies and the answer."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-// Decisions (`spec/v0.1.md` §7.6): typed questions about one state, answered with probabilities. The request and
+// Decisions (`spec/v0.3.md` §7.6): typed questions about one state, answered with probabilities. The request and
 // response types, the strict decoding of a request, and the rules a request must keep before any call.
 
 import { LlmClientError } from "./error.js";
@@ -34,7 +34,7 @@ export interface DecisionRequest {
   readonly state: DecisionState;
   /** In the order asked; each is answered on its own, about the same state. */
   readonly questions: readonly Question[];
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -207,7 +207,7 @@ const SCORE_KEYS: ReadonlySet<string> = new Set(["kind", "id", "instructions", "
 const CHOICE_OPTION_KEYS: ReadonlySet<string> = new Set(["name", "description"]);
 
 /**
- * Strictly decodes the JSON form of a `DecisionRequest` (`spec/v0.1.md` §7.6): an unknown key, in the state, a
+ * Strictly decodes the JSON form of a `DecisionRequest` (`spec/v0.3.md` §7.6): an unknown key, in the state, a
  * part of it, a question or an option too, or a value of the wrong type is `configuration`. The rules of the
  * request are `checkDecisionRequest`'s.
  */
@@ -347,7 +347,7 @@ function parseChoiceOption(value: unknown, label: string): ChoiceOption {
 }
 
 /**
- * The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.1.md` §7.6): a break, or a question
+ * The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.3.md` §7.6): a break, or a question
  * or a state the `capabilities` cannot send, is `configuration`. Pure: it makes no call.
  */
 export function checkDecisionRequest(

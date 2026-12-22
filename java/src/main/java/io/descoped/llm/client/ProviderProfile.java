@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Validated, immutable, secret-free provider profile ({@code spec/v0.1.md} §2.3).
+ * Validated, immutable, secret-free provider profile ({@code spec/v0.3.md} §2.3).
  */
 public final class ProviderProfile {
     /** The Unicode White_Space property (spec §2.5). */

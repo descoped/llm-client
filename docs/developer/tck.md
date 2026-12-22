@@ -124,7 +124,7 @@ go -C go test -race -count=1 -run TestTCKConformance100Percent ./...
 Follow the cross-language workflow in [Changing behaviour](changing-behaviour.md) whenever adding or editing fixtures. A
 case belongs in the TCK when all four criteria hold; otherwise it belongs in a language's own tests:
 
-- It tests an explicit rule in `spec/v0.1.md` (add the spec rule first if missing).
+- It tests an explicit rule in `spec/v0.3.md` (add the spec rule first if missing).
 - Its input reflects vendor documentation, a captured response, or a relevant standard.
 - It asserts wire output or public return values, not internal implementation details.
 - It is deterministic and runnable by every language.

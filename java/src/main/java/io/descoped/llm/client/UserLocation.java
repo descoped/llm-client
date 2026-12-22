@@ -5,7 +5,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * An approximate place to search from ({@code spec/v0.1.md} §2.4). At least one part must be set.
+ * An approximate place to search from ({@code spec/v0.3.md} §2.4). At least one part must be set.
  *
  * @param city city
  * @param region region

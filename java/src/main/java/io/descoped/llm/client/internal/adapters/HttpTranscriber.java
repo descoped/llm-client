@@ -17,7 +17,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
-/** The transcriber of every adapter that has one ({@code spec/v0.1.md} §7.3). */
+/** The transcriber of every adapter that has one ({@code spec/v0.3.md} §7.3). */
 public final class HttpTranscriber implements Transcriber {
     private static final Pattern AUDIO_TYPE =
             Pattern.compile("audio/[a-z0-9!#$&\\-^_.+]+", Pattern.CASE_INSENSITIVE);

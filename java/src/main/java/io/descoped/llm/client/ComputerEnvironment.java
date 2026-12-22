@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 import java.util.Objects;
 
-/** The screen the caller has for the model ({@code spec/v0.1.md} §2.4). */
+/** The screen the caller has for the model ({@code spec/v0.3.md} §2.4). */
 public enum ComputerEnvironment {
     /** A web browser. */
     BROWSER("browser"),

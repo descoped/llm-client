@@ -49,7 +49,7 @@ Duplication is the main fault to avoid. It makes pages longer and lets them disa
 - **One home per topic**: the page of the reader it belongs to. Every other page gives one sentence and a link. Before
   writing, read the index and search `docs/` for the topic; if a page owns it, extend that page.
 - **Do not restate** the specification, a README, a table in prose, or what a type's field names already say. Link to
-  `spec/v0.1.md#...` for the rule; say here what the reader does with it.
+  `spec/v0.3.md#...` for the rule; say here what the reader does with it.
 - **Do not repeat an example in five languages on one page.** See "Two kinds of guide page".
 - **Do not list what a link covers.** If `errors.md` owns the error kinds, other pages say "see errors" and no more.
 - **Cut what changes no decision.** For every sentence ask what the reader would miss without it. Internals,

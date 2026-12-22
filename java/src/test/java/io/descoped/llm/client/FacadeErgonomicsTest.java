@@ -32,7 +32,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /**
- * Unit and integration tests for facade ergonomics ({@code spec/v0.1.md} §1.6, §4.3, §6.4, §7.1):
+ * Unit and integration tests for facade ergonomics ({@code spec/v0.3.md} §1.6, §4.3, §6.4, §7.1):
  * all 7 direct vendor factories, {@code char[]} wiping, closed-provider check ordering,
  * {@link ChunkStream#collect}, 1-arg {@link Provider} overloads, and {@link ReplayProvider}.
  */

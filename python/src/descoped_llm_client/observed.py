@@ -1,4 +1,4 @@
-"""The provider wrapper that reports calls to a `ClientOptions.observer` (`spec/v0.1.md` §6.5)."""
+"""The provider wrapper that reports calls to a `ClientOptions.observer` (`spec/v0.3.md` §6.5)."""
 
 from __future__ import annotations
 

@@ -8,7 +8,7 @@ import java.util.Set;
 
 /**
  * Gives the model the provider's own actions on a screen, which the caller carries out ({@code
- * spec/v0.1.md} §2.4).
+ * spec/v0.3.md} §2.4).
  *
  * @param environment the screen the caller has
  * @param excludedActions actions the model may not take, by the provider's own names (default

@@ -45,7 +45,7 @@ import java.util.function.Supplier;
 /**
  * Decorates a provider built with {@code ClientOptions.observer} so that every call, those of
  * its chat, embedder, transcriber, image generator, speech generator and decider included,
- * reports to the observer ({@code spec/v0.1.md} §6.5). Everything else delegates. A provider built without an observer is
+ * reports to the observer ({@code spec/v0.3.md} §6.5). Everything else delegates. A provider built without an observer is
  * never wrapped.
  */
 public final class ObservedProvider implements Provider {

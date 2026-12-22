@@ -1,4 +1,4 @@
-//! `embed` for every adapter that has it (`spec/v0.1.md` §7.2): the pre-flight, the request bodies and
+//! `embed` for every adapter that has it (`spec/v0.3.md` §7.2): the pre-flight, the request bodies and
 //! the answer, which is read without building a JSON value for each number.
 
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};

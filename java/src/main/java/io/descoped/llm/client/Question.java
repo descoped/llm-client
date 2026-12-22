@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One question of a {@link DecisionRequest}, a closed union of three kinds ({@code
- * spec/v0.1.md} §7.6). Its {@link #id()} is the name its answer comes back under; {@link
+ * spec/v0.3.md} §7.6). Its {@link #id()} is the name its answer comes back under; {@link
  * #instructions()} is the question, or the statement it asks about the state.
  */
 public sealed interface Question permits Question.YesNo, Question.Choice, Question.Score {

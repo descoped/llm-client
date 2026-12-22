@@ -15,7 +15,7 @@ import java.util.Objects;
 
 /**
  * RFC 8785 (JCS) canonical JSON serializer and deterministic SHA-256 request digest
- * ({@code spec/v0.1.md} §6.4).
+ * ({@code spec/v0.3.md} §6.4).
  */
 public final class JcsCanonicalizer {
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;

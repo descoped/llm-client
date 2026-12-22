@@ -1,4 +1,4 @@
-//! TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
+//! TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6), as TypeSafe, the hosts that serve its protocol
 //! and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for
 //! the model list. A `system_one` provider gives out a [`Decider`] and no other call interface. OpenRouter's
 //! decision route speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here,
@@ -356,7 +356,7 @@ fn write_value(out: &mut String, _key: &str, value: &Value) {
     out.push_str(&value.to_string());
 }
 
-/// The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, "Reading the answer").
+/// The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, "Reading the answer").
 pub(crate) fn parse_answer(
     request: &DecisionRequest,
     raw: &[u8],
@@ -599,7 +599,7 @@ pub(crate) fn probability(value: &Value) -> Option<f64> {
     value.as_f64().filter(|p| (0.0..=1.0).contains(p))
 }
 
-/// A JSON body read with its depth bounded and every object's keys checked (`spec/v0.1.md` §7.6): a body nested more
+/// A JSON body read with its depth bounded and every object's keys checked (`spec/v0.3.md` §7.6): a body nested more
 /// than [`MAX_STATE_DEPTH`] levels is refused before it is read, and a key given twice is an error, so a wrong answer
 /// is not read as a right one. `serde_json` builds the value itself: how it shows a number to a visitor depends on a
 /// feature (`arbitrary_precision`) that another crate of the build can turn on.
@@ -725,7 +725,7 @@ fn parse_models(raw: &[u8]) -> Result<Vec<ModelInfo>, LlmProviderError> {
         .collect()
 }
 
-/// A non-`2xx` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a model name.
+/// A non-`2xx` answer (`spec/v0.3.md` §7.6, "Errors"), keyed on the protocol and never on a model name.
 fn classify_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
     let text = error_text(resp.body);
     context_exceeded(resp.status, &text, model)
@@ -733,7 +733,7 @@ fn classify_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
 }
 
 /// `context_exceeded` when an error of `status`, `400` or above but not `429`, says in `text` that the state does
-/// not fit the model (`spec/v0.1.md` §7.6, System One rule 2), whatever the status says.
+/// not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says.
 pub(crate) fn context_exceeded(status: u16, text: &str, model: &str) -> Option<LlmProviderError> {
     let lower = text.to_lowercase();
     (status != 429

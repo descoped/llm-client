@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed 6-variant completion termination reason ({@code spec/v0.1.md} §2.4).
+ * Closed 6-variant completion termination reason ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface FinishReason
         permits FinishReason.EndTurn,

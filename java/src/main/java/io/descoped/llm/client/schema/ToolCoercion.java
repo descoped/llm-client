@@ -9,7 +9,7 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 
 /**
- * Explicit opt-in tool-coercion structured output fallback ({@code spec/v0.1.md} §5.4).
+ * Explicit opt-in tool-coercion structured output fallback ({@code spec/v0.3.md} §5.4).
  */
 public final class ToolCoercion {
     private ToolCoercion() {}

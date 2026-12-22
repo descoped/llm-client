@@ -15,24 +15,24 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Caller-configurable HTTP egress, retry policy, limiter, and provider options ({@code
- * spec/v0.1.md} §6.1–6.2).
+ * spec/v0.3.md} §6.1–6.2).
  *
  * @param connectTimeout TCP connect timeout (default 30 s)
  * @param unaryDeadline total unary request deadline (default 600 s)
  * @param awaitingResponse streaming response header timeout (default 600 s)
  * @param streamIdle streaming raw-byte inter-chunk idle timeout (default 600 s)
- * @param retryPolicy decides whether a failed attempt is retried ({@code spec/v0.1.md} §6.2;
+ * @param retryPolicy decides whether a failed attempt is retried ({@code spec/v0.3.md} §6.2;
  *     default {@link RateLimitRetry} with its defaults)
- * @param limiter optional {@link Limiter} that admits each attempt ({@code spec/v0.1.md} §6.2.5);
+ * @param limiter optional {@link Limiter} that admits each attempt ({@code spec/v0.3.md} §6.2.5);
  *     without one there is no admission step and no overhead
  * @param chatCapabilitiesOverride optional set replacing the capabilities the adapter's {@link
- *     Chat} advertises by default ({@code spec/v0.1.md} §2.5); an empty set is a chat with no
+ *     Chat} advertises by default ({@code spec/v0.3.md} §2.5); an empty set is a chat with no
  *     capabilities. It changes nothing else the provider gives out
  * @param openrouterReferer optional {@code HTTP-Referer} attribution header for OpenRouter
  * @param openrouterTitle optional {@code X-Title} attribution header for OpenRouter
  * @param openrouterProviderPreferences optional {@code provider} preferences object for OpenRouter
  * @param observer optional hook reporting every HTTP attempt and how each call ended
- *     ({@code spec/v0.1.md} §6.5); a provider without one pays nothing
+ *     ({@code spec/v0.3.md} §6.5); a provider without one pays nothing
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ClientOptions(
@@ -191,7 +191,7 @@ public record ClientOptions(
 
         /**
          * Sets the retry policy that decides whether a failed attempt is retried ({@code
-         * spec/v0.1.md} §6.2). It is called concurrently from many calls and must not block.
+         * spec/v0.3.md} §6.2). It is called concurrently from many calls and must not block.
          *
          * @param retryPolicy the policy, for example {@link RateLimitRetry}, {@link
          *     io.descoped.llm.client.egress.ResilientRetry} or {@link
@@ -204,7 +204,7 @@ public record ClientOptions(
         }
 
         /**
-         * Sets the limiter that admits each attempt ({@code spec/v0.1.md} §6.2.5). One limiter may
+         * Sets the limiter that admits each attempt ({@code spec/v0.3.md} §6.2.5). One limiter may
          * be shared by several providers so that they share its state.
          *
          * @param limiter the limiter, for example {@link
@@ -266,7 +266,7 @@ public record ClientOptions(
         /**
          * Sets the observer that reports every HTTP attempt and how each call ended. It must be
          * thread-safe when the provider is shared by concurrent calls; a fault it throws is
-         * contained ({@code spec/v0.1.md} §6.5).
+         * contained ({@code spec/v0.3.md} §6.5).
          *
          * @param observer the observer, or {@code null} for none
          * @return this builder

@@ -1,4 +1,4 @@
-"""TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve
+"""TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6), as TypeSafe, the hosts that serve
 its protocol and local decision servers speak it: ``POST {base}/v1/systemone`` for decisions and
 ``GET {base}/v1/models`` for the model list. A `system_one` provider gives out a `Decider` and no
 other call interface. OpenRouter's decision route speaks the same protocol, so the `openrouter`
@@ -332,7 +332,7 @@ def _nested_deeper_than(raw: bytes, max_depth: int) -> bool:
 
 
 def parse_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
-    """The answer to ``request`` in the body of a ``2xx`` answer (`spec/v0.1.md` §7.6, "Reading
+    """The answer to ``request`` in the body of a ``2xx`` answer (`spec/v0.3.md` §7.6, "Reading
     the answer"). A wrong answer cannot be told from a right one, so a body that breaks a rule is
     `parse`."""
     return _read_decision(request, _read_body(raw_body))
@@ -550,7 +550,7 @@ def _parse_models(raw_body: bytes) -> list[ModelInfo]:
 
 
 def _classify_error(resp: ErrorResponse, model: str) -> LlmProviderError:
-    """A non-``2xx`` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a
+    """A non-``2xx`` answer (`spec/v0.3.md` §7.6, "Errors"), keyed on the protocol and never on a
     model name."""
     text = _error_text(resp.body)
     over_context = _context_exceeded(resp.status, text, model)
@@ -559,7 +559,7 @@ def _classify_error(resp: ErrorResponse, model: str) -> LlmProviderError:
 
 def _context_exceeded(status: int, text: str, model: str) -> LlmProviderError | None:
     """`context_exceeded` when an error of ``status``, ``400`` or above but not ``429``, says in
-    ``text`` that the state does not fit the model (`spec/v0.1.md` §7.6, System One rule 2),
+    ``text`` that the state does not fit the model (`spec/v0.3.md` §7.6, System One rule 2),
     whatever the status says: sending it again cannot succeed. None otherwise."""
     if status == 429 or status < 400:
         return None

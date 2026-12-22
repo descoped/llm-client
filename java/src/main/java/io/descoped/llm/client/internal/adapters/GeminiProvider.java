@@ -66,7 +66,7 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Google Gemini Developer API and Vertex AI ({@code gcp_adc}) adapter ({@code spec/v0.1.md} §7).
+ * Google Gemini Developer API and Vertex AI ({@code gcp_adc}) adapter ({@code spec/v0.3.md} §7).
  */
 public final class GeminiProvider implements Provider {
     /** Default Gemini Developer API base URL. */

@@ -1,4 +1,4 @@
-//! `generate_image` for every adapter that has it (`spec/v0.1.md` §7.4): the pre-flight, the request bodies
+//! `generate_image` for every adapter that has it (`spec/v0.3.md` §7.4): the pre-flight, the request bodies
 //! and the answer.
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts};

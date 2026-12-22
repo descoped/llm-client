@@ -158,7 +158,7 @@ pub struct LlmCassette {
 }
 
 /// Wraps a provider and records the successful unary `dispatch` responses of its chat as cassette entries
-/// (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
+/// (`spec/v0.3.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
 pub struct RecordingProvider {
     inner: Arc<dyn Provider>,
     chat: Option<Arc<RecordingChat>>,
@@ -281,7 +281,7 @@ impl Chat for RecordingChat {
     }
 }
 
-/// Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays them; it
+/// Serves a cassette's entries with no network access (`spec/v0.3.md` §6.4). Its chat replays them; it
 /// gives out no other call interface.
 pub struct ReplayProvider {
     kind: ProviderKind,

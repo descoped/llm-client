@@ -10,7 +10,7 @@ export const ALL_UPSTREAM_TIMEOUT_PHASES: readonly UpstreamTimeoutPhase[] = [
   "stream_idle",
 ] as const;
 
-/** Why a call ended as `rate_limited` (`spec/v0.1.md` §2.6, §6.2.4). */
+/** Why a call ended as `rate_limited` (`spec/v0.3.md` §2.6, §6.2.4). */
 export type RateLimitReason =
   /** The vendor's rate limit answered `429`; retrying later can succeed. */
   | "rate"

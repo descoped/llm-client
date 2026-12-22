@@ -14,7 +14,7 @@ class UpstreamTimeoutPhase(StrEnum):
 
 
 class RateLimitReason(StrEnum):
-    """Why a call ended as `rate_limited` (spec/v0.1.md §2.6, §6.2.4)."""
+    """Why a call ended as `rate_limited` (spec/v0.3.md §2.6, §6.2.4)."""
 
     #: The vendor's rate limit answered `429`; retrying later can succeed.
     RATE = "rate"

@@ -4,7 +4,7 @@ import io.descoped.llm.client.ProviderKind;
 import java.util.Objects;
 
 /**
- * Closed 7-variant profile validation error sum type ({@code spec/v0.1.md} §2.3).
+ * Closed 7-variant profile validation error sum type ({@code spec/v0.3.md} §2.3).
  */
 public sealed interface ProfileError
         permits ProfileError.UnknownField,

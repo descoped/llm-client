@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Writes the token of an MCP server's {@code authorization} into the request body ({@code
- * spec/v0.1.md} §7). The credential keeps its bytes behind its own package, so {@link McpServer}
+ * spec/v0.3.md} §7). The credential keeps its bytes behind its own package, so {@link McpServer}
  * installs the reader when its class is initialized, which is before any server exists.
  */
 public final class McpTokens {
@@ -33,7 +33,7 @@ public final class McpTokens {
     }
 
     /**
-     * The MCP tokens of one request body ({@code spec/v0.1.md} §6.2.1, step 2). The body is put
+     * The MCP tokens of one request body ({@code spec/v0.3.md} §6.2.1, step 2). The body is put
      * together once, before the first attempt and with the provider options merged in, holding a
      * slot where each token goes; {@link #encode} writes it at each attempt with every token read
      * from its credential then. A slot is a string of its own, found by identity and never by its

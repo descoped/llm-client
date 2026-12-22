@@ -5,7 +5,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One source of a {@link ContentBlock.Text} block in a response ({@code spec/v0.1.md} §2.4).
+ * One source of a {@link ContentBlock.Text} block in a response ({@code spec/v0.3.md} §2.4).
  *
  * <p>{@code start} and {@code end} count Unicode code points of the block's text; {@link
  * String#offsetByCodePoints} turns one into an index of the string.

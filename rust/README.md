@@ -2,7 +2,7 @@
 
 Direct, zero-framework, standalone LLM client library for Rust.
 
-Owns one clean boundary: **profile & credentials → wire request → typed `LlmResponse` or `ChunkStream`**, with 100% conformance to `spec/v0.1.md` across OpenAI Responses, OpenAI-compatible Chat Completions (Azure, Ollama, vLLM, LM Studio), Google Gemini / Vertex AI, Anthropic Messages, and OpenRouter.
+Owns one clean boundary: **profile & credentials → wire request → typed `LlmResponse` or `ChunkStream`**, with 100% conformance to `spec/v0.3.md` across OpenAI Responses, OpenAI-compatible Chat Completions (Azure, Ollama, vLLM, LM Studio), Google Gemini / Vertex AI, Anthropic Messages, and OpenRouter.
 
 ## Highlights
 

@@ -7,7 +7,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One finished HTTP attempt ({@code spec/v0.1.md} §6.5). Carries closed data only: never a body, a
+ * One finished HTTP attempt ({@code spec/v0.3.md} §6.5). Carries closed data only: never a body, a
  * URL, a credential or a header outside the §6.3 allowlist.
  *
  * @param callId the call's number within its provider instance, from 1
@@ -20,9 +20,9 @@ import org.jspecify.annotations.Nullable;
  * @param durationMs milliseconds from sending the request to the response head or the failure
  * @param safeHeaders the §6.3 safe headers of the response; empty when there was no response
  * @param retry the wait that follows, or {@code null} unless the retry policy decided to retry
- *     this attempt ({@code spec/v0.1.md} §6.2)
+ *     this attempt ({@code spec/v0.3.md} §6.2)
  * @param queuedMs milliseconds this attempt waited for admission in {@code Limiter.acquire}, or
- *     {@code null} when no limiter is set ({@code spec/v0.1.md} §6.2.5)
+ *     {@code null} when no limiter is set ({@code spec/v0.3.md} §6.2.5)
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record AttemptEndEvent(

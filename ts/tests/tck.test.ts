@@ -2460,7 +2460,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
 
     const reportPath = join(REPO_ROOT, "tck-report-ts.json");
     const report = {
-      spec_version: "0.1",
+      spec_version: "0.3",
       language: "ts",
       passed,
       failed,

@@ -1,4 +1,4 @@
-// The embedder of every adapter that has one (`spec/v0.1.md` §7.2): the pre-flight, the request bodies, the
+// The embedder of every adapter that has one (`spec/v0.3.md` §7.2): the pre-flight, the request bodies, the
 // refusal of a text that is too long, and the vectors of the answer.
 
 import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";

@@ -7,7 +7,7 @@
     <version>0.2.1-SNAPSHOT</version>
 
     <name>Descoped LLM Client</name>
-    <description>Direct, zero-framework Java 25 LLM client library implementing the descoped/llm-client v0.1 specification.</description>
+    <description>Direct, zero-framework Java 25 LLM client library implementing the descoped/llm-client v0.3 specification.</description>
     <url>https://github.com/descoped/llm-client</url>
 
     <organization>

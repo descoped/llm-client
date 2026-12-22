@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 import java.util.Objects;
 
-/** What is behind the subject of a made image ({@code spec/v0.1.md} §7.4). */
+/** What is behind the subject of a made image ({@code spec/v0.3.md} §7.4). */
 public enum ImageBackground {
     /** A filled background. */
     OPAQUE("opaque"),

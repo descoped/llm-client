@@ -14,7 +14,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The shipped {@link Limiter} ({@code spec/v0.1.md} §6.2.6): {@link AimdCore} driven by the
+ * The shipped {@link Limiter} ({@code spec/v0.3.md} §6.2.6): {@link AimdCore} driven by the
  * monotonic clock ({@link System#nanoTime()}, counted from construction). {@link #acquire} blocks
  * the calling (virtual) thread while the attempt waits; it ends with {@code Cancelled} at once when
  * the call is cancelled or the thread is interrupted, and then withdraws the attempt from its queue

@@ -49,7 +49,7 @@ export class SseParserError extends Error {
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
-/** Incremental bounded WHATWG-subset SSE parser (`spec/v0.1.md` §3). */
+/** Incremental bounded WHATWG-subset SSE parser (`spec/v0.3.md` §3). */
 export class SseParser {
   #lineChunks: Uint8Array[] = [];
   #lineLen = 0;

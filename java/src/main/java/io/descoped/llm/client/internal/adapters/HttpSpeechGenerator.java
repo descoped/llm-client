@@ -33,7 +33,7 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The speech generator of every adapter that has one ({@code spec/v0.1.md} §7.5), unary and
+ * The speech generator of every adapter that has one ({@code spec/v0.3.md} §7.5), unary and
  * streaming.
  */
 public final class HttpSpeechGenerator implements SpeechGenerator {

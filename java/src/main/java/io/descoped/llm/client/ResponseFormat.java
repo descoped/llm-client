@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed structured response format vocabulary ({@code spec/v0.1.md} §2.4).
+ * Closed structured response format vocabulary ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface ResponseFormat permits ResponseFormat.Auto, ResponseFormat.JsonSchema {
 

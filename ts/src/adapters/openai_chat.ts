@@ -160,7 +160,7 @@ export class OpenAiChatProvider implements Provider {
   readonly transcriber: Transcriber;
   readonly imageGenerator: ImageGenerator;
   readonly speechGenerator: SpeechGenerator;
-  /** OpenRouter's decision route (`spec/v0.1.md` §7.6, OpenRouter); Chat Completions has none. */
+  /** OpenRouter's decision route (`spec/v0.3.md` §7.6, OpenRouter); Chat Completions has none. */
   readonly decider?: Decider;
   #closed = false;
 
@@ -638,7 +638,7 @@ export class OpenAiChatProvider implements Provider {
 
 /**
  * The answer to `request` in the body of a `2xx` answer from OpenRouter's decision route: System One's, with the
- * cost and the receipt in `upstream_route` as on its chat (`spec/v0.1.md` §7.6, OpenRouter).
+ * cost and the receipt in `upstream_route` as on its chat (`spec/v0.3.md` §7.6, OpenRouter).
  */
 export function parseOpenRouterDecision(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
   const body = readDecisionBody(raw);

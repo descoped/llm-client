@@ -1,4 +1,4 @@
-"""The observer (`spec/v0.1.md` §6.5): one optional hook for what only the client sees, every HTTP
+"""The observer (`spec/v0.3.md` §6.5): one optional hook for what only the client sees, every HTTP
 attempt and how each call ended. Events carry closed, secret-free data and nothing else."""
 
 from __future__ import annotations

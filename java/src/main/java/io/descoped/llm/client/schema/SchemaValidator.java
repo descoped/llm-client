@@ -16,8 +16,8 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * Cross-provider JSON Schema dialect validator ({@code spec/v0.1.md} §5.2) and OpenAI strict tool
- * schema predicate ({@code spec/v0.1.md} §5.3).
+ * Cross-provider JSON Schema dialect validator ({@code spec/v0.3.md} §5.2) and OpenAI strict tool
+ * schema predicate ({@code spec/v0.3.md} §5.3).
  */
 public final class SchemaValidator {
     /** Maximum total optional object properties permitted across a strict schema. */
@@ -132,7 +132,7 @@ public final class SchemaValidator {
 
     /**
      * Evaluates whether a function tool schema conforms to OpenAI's {@code strict: true} subset
-     * ({@code spec/v0.1.md} §5.3).
+     * ({@code spec/v0.3.md} §5.3).
      *
      * @param schema JSON Schema value
      * @return {@code true} if OpenAI strict-conformant

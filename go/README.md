@@ -1,6 +1,6 @@
 # `llm-client` (Go)
 
-Zero-dependency Go 1.26+ client implementing the `llm-client` v0.1 specification across six wire protocols (`openai`, `openai_compatible` / Azure / local loopback, `gemini` / Vertex AI, `anthropic`, `openrouter`, and `system_one` for calibrated decisions).
+Zero-dependency Go 1.26+ client implementing the `llm-client` v0.3 specification across six wire protocols (`openai`, `openai_compatible` / Azure / local loopback, `gemini` / Vertex AI, `anthropic`, `openrouter`, and `system_one` for calibrated decisions).
 
 - **Module:** `github.com/descoped/llm-client/go`
 - **Dependencies:** Standard library only (zero external runtime dependencies)

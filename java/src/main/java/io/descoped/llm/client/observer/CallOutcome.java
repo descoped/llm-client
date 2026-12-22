@@ -1,6 +1,6 @@
 package io.descoped.llm.client.observer;
 
-/** How a call ended ({@code spec/v0.1.md} §6.5). */
+/** How a call ended ({@code spec/v0.3.md} §6.5). */
 public enum CallOutcome {
     /** The call returned a response or its stream ran to the end. */
     OK("ok"),

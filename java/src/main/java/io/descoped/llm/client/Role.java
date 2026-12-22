@@ -3,7 +3,7 @@ package io.descoped.llm.client;
 import java.util.Objects;
 
 /**
- * Closed conversation turn role vocabulary ({@code spec/v0.1.md} §2.4).
+ * Closed conversation turn role vocabulary ({@code spec/v0.3.md} §2.4).
  */
 public enum Role {
     /** System instruction role. */

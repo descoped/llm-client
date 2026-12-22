@@ -317,7 +317,7 @@ export interface LlmCassette {
 
 /**
  * Wraps a provider and records the successful unary `dispatch` responses of its chat as cassette entries
- * (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
+ * (`spec/v0.3.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
  */
 export class RecordingProvider implements Provider {
   readonly #inner: Provider;
@@ -430,7 +430,7 @@ const CASSETTE_KEYS: ReadonlySet<string> = new Set(["scenario", "capabilities", 
 const CASSETTE_ENTRY_KEYS: ReadonlySet<string> = new Set(["request_digest", "response"]);
 
 /**
- * Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays them; it gives out
+ * Serves a cassette's entries with no network access (`spec/v0.3.md` §6.4). Its chat replays them; it gives out
  * no other call interface.
  */
 export class ReplayProvider implements Provider {

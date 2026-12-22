@@ -1,4 +1,4 @@
-//! Punycode (RFC 3492), as far as a host's `xn--` labels need it (`spec/v0.1.md` §2.3).
+//! Punycode (RFC 3492), as far as a host's `xn--` labels need it (`spec/v0.3.md` §2.3).
 
 /// The last code point below the first one a host name can hold beyond ASCII: U+0080 to U+009F are controls.
 const LAST_CONTROL: u32 = 0x9F;

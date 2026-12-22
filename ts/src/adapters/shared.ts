@@ -522,7 +522,7 @@ export class StreamBlocks {
   }
 }
 
-/** Extracts at most one text-only `system` message (`spec/v0.1.md` §7). */
+/** Extracts at most one text-only `system` message (`spec/v0.3.md` §7). */
 export function extractSingleSystemText(messages: readonly Message[]): string | undefined {
   let found: string | undefined;
   for (const msg of messages) {
@@ -607,7 +607,7 @@ export function isOpenAiQuotaCode(code: unknown): boolean {
 }
 
 /**
- * The `reason` of a `429` (`spec/v0.1.md` §6.2.4): `quota` when the error body says the account's
+ * The `reason` of a `429` (`spec/v0.3.md` §6.2.4): `quota` when the error body says the account's
  * credit, spend or billing limit is reached, else `rate`. A body that is not JSON, or lacks the
  * vendor's field, gives `rate`.
  */

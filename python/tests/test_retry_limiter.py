@@ -1,4 +1,4 @@
-"""The retry policy and limiter paths the TCK does not reach (spec/v0.1.md §6.2): containment of a
+"""The retry policy and limiter paths the TCK does not reach (spec/v0.3.md §6.2): containment of a
 raising policy or limiter, an invalid decision, transport-error retries, deadlines and cancellation
 around admission, permit release on a closed stream, and `AimdLimiter`'s queue under asyncio's
 timers."""

@@ -3,7 +3,7 @@ package io.descoped.llm.client.limiter;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A waiting attempt that {@link AimdCore} refused ({@code spec/v0.1.md} §6.2.6).
+ * A waiting attempt that {@link AimdCore} refused ({@code spec/v0.3.md} §6.2.6).
  *
  * @param id the attempt's id
  * @param retryAfterSeconds the key's remaining pause rounded up to whole seconds, or {@code null}

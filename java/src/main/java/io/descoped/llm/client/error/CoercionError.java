@@ -3,7 +3,7 @@ package io.descoped.llm.client.error;
 import java.util.Objects;
 
 /**
- * Closed error sum type for explicit tool-coercion response extraction ({@code spec/v0.1.md} §5.4).
+ * Closed error sum type for explicit tool-coercion response extraction ({@code spec/v0.3.md} §5.4).
  */
 public sealed interface CoercionError
         permits CoercionError.NoToolUseBlock, CoercionError.ToolNameMismatch {

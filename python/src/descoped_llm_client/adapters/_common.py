@@ -133,7 +133,7 @@ def json_body(body: Mapping[str, Any]) -> bytes:
 
 
 def extract_single_system_text(messages: Sequence[Message]) -> str | None:
-    """Extract at most one text-only Role.SYSTEM message (spec/v0.1.md §7)."""
+    """Extract at most one text-only Role.SYSTEM message (spec/v0.3.md §7)."""
     found: str | None = None
     for msg in messages:
         if msg.role is not Role.SYSTEM:
@@ -321,7 +321,7 @@ def _json_path(body: bytes, *path: str) -> object:
 
 
 def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
-    """The ``reason`` of a ``429`` (spec/v0.1.md §6.2.4): ``quota`` when the error body says the
+    """The ``reason`` of a ``429`` (spec/v0.3.md §6.2.4): ``quota`` when the error body says the
     account's credit, spend or billing limit is reached, else ``rate``. A body that is not JSON, or
     lacks the vendor's field, gives ``rate``; the message text is never matched."""
     match kind:
@@ -388,7 +388,7 @@ def parse_openai_models_list(
     *,
     include_openrouter_fields: bool,
 ) -> list[ModelInfo]:
-    """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.1.md §7.1)."""
+    """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.3.md §7.1)."""
     try:
         val = _loads_strict_json(raw_body)
     except (ValueError, RecursionError) as exc:
@@ -414,7 +414,7 @@ def parse_openai_models_list(
 
 
 def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
-    """The facts OpenRouter publishes about a model (spec/v0.1.md §7.1)."""
+    """The facts OpenRouter publishes about a model (spec/v0.3.md §7.1)."""
 
     def part(key: str) -> dict[str, Any]:
         value = item.get(key)

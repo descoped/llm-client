@@ -12,7 +12,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Immutable provider-agnostic LLM completion response ({@code spec/v0.1.md} §2.4).
+ * Immutable provider-agnostic LLM completion response ({@code spec/v0.3.md} §2.4).
  *
  * @param content ordered content blocks preserving wire arrival order
  * @param finishReason completion termination reason
@@ -41,7 +41,7 @@ public record LlmResponse(
 
     /**
      * Concatenates all {@link ContentBlock.Text} blocks in wire order ({@code ""} if none)
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @return concatenated text content
      */
@@ -64,7 +64,7 @@ public record LlmResponse(
 
     /**
      * Concatenates all {@link ContentBlock.Thinking#text()} blocks in wire order ({@code ""} if
-     * none; excludes {@link ContentBlock.RedactedThinking}) ({@code spec/v0.1.md} §4.3).
+     * none; excludes {@link ContentBlock.RedactedThinking}) ({@code spec/v0.3.md} §4.3).
      *
      * @return concatenated thinking text
      */
@@ -87,7 +87,7 @@ public record LlmResponse(
 
     /**
      * Returns all {@link ContentBlock.ToolUse} blocks in wire order as an immutable list
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @return immutable list of tool-use blocks
      */
@@ -135,7 +135,7 @@ public record LlmResponse(
     /**
      * Wraps {@link #content()} verbatim as an assistant {@link Message}, preserving {@code
      * Thinking} signatures/encrypted payloads, {@code RedactedThinking}, and {@code
-     * ToolUse.signature} for multi-turn replay ({@code spec/v0.1.md} §4.3).
+     * ToolUse.signature} for multi-turn replay ({@code spec/v0.3.md} §4.3).
      *
      * @return assistant message preserving all content blocks verbatim
      */
@@ -145,7 +145,7 @@ public record LlmResponse(
 
     /**
      * Parses {@link #text()} strictly as JSON with no markdown-fence stripping, failing closed with
-     * {@link LlmProviderError.Parse} on empty, fenced, or malformed JSON ({@code spec/v0.1.md}
+     * {@link LlmProviderError.Parse} on empty, fenced, or malformed JSON ({@code spec/v0.3.md}
      * §4.3).
      *
      * @return parsed JSON value

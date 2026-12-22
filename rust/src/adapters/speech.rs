@@ -1,4 +1,4 @@
-//! `generate_speech` and `generate_speech_stream` for every adapter that has them (`spec/v0.1.md` §7.5): the pre-flight, the request bodies
+//! `generate_speech` and `generate_speech_stream` for every adapter that has them (`spec/v0.3.md` §7.5): the pre-flight, the request bodies
 //! and the answer.
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts, stream_error};

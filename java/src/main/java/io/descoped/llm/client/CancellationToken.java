@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Cooperative, thread-safe cancellation token ensuring cancellation wins same-poll ties and
- * surfaces exclusively as {@link LlmProviderError.Cancelled} ({@code spec/v0.1.md} §1.7).
+ * surfaces exclusively as {@link LlmProviderError.Cancelled} ({@code spec/v0.3.md} §1.7).
  */
 public final class CancellationToken {
     private static final CancellationToken NONE = new CancellationToken(false);

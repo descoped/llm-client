@@ -18,7 +18,7 @@ import java.net.http.HttpRequest;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
-/** The image generator of every adapter that has one ({@code spec/v0.1.md} §7.4). */
+/** The image generator of every adapter that has one ({@code spec/v0.3.md} §7.4). */
 public final class HttpImageGenerator implements ImageGenerator {
     /** The largest integer that every JSON reader holds exactly (RFC 8259 §6). */
     private static final long MAX_SEED = (1L << 53) - 1;

@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A recording to turn into text with {@link Transcriber#transcribe(TranscriptionRequest,
- * CancellationToken)} ({@code spec/v0.1.md} §7.3).
+ * CancellationToken)} ({@code spec/v0.3.md} §7.3).
  *
  * @param model model ID
  * @param audio the recording: base64 data of an {@code audio/*} type, or a URL where the provider
@@ -21,7 +21,7 @@ import org.jspecify.annotations.Nullable;
  * @param wordTimestamps asks for the start and end of every word
  * @param speakers asks who says what
  * @param providerOptions settings of the provider that the request has no field for, by its own
- *     names ({@code spec/v0.1.md} §7); default empty
+ *     names ({@code spec/v0.3.md} §7); default empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record TranscriptionRequest(

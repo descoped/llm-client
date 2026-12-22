@@ -1,4 +1,4 @@
-"""OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI): ``POST {base}/v1/decisions``. The
+"""OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI): ``POST {base}/v1/decisions``. The
 `openai` provider gives out the decider; this module writes its body and reads its answer, with
 System One's readers for the body, the usage and the numbers."""
 
@@ -165,7 +165,7 @@ def _wire_type(question: Question) -> str:
 
 
 def parse_openai_decision(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
-    """The answer to ``request`` in the body of a ``2xx`` answer (`spec/v0.1.md` §7.6, OpenAI,
+    """The answer to ``request`` in the body of a ``2xx`` answer (`spec/v0.3.md` §7.6, OpenAI,
     "Reading the answer"): the answers are matched to the questions by ``name``, and a body that
     breaks a rule is `parse`."""
     body = _read_body(raw_body)
@@ -311,7 +311,7 @@ def _listed(
 
 def over_context(resp: ErrorResponse, model: str) -> LlmProviderError | None:
     """`context_exceeded` for OpenAI's ``400`` for a state longer than the model reads: no code,
-    the type absent or ``invalid_request_error``, and its message (`spec/v0.1.md` §7.6, OpenAI,
+    the type absent or ``invalid_request_error``, and its message (`spec/v0.3.md` §7.6, OpenAI,
     "Errors"). None for any other error."""
     if resp.status != 400:
         return None

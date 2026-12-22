@@ -63,8 +63,8 @@ import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.1.md} §7). Beside its
- * chat it gives out a {@link Decider} over OpenAI's decision route ({@code spec/v0.1.md} §7.6,
+ * Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.3.md} §7). Beside its
+ * chat it gives out a {@link Decider} over OpenAI's decision route ({@code spec/v0.3.md} §7.6,
  * OpenAI).
  */
 public final class OpenAiResponsesProvider implements Provider {
@@ -286,7 +286,7 @@ public final class OpenAiResponsesProvider implements Provider {
 
     /**
      * The answer to {@code request} in the body of a {@code 2xx} answer from OpenAI's decision
-     * route ({@code spec/v0.1.md} §7.6, OpenAI): {@link Decisions#parse} for {@link
+     * route ({@code spec/v0.3.md} §7.6, OpenAI): {@link Decisions#parse} for {@link
      * ProviderKind#OPENAI}.
      *
      * @param request the request the body answers

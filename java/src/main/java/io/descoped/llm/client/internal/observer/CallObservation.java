@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Per-call observer state ({@code spec/v0.1.md} §6.5): the call's identity, its attempt counter and
+ * Per-call observer state ({@code spec/v0.3.md} §6.5): the call's identity, its attempt counter and
  * the one-shot call event. The egress reaches it through {@link #CURRENT}, which the observing
  * provider binds around the delegate call; the egress attempt loop runs on that same thread.
  */

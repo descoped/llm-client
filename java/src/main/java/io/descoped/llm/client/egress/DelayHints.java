@@ -21,7 +21,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
-/** The delay hint and rate-limit reason of a failed attempt ({@code spec/v0.1.md} §6.2.4). */
+/** The delay hint and rate-limit reason of a failed attempt ({@code spec/v0.3.md} §6.2.4). */
 final class DelayHints {
     private static final DateTimeFormatter IMF_FIXDATE_FORMATTER =
             DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
@@ -140,7 +140,7 @@ final class DelayHints {
     /**
      * A Gemini {@code 429} is a quota when a {@code QuotaFailure} violation names the daily quota
      * ({@code quotaId} containing {@code PerDay}) or a quota of {@code "0"} for the model on the
-     * caller's tier ({@code spec/v0.1.md} §6.2.4). The message text is never matched.
+     * caller's tier ({@code spec/v0.3.md} §6.2.4). The message text is never matched.
      */
     private static boolean geminiQuota(JsonValue.JsonObject error) {
         return googleDetails(error, GEMINI_QUOTA_FAILURE)

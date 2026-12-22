@@ -68,7 +68,7 @@ fn child_pointer(base: &str, segment: &str) -> String {
     format!("{base}/{}", escape_json_pointer(segment))
 }
 
-/// Cross-provider JSON Schema strict-output gate (`spec/v0.1.md` §5.2).
+/// Cross-provider JSON Schema strict-output gate (`spec/v0.3.md` §5.2).
 pub fn validate_dialect(schema: &Value) -> Result<(), DialectViolation> {
     let root = schema
         .as_object()
@@ -181,7 +181,7 @@ fn check_ref_cycles(defs: &BTreeMap<String, &Value>) -> Result<(), DialectViolat
     Ok(())
 }
 
-/// A node's own keywords, which the traversal checks before it walks the node's children (`spec/v0.1.md` §5.2).
+/// A node's own keywords, which the traversal checks before it walks the node's children (`spec/v0.3.md` §5.2).
 fn check_dialect_keywords(
     obj: &Map<String, Value>,
     path: &str,
@@ -322,7 +322,7 @@ fn walk_dialect(
     Ok(())
 }
 
-/// OpenAI strict function tool schema predicate (`spec/v0.1.md` §5.3).
+/// OpenAI strict function tool schema predicate (`spec/v0.3.md` §5.3).
 pub fn is_strict_conformant(schema: &Value) -> bool {
     let Some(root) = schema.as_object() else {
         return false;
@@ -333,7 +333,7 @@ pub fn is_strict_conformant(schema: &Value) -> bool {
     check_openai_strict_node(schema)
 }
 
-/// A keyword OpenAI allows in a strict schema node of type `ty` (`spec/v0.1.md` §5.3).
+/// A keyword OpenAI allows in a strict schema node of type `ty` (`spec/v0.3.md` §5.3).
 fn is_strict_keyword(ty: Option<&str>, key: &str) -> bool {
     const ANY_KEYS: &[&str] = &[
         "type",
@@ -422,7 +422,7 @@ fn check_openai_strict_node(node: &Value) -> bool {
     true
 }
 
-/// Explicit opt-in tool-coercion helper (`spec/v0.1.md` §5.4). Deliberately bypasses `validate_dialect`.
+/// Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). Deliberately bypasses `validate_dialect`.
 pub fn coerce_via_tool_use(
     name: impl Into<String>,
     description: impl Into<String>,

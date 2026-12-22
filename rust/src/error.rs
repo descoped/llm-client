@@ -27,7 +27,7 @@ impl UpstreamTimeoutPhase {
     }
 }
 
-/// Why a call ended as `rate_limited` (`spec/v0.1.md` §2.6, §6.2.4).
+/// Why a call ended as `rate_limited` (`spec/v0.3.md` §2.6, §6.2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RateLimitReason {

@@ -1,6 +1,6 @@
 {
   "suite": "message-helpers",
-  "spec_version": "0.1",
+  "spec_version": "0.3",
   "cases": [
     {
       "id": "vectors/message-helpers/tool-result-from-id",

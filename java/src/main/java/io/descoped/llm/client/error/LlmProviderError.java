@@ -7,7 +7,7 @@ import java.util.OptionalLong;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 12-variant provider error sum type ({@code spec/v0.1.md} §2.6).
+ * Closed 12-variant provider error sum type ({@code spec/v0.3.md} §2.6).
  */
 public sealed interface LlmProviderError
         permits LlmProviderError.Cancelled,
@@ -118,7 +118,7 @@ public sealed interface LlmProviderError
 
     /**
      * The vendor's rate limit or the account's quota answered {@code 429}, or the caller's limiter
-     * refused the attempt ({@code spec/v0.1.md} §2.6, §6.2).
+     * refused the attempt ({@code spec/v0.3.md} §2.6, §6.2).
      *
      * @param reason why the call was rate limited
      * @param retryAfterSeconds the delay hint of that {@code 429} (or the limiter's remaining pause),

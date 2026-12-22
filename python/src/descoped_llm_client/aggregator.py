@@ -109,7 +109,7 @@ def cite_last_text(content: list[ContentBlock], citation: Citation) -> None:
 
 
 class StreamAggregator:
-    """Normative StreamAggregator state machine (spec/v0.1.md §4.2)."""
+    """Normative StreamAggregator state machine (spec/v0.3.md §4.2)."""
 
     def __init__(self) -> None:
         self._content: list[ContentBlock] = []

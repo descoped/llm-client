@@ -143,7 +143,7 @@ public final class AdapterSupport {
     /**
      * Reads a vendor token count: a non-negative integer up to {@link #MAX_TOKEN_COUNT}, or empty
      * when the value is negative, fractional, larger or not a number, which counts as unreported
-     * ({@code spec/v0.1.md} §7).
+     * ({@code spec/v0.3.md} §7).
      *
      * @param usage vendor usage object
      * @param key count field
@@ -164,7 +164,7 @@ public final class AdapterSupport {
     }
 
     /**
-     * Totals vendor token counts, at most {@link #MAX_TOKEN_COUNT} ({@code spec/v0.1.md} §7).
+     * Totals vendor token counts, at most {@link #MAX_TOKEN_COUNT} ({@code spec/v0.3.md} §7).
      *
      * @param counts counts read with {@link #tokenCount}
      * @return the total
@@ -402,7 +402,7 @@ public final class AdapterSupport {
     }
 
     /**
-     * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.1.md} §7).
+     * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.3.md} §7).
      *
      * @param messages conversation messages
      * @return optional concatenated system text
@@ -551,7 +551,7 @@ public final class AdapterSupport {
 
     /**
      * Whether an OpenAI-family {@code error.code} says the account's credit or spend limit is
-     * reached ({@code spec/v0.1.md} §6.2.4).
+     * reached ({@code spec/v0.3.md} §6.2.4).
      */
     public static boolean isOpenAiQuotaCode(String code) {
         return OPENAI_QUOTA_CODES.contains(code);
@@ -665,7 +665,7 @@ public final class AdapterSupport {
 
     /**
      * Parses an OpenAI-family {@code { data: [{ id, ... }] }} models list response
-     * ({@code spec/v0.1.md} §7.1).
+     * ({@code spec/v0.3.md} §7.1).
      *
      * @param rawBody raw JSON response bytes
      * @param includeOpenRouterFields whether to read the facts OpenRouter publishes
@@ -710,7 +710,7 @@ public final class AdapterSupport {
         return List.copyOf(models);
     }
 
-    /** The facts OpenRouter publishes about a model ({@code spec/v0.1.md} §7.1). */
+    /** The facts OpenRouter publishes about a model ({@code spec/v0.3.md} §7.1). */
     private static ModelInfo openRouterModel(String id, JsonValue.JsonObject model) {
         Optional<JsonValue.JsonObject> architecture = model.getObject("architecture");
         Optional<List<String>> parameters =
@@ -789,7 +789,7 @@ public final class AdapterSupport {
     }
 
     /**
-     * Refuses an image's data whose media type is not an image type ({@code spec/v0.1.md} §2.5,
+     * Refuses an image's data whose media type is not an image type ({@code spec/v0.3.md} §2.5,
      * step 9): the rule of an image in a chat and in the state of a decision.
      *
      * @param source where the image comes from
@@ -887,7 +887,7 @@ public final class AdapterSupport {
      * The first candidate of a complete Gemini answer, or the error that says why there is none.
      *
      * @param what names the answer
-     * @param finishReason maps Gemini's reasons, {@code null} included ({@code spec/v0.1.md} §7)
+     * @param finishReason maps Gemini's reasons, {@code null} included ({@code spec/v0.3.md} §7)
      */
     static JsonValue.JsonObject finishedGeminiCandidate(
             JsonValue.JsonObject answer,

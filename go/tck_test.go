@@ -2350,7 +2350,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runWireSuites(t, root, serverURL, &passed, &failed)
 
 	report := map[string]any{
-		"spec_version":   "0.1",
+		"spec_version":   "0.3",
 		"language":       "go",
 		"passed":         passed,
 		"failed":         failed,

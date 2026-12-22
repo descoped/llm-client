@@ -8,7 +8,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 8-variant conversation content block sum type ({@code spec/v0.1.md} §2.4).
+ * Closed 8-variant conversation content block sum type ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface ContentBlock
         permits ContentBlock.Text,

@@ -7,7 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The provider's answer to one {@link Question}, a closed union of four kinds ({@code
- * spec/v0.1.md} §7.6). Every field is what the provider sent, and {@code null} when it sent none:
+ * spec/v0.3.md} §7.6). Every field is what the provider sent, and {@code null} when it sent none:
  * llm-client computes no probability, pick, score or confidence, and checks none against another.
  * A {@code confidence} is a different figure at each provider, so it means what its provider says.
  */

@@ -5,7 +5,7 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.Set;
 
 /**
- * The size of an image in pixels ({@code spec/v0.1.md} §7.4).
+ * The size of an image in pixels ({@code spec/v0.3.md} §7.4).
  *
  * @param width pixels across
  * @param height pixels down

@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Decides whether a failed attempt is tried again and after how long ({@code spec/v0.1.md}
+ * Decides whether a failed attempt is tried again and after how long ({@code spec/v0.3.md}
  * §6.2.2). It sees only typed, vendor-neutral data: the adapter has already read the vendor's error
  * and delay hint.
  *
@@ -37,14 +37,14 @@ public interface RetryPolicy {
     /**
      * Called once for each attempt that gets a {@code 2xx} response head, whatever follows it, so a
      * policy can keep state across calls, such as {@link ResilientRetry}'s retry budget ({@code
-     * spec/v0.1.md} §6.2.2). The default does nothing.
+     * spec/v0.3.md} §6.2.2). The default does nothing.
      *
      * @param info the call the successful attempt belongs to
      */
     default void onSuccess(CallInfo info) {}
 
     /**
-     * The delay hint of a non-{@code 2xx} response ({@code spec/v0.1.md} §6.2.4), uncapped and in
+     * The delay hint of a non-{@code 2xx} response ({@code spec/v0.3.md} §6.2.4), uncapped and in
      * whole milliseconds. A valid {@code retry-after-ms} (unsigned integer milliseconds) wins over
      * {@code Retry-After} (unsigned integer delta-seconds, or an RFC 9110 HTTP-date, where a date in
      * the past is a {@code 0 ms} hint). Values are trimmed of ASCII space and horizontal tab only;
@@ -60,7 +60,7 @@ public interface RetryPolicy {
     }
 
     /**
-     * The {@code reason} of a {@code 429} ({@code spec/v0.1.md} §6.2.4): {@link
+     * The {@code reason} of a {@code 429} ({@code spec/v0.3.md} §6.2.4): {@link
      * RateLimitReason#QUOTA} when the error body says the account's credit, spend or billing limit
      * is reached, else {@link RateLimitReason#RATE}. For Gemini that is a {@code QuotaFailure}
      * violation whose {@code quotaId} contains {@code PerDay} or whose {@code quotaValue} is the
@@ -76,7 +76,7 @@ public interface RetryPolicy {
     }
 
     /**
-     * The delay hint a {@code 429}'s body gives when its headers give none ({@code spec/v0.1.md}
+     * The delay hint a {@code 429}'s body gives when its headers give none ({@code spec/v0.3.md}
      * §6.2.4): a Gemini {@code RetryInfo.retryDelay} on a rate limit, the first such entry of {@code
      * error.details[]}. It is a protobuf JSON duration (ASCII digits for whole seconds, optionally
      * {@code .} and one to nine digits, then {@code s}; at most {@code 315576000000} seconds),

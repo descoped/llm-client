@@ -261,7 +261,7 @@ export class OpenAiResponsesProvider implements Provider {
     return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
-  /** One decision over OpenAI's `POST {base}/v1/decisions` (`spec/v0.1.md` §7.6, OpenAI). */
+  /** One decision over OpenAI's `POST {base}/v1/decisions` (`spec/v0.3.md` §7.6, OpenAI). */
   async #decide(unchecked: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionResponse> {
     refuseCancelledOrClosed(signal, this.#closed);
     // A caller without types may pass anything.

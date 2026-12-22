@@ -11,7 +11,7 @@ import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Immutable provider-agnostic LLM completion request ({@code spec/v0.1.md} §2.4).
+ * Immutable provider-agnostic LLM completion request ({@code spec/v0.3.md} §2.4).
  *
  * @param model caller-supplied model ID (non-empty)
  * @param messages ordered conversation messages
@@ -27,7 +27,7 @@ import org.jspecify.annotations.Nullable;
  *     omitted from the JSON form when empty)
  * @param computerUse optional actions on a screen, which the caller carries out
  * @param providerOptions settings of the provider that the request has no field for, by its own
- *     names ({@code spec/v0.1.md} §7); default
+ *     names ({@code spec/v0.3.md} §7); default
  *     empty, omitted from the JSON form when empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::form_urlencoded;
 
-/// `value` as JSON text with the keys of every object in code-point order (`spec/v0.1.md` §7). A `Map` keeps
+/// `value` as JSON text with the keys of every object in code-point order (`spec/v0.3.md` §7). A `Map` keeps
 /// the order its entries came in, as this crate turns on `serde_json`'s `preserve_order` for the schemas of a request.
 pub(crate) fn canonical_json(value: impl Into<Value>) -> String {
     let mut sorted = value.into();
@@ -612,7 +612,7 @@ impl<K: PartialEq> StreamBlocks<K> {
     }
 }
 
-/// Extracts at most one text-only `Role::System` message (`spec/v0.1.md` §7).
+/// Extracts at most one text-only `Role::System` message (`spec/v0.3.md` §7).
 pub(crate) fn extract_single_system_text(
     messages: &[Message],
 ) -> Result<Option<String>, LlmProviderError> {
@@ -683,7 +683,7 @@ pub(crate) fn is_openai_quota_code(code: &str) -> bool {
     )
 }
 
-/// The `reason` of a `429` (`spec/v0.1.md` §6.2.4): `quota` when the error body says the account's
+/// The `reason` of a `429` (`spec/v0.3.md` §6.2.4): `quota` when the error body says the account's
 /// credit, spend or billing limit is reached, else `rate`. A body that is not JSON, or lacks the
 /// vendor's field, gives `rate`.
 pub fn rate_limit_reason(kind: ProviderKind, body: &[u8]) -> RateLimitReason {

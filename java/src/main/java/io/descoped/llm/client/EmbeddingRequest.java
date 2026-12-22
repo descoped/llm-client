@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Texts to turn into vectors with {@link Embedder#embed(EmbeddingRequest, CancellationToken)}
- * ({@code spec/v0.1.md} §7.2).
+ * ({@code spec/v0.3.md} §7.2).
  *
  * @param model model ID
  * @param inputs the texts, one vector each; nothing is split, and the provider limits how many one
@@ -19,7 +19,7 @@ import org.jspecify.annotations.Nullable;
  *     RETRIEVAL_QUERY}, Cohere through OpenRouter {@code search_query}); refused by providers
  *     without a field for it
  * @param providerOptions settings of the provider that the request has no field for, by its own
- *     names ({@code spec/v0.1.md} §7); default empty
+ *     names ({@code spec/v0.3.md} §7); default empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record EmbeddingRequest(

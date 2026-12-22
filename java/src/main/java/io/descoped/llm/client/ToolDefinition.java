@@ -7,7 +7,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Function tool definition ({@code spec/v0.1.md} §2.4).
+ * Function tool definition ({@code spec/v0.3.md} §2.4).
  *
  * @param name unique tool name
  * @param description human-readable tool description

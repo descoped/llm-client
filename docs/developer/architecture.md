@@ -62,7 +62,7 @@ and `ryu` so RFC 8785 cassette digests match the other languages.
 
 ## Next
 
-- [Specification](specification.md) describes how `spec/v0.1.md` and its JSON schemas define the contract.
+- [Specification](specification.md) describes how `spec/v0.3.md` and its JSON schemas define the contract.
 - [Conformance suite](tck.md) covers the shared test vectors, wire server scenarios, and parity gate.
 - [Wire adapters](wire-adapters.md) details per-provider endpoints, authentication headers, and payload translations.
 - [Changing behaviour](changing-behaviour.md) walks through the spec-first change order across every implementation.

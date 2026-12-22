@@ -360,8 +360,8 @@ def validate_tck(
     except ValueError as exc:
         return set(), False, [*errors, str(exc)]
 
-    if manifest.get("spec_version") != "0.1":
-        errors.append(f"{manifest_path}: spec_version must be '0.1'")
+    if manifest.get("spec_version") != "0.3":
+        errors.append(f"{manifest_path}: spec_version must be '0.3'")
 
     tck_root = manifest_path.parent
     suites = manifest.get("suites")
@@ -446,8 +446,8 @@ def _validate_report(
     if lang not in VALID_LANGUAGES:
         return [f"{rp}: invalid language {lang!r}"]
     errors: list[str] = []
-    if rep.get("spec_version") != "0.1":
-        errors.append(f"{rp}: spec_version must be '0.1'")
+    if rep.get("spec_version") != "0.3":
+        errors.append(f"{rp}: spec_version must be '0.3'")
     passed = set(rep.get("passed", []))
     failed = rep.get("failed", [])
     not_applicable = set(rep.get("not_applicable", []))
