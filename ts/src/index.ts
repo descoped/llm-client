@@ -287,6 +287,7 @@ export {
   type SafetyCategory,
   type Sampling,
   type StreamingChunk,
+  type TimeRange,
   type TokenUsage,
   type ToolChoice,
   type ToolDefinition,

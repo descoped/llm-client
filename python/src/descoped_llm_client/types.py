@@ -1022,6 +1022,27 @@ class UserLocation:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class TimeRange:
+    """The time a web search is limited to: from ``start`` on and before ``end``, each an RFC 3339
+    date and time with its offset, such as ``2026-12-01T00:00:00Z``."""
+
+    start: str
+    end: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"start": self.start, "end": self.end}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TimeRange:
+        data = _require_mapping(value, "TimeRange")
+        _check_unknown_keys(data, frozenset({"start", "end"}), "TimeRange")
+        return cls(
+            start=_require_str(data, "start", "TimeRange"),
+            end=_require_str(data, "end", "TimeRange"),
+        )
+
+
 def _refuse_bare_string(value: Sequence[str] | None, name: str) -> None:
     """A ``str`` is a sequence of its letters, so a type checker lets one pass for a list."""
     if isinstance(value, str):
@@ -1033,13 +1054,14 @@ class WebSearch:
     """The provider searches the web (spec/v0.3.md §2.4).
 
     A provider refuses an option it has no field for. Give ``allowed_domains`` or
-    ``blocked_domains``, not both.
+    ``blocked_domains``, not both. Only the Gemini API takes a ``time_range``.
     """
 
     max_uses: int | None = None
     allowed_domains: Sequence[str] | None = None
     blocked_domains: Sequence[str] | None = None
     user_location: UserLocation | None = None
+    time_range: TimeRange | None = None
     kind: Literal["web_search"] = "web_search"
 
     def __post_init__(self) -> None:
@@ -1256,9 +1278,11 @@ def _web_tool_to_dict(tool: WebSearch | WebFetch) -> dict[str, Any]:
         blocked_domains=None if tool.blocked_domains is None else list(tool.blocked_domains),
     )
     match tool:
-        case WebSearch(user_location=location):
+        case WebSearch(user_location=location, time_range=time_range):
             if location is not None:
                 out["user_location"] = location.to_dict()
+            if time_range is not None:
+                out["time_range"] = time_range.to_dict()
         case WebFetch(max_content_tokens=limit):
             if limit is not None:
                 out["max_content_tokens"] = limit
@@ -1290,8 +1314,9 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
     common = frozenset({"kind", "max_uses", "allowed_domains", "blocked_domains"})
     match kind:
         case "web_search":
-            _check_unknown_keys(data, common | {"user_location"}, "ProviderTool")
+            _check_unknown_keys(data, common | {"user_location", "time_range"}, "ProviderTool")
             raw_location = data.get("user_location")
+            raw_range = data.get("time_range")
             return WebSearch(
                 max_uses=_optional_count(data, "max_uses", "ProviderTool"),
                 allowed_domains=_strings(data, "allowed_domains"),
@@ -1299,6 +1324,7 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
                 user_location=(
                     None if raw_location is None else UserLocation.from_dict(raw_location)
                 ),
+                time_range=None if raw_range is None else TimeRange.from_dict(raw_range),
             )
         case "web_fetch":
             _check_unknown_keys(data, common | {"max_content_tokens"}, "ProviderTool")

@@ -3161,6 +3161,204 @@
       }
     },
     {
+      "id": "wire/preflight/err-anthropic-web-search-time-range",
+      "description": "Anthropic's web search has no field for a time range",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T00:00:00Z",
+              "end": "2026-12-08T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-web-search-time-range",
+      "description": "OpenAI's web search has no field for a time range",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T00:00:00Z",
+              "end": "2026-12-08T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-web-search-time-range",
+      "description": "OpenRouter's web search has no field for a time range",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T00:00:00Z",
+              "end": "2026-12-08T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-vertex-web-search-time-range",
+      "description": "Vertex AI's Google Search has no field for a time range",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "tck-project",
+        "location": "global",
+        "access_token": "ya29.tck"
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "time_range": {
+              "start": "2026-12-01T00:00:00Z",
+              "end": "2026-12-08T00:00:00Z"
+            }
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-gemini-web-search-max-uses",
       "description": "Gemini's web search takes no max_uses",
       "mode": "unary",

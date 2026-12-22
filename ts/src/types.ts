@@ -225,6 +225,15 @@ export interface UserLocation {
 }
 
 /**
+ * The time a web search is limited to: from `start` on and before `end`, each an RFC 3339 date and
+ * time with its offset, such as `2026-12-01T00:00:00Z`.
+ */
+export interface TimeRange {
+  readonly start: string;
+  readonly end: string;
+}
+
+/**
  * One remote MCP server the provider reaches over HTTPS (`spec/v0.3.md` §2.4).
  *
  * `authorization` is a secret: it formats as `<redacted:oauth_bearer>` and is never part of the
@@ -263,6 +272,8 @@ export type ProviderTool =
       readonly allowed_domains?: readonly string[];
       readonly blocked_domains?: readonly string[];
       readonly user_location?: UserLocation;
+      /** Only pages of this time. Only the Gemini API takes it. */
+      readonly time_range?: TimeRange;
     }
   | {
       readonly kind: "web_fetch";
@@ -1244,6 +1255,7 @@ const WEB_SEARCH_KEYS = new Set([
   "allowed_domains",
   "blocked_domains",
   "user_location",
+  "time_range",
 ]);
 const WEB_FETCH_KEYS = new Set([
   "kind",
@@ -1253,6 +1265,16 @@ const WEB_FETCH_KEYS = new Set([
   "max_content_tokens",
 ]);
 const USER_LOCATION_KEYS = new Set(["city", "region", "country", "timezone"]);
+const TIME_RANGE_KEYS = new Set(["start", "end"]);
+
+function parseTimeRange(value: unknown): TimeRange {
+  const obj = assertObject(value, "TimeRange");
+  rejectUnknownKeys(obj, TIME_RANGE_KEYS, "TimeRange");
+  return {
+    start: requireString(obj, "start", "TimeRange"),
+    end: requireString(obj, "end", "TimeRange"),
+  };
+}
 
 function parseUserLocation(value: unknown): UserLocation {
   const obj = assertObject(value, "UserLocation");
@@ -1322,12 +1344,14 @@ export function parseProviderTool(value: unknown): ProviderTool {
     case "web_search": {
       rejectUnknownKeys(obj, WEB_SEARCH_KEYS, label);
       const location = obj["user_location"];
+      const range = obj["time_range"];
       return {
         kind,
         ...common(),
         ...(location !== undefined && location !== null
           ? { user_location: parseUserLocation(location) }
           : {}),
+        ...(range !== undefined && range !== null ? { time_range: parseTimeRange(range) } : {}),
       };
     }
     case "web_fetch": {

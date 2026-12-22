@@ -389,7 +389,7 @@ public final class AdapterSupport {
         putDomains(out, "allowed_domains", tool.allowedDomains());
         putDomains(out, blockedName, tool.blockedDomains());
         switch (tool) {
-            case ProviderTool.WebSearch(_, _, _, var location) -> putLocation(out, location);
+            case ProviderTool.WebSearch(_, _, _, var location, _) -> putLocation(out, location);
             case ProviderTool.WebFetch(_, _, _, var maxContentTokens) -> {
                 if (maxContentTokens != null) {
                     out.put("max_content_tokens", maxContentTokens.longValue());

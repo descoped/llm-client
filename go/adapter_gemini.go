@@ -795,7 +795,11 @@ func geminiTools(req LlmRequest) ([]any, error) {
 func geminiProviderTool(t ProviderTool) (map[string]any, error) {
 	switch tool := t.(type) {
 	case WebSearchTool:
-		return map[string]any{"googleSearch": map[string]any{}}, nil
+		search := map[string]any{}
+		if r := tool.TimeRange; r != nil {
+			search["timeRangeFilter"] = map[string]any{"startTime": r.Start, "endTime": r.End}
+		}
+		return map[string]any{"googleSearch": search}, nil
 	case WebFetchTool:
 		return map[string]any{"urlContext": map[string]any{}}, nil
 	case CodeExecutionTool:

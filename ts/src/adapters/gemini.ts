@@ -748,7 +748,14 @@ function wireComputerUse(computerUse: ComputerUse): Record<string, unknown> {
 function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
   switch (tool.kind) {
     case "web_search":
-      return { googleSearch: {} };
+      return {
+        googleSearch:
+          tool.time_range === undefined
+            ? {}
+            : {
+                timeRangeFilter: { startTime: tool.time_range.start, endTime: tool.time_range.end },
+              },
+      };
     case "web_fetch":
       return { urlContext: {} };
     case "code_execution":

@@ -24,7 +24,7 @@ public sealed interface ProviderTool
      * @return web search tool
      */
     static WebSearch webSearch() {
-        return new WebSearch(null, null, null, null);
+        return new WebSearch(null, null, null, null, null);
     }
 
     /**
@@ -114,8 +114,14 @@ public sealed interface ProviderTool
             }
         }
         switch (this) {
-            case WebSearch(_, _, _, var userLocation) when userLocation != null ->
+            case WebSearch(_, _, _, var userLocation, var timeRange) -> {
+                if (userLocation != null) {
                     b.put("user_location", userLocation.toJson());
+                }
+                if (timeRange != null) {
+                    b.put("time_range", timeRange.toJson());
+                }
+            }
             case WebFetch(_, _, _, var maxContentTokens) when maxContentTokens != null ->
                     b.put("max_content_tokens", maxContentTokens.longValue());
             case CodeExecution(var container) when container != null -> b.put("container", container);
@@ -135,9 +141,6 @@ public sealed interface ProviderTool
                                     servers.stream()
                                             .<JsonValue>map(McpServer::toJson)
                                             .toList()));
-            case WebSearch _ -> {
-                // No user location: the kind and the web limits are all of it.
-            }
             case WebFetch _ -> {
                 // No content limit: the kind and the web limits are all of it.
             }
@@ -170,15 +173,20 @@ public sealed interface ProviderTool
                                         SharedKeys.MAX_USES,
                                         SharedKeys.ALLOWED_DOMAINS,
                                         SharedKeys.BLOCKED_DOMAINS,
-                                        "user_location"));
+                                        "user_location",
+                                        "time_range"));
                 JsonValue location = fields.object().get("user_location");
+                JsonValue timeRange = fields.object().get("time_range");
                 yield new WebSearch(
                         fields.optionalInt(SharedKeys.MAX_USES),
                         fields.optionalStrings(SharedKeys.ALLOWED_DOMAINS),
                         fields.optionalStrings(SharedKeys.BLOCKED_DOMAINS),
                         location == null || location.isNull()
                                 ? null
-                                : UserLocation.fromJson(location));
+                                : UserLocation.fromJson(location),
+                        timeRange == null || timeRange.isNull()
+                                ? null
+                                : TimeRange.fromJson(timeRange));
             }
             case "web_fetch" -> {
                 JsonFields fields =
@@ -277,13 +285,15 @@ public sealed interface ProviderTool
      * @param allowedDomains only domains to search
      * @param blockedDomains domains to leave out
      * @param userLocation place to search from
+     * @param timeRange time the pages are from; only the Gemini API takes it
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     record WebSearch(
             @Nullable Integer maxUses,
             @Nullable List<String> allowedDomains,
             @Nullable List<String> blockedDomains,
-            @Nullable UserLocation userLocation)
+            @Nullable UserLocation userLocation,
+            @Nullable TimeRange timeRange)
             implements WebTool {
         /** Compact constructor copying the lists defensively. */
         public WebSearch {
@@ -298,7 +308,8 @@ public sealed interface ProviderTool
          * @return copy
          */
         public WebSearch withMaxUses(int maxUses) {
-            return new WebSearch(maxUses, allowedDomains, blockedDomains, userLocation);
+            return new WebSearch(
+                    maxUses, allowedDomains, blockedDomains, userLocation, timeRange);
         }
 
         /**
@@ -308,7 +319,8 @@ public sealed interface ProviderTool
          * @return copy
          */
         public WebSearch withAllowedDomains(List<String> allowedDomains) {
-            return new WebSearch(maxUses, allowedDomains, blockedDomains, userLocation);
+            return new WebSearch(
+                    maxUses, allowedDomains, blockedDomains, userLocation, timeRange);
         }
 
         /**
@@ -318,7 +330,8 @@ public sealed interface ProviderTool
          * @return copy
          */
         public WebSearch withBlockedDomains(List<String> blockedDomains) {
-            return new WebSearch(maxUses, allowedDomains, blockedDomains, userLocation);
+            return new WebSearch(
+                    maxUses, allowedDomains, blockedDomains, userLocation, timeRange);
         }
 
         /**
@@ -328,7 +341,19 @@ public sealed interface ProviderTool
          * @return copy
          */
         public WebSearch withUserLocation(UserLocation userLocation) {
-            return new WebSearch(maxUses, allowedDomains, blockedDomains, userLocation);
+            return new WebSearch(
+                    maxUses, allowedDomains, blockedDomains, userLocation, timeRange);
+        }
+
+        /**
+         * Returns a copy with {@link #timeRange()} set.
+         *
+         * @param timeRange time the pages are from
+         * @return copy
+         */
+        public WebSearch withTimeRange(TimeRange timeRange) {
+            return new WebSearch(
+                    maxUses, allowedDomains, blockedDomains, userLocation, timeRange);
         }
     }
 

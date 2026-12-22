@@ -423,7 +423,7 @@ public final class OpenAiResponsesProvider implements Provider {
     /** The entries of {@code tools} for a provider tool: one per MCP server, one for any other. */
     private static List<JsonValue> wireProviderTool(ProviderTool tool, McpTokens.Slots tokens) {
         return switch (tool) {
-            case ProviderTool.WebSearch(_, var allowed, var blocked, var location) -> {
+            case ProviderTool.WebSearch(_, var allowed, var blocked, var location, _) -> {
                 JsonValue.JsonObject.Builder wire =
                         JsonValue.objectBuilder().put("type", "web_search");
                 JsonValue.JsonObject.Builder domains = JsonValue.objectBuilder();
@@ -735,7 +735,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 tools.addAll(wireProviderTool(tool, tokens));
                 // OpenAI limits the calls of all its tools together; pre-flight keeps search the
                 // only one.
-                if (tool instanceof ProviderTool.WebSearch(var maxUses, _, _, _)
+                if (tool instanceof ProviderTool.WebSearch(var maxUses, _, _, _, _)
                         && maxUses != null) {
                     body.put("max_tool_calls", maxUses.longValue());
                 }

@@ -756,8 +756,11 @@ def _gemini_tools(request: LlmRequest) -> list[dict[str, Any]]:
 
 def _provider_tool(provider_tool: ProviderTool) -> dict[str, Any]:
     match provider_tool:
-        case WebSearch():
-            return {"googleSearch": {}}
+        case WebSearch(time_range=time_range):
+            if time_range is None:
+                return {"googleSearch": {}}
+            bounds = {"startTime": time_range.start, "endTime": time_range.end}
+            return {"googleSearch": {"timeRangeFilter": bounds}}
         case WebFetch():
             return {"urlContext": {}}
         case CodeExecution():

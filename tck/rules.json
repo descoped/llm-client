@@ -775,7 +775,7 @@
       {"rule": "Every field but `stores`, `servers` and a server's `name` and `url` is optional", "cases": ["vectors/request/err-file-search-missing-stores", "vectors/request/err-mcp-missing-servers"]}
     ] },
     { "section": "2.4", "digest": "d9cfb3a85715", "text": "| `ProviderTool` kind | Fields | Meaning |" },
-    { "section": "2.4", "digest": "8a8f0bf2f6eb", "text": "| `web_search` | `max_uses: integer`, `allowed_domains: string[]`, `blocked_doma" },
+    { "section": "2.4", "digest": "e0f0833a4135", "text": "| `web_search` | `max_uses: integer`, `allowed_domains: string[]`, `blocked_doma" },
     { "section": "2.4", "digest": "e2af6090b2cf", "text": "| `web_fetch` | `max_uses: integer`, `allowed_domains: string[]`, `blocked_domai" },
     { "section": "2.4", "digest": "64fefe0c9b1c", "text": "| `code_execution` | `container: string` | The model writes code and the provide" },
     { "section": "2.4", "digest": "8eb1d7ac3756", "text": "| `file_search` | `stores: string[]`, `max_results: integer`, `filter: string \\|", "rules": [
@@ -802,6 +802,10 @@
     ] },
     { "section": "2.4", "digest": "43e60063a834", "text": "`UserLocation` is `{ city?: string, region?: string, country?: string, timezone?", "rules": [
       {"rule": "A provider that has no field for an option refuses it pre-flight (§2.5, step 9)", "cases": ["wire/preflight/err-gemini-web-fetch-max-content-tokens", "wire/preflight/err-gemini-web-fetch-max-uses", "wire/preflight/err-gemini-web-search-blocked-domains", "wire/preflight/err-gemini-web-search-max-uses", "wire/preflight/err-gemini-web-search-user-location", "wire/preflight/err-provider-tool-empty-location"]}
+    ] },
+    { "section": "2.4", "digest": "9fca8c5008c1", "text": "`TimeRange` is `{ start: string, end: string }`, both required: the search finds", "rules": [
+      {"rule": "`TimeRange` is `{ start: string, end: string }`, both required", "cases": ["vectors/request/ok-web-search-time-range", "vectors/request/err-time-range-without-end", "vectors/request/err-unknown-key-on-time-range"]},
+      {"rule": "It is sent as the caller wrote it", "cases": ["wire/gemini/web-search-time-range"]}
     ] },
     { "section": "2.4", "digest": "39e5835b15ab", "text": "`ComputerUse` says which screen the caller has for the model:" },
     { "section": "2.4", "digest": "202f2eb5e2a6", "text": "| Field | Type | Meaning |" },
@@ -1028,8 +1032,12 @@
     { "section": "2.5", "digest": "def32b9ee0f8", "text": "- with both `allowed_domains` and `blocked_domains`, with either of them set to ", "rules": [
       {"rule": "with both `allowed_domains` and `blocked_domains`, with either of them set", "cases": ["wire/preflight/err-provider-tool-both-domain-lists", "wire/preflight/err-web-fetch-both-domain-lists", "wire/preflight/err-provider-tool-empty-blocked-domains", "wire/preflight/err-provider-tool-empty-domain-list", "wire/preflight/err-provider-tool-empty-location", "wire/preflight/err-web-fetch-empty-domain-list"]}
     ] },
-    { "section": "2.5", "digest": "9f8316acc26e", "text": "- of kind `web_search` or `web_fetch` with any option when the provider kind is ", "rules": [
-      {"rule": "with any option when the provider kind is `gemini`, which takes none", "cases": ["wire/preflight/err-gemini-provider-tool-option", "wire/preflight/err-gemini-web-fetch-max-content-tokens", "wire/preflight/err-gemini-web-fetch-max-uses", "wire/preflight/err-gemini-web-search-blocked-domains", "wire/preflight/err-gemini-web-search-max-uses", "wire/preflight/err-gemini-web-search-user-location"]}
+    { "section": "2.5", "digest": "13b5eb30d48a", "text": "- of kind `web_search` or `web_fetch` with any option but `time_range` when the ", "rules": [
+      {"rule": "with any option but `time_range` when the provider kind is `gemini`, which takes no other", "cases": ["wire/preflight/err-gemini-provider-tool-option", "wire/preflight/err-gemini-web-fetch-max-content-tokens", "wire/preflight/err-gemini-web-fetch-max-uses", "wire/preflight/err-gemini-web-search-blocked-domains", "wire/preflight/err-gemini-web-search-max-uses", "wire/preflight/err-gemini-web-search-user-location"]}
+    ] },
+    { "section": "2.5", "digest": "5eac65beca48", "text": "- of kind `web_search` with a `time_range` when the provider kind is not `gemini", "rules": [
+      {"rule": "with a `time_range` when the provider kind is not `gemini`", "cases": ["wire/preflight/err-anthropic-web-search-time-range", "wire/preflight/err-openai-web-search-time-range", "wire/preflight/err-openrouter-web-search-time-range"]},
+      {"rule": "or is `gemini` with a `gcp_adc` credential", "cases": ["wire/preflight/err-vertex-web-search-time-range"]}
     ] },
     { "section": "2.5", "digest": "8dc3f3bdcefa", "text": "- when the provider kind is `gemini` and `request.tool_choice` is `none`: Gemini", "rules": [
       {"rule": "`request.tool_choice` is `none`: Gemini's `NONE` stops only the caller's functions,", "cases": ["wire/preflight/err-gemini-provider-tool-with-tool-choice-none"]}
@@ -2118,8 +2126,8 @@
     { "section": "7", "digest": "3ff3a5129dff", "text": "| OpenRouter | `{ \"type\": \"openrouter:web_search\", \"parameters\"?: { \"max_uses\"?,", "rules": [
       {"rule": "| OpenRouter | `{ \"type\": \"openrouter:web_search\", \"parameters\"?: { \"max_uses\"?, \"allowed_domains\"?,", "cases": ["wire/openrouter/web-search-and-fetch-unary", "wire/openrouter/web-search-stream"]}
     ] },
-    { "section": "7", "digest": "e9e101b2eae2", "text": "| Gemini | `{ \"googleSearch\": {} }` | `{ \"urlContext\": {} }` |", "rules": [
-      {"rule": "| Gemini | `{ \"googleSearch\": {} }` | `{ \"urlContext\": {} }` |", "cases": ["wire/gemini/web-search-unary", "wire/gemini/web-fetch-unary"]}
+    { "section": "7", "digest": "400124286d4d", "text": "| Gemini | `{ \"googleSearch\": { \"timeRangeFilter\"?: { \"startTime\": start, \"endTi", "rules": [
+      {"rule": "| Gemini | `{ \"googleSearch\": { \"timeRangeFilter\"?: { \"startTime\": start, \"endTime\": end } } }` | `{ \"urlContext\": {} }` |", "cases": ["wire/gemini/web-search-unary", "wire/gemini/web-fetch-unary", "wire/gemini/web-search-time-range"]}
     ] },
     { "section": "7", "digest": "fa16bc48edda", "text": "| Anthropic | `{ \"type\": \"web_search_20250305\", \"name\": \"web_search\", \"max_uses\"", "rules": [
       {"rule": "| Anthropic | `{ \"type\": \"web_search_20250305\", \"name\": \"web_search\", \"max_uses\"?, \"allowed_domains\"?,", "cases": ["wire/anthropic/web-search-unary", "wire/anthropic/web-fetch-failed-page"]}
@@ -2137,7 +2145,7 @@
     { "section": "7", "digest": "31fe84438000", "text": "| Anthropic | `{ \"type\": \"code_execution_20250825\", \"name\": \"code_execution\" }`,", "rules": [
       {"rule": "| Anthropic | `{ \"type\": \"code_execution_20250825\", \"name\": \"code_execution\" }`, and", "cases": ["wire/anthropic/code-execution-unary", "wire/anthropic/code-execution-continued"]}
     ] },
-    { "section": "7", "digest": "a9fe263fe795", "text": "`openrouter` and `openai_compatible` refuse both kinds pre-flight: Chat Completi", "rules": [
+    { "section": "7", "digest": "e30e6ae7ba7e", "text": "`openrouter` and `openai_compatible` refuse both kinds pre-flight: Chat Completi", "rules": [
       {"rule": "Chat Completions has no form for either", "cases": ["wire/preflight/err-openai-compatible-has-no-code-execution", "wire/preflight/err-openai-compatible-has-no-file-search", "wire/preflight/err-openrouter-has-no-file-search"]}
     ] },
     { "section": "7", "digest": "715b5194fe21", "text": "An `mcp` entry gives one wire entry per server, in the order of `servers`:" },

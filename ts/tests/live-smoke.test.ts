@@ -43,6 +43,7 @@ import {
   type StreamingChunk,
   type MediaSource,
   type TokenUsage,
+  type TimeRange,
   type ToolDefinition,
 } from "../src/index.js";
 import { TckServerGuard } from "./tck-server-guard.js";
@@ -1433,20 +1434,26 @@ export async function runEdges(
   // web_search: the provider searches by itself, with a tool of the caller in the same request;
   // the streamed answer then goes back whole, so the vendor checks its own blocks.
   {
-    const searchRequest = (messages: readonly Message[]): LlmRequest =>
+    const searchRequest = (messages: readonly Message[], time_range?: TimeRange): LlmRequest =>
       createRequest({
         model,
         messages,
         max_tokens: 4096,
         tools: [WEATHER_TOOL],
-        provider_tools: [{ kind: "web_search" }],
+        provider_tools: [
+          { kind: "web_search", ...(time_range !== undefined ? { time_range } : {}) },
+        ],
       });
+    const range =
+      vendor.kind === "gemini"
+        ? { start: "2026-10-01T00:00:00Z", end: "2026-12-01T00:00:00Z" }
+        : undefined;
     const question = userMessage(
       "Search the web for the newest stable version of the Rust programming language. Answer in one sentence.",
     );
     let turn1: LlmResponse | undefined;
     try {
-      turn1 = (await streamCollect(directChat, searchRequest([question]))).resp;
+      turn1 = (await streamCollect(directChat, searchRequest([question], range))).resp;
     } catch (e) {
       if (!refusedByModel(e)) {
         throw fail("web_search", `turn 1 stream failed: ${errorText(e)}`);

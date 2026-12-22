@@ -223,6 +223,9 @@ function serializeWebTool(
               },
             }
           : {}),
+        ...(tool.time_range !== undefined
+          ? { time_range: { start: tool.time_range.start, end: tool.time_range.end } }
+          : {}),
       };
     }
     case "web_fetch":

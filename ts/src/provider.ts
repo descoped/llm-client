@@ -754,7 +754,7 @@ function checkProviderTool(
   switch (tool.kind) {
     case "web_search":
     case "web_fetch":
-      checkWebTool(kind, request, tool);
+      checkWebTool(kind, authMode, request, tool);
       break;
     case "code_execution":
       checkCodeExecution(kind, tool);
@@ -889,6 +889,7 @@ function isHttpsUrl(url: string): boolean {
 
 function checkWebTool(
   kind: ProviderKind,
+  authMode: ProviderAuthMode,
   request: LlmRequest,
   tool: Extract<ProviderTool, { kind: "web_search" | "web_fetch" }>,
 ): void {
@@ -901,7 +902,7 @@ function checkWebTool(
     throw LlmClientError.configuration("a provider tool's domain list must not be empty");
   }
   const options = Object.entries(tool).filter(
-    ([name, value]) => name !== "kind" && value !== undefined,
+    ([name, value]) => name !== "kind" && name !== "time_range" && value !== undefined,
   );
   if (
     tool.kind === "web_search" &&
@@ -910,10 +911,19 @@ function checkWebTool(
   ) {
     throw LlmClientError.configuration("user_location needs at least one field");
   }
+  if (
+    tool.kind === "web_search" &&
+    tool.time_range !== undefined &&
+    (kind !== "gemini" || authMode === "gcp_adc")
+  ) {
+    throw LlmClientError.configuration("only the Gemini API's web search takes a time_range");
+  }
   switch (kind) {
     case "gemini":
       if (options.length > 0) {
-        throw LlmClientError.configuration("Gemini's web search and fetch take no options");
+        throw LlmClientError.configuration(
+          "Gemini's web search takes only a time_range, and its web fetch no option",
+        );
       }
       break;
     case "openai":

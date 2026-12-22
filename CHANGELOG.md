@@ -57,6 +57,10 @@ All notable changes to `descoped/llm-client` are documented here.
   reasoning block ([the specification](spec/v0.3.md#41-streamingchunk-16-variants)). A stream has it only when another
   reasoning block follows directly. Code that matches on every variant needs a branch for it.
 
+- **All five languages:** a web search can be limited to a time: `web_search` has a new option, `time_range`, with a
+  `start` and an `end` ([the specification](spec/v0.3.md#24-canonical-requests--messages)). Only the Gemini API has a
+  field for it, so the other providers and Vertex AI refuse it before the call.
+
 ### Changed
 
 - **All five languages:** no body is decompressed any more. Every request, streamed or not, sends `Accept-Encoding:
