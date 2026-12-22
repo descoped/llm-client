@@ -32,12 +32,12 @@ Published: Go, Go OpenTelemetry
 The names are `Rust`, `TypeScript`, `Python`, `Java` and `Go` for the clients, and the language followed by
 `OpenTelemetry` for the package in `otel/`: `Rust OpenTelemetry`, `TypeScript OpenTelemetry`, `Python OpenTelemetry`,
 `Java OpenTelemetry` and `Go OpenTelemetry`. They are separated by commas. `.github/scripts/check-release.sh`
-(`just release-check <version>`) checks that line, every package's version, and that every OpenTelemetry package requires the
-same lowest client (the script's `client_floor`, never above the version released). Each publish workflow runs it on the
-tag's code before it builds anything, and refuses a package the line does not name. It reads the line from `main`, so a
-package can join a release after its tag, for example when its registry was not set up in time: add it to the line on
-`main`, run its workflow for the version, and run the GitHub release step again for the notes. This holds for tags from
-`v0.1.1` on: the tag `v0.1.0` predates the script, so its publish workflows cannot be run again.
+(`just release-check <version>`) checks that line, every package's version, and that every OpenTelemetry package
+requires the same lowest client (the script's `client_floor`, never above the version released). Each publish workflow
+runs it on the tag's code before it builds anything, and refuses a package the line does not name. It reads the line
+from `main`, so a package can join a release after its tag, for example when its registry was not set up in time: add it
+to the line on `main`, run its workflow for the version, and run the GitHub release step again for the notes. This holds
+for tags from `v0.1.1` on: the tag `v0.1.0` predates the script, so its publish workflows cannot be run again.
 
 1. **Maven Central** (`io.descoped.llm:llm-client` for Java, `io.descoped.llm:llm-client-otel` for Java
    OpenTelemetry), when the release publishes either: the `Release` workflow (`.github/workflows/release.yml`, step

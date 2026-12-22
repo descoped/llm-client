@@ -7,7 +7,7 @@ name: Release
 #   gh workflow run release.yml -f version=0.1.0                          # 1. Maven Central
 #   gh workflow run release.yml -f version=0.1.0 -f step=github-release   # 2. once it is on Maven Central
 #
-# 1. Maven Central: checks the version's CHANGELOG section on the tag, and takes the artifacts its 'Published:' line
+# 1. Maven Central: checks the version's CHANGELOG section on main, and takes the artifacts its 'Published:' line
 #    names: llm-client for Java, llm-client-otel for Java OpenTelemetry (.github/scripts/check-release.sh); a release
 #    that publishes neither stops there. Each artifact has a bundle of its own: java/ builds llm-client, and otel/java/
 #    builds llm-client-otel against the client of the same tag. On Temurin JDK 25 it signs every artifact with the
@@ -20,7 +20,7 @@ name: Release
 #    No tests run here: CI and release:prepare ran them. Only a tag in main's history is released.
 # 2. GitHub release: when the release publishes Java or Java OpenTelemetry, only once each is on repo1.maven.org (fails
 #    immediately if not; rerun later); creates or updates the GitHub release v<version> with the version's CHANGELOG.md
-#    section as its notes.
+#    section on main as its notes.
 #
 # dry_run builds, signs and verifies both bundles from main at the given version without uploading or publishing: it
 # never receives the Central Portal token.
