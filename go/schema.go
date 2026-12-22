@@ -10,40 +10,9 @@ import (
 	"strings"
 )
 
-var allowedDialectFormats = map[string]struct{}{
-	"date-time": {},
-	"time":      {},
-	"date":      {},
-	"duration":  {},
-	"email":     {},
-	"hostname":  {},
-	"uri":       {},
-	"ipv4":      {},
-	"ipv6":      {},
-	"uuid":      {},
-}
-
-var openaiStrictFormats = map[string]struct{}{
-	"date-time": {},
-	"time":      {},
-	"date":      {},
-	"duration":  {},
-	"email":     {},
-	"hostname":  {},
-	"ipv4":      {},
-	"ipv6":      {},
-	"uuid":      {},
-}
-
-var disallowedDialectKeywords = []string{
-	"oneOf",
-	"minimum",
-	"maximum",
-	"exclusiveMinimum",
-	"exclusiveMaximum",
-	"multipleOf",
-	"maxItems",
-	"uniqueItems",
+// allowedFormats are the string formats OpenAI, Anthropic and Gemini all take.
+var allowedFormats = []string{
+	"date-time", "time", "date", "duration", "email", "hostname", "ipv4", "ipv6", "uuid",
 }
 
 // DialectViolation reports the first depth-first cross-provider JSON Schema dialect violation.
@@ -183,15 +152,15 @@ type dialectWalk struct {
 }
 
 // node checks a schema node's own keywords, then walks its properties in code-point order of their
-// names, then items, then the anyOf branches in array order, and at the root the $defs and
-// definitions entries in code-point order of their names.
+// names, its items, or its anyOf branches in array order, and at the root the $defs and definitions
+// entries in code-point order of their names.
 func (w *dialectWalk) node(node any, path string) *DialectViolation {
 	obj, ok := node.(map[string]any)
 	if !ok || obj == nil {
 		return &DialectViolation{Path: path, Reason: "schema node must be an object"}
 	}
-	if v := w.checkOwnKeywords(obj, path); v != nil {
-		return v
+	if reason := w.nodeViolation(obj, path == ""); reason != "" {
+		return &DialectViolation{Path: path, Reason: reason}
 	}
 	if v := w.properties(obj, path); v != nil {
 		return v
@@ -210,106 +179,147 @@ func (w *dialectWalk) node(node any, path string) *DialectViolation {
 	return nil
 }
 
-// checkOwnKeywords checks the keywords of one node, without its subschemas.
-func (w *dialectWalk) checkOwnKeywords(obj map[string]any, path string) *DialectViolation {
-	if v := checkDialectDisallowedKeywords(obj, path); v != nil {
-		return v
+// nodeViolation says what the dialect refuses in a node's own keywords, without the schemas below it; "" when nothing.
+func (w *dialectWalk) nodeViolation(obj map[string]any, isRoot bool) string {
+	if ty, _ := obj["type"].(string); isRoot && ty != "object" {
+		return "the root must be an object schema with type \"object\""
 	}
-	if v := w.checkRef(obj, path); v != nil {
-		return v
-	}
-	if v := checkDialectFormat(obj, path); v != nil {
-		return v
-	}
-	if v := checkDialectMinItems(obj, path); v != nil {
-		return v
-	}
-	if pattern, exists := obj["pattern"]; exists && !isPlainPattern(pattern) {
-		return &DialectViolation{Path: path, Reason: "pattern must be a string without a lookaround"}
-	}
-	return checkDialectType(obj, path)
-}
-
-func checkDialectDisallowedKeywords(obj map[string]any, path string) *DialectViolation {
-	for _, kw := range disallowedDialectKeywords {
-		if _, exists := obj[kw]; exists {
-			return &DialectViolation{
-				Path:   path,
-				Reason: fmt.Sprintf("keyword %q is not allowed in cross-provider dialect", kw),
+	// keyOutside is the node's first keyword in code-point order that allowed does not take.
+	keyOutside := func(allowed func(key string) bool) (string, bool) {
+		for _, key := range sortedMapKeys(obj) {
+			if !allowed(key) && !(isRoot && isDialectRootKeyword(key)) {
+				return key, true
 			}
 		}
+		return "", false
 	}
-	return nil
-}
-
-// checkRef allows only an internal $ref that resolves into the root's $defs or definitions.
-func (w *dialectWalk) checkRef(obj map[string]any, path string) *DialectViolation {
-	refVal, exists := obj["$ref"]
-	if !exists {
-		return nil
+	if target, isRef := obj["$ref"]; isRef {
+		if key, found := keyOutside(func(key string) bool { return key == "$ref" }); found {
+			return fmt.Sprintf("keyword %q is not allowed beside $ref", key)
+		}
+		return w.refViolation(target)
 	}
-	r, ok := refVal.(string)
-	if !ok {
-		return &DialectViolation{Path: path, Reason: "$ref must be a string"}
+	if value, isAnyOf := obj["anyOf"]; isAnyOf {
+		if key, found := keyOutside(func(key string) bool { return key == "anyOf" || isAnnotation(key) }); found {
+			return fmt.Sprintf("keyword %q is not allowed beside anyOf", key)
+		}
+		if branches, ok := value.([]any); !ok || len(branches) == 0 {
+			return "anyOf must be a non-empty list of schemas"
+		}
+		return ""
 	}
-	if !strings.HasPrefix(r, "#/") {
-		return &DialectViolation{Path: path, Reason: fmt.Sprintf("external $ref %q is not allowed", r)}
-	}
-	if _, found := w.defs[r]; !found {
-		return &DialectViolation{Path: path, Reason: fmt.Sprintf("unresolved internal $ref %q", r)}
-	}
-	return nil
-}
-
-func checkDialectFormat(obj map[string]any, path string) *DialectViolation {
-	fmtVal, exists := obj["format"]
-	if !exists {
-		return nil
-	}
-	fmtStr, ok := fmtVal.(string)
-	if !ok {
-		return &DialectViolation{Path: path, Reason: "format must be a string"}
-	}
-	if _, allowed := allowedDialectFormats[fmtStr]; !allowed {
-		return &DialectViolation{Path: path, Reason: fmt.Sprintf("unsupported string format %q", fmtStr)}
-	}
-	return nil
-}
-
-func checkDialectMinItems(obj map[string]any, path string) *DialectViolation {
-	minItemsVal, exists := obj["minItems"]
-	if !exists {
-		return nil
-	}
-	if n, ok := asNonNegInt(minItemsVal); !ok || (n != 0 && n != 1) {
-		return &DialectViolation{Path: path, Reason: "minItems must be 0 or 1 in cross-provider dialect"}
-	}
-	return nil
-}
-
-// checkDialectType allows the seven JSON Schema types and lists of them, and requires
-// additionalProperties: false where an object is allowed.
-func checkDialectType(obj map[string]any, path string) *DialectViolation {
 	types, ok := nodeTypes(obj)
 	if !ok {
-		return &DialectViolation{
-			Path:   path,
-			Reason: "type must be a JSON Schema type or a list of them without a repeat",
-		}
+		return "type must be a JSON Schema type or a list of them without a repeat"
 	}
-	if !slices.Contains(types, "object") {
-		return nil
+	if key, found := keyOutside(func(key string) bool { return isDialectKeyword(types, key) }); found {
+		return fmt.Sprintf("keyword %q is not allowed here in cross-provider dialect", key)
 	}
-	if b, isBool := obj["additionalProperties"].(bool); !isBool || b {
-		return &DialectViolation{
-			Path:   path,
-			Reason: "object schema must specify additionalProperties: false",
-		}
+	if _, hasEnum := obj["enum"]; len(types) == 0 && !hasEnum {
+		return "a schema node must have a type, an enum, an anyOf or a $ref"
 	}
-	return nil
+	if reason := valuesViolation(obj, types); reason != "" {
+		return reason
+	}
+	return typedViolation(obj, types)
 }
 
-// properties walks the node's properties in code-point order of their names. They are schema nodes whatever the node's type (or its absence).
+func isAnnotation(key string) bool {
+	return key == "title" || key == "description" || key == "default" || key == "examples"
+}
+
+// isDialectRootKeyword reports whether only the root of a dialect schema may have the keyword.
+func isDialectRootKeyword(key string) bool {
+	return key == "$defs" || key == "definitions" || key == "$schema" || key == "$id"
+}
+
+// isDialectKeyword reports whether a dialect node that has one of types may have the keyword.
+func isDialectKeyword(types []string, key string) bool {
+	if isAnnotation(key) || key == "type" || key == "enum" || key == "const" {
+		return true
+	}
+	return slices.ContainsFunc(types, func(ty string) bool {
+		switch ty {
+		case "object":
+			return key == "properties" || key == "required" || key == "additionalProperties"
+		case "array":
+			return key == "items" || key == "minItems"
+		case "string":
+			return key == "minLength" || key == "maxLength" || key == "pattern" || key == "format"
+		default:
+			return false
+		}
+	})
+}
+
+// refViolation allows only a $ref that names a definition of the root, by a name every vendor finds.
+func (w *dialectWalk) refViolation(value any) string {
+	target, ok := value.(string)
+	if !ok {
+		return "$ref must be a string"
+	}
+	name, found := strings.CutPrefix(target, "#/$defs/")
+	if !found {
+		name, found = strings.CutPrefix(target, "#/definitions/")
+	}
+	if !found {
+		return fmt.Sprintf("$ref %q must name a definition of the root, as #/$defs/<name>", target)
+	}
+	if !definitionName.MatchString(name) {
+		return fmt.Sprintf("the name in $ref %q must have only ASCII letters, digits, '.', '_' and '-'", target)
+	}
+	if _, defined := w.defs[target]; !defined {
+		return fmt.Sprintf("unresolved internal $ref %q", target)
+	}
+	return ""
+}
+
+// valuesViolation checks the values of enum and const, and the one type they have beside them.
+func valuesViolation(obj map[string]any, types []string) string {
+	enum, hasEnum := obj["enum"]
+	constant, hasConst := obj["const"]
+	if !hasEnum && !hasConst {
+		return ""
+	}
+	if _, isList := obj["type"].([]any); isList {
+		return "enum and const take one type beside them, not a list; use anyOf for a value that may be null"
+	}
+	if hasEnum && !isPlainEnum(enum, types) {
+		return "enum must be a non-empty list of strings, numbers, booleans and null, each of the node's type"
+	}
+	if hasConst && (len(types) == 0 || !isPlainValue(constant, types)) {
+		return "const must be a string, number, boolean or null of the type beside it"
+	}
+	return ""
+}
+
+// typedViolation checks what an object, an array and a string must have, and the values of their keywords.
+func typedViolation(obj map[string]any, types []string) string {
+	isObject, isArray := slices.Contains(types, "object"), slices.Contains(types, "array")
+	if isObject && isArray {
+		return "a type list must not hold both object and array"
+	}
+	if isObject && !isStrictObject(obj) {
+		return "object schema must have additionalProperties: false, properties, and each of them once in required"
+	}
+	if _, hasItems := obj["items"]; isArray && !hasItems {
+		return "array schema must have items"
+	}
+	if minItems, exists := obj["minItems"]; exists {
+		if n, ok := asNonNegInt(minItems); !ok || n > 1 {
+			return "minItems must be 0 or 1 in cross-provider dialect"
+		}
+	}
+	if format, exists := obj["format"]; exists && !isAllowedFormat(format) {
+		return fmt.Sprintf("unsupported string format %q", fmt.Sprint(format))
+	}
+	if pattern, exists := obj["pattern"]; exists && !isDialectPattern(pattern) {
+		return "pattern must be a string without a word boundary, a backreference, a Unicode property and any (? but (?:"
+	}
+	return ""
+}
+
+// properties walks the node's properties in code-point order of their names.
 func (w *dialectWalk) properties(obj map[string]any, path string) *DialectViolation {
 	props, ok := obj["properties"].(map[string]any)
 	if !ok {
@@ -377,7 +387,15 @@ func IsStrictConformant(schema any) bool {
 // written.
 const maxStrictObjectLevels = 10
 
-var lookaround = regexp.MustCompile(`\(\?<?[=!]`)
+var (
+	// definitionName is a definition name that OpenAI and Anthropic find as a $ref writes it.
+	definitionName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	// patternEscape is an escape in a pattern, and characterClass a class in one without its escapes.
+	patternEscape  = regexp.MustCompile(`(?s)\\.`)
+	characterClass = regexp.MustCompile(`\[[^\]]*\]?`)
+	lookaround     = regexp.MustCompile(`\(\?<?[=!]`)
+	specialGroup   = regexp.MustCompile(`\(\?([^:]|$)`)
+)
 
 func isSchemaType(name string) bool {
 	switch name {
@@ -388,10 +406,64 @@ func isSchemaType(name string) bool {
 	}
 }
 
-// isPlainPattern reports whether a pattern is a string without a lookaround, which no vendor takes.
-func isPlainPattern(value any) bool {
+func isAllowedFormat(value any) bool {
+	name, ok := value.(string)
+	return ok && slices.Contains(allowedFormats, name)
+}
+
+// patternGroups is a pattern with an x for each escape and character class, so that what is left of "(" starts a group.
+func patternGroups(pattern string) string {
+	return characterClass.ReplaceAllLiteralString(patternEscape.ReplaceAllLiteralString(pattern, "x"), "x")
+}
+
+// patternEscapes reports whether a pattern escapes one of the characters.
+func patternEscapes(pattern, characters string) bool {
+	return slices.ContainsFunc(patternEscape.FindAllString(pattern, -1), func(escape string) bool {
+		return strings.ContainsAny(escape[1:], characters)
+	})
+}
+
+// isStrictPattern reports whether OpenAI's strict mode takes a pattern (spec §5.3).
+func isStrictPattern(value any) bool {
 	pattern, ok := value.(string)
-	return ok && !lookaround.MatchString(pattern)
+	return ok && !patternEscapes(pattern, "bBk123456789") && !lookaround.MatchString(patternGroups(pattern))
+}
+
+// isDialectPattern reports whether OpenAI, Anthropic and Gemini all take a pattern (spec §5.2).
+func isDialectPattern(value any) bool {
+	pattern, ok := value.(string)
+	return ok && isStrictPattern(pattern) && !patternEscapes(pattern, "pP") &&
+		!specialGroup.MatchString(patternGroups(pattern))
+}
+
+// isOfType reports whether a value is a string, number, boolean or null of the JSON Schema type.
+func isOfType(value any, ty string) bool {
+	switch v := value.(type) {
+	case nil:
+		return ty == "null"
+	case string:
+		return ty == "string"
+	case bool:
+		return ty == "boolean"
+	case json.Number:
+		n, err := v.Float64()
+		return ty == "number" || ty == "integer" && err == nil && n == math.Trunc(n)
+	default:
+		return false
+	}
+}
+
+// isPlainValue reports whether a value is no object or list, and of one of types if there are any.
+func isPlainValue(value any, types []string) bool {
+	if isObjectOrArray(value) {
+		return false
+	}
+	return len(types) == 0 || slices.ContainsFunc(types, func(ty string) bool { return isOfType(value, ty) })
+}
+
+func isPlainEnum(value any, types []string) bool {
+	values, ok := value.([]any)
+	return ok && len(values) > 0 && !slices.ContainsFunc(values, func(v any) bool { return !isPlainValue(v, types) })
 }
 
 // nodeTypes returns the types a node names, none when it has no type; false for a type that is not one.
@@ -446,7 +518,7 @@ func (s strictSchema) node(node any, level int) bool {
 		}
 	}
 	for key, value := range obj {
-		if !isStrictKeyword(types, key) || !s.value(key, value, level) {
+		if !isStrictKeyword(types, key) || !s.value(key, value, types, level) {
 			return false
 		}
 	}
@@ -454,17 +526,16 @@ func (s strictSchema) node(node any, level int) bool {
 }
 
 // value reports whether the strict mode takes the value of a keyword; level counts the objects around it.
-func (s strictSchema) value(key string, value any, level int) bool {
+func (s strictSchema) value(key string, value any, types []string, level int) bool {
 	switch key {
 	case "enum":
-		values, ok := value.([]any)
-		return ok && len(values) > 0 && !slices.ContainsFunc(values, isObjectOrArray)
+		return isPlainEnum(value, types)
+	case "const":
+		return isPlainValue(value, types)
 	case "format":
-		name, _ := value.(string)
-		_, allowed := openaiStrictFormats[name]
-		return allowed
+		return isAllowedFormat(value)
 	case "pattern":
-		return isPlainPattern(value)
+		return isStrictPattern(value)
 	case "items":
 		return s.node(value, level)
 	case "anyOf":
@@ -501,7 +572,7 @@ func (s strictSchema) ref(target any) bool {
 	}
 	name, ok := strings.CutPrefix(text, "#/$defs/")
 	_, defined := s.definitions[name]
-	return ok && defined && !strings.ContainsAny(name, "/~")
+	return ok && defined && definitionName.MatchString(name)
 }
 
 func isObjectOrArray(value any) bool {

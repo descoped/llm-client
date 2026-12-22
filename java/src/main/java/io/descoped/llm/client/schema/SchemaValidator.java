@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
  * schema predicate ({@code spec/v0.3.md} §5.3).
  */
 public final class SchemaValidator {
+    /** The string formats OpenAI, Anthropic and Gemini all take. */
     private static final Set<String> ALLOWED_FORMATS =
             Set.of(
                     "date-time",
@@ -29,33 +30,23 @@ public final class SchemaValidator {
                     "duration",
                     "email",
                     "hostname",
-                    "uri",
                     "ipv4",
                     "ipv6",
                     "uuid");
 
-    private static final Set<String> OPENAI_STRICT_FORMATS =
-            Set.of(
-                    "date-time",
-                    "time",
-                    "date",
-                    "duration",
-                    "email",
-                    "hostname",
-                    "ipv4",
-                    "ipv6",
-                    "uuid");
+    private static final Set<String> ANNOTATIONS =
+            Set.of("title", "description", "default", "examples");
 
-    private static final List<String> DISALLOWED_DIALECT_KEYWORDS =
-            List.of(
-                    "oneOf",
-                    "minimum",
-                    "maximum",
-                    "exclusiveMinimum",
-                    "exclusiveMaximum",
-                    "multipleOf",
-                    "maxItems",
-                    "uniqueItems");
+    /** The keywords only the root of a dialect schema has, beside those of an object. */
+    private static final Set<String> DIALECT_ROOT_KEYS =
+            Set.of("$defs", "definitions", "$schema", "$id");
+
+    /** The keywords the dialect allows on a node of each type, besides those of any type. */
+    private static final Map<String, Set<String>> DIALECT_TYPE_KEYS =
+            Map.of(
+                    "object", Set.of("properties", "required", "additionalProperties"),
+                    "array", Set.of("items", "minItems"),
+                    "string", Set.of("minLength", "maxLength", "pattern", "format"));
 
     private static final Set<String> ALLOWED_TYPES =
             Set.of("object", "array", "string", "integer", "number", "boolean", "null");
@@ -78,8 +69,17 @@ public final class SchemaValidator {
     /** The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written. */
     private static final int MAX_STRICT_OBJECT_LEVELS = 10;
 
+    /** A definition name that OpenAI and Anthropic find as a {@code $ref} writes it. */
+    private static final Pattern DEFINITION_NAME = Pattern.compile("[A-Za-z0-9._-]+");
+
+    /** An escape in a {@code pattern}, and a character class in one without its escapes. */
+    private static final Pattern ESCAPE = Pattern.compile("\\\\(.)", Pattern.DOTALL);
+
+    private static final Pattern CHARACTER_CLASS = Pattern.compile("\\[[^\\]]*\\]?");
     private static final Pattern LOOKAROUND = Pattern.compile("\\(\\?<?[=!]");
+    private static final Pattern SPECIAL_GROUP = Pattern.compile("\\(\\?(?!:)");
     private static final String DEFS_PREFIX = "#/$defs/";
+    private static final String DEFINITIONS_PREFIX = "#/definitions/";
 
     private SchemaValidator() {}
 
@@ -167,7 +167,7 @@ public final class SchemaValidator {
                 .allMatch(
                         field ->
                                 isStrictKeyword(types, field.getKey())
-                                        && isStrictValue(field.getKey(), field.getValue(), definitions, own));
+                                        && isStrictValue(field.getKey(), field.getValue(), types, definitions, own));
     }
 
     /** The types a node names, none when it has no {@code type}; empty for a {@code type} that is not one. */
@@ -190,15 +190,12 @@ public final class SchemaValidator {
 
     /** Whether the strict mode takes the value of a keyword; {@code level} counts the objects around it. */
     private static boolean isStrictValue(
-            String key, JsonValue value, JsonValue.JsonObject definitions, int level) {
+            String key, JsonValue value, List<String> types, JsonValue.JsonObject definitions, int level) {
         return switch (key) {
-            case "enum" ->
-                    value instanceof JsonValue.JsonArray values
-                            && !values.elements().isEmpty()
-                            && values.elements().stream()
-                                    .noneMatch(v -> v.asObject().isPresent() || v.asArray().isPresent());
-            case "format" -> value.asString().filter(OPENAI_STRICT_FORMATS::contains).isPresent();
-            case "pattern" -> isPlainPattern(value);
+            case "enum" -> isPlainEnum(value, types);
+            case "const" -> isPlainValue(value, types);
+            case "format" -> value.asString().filter(ALLOWED_FORMATS::contains).isPresent();
+            case "pattern" -> isStrictPattern(value);
             case "items" -> isStrictNode(value, definitions, level);
             case "anyOf" ->
                     value instanceof JsonValue.JsonArray branches
@@ -214,9 +211,54 @@ public final class SchemaValidator {
         };
     }
 
-    /** Whether a {@code pattern} is a string without a lookaround, which no vendor takes. */
-    private static boolean isPlainPattern(JsonValue pattern) {
-        return pattern.asString().filter(p -> !LOOKAROUND.matcher(p).find()).isPresent();
+    /** Whether OpenAI's strict mode takes a {@code pattern} ({@code spec/v0.3.md} §5.3). */
+    private static boolean isStrictPattern(JsonValue value) {
+        return value.asString()
+                .filter(p -> !escapes(p, "bBk123456789") && !LOOKAROUND.matcher(groups(p)).find())
+                .isPresent();
+    }
+
+    /** Whether OpenAI, Anthropic and Gemini all take a {@code pattern} ({@code spec/v0.3.md} §5.2). */
+    private static boolean isDialectPattern(JsonValue value) {
+        return isStrictPattern(value)
+                && value.asString()
+                        .filter(p -> !escapes(p, "pP") && !SPECIAL_GROUP.matcher(groups(p)).find())
+                        .isPresent();
+    }
+
+    /** Whether a {@code pattern} escapes one of the characters. */
+    private static boolean escapes(String pattern, String characters) {
+        return ESCAPE.matcher(pattern).results().anyMatch(escape -> characters.contains(escape.group(1)));
+    }
+
+    /** A {@code pattern} with an {@code x} for each escape and character class, which leaves the groups. */
+    private static String groups(String pattern) {
+        return CHARACTER_CLASS.matcher(ESCAPE.matcher(pattern).replaceAll("x")).replaceAll("x");
+    }
+
+    /** Whether a value is a string, number, boolean or {@code null}, and of one of {@code types} if there are any. */
+    private static boolean isPlainValue(JsonValue value, List<String> types) {
+        return switch (value) {
+            case JsonValue.JsonObject _, JsonValue.JsonArray _ -> false;
+            case JsonValue.JsonString _ -> types.isEmpty() || types.contains("string");
+            case JsonValue.JsonBool _ -> types.isEmpty() || types.contains("boolean");
+            case JsonValue.JsonNull _ -> types.isEmpty() || types.contains("null");
+            case JsonValue.JsonNumber n ->
+                    types.isEmpty()
+                            || types.contains("number")
+                            || types.contains("integer") && isWhole(n);
+        };
+    }
+
+    private static boolean isWhole(JsonValue.JsonNumber number) {
+        double value = number.doubleValue();
+        return value == Math.rint(value);
+    }
+
+    private static boolean isPlainEnum(JsonValue value, List<String> types) {
+        return value instanceof JsonValue.JsonArray(var values)
+                && !values.isEmpty()
+                && values.stream().allMatch(v -> isPlainValue(v, types));
     }
 
     /** Whether an object is closed and requires exactly the properties it has. */
@@ -245,7 +287,7 @@ public final class SchemaValidator {
             return target.equals("#");
         }
         String name = target.substring(DEFS_PREFIX.length());
-        return name.indexOf('/') < 0 && name.indexOf('~') < 0 && definitions.containsKey(name);
+        return DEFINITION_NAME.matcher(name).matches() && definitions.containsKey(name);
     }
 
     private static Optional<DialectViolation> walkDialect(
@@ -256,72 +298,11 @@ public final class SchemaValidator {
         }
         JsonValue.JsonObject obj = objOpt.get();
 
-        for (String kw : DISALLOWED_DIALECT_KEYWORDS) {
-            if (obj.containsKey(kw)) {
-                return Optional.of(
-                        new DialectViolation(
-                                path,
-                                "keyword '" + kw + "' is not allowed in cross-provider dialect"));
-            }
+        Optional<String> refused = nodeViolation(obj, path.isEmpty(), defs);
+        if (refused.isPresent()) {
+            return Optional.of(new DialectViolation(path, refused.get()));
         }
 
-        if (obj.containsKey("$ref")) {
-            Optional<String> refOpt = obj.getString("$ref");
-            if (refOpt.isEmpty()) {
-                return Optional.of(new DialectViolation(path, "$ref must be a string"));
-            }
-            String ref = refOpt.get();
-            if (!ref.startsWith("#/")) {
-                return Optional.of(
-                        new DialectViolation(path, "external $ref '" + ref + "' is not allowed"));
-            }
-            if (!defs.containsKey(ref)) {
-                return Optional.of(
-                        new DialectViolation(path, "unresolved internal $ref '" + ref + "'"));
-            }
-        }
-
-        if (obj.containsKey("format")) {
-            Optional<String> fmtOpt = obj.getString("format");
-            if (fmtOpt.isEmpty()) {
-                return Optional.of(new DialectViolation(path, "format must be a string"));
-            }
-            String fmt = fmtOpt.get();
-            if (!ALLOWED_FORMATS.contains(fmt)) {
-                return Optional.of(
-                        new DialectViolation(path, "unsupported string format '" + fmt + "'"));
-            }
-        }
-
-        if (obj.containsKey("minItems")) {
-            Optional<Long> minItemsOpt = obj.getLong("minItems");
-            if (minItemsOpt.isEmpty() || (minItemsOpt.get() != 0L && minItemsOpt.get() != 1L)) {
-                return Optional.of(
-                        new DialectViolation(
-                                path, "minItems must be 0 or 1 in cross-provider dialect"));
-            }
-        }
-
-        JsonValue pattern = obj.get("pattern");
-        if (pattern != null && !isPlainPattern(pattern)) {
-            return Optional.of(
-                    new DialectViolation(path, "pattern must be a string without a lookaround"));
-        }
-
-        Optional<List<String>> types = nodeTypes(obj);
-        if (types.isEmpty()) {
-            return Optional.of(
-                    new DialectViolation(
-                            path, "type must be a JSON Schema type or a list of them without a repeat"));
-        }
-        if (types.get().contains("object")
-                && !Boolean.FALSE.equals(obj.getBoolean("additionalProperties").orElse(null))) {
-            return Optional.of(
-                    new DialectViolation(
-                            path, "object schema must specify additionalProperties: false"));
-        }
-
-        // `properties` holds schema nodes whatever the node's `type` (or its absence).
         Optional<JsonValue.JsonObject> propsOpt = obj.getObject("properties");
         if (propsOpt.isPresent()) {
             String propsBase = childPointer(path, "properties");
@@ -382,6 +363,132 @@ public final class SchemaValidator {
         }
 
         return Optional.empty();
+    }
+
+    /** What the dialect refuses in a node's own keywords, without the schemas below it. */
+    private static Optional<String> nodeViolation(
+            JsonValue.JsonObject obj, boolean isRoot, Map<String, JsonValue> defs) {
+        if (isRoot && !"object".equals(obj.getString("type").orElse(null))) {
+            return Optional.of("the root must be an object schema with type 'object'");
+        }
+        List<String> keys =
+                byCodePoint(obj).keySet().stream()
+                        .filter(key -> !(isRoot && DIALECT_ROOT_KEYS.contains(key)))
+                        .toList();
+        JsonValue ref = obj.get("$ref");
+        if (ref != null) {
+            return keys.stream()
+                    .filter(key -> !key.equals("$ref"))
+                    .findFirst()
+                    .map(key -> "keyword '" + key + "' is not allowed beside $ref")
+                    .or(() -> refViolation(ref, defs));
+        }
+        JsonValue anyOf = obj.get("anyOf");
+        if (anyOf != null) {
+            boolean hasBranches = anyOf instanceof JsonValue.JsonArray(var branches) && !branches.isEmpty();
+            return keys.stream()
+                    .filter(key -> !key.equals("anyOf") && !ANNOTATIONS.contains(key))
+                    .findFirst()
+                    .map(key -> "keyword '" + key + "' is not allowed beside anyOf")
+                    .or(() -> refuseUnless(hasBranches, "anyOf must be a non-empty list of schemas"));
+        }
+        Optional<List<String>> named = nodeTypes(obj);
+        if (named.isEmpty()) {
+            return Optional.of("type must be a JSON Schema type or a list of them without a repeat");
+        }
+        List<String> types = named.get();
+        return keys.stream()
+                .filter(key -> !isDialectKeyword(types, key))
+                .findFirst()
+                .map(key -> "keyword '" + key + "' is not allowed here in cross-provider dialect")
+                .or(() -> refuseUnless(
+                        !types.isEmpty() || obj.containsKey("enum"),
+                        "a schema node must have a type, an enum, an anyOf or a $ref"))
+                .or(() -> valuesViolation(obj, types))
+                .or(() -> typedViolation(obj, types));
+    }
+
+    private static Optional<String> refuseUnless(boolean holds, String reason) {
+        return holds ? Optional.empty() : Optional.of(reason);
+    }
+
+    private static boolean isDialectKeyword(List<String> types, String key) {
+        return ANNOTATIONS.contains(key)
+                || key.equals("type")
+                || key.equals("enum")
+                || key.equals("const")
+                || types.stream().anyMatch(type -> DIALECT_TYPE_KEYS.getOrDefault(type, Set.of()).contains(key));
+    }
+
+    /** A {@code $ref} names a definition of the root, by a name every vendor finds. */
+    private static Optional<String> refViolation(JsonValue ref, Map<String, JsonValue> defs) {
+        Optional<String> text = ref.asString();
+        if (text.isEmpty()) {
+            return Optional.of("$ref must be a string");
+        }
+        String target = text.get();
+        Optional<String> prefix =
+                List.of(DEFS_PREFIX, DEFINITIONS_PREFIX).stream().filter(target::startsWith).findFirst();
+        if (prefix.isEmpty()) {
+            return Optional.of(
+                    "$ref '" + target + "' must name a definition of the root, as #/$defs/<name>");
+        }
+        if (!DEFINITION_NAME.matcher(target.substring(prefix.get().length())).matches()) {
+            return Optional.of(
+                    "the name in $ref '" + target
+                            + "' must have only ASCII letters, digits, '.', '_' and '-'");
+        }
+        return refuseUnless(defs.containsKey(target), "unresolved internal $ref '" + target + "'");
+    }
+
+    /** The values of {@code enum} and {@code const}, and the one type they have beside them. */
+    private static Optional<String> valuesViolation(JsonValue.JsonObject obj, List<String> types) {
+        JsonValue values = obj.get("enum");
+        JsonValue constant = obj.get("const");
+        if (values == null && constant == null) {
+            return Optional.empty();
+        }
+        if (obj.getArray("type").isPresent()) {
+            return Optional.of(
+                    "enum and const take one type beside them, not a list; use anyOf for a value that may be null");
+        }
+        if (values != null && !isPlainEnum(values, types)) {
+            return Optional.of(
+                    "enum must be a non-empty list of strings, numbers, booleans and null, each of the node's type");
+        }
+        return refuseUnless(
+                constant == null || !types.isEmpty() && isPlainValue(constant, types),
+                "const must be a string, number, boolean or null of the type beside it");
+    }
+
+    /** What an object, an array and a string must have, and the values of their keywords. */
+    private static Optional<String> typedViolation(JsonValue.JsonObject obj, List<String> types) {
+        boolean isObject = types.contains("object");
+        boolean isArray = types.contains("array");
+        if (isObject && isArray) {
+            return Optional.of("a type list must not hold both object and array");
+        }
+        if (isObject && !isStrictObject(obj)) {
+            return Optional.of(
+                    "object schema must have additionalProperties: false, properties, "
+                            + "and each of them once in required");
+        }
+        if (isArray && !obj.containsKey("items")) {
+            return Optional.of("array schema must have items");
+        }
+        if (obj.containsKey("minItems")
+                && obj.getLong("minItems").filter(n -> n == 0L || n == 1L).isEmpty()) {
+            return Optional.of("minItems must be 0 or 1 in cross-provider dialect");
+        }
+        JsonValue format = obj.get("format");
+        if (format != null && format.asString().filter(ALLOWED_FORMATS::contains).isEmpty()) {
+            return Optional.of("unsupported string format " + format);
+        }
+        JsonValue pattern = obj.get("pattern");
+        return refuseUnless(
+                pattern == null || isDialectPattern(pattern),
+                "pattern must be a string without a word boundary, a backreference, "
+                        + "a Unicode property and any (? but (?:");
     }
 
     /** The object's fields in code-point order of their names, the walk order of spec §5.2. */

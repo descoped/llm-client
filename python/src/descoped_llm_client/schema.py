@@ -17,6 +17,7 @@ from descoped_llm_client.types import (
     ToolUseBlock,
 )
 
+# The string formats OpenAI, Anthropic and Gemini all take.
 _ALLOWED_FORMATS: frozenset[str] = frozenset(
     {
         "date-time",
@@ -25,36 +26,10 @@ _ALLOWED_FORMATS: frozenset[str] = frozenset(
         "duration",
         "email",
         "hostname",
-        "uri",
         "ipv4",
         "ipv6",
         "uuid",
     }
-)
-
-_OPENAI_STRICT_FORMATS: frozenset[str] = frozenset(
-    {
-        "date-time",
-        "time",
-        "date",
-        "duration",
-        "email",
-        "hostname",
-        "ipv4",
-        "ipv6",
-        "uuid",
-    }
-)
-
-_DISALLOWED_DIALECT_KEYWORDS: tuple[str, ...] = (
-    "oneOf",
-    "minimum",
-    "maximum",
-    "exclusiveMinimum",
-    "exclusiveMaximum",
-    "multipleOf",
-    "maxItems",
-    "uniqueItems",
 )
 
 _VALID_SCHEMA_TYPES: frozenset[str] = frozenset(
@@ -64,6 +39,17 @@ _VALID_SCHEMA_TYPES: frozenset[str] = frozenset(
 # The keyword that holds a schema's definitions, and the containers `$ref` may point into.
 _DEFS = "$defs"
 _DEFINITION_CONTAINERS: tuple[str, ...] = (_DEFS, "definitions")
+
+_ANNOTATIONS: frozenset[str] = frozenset({"title", "description", "default", "examples"})
+# The keywords only the root of a dialect schema has, beside those of an object.
+_DIALECT_ROOT_KEYS: frozenset[str] = frozenset({*_DEFINITION_CONTAINERS, "$schema", "$id"})
+_DIALECT_ANY_KEYS: frozenset[str] = _ANNOTATIONS | {"type", "enum", "const"}
+# The keywords the dialect allows besides `_DIALECT_ANY_KEYS`, by the node's `type`.
+_DIALECT_TYPE_KEYS: dict[str, frozenset[str]] = {
+    "object": frozenset({"properties", "required", "additionalProperties"}),
+    "array": frozenset({"items", "minItems"}),
+    "string": frozenset({"minLength", "maxLength", "pattern", "format"}),
+}
 
 _OPENAI_ANY_KEYS: frozenset[str] = frozenset(
     {"type", "description", "enum", "const", "anyOf", "$ref", _DEFS}
@@ -76,7 +62,13 @@ _OPENAI_NUMBER_KEYS: frozenset[str] = frozenset(
 )
 # The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written.
 _OPENAI_MAX_OBJECT_LEVELS = 10
+# A definition name that OpenAI and Anthropic find as a `$ref` writes it.
+_DEFINITION_NAME = re.compile(r"[A-Za-z0-9._-]+")
+# What a `pattern` escapes, and a character class once its escapes are gone.
+_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+_CHARACTER_CLASS = re.compile(r"\[[^\]]*\]?")
 _LOOKAROUND = re.compile(r"\(\?<?[=!]")
+_SPECIAL_GROUP = re.compile(r"\(\?(?!:)")
 # The keywords OpenAI's strict subset allows besides `_OPENAI_ANY_KEYS`, by the node's `type`.
 _OPENAI_TYPE_KEYS: dict[str, frozenset[str]] = {
     "object": _OPENAI_OBJECT_KEYS,
@@ -200,42 +192,150 @@ def validate_dialect(schema: Any) -> None:
                 _walk_dialect(sub[name], d_path, defs)
 
 
-def _check_ref(ref_val: Any, path: str, defs: dict[str, Any]) -> None:
-    """`$ref` is a string naming one of the schema's own definitions."""
-    if not isinstance(ref_val, str):
-        raise _violation(path, "$ref must be a string")
-    if not ref_val.startswith("#/"):
-        raise _violation(path, f"external $ref '{ref_val}' is not allowed")
-    if ref_val not in defs:
-        raise _violation(path, f"unresolved internal $ref '{ref_val}'")
-
-
-def _check_format(fmt_val: Any, path: str) -> None:
-    """`format` is one of the string formats every provider supports."""
-    if not isinstance(fmt_val, str):
-        raise _violation(path, "format must be a string")
-    if fmt_val not in _ALLOWED_FORMATS:
-        raise _violation(path, f"unsupported string format '{fmt_val}'")
-
-
-def _check_min_items(min_items: Any, path: str) -> None:
-    """`minItems` is 0 or 1."""
-    if not isinstance(min_items, int) or isinstance(min_items, bool) or min_items not in (0, 1):
-        raise _violation(path, "minItems must be 0 or 1 in cross-provider dialect")
-
-
-def _check_type(node: Mapping[str, Any], path: str) -> None:
-    """`type` is one JSON Schema type or a list of them; an object closes its properties."""
+def _node_violation(node: Mapping[str, Any], is_root: bool, defs: dict[str, Any]) -> str | None:
+    """What the dialect refuses in a node's own keywords, without the schemas below it."""
+    if is_root and node.get("type") != "object":
+        return "the root must be an object schema with type 'object'"
+    keys = sorted(str(key) for key in node if not (is_root and key in _DIALECT_ROOT_KEYS))
+    if "$ref" in node:
+        beside = next((key for key in keys if key != "$ref"), None)
+        if beside is not None:
+            return f"keyword '{beside}' is not allowed beside $ref"
+        return _ref_violation(node["$ref"], defs)
+    if "anyOf" in node:
+        beside = next((key for key in keys if key != "anyOf" and key not in _ANNOTATIONS), None)
+        if beside is not None:
+            return f"keyword '{beside}' is not allowed beside anyOf"
+        branches = node["anyOf"]
+        if not isinstance(branches, list) or not branches:
+            return "anyOf must be a non-empty list of schemas"
+        return None
     types = _node_types(node)
     if types is None:
-        raise _violation(path, "type must be a JSON Schema type or a list of them without a repeat")
-    if "object" in types and node.get("additionalProperties") is not False:
-        raise _violation(path, "object schema must specify additionalProperties: false")
+        return "type must be a JSON Schema type or a list of them without a repeat"
+    allowed = _DIALECT_ANY_KEYS.union(*(_DIALECT_TYPE_KEYS.get(name, ()) for name in types))
+    other = next((key for key in keys if key not in allowed), None)
+    if other is not None:
+        return f"keyword '{other}' is not allowed here in cross-provider dialect"
+    if not types and "enum" not in node:
+        return "a schema node must have a type, an enum, an anyOf or a $ref"
+    return _values_violation(node, types) or _typed_violation(node, types)
 
 
-def _is_plain_pattern(pattern: Any) -> bool:
-    """Whether a `pattern` is a string without a lookaround, which no vendor takes."""
-    return isinstance(pattern, str) and _LOOKAROUND.search(pattern) is None
+def _ref_violation(target: Any, defs: dict[str, Any]) -> str | None:
+    """`$ref` names a definition of the root, by a name every vendor finds."""
+    if not isinstance(target, str):
+        return "$ref must be a string"
+    prefixes = (f"#/{container}/" for container in _DEFINITION_CONTAINERS)
+    prefix = next((prefix for prefix in prefixes if target.startswith(prefix)), None)
+    if prefix is None:
+        return f"$ref '{target}' must name a definition of the root, as #/$defs/<name>"
+    if _DEFINITION_NAME.fullmatch(target.removeprefix(prefix)) is None:
+        return f"the name in $ref '{target}' must have only ASCII letters, digits, '.', '_' and '-'"
+    return None if target in defs else f"unresolved internal $ref '{target}'"
+
+
+def _values_violation(node: Mapping[str, Any], types: list[str]) -> str | None:
+    """The values of `enum` and `const`, and the one type they have beside them."""
+    if "enum" not in node and "const" not in node:
+        return None
+    if isinstance(node.get("type"), list):
+        return (
+            "enum and const take one type beside them, not a list; "
+            "use anyOf for a value that may be null"
+        )
+    if "enum" in node and not _is_plain_enum(node["enum"], types):
+        return (
+            "enum must be a non-empty list of strings, numbers, booleans and null, "
+            "each of the node's type"
+        )
+    if "const" in node and not (types and _is_plain_value(node["const"], types)):
+        return "const must be a string, number, boolean or null of the type beside it"
+    return None
+
+
+def _typed_violation(node: Mapping[str, Any], types: list[str]) -> str | None:
+    """What an object, an array and a string must have, and the values of their keywords."""
+    if "object" in types and "array" in types:
+        return "a type list must not hold both object and array"
+    if "object" in types and not _is_strict_object(node):
+        return (
+            "object schema must have additionalProperties: false, properties, "
+            "and each of them once in required"
+        )
+    if "array" in types and "items" not in node:
+        return "array schema must have items"
+    if "minItems" in node and not _is_zero_or_one(node["minItems"]):
+        return "minItems must be 0 or 1 in cross-provider dialect"
+    fmt = node.get("format")
+    if "format" in node and not (isinstance(fmt, str) and fmt in _ALLOWED_FORMATS):
+        return f"unsupported string format {fmt!r}"
+    if "pattern" in node and not _is_dialect_pattern(node["pattern"]):
+        return (
+            "pattern must be a string without a word boundary, a backreference, "
+            "a Unicode property and any (? but (?:"
+        )
+    return None
+
+
+def _is_zero_or_one(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value in (0, 1)
+
+
+def _read_pattern(pattern: str) -> tuple[set[str], str]:
+    """The characters a `pattern` escapes, and the pattern with an `x` for each escape and
+    character class."""
+    escaped = set(_ESCAPE.findall(pattern))
+    return escaped, _CHARACTER_CLASS.sub("x", _ESCAPE.sub("x", pattern))
+
+
+def _is_strict_pattern(pattern: Any) -> bool:
+    """Whether OpenAI's strict mode takes a `pattern` (spec/v0.3.md §5.3)."""
+    if not isinstance(pattern, str):
+        return False
+    escaped, groups = _read_pattern(pattern)
+    return escaped.isdisjoint("bBk123456789") and _LOOKAROUND.search(groups) is None
+
+
+def _is_dialect_pattern(pattern: Any) -> bool:
+    """Whether OpenAI, Anthropic and Gemini all take a `pattern` (spec/v0.3.md §5.2)."""
+    if not _is_strict_pattern(pattern):
+        return False
+    escaped, groups = _read_pattern(pattern)
+    return escaped.isdisjoint("pP") and _SPECIAL_GROUP.search(groups) is None
+
+
+def _is_of_type(value: Any, name: str) -> bool:
+    """Whether a plain value is of a JSON Schema type; Python's `bool` is an `int`."""
+    match name:
+        case "string":
+            return isinstance(value, str)
+        case "boolean":
+            return isinstance(value, bool)
+        case "null":
+            return value is None
+        case "number":
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+        case "integer":
+            whole = value.is_integer() if isinstance(value, float) else isinstance(value, int)
+            return whole and not isinstance(value, bool)
+        case _:
+            return False
+
+
+def _is_plain_value(value: Any, types: list[str]) -> bool:
+    """Whether a value is no object or list, and of one of `types` if there are any."""
+    if isinstance(value, (Mapping, list)):
+        return False
+    return not types or any(_is_of_type(value, name) for name in types)
+
+
+def _is_plain_enum(values: Any, types: list[str]) -> bool:
+    return (
+        isinstance(values, list)
+        and bool(values)
+        and all(_is_plain_value(value, types) for value in values)
+    )
 
 
 def _walk_dialect(
@@ -246,21 +346,10 @@ def _walk_dialect(
     if not isinstance(node, Mapping):
         raise _violation(path, "schema node must be an object")
 
-    # The node's own keywords.
-    for kw in _DISALLOWED_DIALECT_KEYWORDS:
-        if kw in node:
-            raise _violation(path, f"keyword '{kw}' is not allowed in cross-provider dialect")
-    if "$ref" in node:
-        _check_ref(node["$ref"], path, defs)
-    if "format" in node:
-        _check_format(node["format"], path)
-    if "pattern" in node and not _is_plain_pattern(node["pattern"]):
-        raise _violation(path, "pattern must be a string without a lookaround")
-    if "minItems" in node:
-        _check_min_items(node["minItems"], path)
-    _check_type(node, path)
+    reason = _node_violation(node, path == "", defs)
+    if reason is not None:
+        raise _violation(path, reason)
 
-    # `properties` holds schema nodes whatever the node's `type` (or its absence).
     props = node.get("properties")
     if isinstance(props, Mapping):
         _walk_properties(props, path, defs)
@@ -325,12 +414,14 @@ def _is_strict_node(node: Any, definitions: Mapping[str, Any], level: int) -> bo
             return False
     allowed = _OPENAI_ANY_KEYS.union(*(_OPENAI_TYPE_KEYS.get(name, ()) for name in types))
     return all(
-        key in allowed and _is_strict_value(key, value, definitions, level)
+        key in allowed and _is_strict_value(key, value, types, definitions, level)
         for key, value in node.items()
     )
 
 
-def _is_strict_value(key: str, value: Any, definitions: Mapping[str, Any], level: int) -> bool:
+def _is_strict_value(
+    key: str, value: Any, types: list[str], definitions: Mapping[str, Any], level: int
+) -> bool:
     """Whether OpenAI's strict mode takes the value of a keyword; ``level`` counts the objects
     around it."""
 
@@ -339,15 +430,13 @@ def _is_strict_value(key: str, value: Any, definitions: Mapping[str, Any], level
 
     match key:
         case "enum":
-            return (
-                isinstance(value, list)
-                and bool(value)
-                and not any(isinstance(item, (Mapping, list)) for item in value)
-            )
+            return _is_plain_enum(value, types)
+        case "const":
+            return _is_plain_value(value, types)
         case "format":
-            return isinstance(value, str) and value in _OPENAI_STRICT_FORMATS
+            return isinstance(value, str) and value in _ALLOWED_FORMATS
         case "pattern":
-            return _is_plain_pattern(value)
+            return _is_strict_pattern(value)
         case "items":
             return _is_strict_node(value, definitions, level)
         case "anyOf":
@@ -381,7 +470,7 @@ def _is_strict_ref(target: Any, definitions: Mapping[str, Any]) -> bool:
         return False
     prefix, _, name = target.partition("#/$defs/")
     return target == "#" or (
-        not prefix and "/" not in name and "~" not in name and name in definitions
+        not prefix and _DEFINITION_NAME.fullmatch(name) is not None and name in definitions
     )
 
 

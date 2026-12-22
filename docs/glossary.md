@@ -76,8 +76,8 @@ question. See [Decisions](guide/decisions.md).
 ## Dialect
 
 The JSON Schema subset that OpenAI, Anthropic and Gemini all take. `validate_dialect` checks a schema against it when
-the caller asks; no call runs it. It requires `additionalProperties: false` on every object and rejects external or
-cyclic `$ref` links. See [Structured output](guide/structured-output.md).
+the caller asks; no call runs it. The subset is a closed list of keywords, and any other keyword is refused.
+See [Structured output](guide/structured-output.md).
 
 ## Egress
 

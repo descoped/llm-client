@@ -9,6 +9,7 @@ import {
   type ToolDefinition,
 } from "./types.js";
 
+/** The string formats OpenAI, Anthropic and Gemini all take. */
 const ALLOWED_FORMATS: ReadonlySet<string> = new Set([
   "date-time",
   "time",
@@ -16,34 +17,22 @@ const ALLOWED_FORMATS: ReadonlySet<string> = new Set([
   "duration",
   "email",
   "hostname",
-  "uri",
   "ipv4",
   "ipv6",
   "uuid",
 ]);
 
-const OPENAI_STRICT_FORMATS: ReadonlySet<string> = new Set([
-  "date-time",
-  "time",
-  "date",
-  "duration",
-  "email",
-  "hostname",
-  "ipv4",
-  "ipv6",
-  "uuid",
-]);
+const ANNOTATIONS: ReadonlySet<string> = new Set(["title", "description", "default", "examples"]);
 
-const DISALLOWED_DIALECT_KEYWORDS: readonly string[] = [
-  "oneOf",
-  "minimum",
-  "maximum",
-  "exclusiveMinimum",
-  "exclusiveMaximum",
-  "multipleOf",
-  "maxItems",
-  "uniqueItems",
-];
+/** The keywords only the root of a dialect schema has, beside those of an object. */
+const DIALECT_ROOT_KEYS: ReadonlySet<string> = new Set(["$defs", "definitions", "$schema", "$id"]);
+
+/** The keywords a dialect node of each type has, beside `type`, `enum`, `const` and the annotations. */
+const DIALECT_TYPED_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["object", new Set(["properties", "required", "additionalProperties"])],
+  ["array", new Set(["items", "minItems"])],
+  ["string", new Set(["minLength", "maxLength", "pattern", "format"])],
+]);
 
 const ALLOWED_SCHEMA_TYPES: ReadonlySet<string> = new Set([
   "object",
@@ -150,24 +139,10 @@ function walkDialect(
     throw new SchemaDialectError({ path, reason: "schema node must be an object" });
   }
 
-  for (const kw of DISALLOWED_DIALECT_KEYWORDS) {
-    if (Object.hasOwn(node, kw)) {
-      throw new SchemaDialectError({
-        path,
-        reason: `keyword '${kw}' is not allowed in cross-provider dialect`,
-      });
-    }
+  const reason = nodeViolation(node, path === "", defs);
+  if (reason !== undefined) {
+    throw new SchemaDialectError({ path, reason });
   }
-  checkRef(node, path, defs);
-  checkFormat(node, path);
-  checkPattern(node, path);
-  if (Object.hasOwn(node, "minItems") && node["minItems"] !== 0 && node["minItems"] !== 1) {
-    throw new SchemaDialectError({
-      path,
-      reason: "minItems must be 0 or 1 in cross-provider dialect",
-    });
-  }
-  checkType(node, path);
 
   walkProperties(node, path, defs);
   if (Object.hasOwn(node, "items")) {
@@ -185,68 +160,156 @@ function walkDialect(
   }
 }
 
-/** A `$ref` is a string naming a definition of this schema (`#/...`, resolved). */
-function checkRef(node: SchemaNode, path: string, defs: ReadonlyMap<string, unknown>): void {
-  if (!Object.hasOwn(node, "$ref")) {
-    return;
+/** What the dialect refuses in a node's own keywords, without the schemas below it. */
+function nodeViolation(
+  node: SchemaNode,
+  isRoot: boolean,
+  defs: ReadonlyMap<string, unknown>,
+): string | undefined {
+  if (isRoot && node["type"] !== "object") {
+    return "the root must be an object schema with type 'object'";
   }
-  const r = node["$ref"];
-  if (typeof r !== "string") {
-    throw new SchemaDialectError({ path, reason: "$ref must be a string" });
+  const keys = Object.keys(node)
+    .filter((key) => !(isRoot && DIALECT_ROOT_KEYS.has(key)))
+    .sort(compareCodePoints);
+  if (Object.hasOwn(node, "$ref")) {
+    const beside = keys.find((key) => key !== "$ref");
+    return beside === undefined
+      ? refViolation(node["$ref"], defs)
+      : `keyword '${beside}' is not allowed beside $ref`;
   }
-  if (!r.startsWith("#/")) {
-    throw new SchemaDialectError({ path, reason: `external $ref '${r}' is not allowed` });
+  if (Object.hasOwn(node, "anyOf")) {
+    const beside = keys.find((key) => key !== "anyOf" && !ANNOTATIONS.has(key));
+    if (beside !== undefined) {
+      return `keyword '${beside}' is not allowed beside anyOf`;
+    }
+    const branches = node["anyOf"];
+    return Array.isArray(branches) && branches.length > 0
+      ? undefined
+      : "anyOf must be a non-empty list of schemas";
   }
-  if (!defs.has(r)) {
-    throw new SchemaDialectError({ path, reason: `unresolved internal $ref '${r}'` });
-  }
-}
-
-/** A `format` is one of the supported string formats. */
-function checkFormat(node: SchemaNode, path: string): void {
-  if (!Object.hasOwn(node, "format")) {
-    return;
-  }
-  const fmt = node["format"];
-  if (typeof fmt !== "string") {
-    throw new SchemaDialectError({ path, reason: "format must be a string" });
-  }
-  if (!ALLOWED_FORMATS.has(fmt)) {
-    throw new SchemaDialectError({ path, reason: `unsupported string format '${fmt}'` });
-  }
-}
-
-/** A `pattern` is a string without a lookaround, which no vendor takes. */
-function checkPattern(node: SchemaNode, path: string): void {
-  if (Object.hasOwn(node, "pattern") && !isPlainPattern(node["pattern"])) {
-    throw new SchemaDialectError({ path, reason: "pattern must be a string without a lookaround" });
-  }
-}
-
-function isPlainPattern(pattern: unknown): boolean {
-  return typeof pattern === "string" && !LOOKAROUND.test(pattern);
-}
-
-/** A `type` is one of the allowed types or a list of them, and an object type closes with `additionalProperties: false`. */
-function checkType(node: SchemaNode, path: string): void {
   const types = nodeTypes(node);
   if (types === undefined) {
-    throw new SchemaDialectError({
-      path,
-      reason: "type must be a JSON Schema type or a list of them without a repeat",
-    });
+    return "type must be a JSON Schema type or a list of them without a repeat";
   }
-  if (types.includes("object") && node["additionalProperties"] !== false) {
-    throw new SchemaDialectError({
-      path,
-      reason: "object schema must specify additionalProperties: false",
-    });
+  const other = keys.find((key) => !isDialectKeyword(types, key));
+  if (other !== undefined) {
+    return `keyword '${other}' is not allowed here in cross-provider dialect`;
   }
+  if (types.length === 0 && !Object.hasOwn(node, "enum")) {
+    return "a schema node must have a type, an enum, an anyOf or a $ref";
+  }
+  return valuesViolation(node, types) ?? typedViolation(node, types);
 }
 
-/**
- * Walks the schemas of `properties`, whatever the node's `type` (or its absence).
- */
+function isDialectKeyword(types: readonly string[], key: string): boolean {
+  return (
+    ANNOTATIONS.has(key) ||
+    key === "type" ||
+    key === "enum" ||
+    key === "const" ||
+    types.some((type) => DIALECT_TYPED_KEYS.get(type)?.has(key) === true)
+  );
+}
+
+/** A `$ref` names a definition of the root, by a name every vendor finds. */
+function refViolation(target: unknown, defs: ReadonlyMap<string, unknown>): string | undefined {
+  if (typeof target !== "string") {
+    return "$ref must be a string";
+  }
+  const name = /^#\/(?:\$defs|definitions)\/(.*)$/s.exec(target)?.[1];
+  if (name === undefined) {
+    return `$ref '${target}' must name a definition of the root, as #/$defs/<name>`;
+  }
+  if (!DEFINITION_NAME.test(name)) {
+    return `the name in $ref '${target}' must have only ASCII letters, digits, '.', '_' and '-'`;
+  }
+  return defs.has(target) ? undefined : `unresolved internal $ref '${target}'`;
+}
+
+/** The values of `enum` and `const`, and the one type they have beside them. */
+function valuesViolation(node: SchemaNode, types: readonly string[]): string | undefined {
+  if (!Object.hasOwn(node, "enum") && !Object.hasOwn(node, "const")) {
+    return undefined;
+  }
+  if (Array.isArray(node["type"])) {
+    return "enum and const take one type beside them, not a list; use anyOf for a value that may be null";
+  }
+  if (Object.hasOwn(node, "enum") && !isPlainEnum(node["enum"], types)) {
+    return "enum must be a non-empty list of strings, numbers, booleans and null, each of the node's type";
+  }
+  if (Object.hasOwn(node, "const") && !(types.length > 0 && isPlainValue(node["const"], types))) {
+    return "const must be a string, number, boolean or null of the type beside it";
+  }
+  return undefined;
+}
+
+/** What an object, an array and a string must have, and the values of their keywords. */
+function typedViolation(node: SchemaNode, types: readonly string[]): string | undefined {
+  if (types.includes("object") && types.includes("array")) {
+    return "a type list must not hold both object and array";
+  }
+  if (types.includes("object") && !isStrictObject(node)) {
+    return "object schema must have additionalProperties: false, properties, and each of them once in required";
+  }
+  if (types.includes("array") && !Object.hasOwn(node, "items")) {
+    return "array schema must have items";
+  }
+  if (Object.hasOwn(node, "minItems") && node["minItems"] !== 0 && node["minItems"] !== 1) {
+    return "minItems must be 0 or 1 in cross-provider dialect";
+  }
+  const format = node["format"];
+  if (Object.hasOwn(node, "format") && !(typeof format === "string" && ALLOWED_FORMATS.has(format))) {
+    return `unsupported string format ${JSON.stringify(format)}`;
+  }
+  if (Object.hasOwn(node, "pattern") && !isDialectPattern(node["pattern"])) {
+    return "pattern must be a string without a word boundary, a backreference, a Unicode property and any (? but (?:";
+  }
+  return undefined;
+}
+
+/** The characters a `pattern` escapes, and the pattern with an `x` for each escape and character class. */
+function readPattern(pattern: string): { readonly escaped: string; readonly groups: string } {
+  const escaped = [...pattern.matchAll(/\\(.)/gs)].map((match) => match[1]).join("");
+  return { escaped, groups: pattern.replace(/\\./gs, "x").replace(/\[[^\]]*\]?/g, "x") };
+}
+
+/** Whether OpenAI's strict mode takes a `pattern` (`spec/v0.3.md` §5.3). */
+function isStrictPattern(pattern: unknown): boolean {
+  if (typeof pattern !== "string") {
+    return false;
+  }
+  const { escaped, groups } = readPattern(pattern);
+  return !/[bBk1-9]/.test(escaped) && !/\(\?<?[=!]/.test(groups);
+}
+
+/** Whether OpenAI, Anthropic and Gemini all take a `pattern` (`spec/v0.3.md` §5.2). */
+function isDialectPattern(pattern: unknown): boolean {
+  if (typeof pattern !== "string" || !isStrictPattern(pattern)) {
+    return false;
+  }
+  const { escaped, groups } = readPattern(pattern);
+  return !/[pP]/.test(escaped) && !/\(\?(?!:)/.test(groups);
+}
+
+/** Whether a value is a string, number, boolean or `null`, and of one of `types` if there are any. */
+function isPlainValue(value: unknown, types: readonly string[]): boolean {
+  if (value !== null && typeof value === "object") {
+    return false;
+  }
+  return (
+    types.length === 0 ||
+    types.some((type) =>
+      type === "null" ? value === null : type === "integer" ? Number.isInteger(value) : typeof value === type,
+    )
+  );
+}
+
+function isPlainEnum(values: unknown, types: readonly string[]): boolean {
+  return Array.isArray(values) && values.length > 0 && values.every((value) => isPlainValue(value, types));
+}
+
+/** Walks the schemas of `properties`. */
 function walkProperties(
   node: SchemaNode,
   path: string,
@@ -338,7 +401,8 @@ const OPENAI_TYPED_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 
 /** The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written. */
 const OPENAI_MAX_OBJECT_LEVELS = 10;
-const LOOKAROUND = /\(\?<?[=!]/;
+/** A definition name that OpenAI and Anthropic find as a `$ref` writes it. */
+const DEFINITION_NAME = /^[A-Za-z0-9._-]+$/;
 
 /** The types a node names, none when it has no `type`; `undefined` for a `type` that is not one. */
 function nodeTypes(node: SchemaNode): readonly string[] | undefined {
@@ -376,20 +440,28 @@ function isStrictNode(node: unknown, definitions: SchemaNode, level: number): bo
   return Object.entries(node).every(
     ([key, value]) =>
       (OPENAI_ANY_KEYS.has(key) || types.some((type) => OPENAI_TYPED_KEYS.get(type)?.has(key) === true)) &&
-      isStrictValue(key, value, definitions, own),
+      isStrictValue(key, value, types, definitions, own),
   );
 }
 
 /** Whether OpenAI's strict mode takes the value of a keyword; `level` counts the objects around it. */
-function isStrictValue(key: string, value: unknown, definitions: SchemaNode, level: number): boolean {
+function isStrictValue(
+  key: string,
+  value: unknown,
+  types: readonly string[],
+  definitions: SchemaNode,
+  level: number,
+): boolean {
   const strictAt = (at: number) => (node: unknown) => isStrictNode(node, definitions, at);
   switch (key) {
     case "enum":
-      return Array.isArray(value) && value.length > 0 && value.every((v) => v === null || typeof v !== "object");
+      return isPlainEnum(value, types);
+    case "const":
+      return isPlainValue(value, types);
     case "format":
-      return typeof value === "string" && OPENAI_STRICT_FORMATS.has(value);
+      return typeof value === "string" && ALLOWED_FORMATS.has(value);
     case "pattern":
-      return isPlainPattern(value);
+      return isStrictPattern(value);
     case "items":
       return isStrictNode(value, definitions, level);
     case "anyOf":
@@ -427,7 +499,7 @@ function isStrictRef(target: unknown, definitions: SchemaNode): boolean {
     return false;
   }
   const name = target.startsWith("#/$defs/") ? target.slice("#/$defs/".length) : undefined;
-  return target === "#" || (name !== undefined && !/[/~]/.test(name) && Object.hasOwn(definitions, name));
+  return target === "#" || (name !== undefined && DEFINITION_NAME.test(name) && Object.hasOwn(definitions, name));
 }
 
 /** OpenAI strict function tool schema predicate (`spec/v0.3.md` §5.3). */

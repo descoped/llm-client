@@ -459,7 +459,7 @@ try (var provider = LlmProviders.openai(
 Output recorded against the local loopback test server (`tck/server`) using a scripted OpenAI response.
 
 ```text
-outside the dialect: /properties/temp_c keyword 'minimum' is not allowed in cross-provider dialect
+outside the dialect: /properties/temp_c keyword 'minimum' is not allowed here in cross-provider dialect
 {"city":"Oslo","temp_c":12}
 ```
 

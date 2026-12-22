@@ -551,96 +551,6 @@
       "expected": { "ok": false, "path": "/properties/tags" }
     },
     {
-      "id": "vectors/schema/dialect-valid-25-optional-properties",
-      "description": "The number of optional properties is not limited: Anthropic takes 24 for some of its models only",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [],
-        "properties": {
-          "p01": {
-            "type": "string"
-          },
-          "p02": {
-            "type": "string"
-          },
-          "p03": {
-            "type": "string"
-          },
-          "p04": {
-            "type": "string"
-          },
-          "p05": {
-            "type": "string"
-          },
-          "p06": {
-            "type": "string"
-          },
-          "p07": {
-            "type": "string"
-          },
-          "p08": {
-            "type": "string"
-          },
-          "p09": {
-            "type": "string"
-          },
-          "p10": {
-            "type": "string"
-          },
-          "p11": {
-            "type": "string"
-          },
-          "p12": {
-            "type": "string"
-          },
-          "p13": {
-            "type": "string"
-          },
-          "p14": {
-            "type": "string"
-          },
-          "p15": {
-            "type": "string"
-          },
-          "p16": {
-            "type": "string"
-          },
-          "p17": {
-            "type": "string"
-          },
-          "p18": {
-            "type": "string"
-          },
-          "p19": {
-            "type": "string"
-          },
-          "p20": {
-            "type": "string"
-          },
-          "p21": {
-            "type": "string"
-          },
-          "p22": {
-            "type": "string"
-          },
-          "p23": {
-            "type": "string"
-          },
-          "p24": {
-            "type": "string"
-          },
-          "p25": {
-            "type": "string"
-          }
-        }
-      },
-      "expected": {
-        "ok": true
-      }
-    },
-    {
       "id": "vectors/schema/dialect-valid-17-any-of-properties",
       "description": "The number of properties with an anyOf is not limited: Anthropic takes 16 for some of its models only",
       "operation": "validate_dialect",
@@ -842,38 +752,6 @@
       "expected": {
         "ok": true
       }
-    },
-    {
-      "id": "vectors/schema/dialect-err-disallowed-keyword-under-untyped-properties",
-      "description": "properties of a node without type are walked: a disallowed keyword there fails at exact JSON pointer",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["item"],
-        "properties": {
-          "item": {
-            "additionalProperties": false,
-            "required": ["qty"],
-            "properties": { "qty": { "type": "integer", "minimum": 0 } }
-          }
-        }
-      },
-      "expected": { "ok": false, "path": "/properties/item/properties/qty" }
-    },
-    {
-      "id": "vectors/schema/dialect-err-open-object-under-untyped-properties",
-      "description": "properties of a node without type are walked: a type object schema there without additionalProperties: false fails at exact JSON pointer",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["a"],
-        "properties": {
-          "a": { "required": ["b"], "properties": { "b": { "type": "object" } } }
-        }
-      },
-      "expected": { "ok": false, "path": "/properties/a/properties/b" }
     },
     {
       "id": "vectors/schema/dialect-err-first-violation-in-property-name-order",
@@ -1239,39 +1117,6 @@
       }
     },
     {
-      "id": "vectors/schema/dialect-err-items-before-any-of",
-      "description": "A node's items are walked before its anyOf branches",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "tags"
-        ],
-        "properties": {
-          "tags": {
-            "items": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "anyOf": [
-              {
-                "type": "array",
-                "maxItems": 3
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "expected": {
-        "ok": false,
-        "path": "/properties/tags/items"
-      }
-    },
-    {
       "id": "vectors/schema/dialect-err-any-of-branch-pointer",
       "description": "A violation in an anyOf branch is reported at the pointer of the branch, the first in array order",
       "operation": "validate_dialect",
@@ -1324,31 +1169,6 @@
       "expected": {
         "ok": false,
         "path": "/properties/km~1h ~0max"
-      }
-    },
-    {
-      "id": "vectors/schema/dialect-valid-ref-escaped-pointer",
-      "description": "A $ref to a definition whose name holds a / resolves through the escaped pointer (RFC 6901 section 4)",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "speed"
-        ],
-        "properties": {
-          "speed": {
-            "$ref": "#/$defs/km~1h"
-          }
-        },
-        "$defs": {
-          "km/h": {
-            "type": "integer"
-          }
-        }
-      },
-      "expected": {
-        "ok": true
       }
     },
     {
@@ -1489,57 +1309,23 @@
           "duration",
           "email",
           "hostname",
-          "uri",
           "ipv4",
           "ipv6",
           "uuid"
         ],
         "properties": {
-          "date_time": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "time": {
-            "type": "string",
-            "format": "time"
-          },
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "duration": {
-            "type": "string",
-            "format": "duration"
-          },
-          "email": {
-            "type": "string",
-            "format": "email"
-          },
-          "hostname": {
-            "type": "string",
-            "format": "hostname"
-          },
-          "uri": {
-            "type": "string",
-            "format": "uri"
-          },
-          "ipv4": {
-            "type": "string",
-            "format": "ipv4"
-          },
-          "ipv6": {
-            "type": "string",
-            "format": "ipv6"
-          },
-          "uuid": {
-            "type": "string",
-            "format": "uuid"
-          }
+          "date_time": { "type": "string", "format": "date-time" },
+          "time": { "type": "string", "format": "time" },
+          "date": { "type": "string", "format": "date" },
+          "duration": { "type": "string", "format": "duration" },
+          "email": { "type": "string", "format": "email" },
+          "hostname": { "type": "string", "format": "hostname" },
+          "ipv4": { "type": "string", "format": "ipv4" },
+          "ipv6": { "type": "string", "format": "ipv6" },
+          "uuid": { "type": "string", "format": "uuid" }
         }
       },
-      "expected": {
-        "ok": true
-      }
+      "expected": { "ok": true }
     },
     {
       "id": "vectors/schema/dialect-valid-annotations-and-values",
@@ -1548,79 +1334,20 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "kind",
-          "unit",
-          "note",
-          "any",
-          "some"
-        ],
+        "required": ["kind", "unit", "note", "any", "some"],
         "properties": {
-          "kind": {
-            "const": "order"
-          },
-          "unit": {
-            "type": "string",
-            "enum": [
-              "kg",
-              "lb"
-            ],
-            "default": "kg"
-          },
+          "kind": { "type": "string", "const": "order" },
+          "unit": { "type": "string", "enum": ["kg", "lb"], "default": "kg" },
           "note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
             "title": "Note",
             "description": "Free text"
           },
-          "any": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 0
-          },
-          "some": {
-            "type": "array",
-            "items": {
-              "type": "boolean"
-            },
-            "minItems": 1
-          }
+          "any": { "type": "array", "items": { "type": "string" }, "minItems": 0 },
+          "some": { "type": "array", "items": { "type": "boolean" }, "minItems": 1 }
         }
       },
-      "expected": {
-        "ok": true
-      }
-    },
-    {
-      "id": "vectors/schema/dialect-valid-unlisted-keyword",
-      "description": "A keyword in neither list is left to the vendor",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "city"
-        ],
-        "properties": {
-          "city": {
-            "type": "string",
-            "examples": [
-              "Oslo"
-            ]
-          }
-        }
-      },
-      "expected": {
-        "ok": true
-      }
+      "expected": { "ok": true }
     },
     {
       "id": "vectors/schema/dialect-valid-properties-named-like-keywords",
@@ -1724,6 +1451,603 @@
         "ok": false,
         "path": "/properties/value"
       }
+    },
+    {
+      "id": "vectors/schema/dialect-err-node-without-type",
+      "description": "A node that has properties and no type does not say what it holds",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item"],
+        "properties": {
+          "item": {
+            "additionalProperties": false,
+            "required": ["qty"],
+            "properties": { "qty": { "type": "integer" } }
+          }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/item" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-node-of-annotations",
+      "description": "A node with a description and nothing else does not say what it holds",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["note"],
+        "properties": { "note": { "description": "Free text" } }
+      },
+      "expected": { "ok": false, "path": "/properties/note" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-root-array",
+      "description": "The root is an object schema",
+      "operation": "validate_dialect",
+      "schema": { "type": "array", "items": { "type": "string" } },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-root-any-of",
+      "description": "The root is an object schema and not a choice of them",
+      "operation": "validate_dialect",
+      "schema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["city"],
+            "properties": { "city": { "type": "string" } }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["country"],
+            "properties": { "country": { "type": "string" } }
+          }
+        ]
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-root-schema-and-id",
+      "description": "The root may name its JSON Schema version and itself",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string" } },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.com/city"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-err-defs-below-the-root",
+      "description": "Definitions stand at the root only",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["home"],
+        "properties": {
+          "home": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["city"],
+            "properties": { "city": { "$ref": "#/$defs/City" } },
+            "$defs": { "City": { "type": "string" } }
+          }
+        },
+        "$defs": { "City": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "/properties/home" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-type-list-object-and-array",
+      "description": "A type list does not hold both object and array",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value"],
+        "properties": {
+          "value": {
+            "type": ["object", "array"],
+            "additionalProperties": false,
+            "required": [],
+            "properties": {},
+            "items": { "type": "string" }
+          }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/value" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-enum-beside-type-list",
+      "description": "Claude refuses an enum whose type is a list, the form OpenAI documents for a choice that may be missing",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format"],
+        "properties": {
+          "format": { "type": ["string", "null"], "enum": ["4k_uhd", "bluray", "dvd", null] }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/format" }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-nullable-choice",
+      "description": "A choice that may be missing is an anyOf of the enum and null",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format"],
+        "properties": {
+          "format": {
+            "anyOf": [{ "type": "string", "enum": ["4k_uhd", "bluray", "dvd"] }, { "type": "null" }],
+            "description": "The disc format"
+          }
+        }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-err-enum-value-of-other-type",
+      "description": "Every value of an enum is of the type beside it",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rating"],
+        "properties": { "rating": { "type": "string", "enum": [1, 2, 3] } }
+      },
+      "expected": { "ok": false, "path": "/properties/rating" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-enum-fraction-in-integer",
+      "description": "A number with a fraction is no integer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rating"],
+        "properties": { "rating": { "type": "integer", "enum": [1, 1.5] } }
+      },
+      "expected": { "ok": false, "path": "/properties/rating" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-enum-empty",
+      "description": "An enum has at least one value",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit"],
+        "properties": { "unit": { "type": "string", "enum": [] } }
+      },
+      "expected": { "ok": false, "path": "/properties/unit" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-enum-of-objects",
+      "description": "The values of an enum are no objects or lists",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit"],
+        "properties": { "unit": { "enum": [{ "name": "kg" }] } }
+      },
+      "expected": { "ok": false, "path": "/properties/unit" }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-enum-values",
+      "description": "An enum holds strings, numbers, booleans and null, and needs no type",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["level"],
+        "properties": { "level": { "enum": ["low", 2, 2.5, true, null] } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-enum-numbers",
+      "description": "An integer is also a number",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rate"],
+        "properties": { "rate": { "type": "number", "enum": [1, 2.5] } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-err-const-without-type",
+      "description": "OpenAI refuses a const without a type",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": { "kind": { "const": "order" } }
+      },
+      "expected": { "ok": false, "path": "/properties/kind" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-const-value-of-other-type",
+      "description": "A const is of the type beside it",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": { "kind": { "type": "string", "const": 1 } }
+      },
+      "expected": { "ok": false, "path": "/properties/kind" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-const-beside-type-list",
+      "description": "A const has one type beside it",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": { "kind": { "type": ["string", "null"], "const": "order" } }
+      },
+      "expected": { "ok": false, "path": "/properties/kind" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-type-beside-any-of",
+      "description": "Claude refuses a type beside anyOf",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit"],
+        "properties": {
+          "unit": {
+            "type": "string",
+            "anyOf": [{ "type": "string", "enum": ["kg"] }, { "type": "string", "enum": ["lb"] }]
+          }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/unit" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-any-of-empty",
+      "description": "An anyOf has at least one schema",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit"],
+        "properties": { "unit": { "anyOf": [] } }
+      },
+      "expected": { "ok": false, "path": "/properties/unit" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-ref-with-description",
+      "description": "OpenAI refuses a keyword beside $ref, a description too",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["home"],
+        "properties": {
+          "home": { "$ref": "#/$defs/City", "description": "Where the person lives" }
+        },
+        "$defs": { "City": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "/properties/home" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-ref-escaped-name",
+      "description": "A definition whose name needs an escape is not found by OpenAI and Claude",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["speed"],
+        "properties": { "speed": { "$ref": "#/$defs/km~1h" } },
+        "$defs": { "km/h": { "type": "integer" } }
+      },
+      "expected": { "ok": false, "path": "/properties/speed" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-ref-name-with-space",
+      "description": "OpenAI refuses a $ref with a space",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["home"],
+        "properties": { "home": { "$ref": "#/$defs/Home address" } },
+        "$defs": { "Home address": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "/properties/home" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-optional-property",
+      "description": "OpenAI refuses a property that required does not list",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string" }, "note": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-required-unknown-property",
+      "description": "required lists nothing but the properties",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city", "country"],
+        "properties": { "city": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-required-repeated",
+      "description": "required lists a property once",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city", "city"],
+        "properties": { "city": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-object-without-properties",
+      "description": "OpenAI refuses an object without properties",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta"],
+        "properties": { "meta": { "type": "object", "additionalProperties": false } }
+      },
+      "expected": { "ok": false, "path": "/properties/meta" }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-empty-properties",
+      "description": "An object with no properties may omit required",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta"],
+        "properties": {
+          "meta": { "type": "object", "additionalProperties": false, "properties": {} }
+        }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-err-array-without-items",
+      "description": "OpenAI refuses an array without items",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tags"],
+        "properties": { "tags": { "type": "array" } }
+      },
+      "expected": { "ok": false, "path": "/properties/tags" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-format-uri",
+      "description": "OpenAI refuses the format uri",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["link"],
+        "properties": { "link": { "type": "string", "format": "uri" } }
+      },
+      "expected": { "ok": false, "path": "/properties/link" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-keyword-all-of",
+      "description": "OpenAI refuses allOf",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["home"],
+        "properties": { "home": { "allOf": [{ "$ref": "#/$defs/City" }] } },
+        "$defs": { "City": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "/properties/home" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-keyword-not",
+      "description": "OpenAI and Claude refuse not",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit"],
+        "properties": { "unit": { "type": "string", "not": { "enum": ["st"] } } }
+      },
+      "expected": { "ok": false, "path": "/properties/unit" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-keyword-pattern-properties",
+      "description": "Claude refuses patternProperties",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["labels"],
+        "properties": {
+          "labels": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {},
+            "patternProperties": { "^x-": { "type": "string" } }
+          }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/labels" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-keyword-nullable",
+      "description": "A keyword that JSON Schema does not have is refused by Claude later than 5.5",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string", "nullable": true } }
+      },
+      "expected": { "ok": false, "path": "/properties/city" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-keyword-of-another-type",
+      "description": "A keyword stands with a type it is for",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["count"],
+        "properties": { "count": { "type": "integer", "minLength": 1 } }
+      },
+      "expected": { "ok": false, "path": "/properties/count" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-pattern-word-boundary",
+      "description": "OpenAI and Claude refuse a word boundary",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word"],
+        "properties": { "word": { "type": "string", "pattern": "\\bcat\\b" } }
+      },
+      "expected": { "ok": false, "path": "/properties/word" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-pattern-backreference",
+      "description": "OpenAI and Claude refuse a backreference",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word"],
+        "properties": { "word": { "type": "string", "pattern": "^([a-z])\\1$" } }
+      },
+      "expected": { "ok": false, "path": "/properties/word" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-pattern-named-group",
+      "description": "Claude refuses a named group",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["year"],
+        "properties": { "year": { "type": "string", "pattern": "^(?<year>\\d{4})$" } }
+      },
+      "expected": { "ok": false, "path": "/properties/year" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-pattern-flags",
+      "description": "Claude refuses flags in a pattern",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit"],
+        "properties": { "unit": { "type": "string", "pattern": "(?i)^kg$" } }
+      },
+      "expected": { "ok": false, "path": "/properties/unit" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-pattern-unicode-property",
+      "description": "Claude refuses a Unicode property",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "pattern": "^\\p{L}+$" } }
+      },
+      "expected": { "ok": false, "path": "/properties/name" }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-pattern-escaped-parenthesis",
+      "description": "An escaped parenthesis starts no group",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["phone"],
+        "properties": { "phone": { "type": "string", "pattern": "^\\(?\\d{3}\\)? \\d{4}$" } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-pattern-group",
+      "description": "A group without a name may be a non-capturing one",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit"],
+        "properties": { "unit": { "type": "string", "pattern": "^(?:kg|lb)$" } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-pattern-parenthesis-in-class",
+      "description": "A parenthesis in a character class starts no group",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mark"],
+        "properties": { "mark": { "type": "string", "pattern": "^[(?!)]$" } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-pattern-escaped-backslash",
+      "description": "A backslash that is escaped escapes nothing",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": { "path": { "type": "string", "pattern": "^c:\\\\bin$" } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-examples",
+      "description": "examples is an annotation",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": { "city": { "type": "string", "examples": ["Oslo"] } }
+      },
+      "expected": { "ok": true }
     },
     {
       "id": "vectors/schema/openai-strict-conformant-true",
@@ -2986,6 +3310,79 @@
       "expected": {
         "strict": false
       }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-pattern-word-boundary",
+      "description": "OpenAI answers a strict tool whose pattern has a word boundary with a 500",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word"],
+        "properties": { "word": { "type": "string", "pattern": "\\bcat\\b" } }
+      },
+      "expected": { "strict": false }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-pattern-backreference",
+      "description": "OpenAI answers a strict tool whose pattern has a backreference with a 500",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word"],
+        "properties": { "word": { "type": "string", "pattern": "^([a-z])\\1$" } }
+      },
+      "expected": { "strict": false }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-true-pattern-named-group",
+      "description": "OpenAI takes a named group",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["year"],
+        "properties": { "year": { "type": "string", "pattern": "^(?<year>\\d{4})$" } }
+      },
+      "expected": { "strict": true }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-enum-value-of-other-type",
+      "description": "Every value of an enum is of a type beside it",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rating"],
+        "properties": { "rating": { "type": "string", "enum": [1, 2, 3] } }
+      },
+      "expected": { "strict": false }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-const-value-of-other-type",
+      "description": "A const is of a type beside it",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": { "kind": { "type": "string", "const": 1 } }
+      },
+      "expected": { "strict": false }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-ref-name-with-space",
+      "description": "OpenAI refuses a $ref with a space",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["home"],
+        "properties": { "home": { "$ref": "#/$defs/Home address" } },
+        "$defs": { "Home address": { "type": "string" } }
+      },
+      "expected": { "strict": false }
     },
     {
       "id": "vectors/schema/coerce-via-tool-use-roundtrip",
