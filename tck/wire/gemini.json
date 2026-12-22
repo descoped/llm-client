@@ -6200,6 +6200,138 @@
       }
     },
     {
+      "id": "wire/gemini/json-schema-outside-the-dialect",
+      "description": "A json_schema outside the common dialect (minimum, maximum) goes out as the caller wrote it",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Rate the film Alien from 1 to 5."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "rating",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rating": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              }
+            },
+            "required": [
+              "rating"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Rate the film Alien from 1 to 5."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024,
+                "responseMimeType": "application/json",
+                "responseJsonSchema": {
+                  "type": "object",
+                  "properties": {
+                    "rating": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 5
+                    }
+                  },
+                  "required": [
+                    "rating"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "{\"rating\":5}"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 50,
+                "candidatesTokenCount": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"rating\":5}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
       "id": "wire/gemini/finish-reason-max-tokens",
       "description": "finishReason MAX_TOKENS maps to max_tokens",
       "mode": "unary",

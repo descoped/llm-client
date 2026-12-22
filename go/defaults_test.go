@@ -11,7 +11,7 @@ import (
 
 // What the chat of each kind advertises when the caller says nothing (spec §2.5).
 func TestEveryKindAdvertisesItsOwnCapabilities(t *testing.T) {
-	every := "streaming tool_use structured_outputs multi_turn_reasoning"
+	every := "streaming tool_use structured_outputs"
 	for kind, more := range map[ProviderKind]string{
 		"openai":            "prompt_caching web_search code_execution file_search mcp tool_search computer_use",
 		"openai_compatible": "",

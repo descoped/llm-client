@@ -278,7 +278,7 @@ Java schema helpers live in `io.descoped.llm.client.schema`.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
-| Validate strict dialect | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
+| Check a schema for several providers | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
 | Dialect violation value | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` |
 | OpenAI strict predicate | `is_strict_conformant` | `isStrictConformant` | `is_strict_conformant` | `SchemaValidator.isStrictConformant` | `IsStrictConformant` |
 | Build tool coercion | `coerce_via_tool_use` | `coerceViaToolUse` | `coerce_via_tool_use` | `ToolCoercion.coerceViaToolUse` | `CoerceViaToolUse` |

@@ -72,7 +72,6 @@ impl OpenAiResponsesProvider {
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
-                    ChatCapability::MultiTurnReasoning,
                     ChatCapability::PromptCaching,
                     ChatCapability::WebSearch,
                     ChatCapability::CodeExecution,

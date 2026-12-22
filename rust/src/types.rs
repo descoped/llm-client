@@ -1723,7 +1723,6 @@ pub enum ChatCapability {
     Streaming,
     ToolUse,
     StructuredOutputs,
-    MultiTurnReasoning,
     PromptCaching,
     WebSearch,
     WebFetch,

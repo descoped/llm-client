@@ -393,11 +393,11 @@ text: Oslo
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, and tool coercion.
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, and tool coercion.
 
-Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` validates a schema offline
-and throws `SchemaDialectError` (exposing `violation.path` and `violation.reason`); preflight validation surfaces the
-same error as `LlmClientError` (`configuration`). `responseParseJson(response)` returns a `JsonValue` or throws
+Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` checks a schema meant for
+several providers and throws `SchemaDialectError` (exposing `violation.path` and `violation.reason`); no call runs it.
+`responseParseJson(response)` returns a `JsonValue` or throws
 `LlmClientError` (`parse`). For tool coercion, `coerceViaToolUse(name, description, schema)` returns
 `[ToolDefinition, ToolChoice]`, and `extractCoercedResponse(response, name)` returns the `JsonObject` or throws
 `ToolCoercionError` (`no_tool_use_block` or `tool_name_mismatch`).

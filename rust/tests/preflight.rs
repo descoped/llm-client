@@ -1,5 +1,5 @@
 //! Pre-flight refusals of values that the JSON form of a request cannot carry. A non-finite sampling
-//! value (spec §2.5 step 7) would otherwise be sent by `serde_json` as `null`.
+//! value (spec §2.5 step 6) would otherwise be sent by `serde_json` as `null`.
 
 use descoped_llm_client::{
     CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, Provider, ProviderTool,

@@ -17,7 +17,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
- * spec §2.5, step 13: {@code provider_options} that cannot be merged into the body are refused
+ * spec §2.5, step 12: {@code provider_options} that cannot be merged into the body are refused
  * pre-flight, before any attempt is admitted. A limiter that would refuse is never asked, on every
  * kind, an MCP server's token in the request included.
  */

@@ -69,7 +69,8 @@ fn child_pointer(base: &str, segment: &str) -> String {
     format!("{base}/{}", escape_json_pointer(segment))
 }
 
-/// Cross-provider JSON Schema strict-output gate (`spec/v0.3.md` §5.2).
+/// Checks a schema meant for several providers against the JSON Schema subset that OpenAI,
+/// Anthropic and Gemini all take (`spec/v0.3.md` §5.2). No call runs it.
 pub fn validate_dialect(schema: &Value) -> Result<(), DialectViolation> {
     let root = schema
         .as_object()
@@ -424,7 +425,7 @@ fn is_strict_ref(target: &Value, definitions: &Map<String, Value>) -> bool {
     })
 }
 
-/// Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). Deliberately bypasses `validate_dialect`.
+/// Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). It does not check the schema.
 pub fn coerce_via_tool_use(
     name: impl Into<String>,
     description: impl Into<String>,

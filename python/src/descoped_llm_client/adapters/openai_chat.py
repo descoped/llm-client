@@ -194,7 +194,6 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
         ChatCapability.STRUCTURED_OUTPUTS,
-        ChatCapability.MULTI_TURN_REASONING,
     }
 )
 _OPENROUTER_CAPABILITIES = _DEFAULT_CAPABILITIES | {

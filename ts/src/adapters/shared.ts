@@ -312,7 +312,7 @@ export class McpToken {
 
 /**
  * The place of an MCP server's token in a body, `prefix` before it; pre-flight has checked the
- * `authorization` is an open `oauth_bearer` credential (spec §2.5, step 10).
+ * `authorization` is an open `oauth_bearer` credential (spec §2.5, step 9).
  */
 export function mcpToken(credential: ProviderCredential, prefix = ""): McpToken {
   return new McpToken(credential, prefix);

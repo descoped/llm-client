@@ -69,7 +69,6 @@ public final class AnthropicProvider implements Provider {
                             ChatCapability.STREAMING,
                             ChatCapability.TOOL_USE,
                             ChatCapability.STRUCTURED_OUTPUTS,
-                            ChatCapability.MULTI_TURN_REASONING,
                             ChatCapability.PROMPT_CACHING,
                             ChatCapability.WEB_SEARCH,
                             ChatCapability.WEB_FETCH,
@@ -554,7 +553,7 @@ public final class AnthropicProvider implements Provider {
                 switch (computerUse.environment()) {
                     case BROWSER -> "browser_toolset_20260801";
                     case DESKTOP -> "computer_toolset_20260801";
-                    // Refused pre-flight (spec §2.5 step 12).
+                    // Refused pre-flight (spec §2.5 step 11).
                     case MOBILE ->
                             throw new LlmProviderError.Configuration(
                                             "Anthropic's computer use has a desktop and a browser, no mobile")

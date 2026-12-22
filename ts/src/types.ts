@@ -697,7 +697,6 @@ export type ChatCapability =
   | "streaming"
   | "tool_use"
   | "structured_outputs"
-  | "multi_turn_reasoning"
   | "prompt_caching"
   | "web_search"
   | "web_fetch"
@@ -711,7 +710,6 @@ export const ALL_CHAT_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
   "prompt_caching",
   "web_search",
   "web_fetch",

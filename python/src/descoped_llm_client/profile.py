@@ -8,7 +8,7 @@ from ipaddress import IPv4Address, IPv6Address
 from typing import Any, TypeVar, assert_never
 
 from descoped_llm_client.error import ProfileError
-from descoped_llm_client.types import ProviderKind, ReasoningEffort, ReasoningField
+from descoped_llm_client.types import ProviderKind, ReasoningField
 
 _E = TypeVar("_E", bound=StrEnum)
 
@@ -36,8 +36,6 @@ _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
         "deployment",
         "reasoning_field",
         "serves",
-        "default_model",
-        "default_reasoning",
     }
 )
 
@@ -174,8 +172,6 @@ class ProviderProfileParams:
     api_version: str | None = None
     deployment: str | None = None
     serves: Sequence[str] = ()
-    default_model: str | None = None
-    default_reasoning: ReasoningEffort | None = None
     reasoning_field: ReasoningField | None = None
 
     def __post_init__(self) -> None:
@@ -195,8 +191,6 @@ class ProviderProfile:
     api_version: str | None
     deployment: str | None
     serves: tuple[str, ...]
-    default_model: str | None
-    default_reasoning: ReasoningEffort | None
     reasoning_field: ReasoningField | None = None
     """The assistant message field in which the server takes its reasoning text back."""
     allows_authless: bool = field(init=False)
@@ -284,8 +278,6 @@ class ProviderProfile:
             api_version=params.api_version,
             deployment=params.deployment,
             serves=tuple(params.serves),
-            default_model=params.default_model,
-            default_reasoning=params.default_reasoning,
             reasoning_field=params.reasoning_field,
         )
 
@@ -314,11 +306,8 @@ class ProviderProfile:
         api_version = _opt_str(value, "api_version")
         deployment = _opt_str(value, "deployment")
         reasoning_field = _opt_enum(value, "reasoning_field", ReasoningField)
-        default_model = _opt_str(value, "default_model")
 
         serves = _serves(value)
-
-        default_reasoning = _opt_enum(value, "default_reasoning", ReasoningEffort)
 
         return cls.create(
             ProviderProfileParams(
@@ -328,8 +317,6 @@ class ProviderProfile:
                 api_version=api_version,
                 deployment=deployment,
                 serves=serves,
-                default_model=default_model,
-                default_reasoning=default_reasoning,
                 reasoning_field=reasoning_field,
             )
         )
@@ -343,10 +330,6 @@ class ProviderProfile:
             "deployment": self.deployment,
             "reasoning_field": None if self.reasoning_field is None else self.reasoning_field.value,
             "serves": list(self.serves),
-            "default_model": self.default_model,
-            "default_reasoning": (
-                None if self.default_reasoning is None else self.default_reasoning.value
-            ),
         }
 
 

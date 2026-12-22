@@ -500,7 +500,7 @@ describe("rate limit reason", () => {
   });
 });
 
-// spec §2.5, step 13: `provider_options` that cannot be merged into the body are refused pre-flight,
+// spec §2.5, step 12: `provider_options` that cannot be merged into the body are refused pre-flight,
 // before any attempt is admitted, so a limiter that would refuse is never asked. An MCP server in the
 // request changes nothing.
 describe("a provider_options refusal comes before admission", () => {

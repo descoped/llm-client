@@ -134,7 +134,6 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
         ChatCapability.STRUCTURED_OUTPUTS,
-        ChatCapability.MULTI_TURN_REASONING,
         ChatCapability.PROMPT_CACHING,
         ChatCapability.WEB_SEARCH,
         ChatCapability.WEB_FETCH,
@@ -505,7 +504,7 @@ def _wire_computer_use(computer_use: ComputerUse) -> dict[str, Any]:
         case ComputerEnvironment.DESKTOP:
             toolset = "computer_toolset_20260801"
         case ComputerEnvironment.MOBILE:
-            # Refused pre-flight (spec §2.5 step 12).
+            # Refused pre-flight (spec §2.5 step 11).
             raise LlmProviderError.configuration(
                 "Anthropic's computer use has a desktop and a browser, no mobile"
             )

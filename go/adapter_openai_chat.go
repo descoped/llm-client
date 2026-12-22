@@ -88,7 +88,6 @@ func NewOpenAICompatibleProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
-		CapabilityMultiTurnReasoning,
 	)
 
 	return &OpenAIChatProvider{
@@ -122,7 +121,6 @@ func NewOpenRouterProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
-		CapabilityMultiTurnReasoning,
 		CapabilityWebSearch,
 		CapabilityWebFetch,
 	)

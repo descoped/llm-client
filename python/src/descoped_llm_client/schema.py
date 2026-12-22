@@ -182,7 +182,8 @@ def _definitions(schema: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def validate_dialect(schema: Any) -> None:
-    """Cross-provider JSON Schema strict-output gate (spec/v0.3.md §5.2)."""
+    """Check a schema meant for several providers against the JSON Schema subset that OpenAI,
+    Anthropic and Gemini all take (spec/v0.3.md §5.2). No call runs it."""
     if not isinstance(schema, Mapping):
         raise _violation("", "schema must be a JSON object")
 

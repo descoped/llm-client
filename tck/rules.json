@@ -420,7 +420,7 @@
       {"rule": "One credential may be used to construct any number of providers.", "tests": ["clone-credential-is-internal-and-independent"]}
     ] },
     { "section": "1.4", "digest": "d97bed6ee6c4", "text": "Every core sum type is closed: `ProviderKind`, `ProviderAuthMode`, `ProviderCred", "rules": [
-      {"rule": "Every core sum type is closed: `ProviderKind`, `ProviderAuthMode`, `ProviderCredential`, `ProfileError`,", "cases": ["vectors/profile/err-unknown-kind", "vectors/profile/err-unknown-default-reasoning", "vectors/request/err-unknown-tool-choice-kind", "vectors/request/err-unknown-content-kind", "vectors/request/err-unknown-response-format-kind", "vectors/request/err-unknown-reasoning", "vectors/request/err-unknown-source-kind", "vectors/request/err-unknown-provider-tool-kind", "vectors/request/err-decision-unknown-question-kind", "vectors/request/err-decision-unknown-state-kind", "vectors/request/err-decision-unknown-part-kind", "vectors/cassette/err-unknown-finish-reason", "vectors/cassette/err-unknown-capability"]}
+      {"rule": "Every core sum type is closed: `ProviderKind`, `ProviderAuthMode`, `ProviderCredential`, `ProfileError`,", "cases": ["vectors/profile/err-unknown-kind", "vectors/request/err-unknown-tool-choice-kind", "vectors/request/err-unknown-content-kind", "vectors/request/err-unknown-response-format-kind", "vectors/request/err-unknown-reasoning", "vectors/request/err-unknown-source-kind", "vectors/request/err-unknown-provider-tool-kind", "vectors/request/err-decision-unknown-question-kind", "vectors/request/err-decision-unknown-state-kind", "vectors/request/err-decision-unknown-part-kind", "vectors/cassette/err-unknown-finish-reason", "vectors/cassette/err-unknown-capability"]}
     ] },
     { "section": "1.4", "digest": "9f814bbe2b04", "text": "Implementations MUST match every closed sum type exhaustively with no wildcard o", "rules": [
       {"rule": "Implementations MUST match every closed sum type exhaustively with no", "tests": ["closed-vocabulary-exhaustive-canaries"]}
@@ -615,16 +615,10 @@
       {"rule": "Duplicate entries are removed while preserving the order of first", "cases": ["vectors/profile/valid-serves-duplicates-normalized"]},
       {"rule": "An empty list acts as a wildcard for all models", "cases": ["vectors/routing/canonical-single-match", "vectors/routing/one-key-many-models-anthropic", "vectors/routing/one-key-many-models-google", "vectors/routing/one-key-many-models-openai"]}
     ] },
-    { "section": "2.3", "digest": "c6fa954a655e", "text": "| `default_model` | `string` (optional) | No | Optional metadata stored on the p", "rules": [
-      {"rule": "| `default_model` | `string` (optional) | No | Optional metadata", "cases": ["vectors/profile/err-wrong-type-default-model", "vectors/profile/err-default-model-not-a-string", "vectors/profile/valid-null-optional-fields"]}
-    ] },
-    { "section": "2.3", "digest": "c8c7e8e1b895", "text": "| `default_reasoning` | `ReasoningEffort` (optional) | No | Optional metadata st", "rules": [
-      {"rule": "| `default_reasoning` | `ReasoningEffort` (optional) | No | Optional metadata", "cases": ["vectors/profile/err-wrong-type-default-reasoning", "vectors/profile/err-unknown-default-reasoning", "vectors/profile/valid-null-optional-fields"]}
-    ] },
     { "section": "2.3", "digest": "0772c7d3e1b1", "text": "In a profile read from JSON, `null` for an optional field is the same as leaving", "rules": [
       {"rule": "`null` for an optional field is the same as leaving the field out", "cases": ["vectors/profile/valid-null-optional-fields"]},
-      {"rule": "a value of the wrong JSON type, for any field, is `invalid_id`", "cases": ["vectors/profile/err-default-model-not-a-string", "vectors/profile/err-serves-not-a-list"]},
-      {"rule": "and a value of the wrong JSON type, for any field", "cases": ["vectors/profile/err-wrong-type-api-version", "vectors/profile/err-wrong-type-base-url", "vectors/profile/err-wrong-type-default-model", "vectors/profile/err-wrong-type-default-reasoning", "vectors/profile/err-wrong-type-deployment", "vectors/profile/err-wrong-type-id", "vectors/profile/err-wrong-type-kind", "vectors/profile/err-wrong-type-serves", "vectors/profile/err-wrong-type-serves-entry"]}
+      {"rule": "a value of the wrong JSON type, for any field, is `invalid_id`", "cases": ["vectors/profile/err-serves-not-a-list"]},
+      {"rule": "and a value of the wrong JSON type, for any field", "cases": ["vectors/profile/err-wrong-type-api-version", "vectors/profile/err-wrong-type-base-url", "vectors/profile/err-wrong-type-deployment", "vectors/profile/err-wrong-type-id", "vectors/profile/err-wrong-type-kind", "vectors/profile/err-wrong-type-serves", "vectors/profile/err-wrong-type-serves-entry"]}
     ] },
     { "section": "2.3", "digest": "70e0d56d528b", "text": "**`base_url` validation rules:**" },
     { "section": "2.3", "digest": "6c9e4b84d29a", "text": "A `base_url` MUST be an absolute URL written with an explicit authority: the sch", "rules": [
@@ -663,7 +657,7 @@
       {"rule": "| `unknown_field` | `field: string` | An unrecognized key appears", "cases": ["vectors/profile/err-unknown-field"]}
     ] },
     { "section": "2.3", "digest": "d847efa4405b", "text": "| `invalid_id` | `detail: string` | `id` is empty or does not match the allowed ", "rules": [
-      {"rule": "`id` is empty or does not match the allowed pattern, or a field without", "cases": ["vectors/profile/err-id-65-characters", "vectors/profile/err-id-empty", "vectors/profile/err-id-missing", "vectors/profile/err-id-with-slash", "vectors/profile/err-unknown-reasoning-field", "vectors/profile/err-unknown-default-reasoning"]}
+      {"rule": "`id` is empty or does not match the allowed pattern, or a field without", "cases": ["vectors/profile/err-id-65-characters", "vectors/profile/err-id-empty", "vectors/profile/err-id-missing", "vectors/profile/err-id-with-slash", "vectors/profile/err-unknown-reasoning-field"]}
     ] },
     { "section": "2.3", "digest": "19d20ab249a0", "text": "| `missing_base_url` | `profile_id: string` | `openai_compatible` profile omits ", "rules": [
       {"rule": "| `missing_base_url` | `profile_id: string` | `openai_compatible` profile omits `base_url`.", "cases": ["vectors/profile/err-missing-base-url"]}
@@ -806,8 +800,8 @@
     { "section": "2.4", "digest": "fcffe8884d94", "text": "| `defer_loading` | `boolean` (optional) | `true` keeps the server's tools out o", "rules": [
       {"rule": "`true` keeps the server's tools out of the model's context until", "cases": ["wire/anthropic/tool-search-unary", "wire/openai-responses/tool-search-unary"]}
     ] },
-    { "section": "2.4", "digest": "9d13cb4f2dba", "text": "`UserLocation` is `{ city?: string, region?: string, country?: string, timezone?", "rules": [
-      {"rule": "A provider that has no field for an option refuses it pre-flight (§2.5, step 10)", "cases": ["wire/preflight/err-gemini-web-fetch-max-content-tokens", "wire/preflight/err-gemini-web-fetch-max-uses", "wire/preflight/err-gemini-web-search-blocked-domains", "wire/preflight/err-gemini-web-search-max-uses", "wire/preflight/err-gemini-web-search-user-location", "wire/preflight/err-provider-tool-empty-location"]}
+    { "section": "2.4", "digest": "43e60063a834", "text": "`UserLocation` is `{ city?: string, region?: string, country?: string, timezone?", "rules": [
+      {"rule": "A provider that has no field for an option refuses it pre-flight (§2.5, step 9)", "cases": ["wire/preflight/err-gemini-web-fetch-max-content-tokens", "wire/preflight/err-gemini-web-fetch-max-uses", "wire/preflight/err-gemini-web-search-blocked-domains", "wire/preflight/err-gemini-web-search-max-uses", "wire/preflight/err-gemini-web-search-user-location", "wire/preflight/err-provider-tool-empty-location"]}
     ] },
     { "section": "2.4", "digest": "39e5835b15ab", "text": "`ComputerUse` says which screen the caller has for the model:" },
     { "section": "2.4", "digest": "202f2eb5e2a6", "text": "| Field | Type | Meaning |" },
@@ -915,17 +909,17 @@
     { "section": "2.5", "digest": "70600cafff10", "text": "- `dispatch(request, cancel) -> LlmResponse`: sends one unary request and return" },
     { "section": "2.5", "digest": "4d4b4fffd81e", "text": "- `dispatch_stream(request, cancel) -> AsyncStream<StreamingChunk>`: opens a str" },
     { "section": "2.5", "digest": "814eaafca14e", "text": "chunks." },
-    { "section": "2.5", "digest": "b2cf9489df93", "text": "`ChatCapability` is a closed enum of twelve values: `\"streaming\"`, `\"tool_use\"`,", "rules": [
-      {"rule": "`ChatCapability` is a closed enum of twelve values: `\"streaming\"`, `\"tool_use\"`,", "cases": ["vectors/cassette/err-unknown-capability"]}
+    { "section": "2.5", "digest": "55408903f933", "text": "`ChatCapability` is a closed enum of eleven values: `\"streaming\"`, `\"tool_use\"`,", "rules": [
+      {"rule": "`ChatCapability` is a closed enum of eleven values: `\"streaming\"`, `\"tool_use\"`,", "cases": ["vectors/cassette/err-unknown-capability"]}
     ] },
-    { "section": "2.5", "digest": "3d29f13251fe", "text": "`\"multi_turn_reasoning\"`, `\"prompt_caching\"`, `\"web_search\"`, `\"web_fetch\"`, `\"c" },
+    { "section": "2.5", "digest": "2997fce9b4f2", "text": "`\"prompt_caching\"`, `\"web_search\"`, `\"web_fetch\"`, `\"code_execution\"`, `\"file_se" },
     { "section": "2.5", "digest": "66a1f6c3c370", "text": "`\"mcp\"`, `\"tool_search\"`, and `\"computer_use\"`. A plain completion needs no capa" },
     { "section": "2.5", "digest": "dbee28acfbdf", "text": "can do one." },
-    { "section": "2.5", "digest": "d8571bd1a3a0", "text": "By default, the chat of every wire adapter advertises `streaming`, `tool_use`, `", "rules": [
+    { "section": "2.5", "digest": "b24d825eb1ab", "text": "By default, the chat of every wire adapter advertises `streaming`, `tool_use`, a", "rules": [
       {"rule": "By default, the chat of every wire adapter advertises `streaming`, `tool_use`", "cases": ["wire/anthropic/streaming-thinking-and-truncated-tool", "wire/anthropic/request-no-tool-json-schema", "wire/openai-chat/streaming-usage-and-done", "wire/openai-chat/request-no-tool-json-schema", "wire/gemini/streaming-sse-empty-signed-thought-and-tool", "wire/gemini/request-no-tool-json-schema", "wire/openai-responses/streaming-tool-call-parity", "wire/openai-responses/request-no-tool-json-schema", "wire/openrouter/reasoning-details-stream", "wire/openrouter/request-no-tool-json-schema"]}
     ] },
-    { "section": "2.5", "digest": "468d4ced6a28", "text": "`multi_turn_reasoning`. `prompt_caching` is advertised by `anthropic`, `gemini`,", "rules": [
-      {"rule": "`multi_turn_reasoning`. `prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses),", "tests": ["capabilities"]}
+    { "section": "2.5", "digest": "67813cbe3430", "text": "`prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses", "rules": [
+      {"rule": "`prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses),", "tests": ["capabilities"]}
     ] },
     { "section": "2.5", "digest": "14da072b5b18", "text": "advertised by `openai_compatible` or `openrouter`. `web_search` is advertised by", "rules": [
       {"rule": "is advertised by every kind but `openai_compatible`,", "cases": ["wire/preflight/err-openai-compatible-has-no-code-execution", "wire/preflight/err-openai-compatible-has-no-computer-use", "wire/preflight/err-openai-compatible-has-no-file-search", "wire/preflight/err-openai-compatible-has-no-mcp", "wire/preflight/err-openai-compatible-has-no-prompt-caching", "wire/preflight/err-openai-compatible-has-no-tool-search", "wire/preflight/err-openai-compatible-has-no-web-fetch", "wire/preflight/err-openrouter-has-no-file-search", "wire/preflight/err-tool-search-on-openrouter", "wire/anthropic/web-search-unary", "wire/gemini/web-search-unary", "wire/openai-responses/web-search-unary", "wire/openrouter/web-search-and-fetch-unary", "wire/anthropic/tool-search-unary", "wire/openai-responses/tool-search-unary", "wire/anthropic/mcp-unary", "wire/gemini/mcp-unary", "wire/openai-responses/mcp-unary", "wire/gemini/file-search-unary", "wire/openai-responses/file-search-unary"]}
@@ -958,7 +952,7 @@
     ] },
     { "section": "2.5", "digest": "c6dcd49fb923", "text": "**Pre-flight guards (executed before any HTTP call):**" },
     { "section": "2.5", "digest": "167f1d8679cc", "text": "Before sending any request over the network, every `Chat` checks the following c", "rules": [
-      {"rule": "Before sending any request over the network, every `Chat` checks the following conditions in order:", "cases": ["wire/preflight/order-cancelled-before-closed", "wire/preflight/order-cancelled-before-model", "wire/preflight/order-capability-before-schema", "wire/preflight/order-capability-code-execution-before-computer-use", "wire/preflight/order-capability-prompt-caching-before-web-search", "wire/preflight/order-capability-streaming-before-prompt-caching", "wire/preflight/order-capability-structured-outputs-before-streaming", "wire/preflight/order-capability-tool-use-before-structured-outputs", "wire/preflight/order-capability-web-search-before-code-execution", "wire/preflight/order-tool-names-before-capability"]}
+      {"rule": "Before sending any request over the network, every `Chat` checks the following conditions in order:", "cases": ["wire/preflight/order-cancelled-before-closed", "wire/preflight/order-cancelled-before-model", "wire/preflight/order-capability-code-execution-before-computer-use", "wire/preflight/order-capability-prompt-caching-before-web-search", "wire/preflight/order-capability-streaming-before-prompt-caching", "wire/preflight/order-capability-structured-outputs-before-streaming", "wire/preflight/order-capability-tool-use-before-structured-outputs", "wire/preflight/order-capability-web-search-before-code-execution", "wire/preflight/order-tool-names-before-capability"]}
     ] },
     { "section": "2.5", "digest": "91ff551746bc", "text": "1. **Cancellation:** If `cancel` is already cancelled, return `LlmProviderError.", "rules": [
       {"rule": "**Cancellation:** If `cancel` is already cancelled, return `LlmProviderError.cancelled` immediately.", "cases": ["wire/preflight/err-already-cancelled", "wire/preflight/err-already-cancelled-stream", "wire/preflight/order-cancelled-before-model"]}
@@ -996,18 +990,15 @@
     { "section": "2.5", "digest": "8c25388b8499", "text": "- If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, ", "rules": [
       {"rule": "If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, return `LlmProviderError.capability_unsupported", "cases": ["wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-openai-compatible-has-no-computer-use", "wire/preflight/err-openrouter-computer-use-despite-override", "wire/preflight/err-computer-use-without-wire-form-despite-override", "wire/preflight/order-capability-code-execution-before-computer-use"]}
     ] },
-    { "section": "2.5", "digest": "cf0a9ccae326", "text": "6. **Structured-output schema dialect:** If `request.response_format.kind` is `\"", "rules": [
-      {"rule": "run `validate_dialect(schema)` (§5.2) and return `LlmProviderError.configuration` on any violation.", "cases": ["wire/preflight/err-validate-dialect-failure", "wire/preflight/order-capability-before-schema"]}
-    ] },
-    { "section": "2.5", "digest": "a9c0caf66572", "text": "7. **Sampling support:** If `request.sampling.temperature` or `request.sampling.", "rules": [
+    { "section": "2.5", "digest": "59477a944035", "text": "6. **Sampling support:** If `request.sampling.temperature` or `request.sampling.", "rules": [
       {"rule": "is not a finite number (NaN or an infinity, which JSON cannot carry)", "tests": ["non-finite-sampling-is-refused-as-configuration"]},
       {"rule": "If `request.sampling.top_k` is set and the provider kind is `openai`,", "cases": ["wire/preflight/err-openai-unsupported-top-k"]},
       {"rule": "is not a finite number (NaN or an infinity, which JSON cannot carry), return `LlmProviderError.configuration`. If `request.sampling.top_k` is set and the provider kind is `openai`", "cases": ["wire/preflight/err-openai-unsupported-top-k"]}
     ] },
-    { "section": "2.5", "digest": "230999ea75e3", "text": "8. **Reasoning support:** If `request.reasoning` is `\"none\"` and the provider ki", "rules": [
+    { "section": "2.5", "digest": "b239ab5945ac", "text": "7. **Reasoning support:** If `request.reasoning` is `\"none\"` and the provider ki", "rules": [
       {"rule": "If `request.reasoning` is `\"none\"` and the provider kind is `gemini`,", "cases": ["wire/preflight/err-gemini-reasoning-none"]}
     ] },
-    { "section": "2.5", "digest": "09d2c5525660", "text": "9. **Images and documents:** Return `LlmProviderError.configuration` for an `ima" },
+    { "section": "2.5", "digest": "80d79b1a702f", "text": "8. **Images and documents:** Return `LlmProviderError.configuration` for an `ima" },
     { "section": "2.5", "digest": "65b0bcc50d20", "text": "- in a message whose role is not `user`;", "rules": [
       {"rule": "in a message whose role is not `user`;", "cases": ["wire/preflight/err-image-in-system-message", "wire/preflight/err-image-in-assistant-message", "wire/preflight/err-document-in-assistant-message"]}
     ] },
@@ -1033,7 +1024,7 @@
     { "section": "2.5", "digest": "bdc7fb9c10d8", "text": "- is not empty with `is_error: true` when the provider kind is `anthropic`, whos", "rules": [
       {"rule": "is not empty with `is_error: true` when the provider kind is `anthropic`", "cases": ["wire/preflight/err-anthropic-error-result-image"]}
     ] },
-    { "section": "2.5", "digest": "0f671dd0b9fb", "text": "10. **Provider tools:** Return `LlmProviderError.configuration` for an entry in " },
+    { "section": "2.5", "digest": "aee906fc275e", "text": "9. **Provider tools:** Return `LlmProviderError.configuration` for an entry in `" },
     { "section": "2.5", "digest": "def32b9ee0f8", "text": "- with both `allowed_domains` and `blocked_domains`, with either of them set to ", "rules": [
       {"rule": "with both `allowed_domains` and `blocked_domains`, with either of them set", "cases": ["wire/preflight/err-provider-tool-both-domain-lists", "wire/preflight/err-web-fetch-both-domain-lists", "wire/preflight/err-provider-tool-empty-blocked-domains", "wire/preflight/err-provider-tool-empty-domain-list", "wire/preflight/err-provider-tool-empty-location", "wire/preflight/err-web-fetch-empty-domain-list"]}
     ] },
@@ -1070,10 +1061,10 @@
     { "section": "2.5", "digest": "906d6ebb61c3", "text": "Return `LlmProviderError.configuration` too when an entry of `request.tools` or ", "rules": [
       {"rule": "has `defer_loading: true` and `request.provider_tools` has no `tool_search`: nothing could", "cases": ["wire/preflight/err-defer-loading-without-tool-search", "wire/preflight/err-mcp-defer-loading-without-tool-search"]}
     ] },
-    { "section": "2.5", "digest": "be270d335f75", "text": "11. **Strict tools:** If the provider kind is `gemini` and an entry in `request.", "rules": [
+    { "section": "2.5", "digest": "c067be9f7504", "text": "10. **Strict tools:** If the provider kind is `gemini` and an entry in `request.", "rules": [
       {"rule": "If the provider kind is `gemini` and an entry in `request.tools` has `strict: true`", "cases": ["wire/preflight/err-gemini-strict-tool"]}
     ] },
-    { "section": "2.5", "digest": "f7d37fce10a2", "text": "12. **Computer use:** Return `LlmProviderError.configuration`:" },
+    { "section": "2.5", "digest": "5b8dd21d5f7e", "text": "11. **Computer use:** Return `LlmProviderError.configuration`:" },
     { "section": "2.5", "digest": "c3802bd38cd8", "text": "- for `request.computer_use` with `environment: mobile` when the provider kind i", "rules": [
       {"rule": "with `environment: mobile` when the provider kind is `anthropic`, which", "cases": ["wire/preflight/err-anthropic-computer-use-mobile"]}
     ] },
@@ -1089,7 +1080,7 @@
     { "section": "2.5", "digest": "7d140a6988f6", "text": "- when the provider kind is `openai`, for a `tool_result` that answers a `tool_u", "rules": [
       {"rule": "unless its `media` is exactly one `image`, its `output` is empty", "cases": ["wire/preflight/err-openai-computer-result-is-error", "wire/preflight/err-openai-computer-result-two-screenshots", "wire/preflight/err-openai-computer-result-with-text", "wire/preflight/err-openai-computer-result-without-screenshot"]}
     ] },
-    { "section": "2.5", "digest": "c9bd2ee13ceb", "text": "13. **Provider options:** Return `LlmProviderError.configuration` for `request.p", "rules": [
+    { "section": "2.5", "digest": "9c72f5013d72", "text": "12. **Provider options:** Return `LlmProviderError.configuration` for `request.p", "rules": [
       {"rule": "that cannot be merged into the body (§7, \"Provider options\").", "cases": ["wire/preflight/err-provider-options-object-over-list", "wire/preflight/err-provider-options-replace-a-field", "wire/preflight/err-provider-options-replace-a-nested-field", "wire/preflight/err-provider-options-same-value", "wire/preflight/err-provider-options-stream", "wire/preflight/err-provider-options-value-over-object", "wire/anthropic/err-provider-options-before-admission"]}
     ] },
     { "section": "2.6", "digest": "a8b32dca1ebf", "text": "Every operational failure from a provider surfaces as one of twelve closed `LlmP", "rules": [
@@ -1100,7 +1091,7 @@
     { "section": "2.6", "digest": "e45c0eb8845e", "text": "| `cancelled` | *(none)* | No | The caller cancelled the call through the langua", "rules": [
       {"rule": "| `cancelled` | *(none)* | No | The caller cancelled", "cases": ["wire/preflight/err-already-cancelled", "wire/openai-responses/err-cancel-in-flight"]}
     ] },
-    { "section": "2.6", "digest": "daef89871856", "text": "| `configuration` | `message` | No | Invalid credential, profile, client options", "rules": [
+    { "section": "2.6", "digest": "b69056c687b0", "text": "| `configuration` | `message` | No | Invalid credential, profile, client options", "rules": [
       {"rule": "| `configuration` | `message` | No | Invalid credential, profile,", "cases": ["wire/preflight/err-closed-provider", "wire/openrouter/err-402-insufficient-credits", "wire/list-models/err-gemini-vertex-configuration", "vectors/message-helpers/tool-results-err-empty"]}
     ] },
     { "section": "2.6", "digest": "bdf25d399e6b", "text": "| `capability_unsupported` | `capability` | No | The request requires `tool_use`", "rules": [
@@ -1443,9 +1434,11 @@
     { "section": "5.1.1", "digest": "ed73b6780afa", "text": "- Both lists MUST be deduplicated and sorted by Unicode code point.", "rules": [
       {"rule": "Both lists MUST be deduplicated and sorted by Unicode code", "cases": ["vectors/reconcile/sorted-and-deduplicated", "vectors/reconcile/sorted-by-code-point"]}
     ] },
-    { "section": "5.2", "digest": "28b002533584", "text": "Before any network call, `validate_dialect(schema)` checks `ResponseFormat.json_", "rules": [
-      {"rule": "It never mutates or polyfills schemas. On the first violation", "cases": ["wire/anthropic/schema-keys-in-the-given-order", "wire/openai-chat/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order", "wire/openai-responses/schema-keys-in-the-given-order", "wire/openrouter/schema-keys-in-the-given-order"]},
-      {"rule": "(where `path` is an RFC 6901 JSON Pointer), which pre-flight", "cases": ["vectors/schema/dialect-err-pointer-escapes-property-name", "vectors/schema/dialect-err-any-of-branch-pointer"]},
+    { "section": "5.2", "digest": "0f9603985cef", "text": "`validate_dialect(schema)` checks a schema meant for several providers against t", "rules": [
+      {"rule": "The schema of a `json_schema` goes out as the caller wrote it", "cases": ["wire/openai-responses/json-schema-outside-the-dialect", "wire/gemini/json-schema-outside-the-dialect", "wire/openai-chat/json-schema-outside-the-dialect", "wire/openrouter/json-schema-outside-the-dialect"]},
+      {"rule": "and a provider that does not take it answers with its own `400`, a `status` error", "cases": ["wire/anthropic/err-400-schema-keyword"]},
+      {"rule": "The function never mutates or polyfills schemas.", "cases": ["wire/anthropic/schema-keys-in-the-given-order", "wire/openai-chat/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order", "wire/openai-responses/schema-keys-in-the-given-order", "wire/openrouter/schema-keys-in-the-given-order"]},
+      {"rule": "(where `path` is an RFC 6901 JSON Pointer)", "cases": ["vectors/schema/dialect-err-pointer-escapes-property-name", "vectors/schema/dialect-err-any-of-branch-pointer"]},
       {"rule": "The traversal checks a node's own keywords, then walks its", "cases": ["vectors/schema/dialect-err-own-keywords-before-properties", "vectors/schema/dialect-err-items-before-any-of", "vectors/schema/dialect-err-properties-before-defs", "vectors/schema/dialect-err-first-violation-in-code-point-order", "vectors/schema/dialect-err-first-violation-in-defs-name-order", "vectors/schema/dialect-err-first-violation-in-property-name-order"]},
       {"rule": "Recursive `$ref` cycles are checked before the traversal: the root's", "cases": ["vectors/schema/dialect-err-cycle-before-traversal", "vectors/schema/dialect-err-cycle-reported-in-code-point-order", "vectors/schema/dialect-err-recursive-ref-cycle", "vectors/schema/dialect-err-recursive-ref-through-property-named-definitions", "vectors/schema/dialect-err-recursive-ref-through-property-named-defs"]},
       {"rule": "The traversal checks a node's own keywords, then walks its `properties` entries in code-point order", "cases": ["vectors/schema/dialect-err-own-keywords-before-properties", "vectors/schema/dialect-err-first-violation-in-code-point-order", "vectors/schema/dialect-err-first-violation-in-defs-name-order", "vectors/schema/dialect-err-first-violation-in-property-name-order", "vectors/schema/dialect-err-items-before-any-of", "vectors/schema/dialect-err-properties-before-defs"]},
@@ -1497,8 +1490,8 @@
     { "section": "5.3", "digest": "74ed1c01651d", "text": "| `anthropic` | sent as the tool's `strict` | not sent |", "rules": [
       {"rule": "| `anthropic` | sent as the tool's `strict` | not sent |", "cases": ["wire/anthropic/request-tool-strict", "wire/anthropic/request-required-tool"]}
     ] },
-    { "section": "5.3", "digest": "99ab630d6c7f", "text": "| `gemini` | `true` is refused pre-flight (§2.5, step 11); `false` is not sent |", "rules": [
-      {"rule": "`true` is refused pre-flight (§2.5, step 11); `false` is not sent", "cases": ["wire/gemini/request-tool-strict-off", "wire/preflight/err-gemini-strict-tool"]}
+    { "section": "5.3", "digest": "5a51c37b5cd2", "text": "| `gemini` | `true` is refused pre-flight (§2.5, step 10); `false` is not sent |", "rules": [
+      {"rule": "`true` is refused pre-flight (§2.5, step 10); `false` is not sent", "cases": ["wire/gemini/request-tool-strict-off", "wire/preflight/err-gemini-strict-tool"]}
     ] },
     { "section": "5.3", "digest": "8a4f81595cc5", "text": "OpenAI rejects `strict: true` on function tool schemas that fall outside its str" },
     { "section": "5.3", "digest": "ad4018a0da81", "text": "A schema is strict-conformant if and only if it keeps the rules of OpenAI's [sup" },
@@ -1543,8 +1536,8 @@
     { "section": "5.4", "digest": "132b15e60887", "text": "For models that do not support native structured outputs, callers MAY opt into t", "rules": [
       {"rule": "Adapters MUST NEVER activate this fallback automatically.", "cases": ["wire/preflight/err-capability-unsupported-structured-outputs", "wire/openai-chat/request-no-tool-json-schema"]}
     ] },
-    { "section": "5.4", "digest": "ba53ef3d5acc", "text": "- `coerce_via_tool_use(name, description, schema)` returns `(ToolDefinition { na", "rules": [
-      {"rule": "It intentionally bypasses `validate_dialect`.", "cases": ["vectors/schema/coerce-via-tool-use-roundtrip"]}
+    { "section": "5.4", "digest": "4dfc81d22e1a", "text": "- `coerce_via_tool_use(name, description, schema)` returns `(ToolDefinition { na", "rules": [
+      {"rule": "It does not check the schema.", "cases": ["vectors/schema/coerce-via-tool-use-roundtrip"]}
     ] },
     { "section": "5.4", "digest": "596304bf2a2f", "text": "- `extract_coerced_response(response, expected_name)` returns the `input` object", "rules": [
       {"rule": "returns the `input` object of the first `ContentBlock.tool_use` whose `name`", "cases": ["vectors/schema/coerce-named-call-beside-another", "vectors/schema/coerce-first-of-two-named-calls"]},
@@ -2417,7 +2410,7 @@
       {"rule": "mapped to `systemInstruction: { parts: [{ text }] }` (more", "cases": ["wire/gemini/unary-thinking-and-usage-rollout", "wire/gemini/request-required-tool", "wire/gemini/err-two-system-messages"]},
       {"rule": "mapped to `systemInstruction: { parts: [{ text }] }` (more than one `system` message, or a block in it that is neither text nor media, fails with `internal`", "cases": ["wire/preflight/err-gemini-tool-use-in-system-message", "wire/gemini/err-two-system-messages"]}
     ] },
-    { "section": "7", "digest": "3d05b40292dd", "text": "- Maps `request.reasoning` to `generationConfig.thinkingConfig`: omitted when ab", "rules": [
+    { "section": "7", "digest": "4e162b68a219", "text": "- Maps `request.reasoning` to `generationConfig.thinkingConfig`: omitted when ab", "rules": [
       {"rule": "Maps `request.reasoning` to `generationConfig.thinkingConfig`: omitted when absent, and `{ includeThoughts:", "cases": ["wire/gemini/reasoning-high", "wire/gemini/reasoning-max", "wire/gemini/reasoning-medium", "wire/gemini/reasoning-minimal", "wire/gemini/reasoning-xhigh", "wire/gemini/unary-thinking-and-usage-rollout", "wire/gemini/request-required-tool", "wire/preflight/err-gemini-reasoning-none"]}
     ] },
     { "section": "7", "digest": "c1c6ca16ed27", "text": "- Sends `request.tools` as `tools: [{ functionDeclarations: [{ name, description", "rules": [
@@ -2800,7 +2793,7 @@
     { "section": "7.3", "digest": "b5b0b77ef8b0", "text": "`format` comes from the media type, compared without regard to case: `mp3` (`aud", "rules": [
       {"rule": "compared without regard to case: `mp3` (`audio/mpeg`, `audio/mp3`), `wav` (`audio/wav`,", "cases": ["wire/transcription/openai-file-name-flac", "wire/transcription/openai-file-name-m4a", "wire/transcription/openai-file-name-mp3", "wire/transcription/openai-file-name-mp4", "wire/transcription/openai-file-name-ogg", "wire/transcription/openai-file-name-vnd-wave", "wire/transcription/openai-file-name-wave", "wire/transcription/openai-file-name-webm", "wire/transcription/openai-file-name-x-flac", "wire/transcription/openai-file-name-x-wav", "wire/transcription/openrouter-type-in-capitals"]}
     ] },
-    { "section": "7.3", "digest": "4173e8d14d4d", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
+    { "section": "7.3", "digest": "5dd414b1b45e", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
       {"rule": "an empty string in `languages` or `vocabulary`, an empty `prompt`,", "cases": ["wire/transcription/err-already-cancelled", "wire/transcription/err-closed", "wire/transcription/err-blank-model", "wire/transcription/err-empty-language", "wire/transcription/err-empty-prompt", "wire/transcription/err-empty-vocabulary", "wire/transcription/err-media-type-not-audio", "wire/transcription/err-media-type-parameter", "wire/transcription/err-media-type-without-format", "wire/transcription/err-data-empty", "wire/transcription/err-data-not-base64", "wire/transcription/err-data-unused-bits", "wire/transcription/err-blank-url", "wire/transcription/err-openrouter-blank-url", "wire/transcription/err-provider-options-empty-name", "wire/transcription/err-provider-options-line-break-in-name", "wire/transcription/err-provider-options-quote-in-name", "wire/transcription/err-provider-options-replace-the-file", "wire/transcription/err-provider-options-stream"]}
     ] },
     { "section": "7.3", "digest": "b7452de60af1", "text": "**Reading the answer** of OpenAI's dialect, where everything but `text` may be m" },
@@ -2929,7 +2922,7 @@
       {"rule": "One image is the part `image`, and each of several", "cases": ["wire/images/compat-edit", "wire/images/compat-edit-every-field", "wire/images/compat-edit-type-in-capitals", "wire/images/azure-edit"]}
     ] },
     { "section": "7.4", "digest": "cce1aa19f7ab", "text": "- `seed` goes only where it has an effect. OpenAI's image API has no such field." },
-    { "section": "7.4", "digest": "70d6f2c23990", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
+    { "section": "7.4", "digest": "51965724fa53", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
       {"rule": "an empty `prompt`, a `width` or `height` below `1`, an", "cases": ["wire/images/err-already-cancelled", "wire/images/err-closed", "wire/images/err-blank-model", "wire/images/err-empty-aspect-ratio", "wire/images/err-empty-prompt", "wire/images/err-empty-quality", "wire/images/err-empty-resolution", "wire/images/err-count-zero", "wire/images/err-size-zero", "wire/images/err-width-zero", "wire/images/err-seed-too-large", "wire/images/err-image-blank-url", "wire/images/err-image-data-empty", "wire/images/err-image-data-unused-bits", "wire/images/err-image-not-image", "wire/images/err-provider-options-replace-a-field"]}
     ] },
     { "section": "7.4", "digest": "2f7f2e92c0bc", "text": "**Reading the answer.** In OpenAI's dialect each entry of `data` is one image, w", "rules": [
@@ -3131,7 +3124,7 @@
     { "section": "7.6", "digest": "dee64b6e93b5", "text": "1. a blank `model` (blank as in step 3 of §2.5: empty, or whitespace only);", "rules": [
       {"rule": "a blank `model` (blank as in step 3 of §2.5:", "cases": ["vectors/decisions/err-blank-model", "vectors/decisions/err-empty-model"]}
     ] },
-    { "section": "7.6", "digest": "af899eedf986", "text": "2. a `text` state that is blank; a `json` state that is not an object or an arra", "rules": [
+    { "section": "7.6", "digest": "871e2416c7de", "text": "2. a `text` state that is blank; a `json` state that is not an object or an arra", "rules": [
       {"rule": "a `text` state that is blank; a `json` state that is not", "cases": ["vectors/decisions/err-blank-text-state", "vectors/decisions/err-json-state-65-levels", "vectors/decisions/err-json-state-null", "vectors/decisions/err-json-state-scalar", "vectors/decisions/ok-json-array-state", "vectors/decisions/ok-json-object-state", "vectors/decisions/ok-json-state-64-levels", "vectors/decisions/err-parts-blank-text", "vectors/decisions/err-parts-empty", "vectors/decisions/err-parts-image-media-type", "vectors/decisions/err-parts-json-65-levels", "vectors/decisions/err-parts-json-scalar", "vectors/decisions/err-parts-not-offered", "vectors/decisions/ok-parts-json-64-levels", "vectors/decisions/ok-parts-state"]},
       {"rule": "holds a number that is not finite (NaN or an infinity, which JSON cannot carry), or is nested", "tests": ["structure-is-checked-before-capabilities"]}
     ] },

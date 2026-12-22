@@ -68,7 +68,6 @@ func NewGeminiProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
-		CapabilityMultiTurnReasoning,
 		CapabilityPromptCaching,
 		CapabilityWebSearch,
 		CapabilityWebFetch,
@@ -744,7 +743,7 @@ func geminiGenerationConfig(req LlmRequest) (map[string]any, error) {
 func geminiThinkingLevel(level ReasoningEffort) (string, error) {
 	switch level {
 	case ReasoningNone:
-		// Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
+		// Refused pre-flight (spec §2.5 step 7): no Gemini level turns thinking off.
 		return "", NewConfigurationError("reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
 	case ReasoningMinimal:
 		return "MINIMAL", nil

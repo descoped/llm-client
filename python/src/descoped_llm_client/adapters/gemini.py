@@ -155,7 +155,6 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
         ChatCapability.STRUCTURED_OUTPUTS,
-        ChatCapability.MULTI_TURN_REASONING,
         ChatCapability.PROMPT_CACHING,
         ChatCapability.WEB_SEARCH,
         ChatCapability.WEB_FETCH,
@@ -716,7 +715,7 @@ def _generation_config(request: LlmRequest) -> dict[str, Any]:
 def _thinking_level(effort: ReasoningEffort) -> str:
     match effort:
         case ReasoningEffort.NONE:
-            # Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
+            # Refused pre-flight (spec §2.5 step 7): no Gemini level turns thinking off.
             raise LlmProviderError.configuration(
                 "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off"
             )

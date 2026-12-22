@@ -2,7 +2,7 @@ import { isIPv4, isIPv6 } from "node:net";
 import { ProfileValidationError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import { isAsciiOrPunycode } from "./punycode.js";
-import { isPlainObject, isReasoningEffort, type ReasoningEffort } from "./types.js";
+import { isPlainObject } from "./types.js";
 
 const IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
@@ -77,8 +77,6 @@ export interface ProviderProfileParams {
   readonly deployment?: string | null;
   readonly reasoning_field?: ReasoningField | null;
   readonly serves?: readonly string[] | null;
-  readonly default_model?: string | null;
-  readonly default_reasoning?: ReasoningEffort | null;
 }
 
 export interface NormalizedProviderProfileJson {
@@ -89,8 +87,6 @@ export interface NormalizedProviderProfileJson {
   readonly deployment: string | null;
   readonly reasoning_field: ReasoningField | null;
   readonly serves: readonly string[];
-  readonly default_model: string | null;
-  readonly default_reasoning: ReasoningEffort | null;
 }
 
 const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
@@ -101,8 +97,6 @@ const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
   "deployment",
   "reasoning_field",
   "serves",
-  "default_model",
-  "default_reasoning",
 ]);
 
 // Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5), not
@@ -392,8 +386,6 @@ export class ProviderProfile {
   /** The assistant message field in which the server takes its reasoning text back. */
   readonly reasoningField: ReasoningField | undefined;
   readonly serves: readonly string[];
-  readonly defaultModel: string | undefined;
-  readonly defaultReasoning: ReasoningEffort | undefined;
   /**
    * Whether a provider may be built without a credential (spec §2.2): a loopback `system_one`, or a loopback
    * `openai_compatible` without the Azure fields.
@@ -408,8 +400,6 @@ export class ProviderProfile {
     deployment: string | undefined;
     reasoningField: ReasoningField | undefined;
     serves: readonly string[];
-    defaultModel: string | undefined;
-    defaultReasoning: ReasoningEffort | undefined;
     allowsAuthless: boolean;
   }) {
     this.id = fields.id;
@@ -419,8 +409,6 @@ export class ProviderProfile {
     this.deployment = fields.deployment;
     this.reasoningField = fields.reasoningField;
     this.serves = Object.freeze([...fields.serves]);
-    this.defaultModel = fields.defaultModel;
-    this.defaultReasoning = fields.defaultReasoning;
     this.allowsAuthless = fields.allowsAuthless;
     Object.freeze(this);
   }
@@ -480,15 +468,6 @@ export class ProviderProfile {
     // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
     const serves =
       params.serves !== undefined && params.serves !== null ? [...new Set(params.serves)] : [];
-    const defaultModel = params.default_model ?? undefined;
-    const defaultReasoning = params.default_reasoning ?? undefined;
-
-    if (defaultReasoning !== undefined && !isReasoningEffort(defaultReasoning)) {
-      throw new ProfileValidationError({
-        kind: "invalid_id",
-        detail: "invalid default_reasoning",
-      });
-    }
 
     return new ProviderProfile({
       id: params.id,
@@ -498,8 +477,6 @@ export class ProviderProfile {
       deployment,
       reasoningField,
       serves,
-      defaultModel,
-      defaultReasoning,
       allowsAuthless,
     });
   }
@@ -534,7 +511,6 @@ export class ProviderProfile {
     const api_version = optString(value["api_version"], "api_version");
     const deployment = optString(value["deployment"], "deployment");
     const reasoning_field = optMember(value["reasoning_field"], isReasoningField, "reasoning_field");
-    const default_model = optString(value["default_model"], "default_model");
 
     let serves: string[] = [];
     const rawServes = value["serves"];
@@ -557,12 +533,6 @@ export class ProviderProfile {
       }
     }
 
-    const default_reasoning = optMember(
-      value["default_reasoning"],
-      isReasoningEffort,
-      "default_reasoning",
-    );
-
     // An absent field is null, as `create` takes it.
     return ProviderProfile.create({
       id,
@@ -572,8 +542,6 @@ export class ProviderProfile {
       deployment,
       reasoning_field,
       serves,
-      default_model,
-      default_reasoning,
     });
   }
 
@@ -590,8 +558,6 @@ export class ProviderProfile {
       deployment: this.deployment ?? null,
       reasoning_field: this.reasoningField ?? null,
       serves: [...this.serves],
-      default_model: this.defaultModel ?? null,
-      default_reasoning: this.defaultReasoning ?? null,
     };
   }
 }

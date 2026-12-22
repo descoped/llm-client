@@ -7,7 +7,7 @@
       "aliases": ["sol-latest"],
       "context_window": 1050000,
       "max_output": 128000,
-      "capabilities": ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
+      "capabilities": ["streaming", "tool_use", "structured_outputs"],
       "supported_reasoning": ["low", "medium", "high"]
     },
     {
@@ -16,7 +16,7 @@
       "aliases": ["flash-latest"],
       "context_window": 1048576,
       "max_output": 65536,
-      "capabilities": ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
+      "capabilities": ["streaming", "tool_use", "structured_outputs"],
       "supported_reasoning": ["none", "minimal", "low", "medium", "high"]
     },
     {
@@ -25,7 +25,7 @@
       "aliases": ["sonnet"],
       "context_window": 200000,
       "max_output": 64000,
-      "capabilities": ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning", "prompt_caching"],
+      "capabilities": ["streaming", "tool_use", "structured_outputs", "prompt_caching"],
       "supported_reasoning": ["low", "medium", "high"]
     },
     {

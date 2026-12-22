@@ -249,8 +249,6 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                     .and_then(Value::as_str)
                     .map(String::from),
                 serves: vec![],
-                default_model: None,
-                default_reasoning: None,
                 reasoning_field: None,
             })
             .unwrap();
@@ -1777,8 +1775,6 @@ fn scenario_profile(prof_v: &Value, mut base_url: String) -> Result<ProviderProf
             .transpose()
             .map_err(|e| format!("invalid profile.reasoning_field: {e}"))?,
         serves: vec![],
-        default_model: None,
-        default_reasoning: None,
     })
     .map_err(|e| format!("ProviderProfile::new failed: {e}"))
 }
@@ -2715,8 +2711,6 @@ async fn cassette_recording_and_replay_roundtrip() {
         api_version: None,
         deployment: None,
         serves: vec![],
-        default_model: None,
-        default_reasoning: None,
         reasoning_field: None,
     })
     .unwrap();
@@ -3127,8 +3121,6 @@ fn review_regressions_fail_closed() {
         deployment: None,
         api_version: None,
         serves: vec![],
-        default_model: None,
-        default_reasoning: None,
         reasoning_field: None,
     })
     .unwrap();

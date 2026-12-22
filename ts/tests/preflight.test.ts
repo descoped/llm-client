@@ -22,7 +22,7 @@ function preflightFor(provider: Provider, request: LlmRequest, streaming: boolea
   preflightCheck(provider.chat!, provider.kind(), provider.authMode(), request, streaming);
 }
 
-// A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
+// A non-finite sampling value is refused pre-flight (spec §2.5 step 6): JSON cannot carry it, and
 // JSON.stringify would otherwise send it as null.
 describe("pre-flight sampling values", () => {
   const providers = [
@@ -74,7 +74,7 @@ it("refuses a text block in the media of a tool result as configuration", () => 
   expect((caught as LlmClientError).kind).toBe("configuration");
 });
 
-// An MCP server's URL is checked as spec §2.5 step 10 says: `https://` in any ASCII case, a
+// An MCP server's URL is checked as spec §2.5 step 9 says: `https://` in any ASCII case, a
 // non-empty authority up to the first `/`, `?` or `#`, and no whitespace or control character.
 describe("pre-flight MCP server URL", () => {
   const provider = anthropic("sk-ant-preflight-test");

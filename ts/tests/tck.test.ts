@@ -3021,7 +3021,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "streaming":
         case "tool_use":
         case "structured_outputs":
-        case "multi_turn_reasoning":
         case "prompt_caching":
         case "web_search":
         case "web_fetch":

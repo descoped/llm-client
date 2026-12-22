@@ -29,8 +29,8 @@ public final class ToolCoercion {
     }
 
     /**
-     * Constructs a synthetic tool definition and forced {@link ToolChoice.Tool} without running
-     * {@link SchemaValidator#validateDialect(JsonValue)}.
+     * Constructs a synthetic tool definition and forced {@link ToolChoice.Tool}. It does not check
+     * the schema.
      *
      * @param name tool name
      * @param description tool description

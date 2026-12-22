@@ -156,12 +156,11 @@ final class FacadeErgonomicsTest {
                                 ProviderProfile.of(
                                         new ProviderProfileParams(
                                                 null, ProviderKind.OPENAI, null, null, null, null,
-                                                List.of(), null, null)),
+                                                List.of())),
                         () ->
                                 ProviderProfile.of(
                                         new ProviderProfileParams(
-                                                "p", null, null, null, null, null, List.of(), null,
-                                                null)));
+                                                "p", null, null, null, null, null, List.of())));
         for (Runnable call : profiles) {
             assertThrows(ProfileException.class, call::run);
         }

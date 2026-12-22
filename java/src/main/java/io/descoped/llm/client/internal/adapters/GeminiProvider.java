@@ -81,7 +81,6 @@ public final class GeminiProvider implements Provider {
                             ChatCapability.STREAMING,
                             ChatCapability.TOOL_USE,
                             ChatCapability.STRUCTURED_OUTPUTS,
-                            ChatCapability.MULTI_TURN_REASONING,
                             ChatCapability.PROMPT_CACHING,
                             ChatCapability.WEB_SEARCH,
                             ChatCapability.WEB_FETCH,
@@ -787,7 +786,7 @@ public final class GeminiProvider implements Provider {
         if (request.reasoning() != null) {
             String level =
                     switch (request.reasoning()) {
-                        // Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
+                        // Refused pre-flight (spec §2.5 step 7): no Gemini level turns thinking off.
                         case NONE ->
                                 throw new LlmProviderError.Configuration(
                                                 "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")

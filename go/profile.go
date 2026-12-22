@@ -120,29 +120,25 @@ func (f *ReasoningField) UnmarshalJSON(data []byte) error {
 
 // ProviderProfileParams holds caller-supplied parameters for constructing a ProviderProfile.
 type ProviderProfileParams struct {
-	ID               string
-	Kind             ProviderKind
-	BaseURL          *string
-	APIVersion       *string
-	Deployment       *string
-	ReasoningField   *ReasoningField
-	Serves           []string
-	DefaultModel     *string
-	DefaultReasoning *ReasoningEffort
+	ID             string
+	Kind           ProviderKind
+	BaseURL        *string
+	APIVersion     *string
+	Deployment     *string
+	ReasoningField *ReasoningField
+	Serves         []string
 }
 
 // ProviderProfile is a validated, immutable, secret-free configured provider instance.
 type ProviderProfile struct {
-	id               string
-	kind             ProviderKind
-	baseURL          *string
-	apiVersion       *string
-	deployment       *string
-	reasoningField   *ReasoningField
-	serves           []string
-	defaultModel     *string
-	defaultReasoning *ReasoningEffort
-	allowsAuthless   bool
+	id             string
+	kind           ProviderKind
+	baseURL        *string
+	apiVersion     *string
+	deployment     *string
+	reasoningField *ReasoningField
+	serves         []string
+	allowsAuthless bool
 }
 
 // NewProviderProfile validates params and returns an immutable ProviderProfile or *ProfileError.
@@ -195,34 +191,15 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		}
 	}
 
-	var defModel *string
-	if params.DefaultModel != nil {
-		m := *params.DefaultModel
-		defModel = &m
-	}
-	var defReasoning *ReasoningEffort
-	if params.DefaultReasoning != nil {
-		if !params.DefaultReasoning.IsValid() {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidID,
-				Detail: "invalid default_reasoning",
-			}
-		}
-		r := *params.DefaultReasoning
-		defReasoning = &r
-	}
-
 	return &ProviderProfile{
-		id:               params.ID,
-		kind:             params.Kind,
-		baseURL:          baseURL,
-		apiVersion:       apiVersion,
-		deployment:       deployment,
-		reasoningField:   reasoningField,
-		serves:           serves,
-		defaultModel:     defModel,
-		defaultReasoning: defReasoning,
-		allowsAuthless:   allowsAuthless,
+		id:             params.ID,
+		kind:           params.Kind,
+		baseURL:        baseURL,
+		apiVersion:     apiVersion,
+		deployment:     deployment,
+		reasoningField: reasoningField,
+		serves:         serves,
+		allowsAuthless: allowsAuthless,
 	}, nil
 }
 
@@ -332,8 +309,6 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 		"deployment",
 		"reasoning_field",
 		"serves",
-		"default_model",
-		"default_reasoning",
 	)
 	raw, err := decodeStrictObject(data, known)
 	if err != nil {
@@ -388,10 +363,6 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 		}
 		reasoningField = &f
 	}
-	defaultModel, err := parseOptProfileString(raw, "default_model")
-	if err != nil {
-		return nil, err
-	}
 
 	var serves []string
 	if sRaw, ok := raw["serves"]; ok && !isJSONNull(sRaw) {
@@ -409,25 +380,14 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 		}
 	}
 
-	var defReasoning *ReasoningEffort
-	if rRaw, ok := raw["default_reasoning"]; ok && !isJSONNull(rRaw) {
-		var re ReasoningEffort
-		if err := json.Unmarshal(rRaw, &re); err != nil {
-			return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: "invalid default_reasoning"}
-		}
-		defReasoning = &re
-	}
-
 	return NewProviderProfile(ProviderProfileParams{
-		ID:               id,
-		Kind:             kind,
-		BaseURL:          baseURL,
-		APIVersion:       apiVersion,
-		Deployment:       deployment,
-		ReasoningField:   reasoningField,
-		Serves:           serves,
-		DefaultModel:     defaultModel,
-		DefaultReasoning: defReasoning,
+		ID:             id,
+		Kind:           kind,
+		BaseURL:        baseURL,
+		APIVersion:     apiVersion,
+		Deployment:     deployment,
+		ReasoningField: reasoningField,
+		Serves:         serves,
 	})
 }
 
@@ -469,9 +429,6 @@ func (p *ProviderProfile) ReasoningField() *ReasoningField { return copyOf(p.rea
 // profile, or a loopback openai_compatible one without Azure fields.
 func (p *ProviderProfile) AllowsAuthless() bool { return p.allowsAuthless }
 
-func (p *ProviderProfile) DefaultModel() *string              { return copyOf(p.defaultModel) }
-func (p *ProviderProfile) DefaultReasoning() *ReasoningEffort { return copyOf(p.defaultReasoning) }
-
 func (p *ProviderProfile) Serves() []string {
 	out := make([]string, len(p.serves))
 	copy(out, p.serves)
@@ -484,25 +441,21 @@ func (p ProviderProfile) MarshalJSON() ([]byte, error) {
 		serves = []string{}
 	}
 	return json.Marshal(struct {
-		ID               string           `json:"id"`
-		Kind             ProviderKind     `json:"kind"`
-		BaseURL          *string          `json:"base_url"`
-		APIVersion       *string          `json:"api_version"`
-		Deployment       *string          `json:"deployment"`
-		ReasoningField   *ReasoningField  `json:"reasoning_field"`
-		Serves           []string         `json:"serves"`
-		DefaultModel     *string          `json:"default_model"`
-		DefaultReasoning *ReasoningEffort `json:"default_reasoning"`
+		ID             string          `json:"id"`
+		Kind           ProviderKind    `json:"kind"`
+		BaseURL        *string         `json:"base_url"`
+		APIVersion     *string         `json:"api_version"`
+		Deployment     *string         `json:"deployment"`
+		ReasoningField *ReasoningField `json:"reasoning_field"`
+		Serves         []string        `json:"serves"`
 	}{
-		ID:               p.id,
-		Kind:             p.kind,
-		BaseURL:          p.baseURL,
-		APIVersion:       p.apiVersion,
-		Deployment:       p.deployment,
-		ReasoningField:   p.reasoningField,
-		Serves:           serves,
-		DefaultModel:     p.defaultModel,
-		DefaultReasoning: p.defaultReasoning,
+		ID:             p.id,
+		Kind:           p.kind,
+		BaseURL:        p.baseURL,
+		APIVersion:     p.apiVersion,
+		Deployment:     p.deployment,
+		ReasoningField: p.reasoningField,
+		Serves:         serves,
 	})
 }
 

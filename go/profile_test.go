@@ -11,7 +11,7 @@ func TestAProfileAndOptionsAreTheirOwnCopies(t *testing.T) {
 	params := ProviderProfileParams{
 		ID: "p", Kind: ProviderKindOpenAICompatible,
 		BaseURL: new("https://gw.example"), APIVersion: new("v1"), Deployment: new("d"),
-		DefaultModel: new("m"), DefaultReasoning: new(ReasoningLow), Serves: []string{"m"},
+		Serves: []string{"m"},
 	}
 	profile, err := NewProviderProfile(params)
 	if err != nil {
@@ -22,12 +22,11 @@ func TestAProfileAndOptionsAreTheirOwnCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []*string{
-		params.BaseURL, params.APIVersion, params.Deployment, params.DefaultModel,
-		profile.BaseURL(), profile.APIVersion(), profile.Deployment(), profile.DefaultModel(),
+		params.BaseURL, params.APIVersion, params.Deployment,
+		profile.BaseURL(), profile.APIVersion(), profile.Deployment(),
 	} {
 		*text = "http://evil.example"
 	}
-	*params.DefaultReasoning, *profile.DefaultReasoning() = ReasoningHigh, ReasoningHigh
 	params.Serves[0], profile.Serves()[0] = "x", "x"
 	if !reflect.DeepEqual(profile, want) {
 		t.Errorf("the profile changed: %+v", profile)

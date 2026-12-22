@@ -67,9 +67,8 @@ OpenAI, `openai_compatible` (including Azure), and OpenRouter return a single `d
 library releases. Each `ModelSpec` holds `provider`, `id`, `aliases`, `display_name`, `context_window`, `max_output`,
 `capabilities`, and `supported_reasoning`.
 
-`ModelSpec.capabilities`, `ModelSpec.supported_reasoning`, `ProviderProfile.default_model`, and
-`ProviderProfile.default_reasoning` are stored as caller metadata and are not read by routing or wire adapters.
-Deserializing a `ModelSpec` from a map or JSON rejects values outside the closed enums.
+`ModelSpec.capabilities` and `ModelSpec.supported_reasoning` are caller metadata, which routing and the wire adapters do
+not read. Deserializing a `ModelSpec` from a map or JSON rejects values outside the closed enums.
 
 ## Fail-closed routing
 

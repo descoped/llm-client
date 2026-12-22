@@ -37,13 +37,6 @@
         "minLength": 1
       },
       "default": []
-    },
-    "default_model": {
-      "type": "string",
-      "minLength": 1
-    },
-    "default_reasoning": {
-      "$ref": "#/$defs/ReasoningEffort"
     }
   },
   "$defs": {
@@ -76,7 +69,6 @@
         "streaming",
         "tool_use",
         "structured_outputs",
-        "multi_turn_reasoning",
         "prompt_caching",
         "web_search",
         "web_fetch",

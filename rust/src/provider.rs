@@ -6,7 +6,6 @@ use crate::limiter::Limiter;
 use crate::observer::LlmObserver;
 use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
-use crate::schema::validate_dialect;
 use crate::types::{
     ChatCapability, CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest,
     EmbeddingResponse, FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest,
@@ -261,7 +260,7 @@ pub(crate) fn is_image_type(media_type: &str) -> bool {
     })
 }
 
-/// Refuses an image's data whose media type is not an image type (`spec/v0.3.md` §2.5, step 9): the rule every
+/// Refuses an image's data whose media type is not an image type (`spec/v0.3.md` §2.5, step 8): the rule every
 /// image keeps, in a chat and in the state of a decision.
 pub(crate) fn check_image_source(source: &MediaSource) -> Result<(), LlmProviderError> {
     match source {
@@ -331,7 +330,7 @@ fn check_counts(request: &LlmRequest) -> Result<(), LlmProviderError> {
     }
 }
 
-/// Pre-flight step 7 (`spec/v0.3.md` §2.5): the sampling values are finite, and `top_k` goes only to
+/// Pre-flight step 6 (`spec/v0.3.md` §2.5): the sampling values are finite, and `top_k` goes only to
 /// a provider kind that has it.
 fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
     for (field, value) in [
@@ -422,14 +421,6 @@ pub fn preflight_check(
             capability: ChatCapability::ComputerUse,
         });
     }
-    if let ResponseFormat::JsonSchema { schema, .. } = &request.response_format {
-        validate_dialect(schema).map_err(|v| {
-            LlmProviderError::configuration(format!(
-                "response_format schema violation at '{}': {}",
-                v.path, v.reason
-            ))
-        })?;
-    }
     check_sampling(kind, request)?;
     match kind {
         ProviderKind::Gemini => {
@@ -473,7 +464,7 @@ fn has_computer_use(kind: ProviderKind) -> bool {
     }
 }
 
-/// Refuses computer use this provider cannot be sent (§2.5, step 12).
+/// Refuses computer use this provider cannot be sent (§2.5, step 11).
 fn check_computer_use(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
     let Some(computer_use) = &request.computer_use else {
         return Ok(());
@@ -500,7 +491,7 @@ fn check_computer_use(kind: ProviderKind, request: &LlmRequest) -> Result<(), Ll
     })
 }
 
-/// Refuses a tool result whose own form this provider cannot be sent (§2.5, step 12).
+/// Refuses a tool result whose own form this provider cannot be sent (§2.5, step 11).
 fn check_result_data(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
     let toolsets = toolsets_by_id(&request.messages);
     for block in request.messages.iter().flat_map(|m| &m.content) {
@@ -562,7 +553,7 @@ pub(crate) fn toolsets_by_id(messages: &[Message]) -> HashMap<&str, &str> {
     toolsets
 }
 
-/// Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 10).
+/// Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 9).
 fn check_deferred(request: &LlmRequest) -> Result<(), LlmProviderError> {
     let deferred_tool = request
         .tools
@@ -638,7 +629,7 @@ fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
     }
 }
 
-/// Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10).
+/// Refuses a provider tool whose options this provider cannot be sent (§2.5, step 9).
 fn check_provider_tool(
     kind: ProviderKind,
     auth_mode: ProviderAuthMode,
@@ -814,7 +805,7 @@ fn check_mcp(
 }
 
 /// `https://` (the scheme in any case) and a non-empty authority, which ends at the first `/`,
-/// `?` or `#`, with no whitespace or control character anywhere (§2.5, step 10).
+/// `?` or `#`, with no whitespace or control character anywhere (§2.5, step 9).
 fn is_https_url(url: &str) -> bool {
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return false;
@@ -826,7 +817,7 @@ fn is_https_url(url: &str) -> bool {
     scheme.eq_ignore_ascii_case("https") && !authority.is_empty()
 }
 
-/// Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9).
+/// Refuses an image or a document that no provider of this kind can be sent (§2.5, step 8).
 fn check_media(
     kind: ProviderKind,
     auth_mode: ProviderAuthMode,
@@ -881,7 +872,7 @@ fn check_media(
     Ok(())
 }
 
-/// Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 9).
+/// Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 8).
 fn check_result_media(
     kind: ProviderKind,
     block: &ContentBlock,

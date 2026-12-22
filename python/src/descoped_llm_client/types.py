@@ -73,7 +73,6 @@ class ChatCapability(StrEnum):
     STREAMING = "streaming"
     TOOL_USE = "tool_use"
     STRUCTURED_OUTPUTS = "structured_outputs"
-    MULTI_TURN_REASONING = "multi_turn_reasoning"
     PROMPT_CACHING = "prompt_caching"
     WEB_SEARCH = "web_search"
     WEB_FETCH = "web_fetch"
@@ -535,7 +534,7 @@ _IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
 
 
 def _check_image_source(source: MediaSource) -> None:
-    """Refuses an image's data whose media type is not an image type (`spec/v0.3.md` §2.5, step 9):
+    """Refuses an image's data whose media type is not an image type (`spec/v0.3.md` §2.5, step 8):
     the rule every image keeps, in a chat, in the state of a decision and in an image to change."""
     match source:
         case Base64Source(media_type=media_type, data=data):

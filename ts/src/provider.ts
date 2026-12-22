@@ -7,7 +7,6 @@ import type { Limiter } from "./limiter.js";
 import type { LlmObserver } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { RateLimitRetry, type RetryPolicy } from "./retry.js";
-import { SchemaDialectError, validateDialect } from "./schema.js";
 import { MAX_COUNT } from "./types.js";
 import type {
   EmbeddingRequest,
@@ -398,9 +397,6 @@ export function preflightCheck(
   checkCounts(request);
   checkToolDefinitions(request);
   checkCapabilities(chat.capabilities(), kind, request, streaming);
-  if (request.response_format.kind === "json_schema") {
-    checkSchemaDialect(request.response_format.schema);
-  }
   checkSampling(kind, request.sampling);
   if (kind === "gemini" && request.reasoning === "none") {
     throw LlmClientError.configuration(
@@ -507,19 +503,7 @@ function checkCapabilities(
   }
 }
 
-/** Refuses a structured-output schema outside the portable dialect (§2.5, step 6). */
-function checkSchemaDialect(schema: JsonValue): void {
-  try {
-    validateDialect(schema);
-  } catch (err) {
-    if (err instanceof SchemaDialectError) {
-      throw LlmClientError.configuration(err.message);
-    }
-    throw err;
-  }
-}
-
-/** Refuses a non-finite temperature or top_p, and top_k where the wire has none (§2.5, step 7). */
+/** Refuses a non-finite temperature or top_p, and top_k where the wire has none (§2.5, step 6). */
 function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): void {
   for (const field of ["temperature", "top_p"] as const) {
     const value = sampling[field];
@@ -560,7 +544,7 @@ function hasComputerUse(kind: ProviderKind): boolean {
   }
 }
 
-/** Refuses computer use this provider cannot be sent (§2.5, step 12). */
+/** Refuses computer use this provider cannot be sent (§2.5, step 11). */
 function checkComputerUse(kind: ProviderKind, request: LlmRequest): void {
   const computerUse = request.computer_use;
   if (computerUse === undefined) {
@@ -595,7 +579,7 @@ function checkComputerUse(kind: ProviderKind, request: LlmRequest): void {
   }
 }
 
-/** Refuses a tool result whose own form this provider cannot be sent (§2.5, step 12). */
+/** Refuses a tool result whose own form this provider cannot be sent (§2.5, step 11). */
 function checkResultData(kind: ProviderKind, request: LlmRequest): void {
   const toolsets = toolsetsById(request.messages);
   const results = request.messages
@@ -726,7 +710,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
   }
 }
 
-/** Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 10). */
+/** Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 9). */
 function checkDeferred(request: LlmRequest, providerTools: readonly ProviderTool[]): void {
   const deferredTool = request.tools.some((tool) => tool.defer_loading === true);
   let deferredServer = false;
@@ -755,7 +739,7 @@ function checkDeferred(request: LlmRequest, providerTools: readonly ProviderTool
   }
 }
 
-/** Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10). */
+/** Refuses a provider tool whose options this provider cannot be sent (§2.5, step 9). */
 function checkProviderTool(
   kind: ProviderKind,
   authMode: ProviderAuthMode,
@@ -849,7 +833,7 @@ function checkMcp(
 
 type McpServer = Extract<ProviderTool, { kind: "mcp" }>["servers"][number];
 
-/** An MCP server's `allowed_tools`: each tool once, at least one, and not on Gemini (§2.5, step 10). */
+/** An MCP server's `allowed_tools`: each tool once, at least one, and not on Gemini (§2.5, step 9). */
 function checkAllowedTools(kind: ProviderKind, server: McpServer): void {
   const allowed = server.allowed_tools;
   if (allowed === undefined) {
@@ -867,7 +851,7 @@ function checkAllowedTools(kind: ProviderKind, server: McpServer): void {
   }
 }
 
-/** An MCP server's `authorization`: an `oauth_bearer` credential still open (§2.5, step 10). */
+/** An MCP server's `authorization`: an `oauth_bearer` credential still open (§2.5, step 9). */
 function checkMcpAuthorization(server: McpServer): void {
   const credential = server.authorization;
   if (credential === undefined) {
@@ -888,7 +872,7 @@ function checkMcpAuthorization(server: McpServer): void {
 
 /**
  * `https://` (the scheme in any case) and a non-empty authority, which ends at the first `/`, `?`
- * or `#`, with no whitespace (Unicode White_Space) or control character anywhere (§2.5, step 10).
+ * or `#`, with no whitespace (Unicode White_Space) or control character anywhere (§2.5, step 9).
  */
 function isHttpsUrl(url: string): boolean {
   if (/[\p{White_Space}\p{Cc}]/u.test(url)) {
@@ -949,7 +933,7 @@ function checkWebTool(
   }
 }
 
-/** Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 9). */
+/** Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 8). */
 function checkResultMedia(kind: ProviderKind, block: ContentBlock, isError: boolean): void {
   if (block.kind !== "image" && block.kind !== "document") {
     throw LlmClientError.configuration(
@@ -982,7 +966,7 @@ function checkResultMedia(kind: ProviderKind, block: ContentBlock, isError: bool
   }
 }
 
-/** Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9). */
+/** Refuses an image or a document that no provider of this kind can be sent (§2.5, step 8). */
 function checkMedia(
   kind: ProviderKind,
   authMode: ProviderAuthMode,
@@ -1015,7 +999,7 @@ function checkMedia(
 }
 
 /**
- * Refuses an image's data whose media type is not an image type (§2.5, step 9): the rule every image a model reads
+ * Refuses an image's data whose media type is not an image type (§2.5, step 8): the rule every image a model reads
  * keeps, in a chat and in the state of a decision.
  */
 export function checkImageSource(source: MediaSource): void {

@@ -28,8 +28,8 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 
 ## Capability
 
-A closed `ChatCapability` value (`streaming`, `tool_use`, `structured_outputs`, `multi_turn_reasoning`,
-`prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`, or `computer_use`)
+A closed `ChatCapability` value (`streaming`, `tool_use`, `structured_outputs`, `prompt_caching`, `web_search`,
+`web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`, or `computer_use`)
 advertised by a provider's chat. A plain completion needs none. Preflight rejects requests requiring an unadvertised
 capability with `capability_unsupported` before any network call. See [Requests](guide/requests.md).
 
@@ -75,9 +75,9 @@ question. See [Decisions](guide/decisions.md).
 
 ## Dialect
 
-The cross-provider JSON Schema subset validated by `validate_dialect` before sending a `json_schema` response format. It
-requires `additionalProperties: false` on every object, rejects external or cyclic `$ref` links, and caps optional
-properties and `anyOf` branches. See [Structured output](guide/structured-output.md).
+The JSON Schema subset that OpenAI, Anthropic and Gemini all take. `validate_dialect` checks a schema against it when
+the caller asks; no call runs it. It requires `additionalProperties: false` on every object and rejects external or
+cyclic `$ref` links. See [Structured output](guide/structured-output.md).
 
 ## Egress
 
@@ -135,8 +135,8 @@ each language's report against the manifest in CI. See [TCK](developer/tck.md).
 ## Preflight
 
 The local validation pass (`preflight_check`) executed before any network I/O. It validates cancellation state, `model`,
-`max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules, finite `temperature` and
-`top_p`, `sampling.top_k`, `reasoning: none` on Gemini, image and PDF inputs, provider-tool options, `strict` tools on
+`max_tokens`, unique non-empty tool names, advertised capabilities, finite `temperature` and `top_p`,
+`sampling.top_k`, `reasoning: none` on Gemini, image and PDF inputs, provider-tool options, `strict` tools on
 Gemini, and computer use. See [Requests](guide/requests.md).
 
 ## Profile
@@ -204,7 +204,7 @@ sequence. See [Text to speech](guide/speech.md).
 ## Tool coercion
 
 An explicit opt-in fallback (`coerce_via_tool_use` and `extract_coerced_response`) that obtains structured JSON by
-forcing one tool call (`ToolChoice.tool`). It deliberately bypasses `validate_dialect` and is never invoked
+forcing one tool call (`ToolChoice.tool`). It does not check the schema and is never invoked
 automatically. See [Structured output](guide/structured-output.md).
 
 ## Transcription

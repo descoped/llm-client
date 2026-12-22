@@ -77,7 +77,8 @@ func asPlainJSON(value any) (any, error) {
 	return decodeAnyPreserveNumbers(raw)
 }
 
-// ValidateDialect checks a JSON Schema against the cross-provider strict dialect (spec §5.2).
+// ValidateDialect checks a schema meant for several providers against the JSON Schema subset that OpenAI,
+// Anthropic and Gemini all take (spec §5.2). No call runs it.
 // Returns nil if valid or the first depth-first *DialectViolation.
 func ValidateDialect(schema any) *DialectViolation {
 	schema, err := asPlainJSON(schema)
@@ -559,7 +560,7 @@ func isStrictTypeKeyword(ty, key string) bool {
 }
 
 // CoerceViaToolUse produces a ToolDefinition and forced ToolChoice for explicit opt-in structured
-// output coercion (spec §5.4). Deliberately bypasses ValidateDialect.
+// output coercion (spec §5.4). It does not check the schema.
 func CoerceViaToolUse(name, description string, schema any) (ToolDefinition, ToolChoice) {
 	def := ToolDefinition{
 		Name:        name,

@@ -279,7 +279,8 @@ function walkDefinitions(
 }
 
 /**
- * Cross-provider JSON Schema strict-output gate (`spec/v0.3.md` §5.2).
+ * Checks a schema meant for several providers against the JSON Schema subset that OpenAI,
+ * Anthropic and Gemini all take (`spec/v0.3.md` §5.2). No call runs it.
  * Throws `SchemaDialectError` on the first violation.
  */
 export function validateDialect(schema: JsonValue): void {
@@ -441,7 +442,7 @@ export function isStrictConformant(schema: JsonValue): boolean {
   return isStrictNode(schema, isPlainObject(definitions) ? definitions : {}, 0);
 }
 
-/** Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). Deliberately bypasses `validateDialect`. */
+/** Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). It does not check the schema. */
 export function coerceViaToolUse(
   name: string,
   description: string,

@@ -384,13 +384,12 @@ Against `tck/server` (`wire/openai-chat/reasoning-field-replayed`), this profile
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, tool coercion, and a
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, tool coercion, and a
 complete Python example.
 
 `ResponseFormatJsonSchema(name=..., schema=...)` accepts the schema as a plain `dict`; `ResponseFormatAuto()` is the
 default. `response.parse_json()` returns the parsed JSON value (`Any`). `validate_dialect(schema)` returns `None` or
-raises `DialectViolationError` (exposing `violation.path` and `violation.reason`); preflight validation in `dispatch`
-surfaces the same violation as `LlmProviderError` (`kind == "configuration"`).
+raises `DialectViolationError` (exposing `violation.path` and `violation.reason`); no call runs it.
 
 `coerce_via_tool_use` returns `(ToolDefinition, ToolChoiceTool)`. `extract_coerced_response` returns the tool call's
 `input` dictionary or raises `CoercionError` (separate from `LlmProviderError`). Match exhaustively on `err.detail`:
@@ -449,8 +448,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The schema uses `minimum`, which the portable dialect rejects but tool coercion accepts. Against `tck/server`, a
-`report_weather` tool call prints the first line and a plain text response prints the second:
+The schema uses `minimum`, which Claude refuses in a `json_schema` response format and takes in a tool. Against
+`tck/server`, a `report_weather` tool call prints the first line and a plain text response prints the second:
 
 ```text
 {'city': 'Oslo', 'temp_c': 12}
