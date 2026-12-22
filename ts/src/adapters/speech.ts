@@ -425,7 +425,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     const val = parseVendorJson(data, "Gemini SSE");
     const root = asRecord(val);
     if (root === undefined) {
-      return;
+      throw LlmClientError.parse("a Gemini SSE event is not a JSON object");
     }
     const error = asRecord(root["error"]);
     if (error !== undefined) {

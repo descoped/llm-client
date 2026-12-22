@@ -1399,7 +1399,8 @@ function runDecisionCase(c: Record<string, unknown>, writtenBody: unknown): void
     if (!(err instanceof LlmClientError) || exp.ok) {
       throw err;
     }
-    if (err.kind !== exp.error?.["kind"]) {
+    const { kind, model } = exp.error ?? {};
+    if (err.kind !== kind || (model !== undefined && (err.error as { model?: string }).model !== model)) {
       throw new Error(`error ${JSON.stringify(err.error)}, expected ${JSON.stringify(exp.error)}`);
     }
     return;

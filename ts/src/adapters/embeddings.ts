@@ -22,6 +22,7 @@ import {
   jsonAnswer,
   jsonBody,
   nonNegIntField,
+  strictBase64,
 } from "./shared.js";
 import { withOptions } from "./provider_options.js";
 
@@ -267,13 +268,9 @@ function fromNumbers(value: unknown): Float32Array {
 }
 
 function fromBase64(text: string): Float32Array {
-  // `Buffer.from` skips what is not base64, so the text is checked first.
-  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {
-    throw LlmClientError.parse("a vector is not valid base64");
-  }
-  const bytes = Buffer.from(text, "base64");
-  if (bytes.length % 4 !== 0) {
-    throw LlmClientError.parse("a base64 vector does not hold whole 32-bit floats");
+  const bytes = strictBase64(text);
+  if (bytes === undefined || bytes.length % 4 !== 0) {
+    throw LlmClientError.parse("a vector is not base64 that holds whole 32-bit floats");
   }
   const vector = new Float32Array(bytes.length / 4);
   for (let i = 0; i < vector.length; i++) {

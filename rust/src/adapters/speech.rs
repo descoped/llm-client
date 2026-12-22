@@ -307,6 +307,11 @@ impl GeminiSpeechDecoder {
             }
             let val: Value = serde_json::from_str(data)
                 .map_err(|e| LlmProviderError::parse(format!("invalid Gemini SSE JSON: {e}")))?;
+            if !val.is_object() {
+                return Err(LlmProviderError::parse(
+                    "a Gemini SSE event is not a JSON object",
+                ));
+            }
             if let Some(err) = val.get("error").and_then(Value::as_object) {
                 return Err(stream_error(err, data, &self.model));
             }

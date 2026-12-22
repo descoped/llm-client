@@ -90,6 +90,9 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Java:** `decide` encodes its body once the limiter has admitted the attempt, as every other call does.
 - **Go:** a stream whose context is cancelled ends its goroutine and gives its place in the limiter back also when the
   caller does not call `Close` and chunks are still waiting.
+- **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
+- An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
+  event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 
