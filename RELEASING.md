@@ -3,6 +3,37 @@
 Releases are made **only by the owner, or on his explicit word**. Every package is published from `main` only (a tag
 `v<version>` in `main`'s history).
 
+## The release cycle
+
+The ten packages, the five clients and the five OpenTelemetry packages in `otel/`, share one version and one release
+tag `v<version>` (for example `v0.1.1`). Two rules hold for every release:
+
+1. **Bump every package.** All ten carry the new version on the tag, also those the release does not publish, so the
+   versions never drift apart.
+2. **Publish only the packages that changed**, each to its own registry. A package without changes skips the version:
+   there is nothing new to install, and Maven Central counts every file against a monthly budget.
+
+So a registry can lack a version, and that is correct. When 0.3.1 changed only Rust, TypeScript and Go, Maven Central
+and PyPI stayed at 0.3.0, while `java/` and `python/` moved on with the others. Never publish an unchanged package to
+fill such a gap. The package goes out with the next release that changes it, under that release's version.
+
+The cycle, with the details in the sections below:
+
+1. **See what changed:** `just release-changes`. For each package it finds the version last published, which can be
+   older than the last release, and lists the files its users get that changed since then. It ends with the
+   `Published:` line that follows. Read the listed changes before you use the line: a manifest that changed only in its
+   development dependencies is no reason to publish.
+2. **Ask the owner**, naming the version, the packages and their registries. Nothing below starts before the answer.
+3. **Bump and describe**, in one pull request: every package to the new version, and the `CHANGELOG.md` section with its
+   `Published:` line. See [Before a release](#before-a-release).
+4. **Check:** `just release-check <version>` on `main`, and a dry run of the workflow of each package the release
+   publishes.
+5. **Tag, then publish** the packages on the `Published:` line and no other. See [The steps](#the-steps).
+6. **Verify:** install each published package from its registry, and check that the others are still at their earlier
+   version. npm and `repo1.maven.org` can take some minutes to show a new version.
+
+## Java SNAPSHOTs
+
 Java SNAPSHOTs go only to Descoped's AWS CodeArtifact repository, read publicly at `https://maven.descoped.io/`, for
 development across repositories. CI's `snapshot` job publishes them after a green build on `main`:
 
@@ -17,11 +48,9 @@ never go to `maven.descoped.io`. The `snapshot` job names the target on its comm
 this repository: CI assumes the role from the organization secret `CODEARTIFACT_SNAPSHOTS_ROLE_ARN`, looks up the
 endpoint at runtime, and masks both account and endpoint in the log.
 
-The ten packages, the five clients and the five OpenTelemetry packages in `otel/`, share one version and one release
-tag `v<version>` (for example `v0.1.1`), but a release publishes only the packages it changes. A package nothing changed
-in skips that version on its registry: there is nothing new to install, and Maven Central counts every file against a
-monthly budget. Every package still carries the version on the tag, so the ten versions never drift apart. The
-version's `CHANGELOG.md` section names the packages the release publishes, on a line of its own under the heading:
+## What a release publishes
+
+The version's `CHANGELOG.md` section names the packages the release publishes, on a line of its own under the heading:
 
 ```markdown
 ## 0.1.1 - 2026-12-20
