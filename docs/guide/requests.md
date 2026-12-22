@@ -145,7 +145,8 @@ construction). `top_k` is supported on `gemini` and `anthropic` and rejected by 
 
 Pass vendor-specific or local-server parameters not modeled on `LlmRequest` (such as `min_p`, `grammar`, or
 `service_tier`) via `provider_options`, a JSON object keyed by vendor wire names. `EmbeddingRequest`,
-`TranscriptionRequest`, and `ImageRequest` support `provider_options` with identical rules.
+`TranscriptionRequest`, `ImageRequest`, `SpeechRequest`, and `DecisionRequest` support `provider_options` with identical
+rules.
 
 ```python
 import asyncio

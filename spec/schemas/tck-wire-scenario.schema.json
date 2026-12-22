@@ -167,6 +167,28 @@
           "required": ["outcome"],
           "if": { "properties": { "outcome": { "enum": ["abandoned", "absent"] } } },
           "then": { "not": { "anyOf": [{ "required": ["response"] }, { "required": ["error"] }] } },
+          "allOf": [
+            {
+              "if": { "properties": { "outcome": { "const": "error" } } },
+              "then": { "required": ["error"] }
+            },
+            {
+              "if": { "properties": { "outcome": { "const": "ok" } } },
+              "then": {
+                "not": { "required": ["error"] },
+                "anyOf": [
+                  { "required": ["response"] },
+                  { "required": ["models"] },
+                  { "required": ["embedding_response"] },
+                  { "required": ["transcription_response"] },
+                  { "required": ["image_response"] },
+                  { "required": ["speech_response"] },
+                  { "required": ["speech_chunks"] },
+                  { "required": ["decision_response"] }
+                ]
+              }
+            }
+          ],
           "properties": {
             "outcome": { "enum": ["ok", "error", "abandoned", "absent"] },
             "response": { "type": "object" },

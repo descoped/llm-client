@@ -109,7 +109,12 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           client=$(go -C "$GITHUB_WORKSPACE/otel/go" list -m -f '{{.Path}}@{{.Version}}' github.com/descoped/llm-client/go)
-          if GOPROXY=https://proxy.golang.org go list -m "$client"; then
+          # The proxy caches "not found" for up to 30 minutes, so a dry run asks it only for a version that has its tag:
+          # asked before the tag, it would answer publish-go.yml with the cached "not found" right after the tag.
+          tag="refs/tags/go/${client##*@}"
+          if [ "$DRY_RUN" = true ] && [ -z "$(git -C "$GITHUB_WORKSPACE" ls-remote --tags origin "$tag")" ]; then
+            echo "::warning::$client has no tag yet: a release stops here until publish-go.yml has tagged it"
+          elif GOPROXY=https://proxy.golang.org go list -m "$client"; then
             echo "$client is on proxy.golang.org"
             # Built as a dependent builds it: without the replace, against that client.
             cp -R "$GITHUB_WORKSPACE/otel/go" as-dependent

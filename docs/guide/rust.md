@@ -17,12 +17,14 @@ targets Rust 2024 on `tokio`.
 `descoped-llm-client` is published on [crates.io](https://crates.io/crates/descoped-llm-client) and requires Rust 2024
 (`rust-version = "1.100"` in `rust/Cargo.toml`).
 
-Add the crate together with `tokio`, plus `serde_json` if you build tool or JSON schema values with `serde_json::json!`.
+Add the crate together with `tokio`, `serde_json` if you build tool or JSON schema values with `serde_json::json!`, and
+`tokio-stream` if you read a stream with `StreamExt::next`.
 
 ```sh
 cargo add descoped-llm-client
 cargo add tokio --features rt-multi-thread,macros
 cargo add serde_json
+cargo add tokio-stream
 ```
 
 The crate sends HTTP requests with `reqwest` backed by `rustls` (no OpenSSL dependency) on `tokio`, with HTTP redirects

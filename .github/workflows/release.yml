@@ -15,9 +15,9 @@ name: Release
 #    (.github/scripts/check-central-bundle.sh: 1 module, 16 signed files, no <distributionManagement>) and a signature
 #    against the owner's public key on keys.openpgp.org, then uploads those exact bundles via the Portal publisher API
 #    (CENTRAL_TOKEN_USER, CENTRAL_TOKEN_PASSWORD) and waits until the Portal has validated each; the Portal then
-#    publishes them automatically (publishingType=AUTOMATIC). An artifact already on Central at the version is skipped,
-#    so a rerun uploads only what is missing. No tests run here: CI and release:prepare ran them. Only a tag in main's
-#    history is released.
+#    publishes them automatically (publishingType=AUTOMATIC). An artifact that Maven Central already serves at the
+#    version is skipped; one the Portal has accepted but not yet published is not seen, so look there before a rerun.
+#    No tests run here: CI and release:prepare ran them. Only a tag in main's history is released.
 # 2. GitHub release: when the release publishes Java or Java OpenTelemetry, only once each is on repo1.maven.org (fails
 #    immediately if not; rerun later); creates or updates the GitHub release v<version> with the version's CHANGELOG.md
 #    section as its notes.
