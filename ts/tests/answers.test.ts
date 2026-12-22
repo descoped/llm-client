@@ -232,6 +232,7 @@ const CASES: [name: string, kind: ProviderKind, stream: boolean, body: string, e
   ["a server tool's call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"],
   ["a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool]"],
   ["a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"],
+  ["a response.incomplete without a status, in a stream", "openai", true, "{\"type\":\"response.incomplete\",\"response\":{\"output\":[],\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}", "ok max_tokens 0/0 []"],
 ];
 
 function describeError(err: unknown): string {
@@ -296,7 +297,14 @@ it.each(CASES)("%s (%s, stream %s)", async (_name, kind, stream, body, expected)
   expect(outcome).toBe(expected);
 });
 
-type Call = "chunks" | "embed" | "transcribe" | "generate_image" | "generate_speech" | "generate_speech_stream";
+type Call =
+  | "chunks"
+  | "embed"
+  | "transcribe"
+  | "generate_image"
+  | "generate_speech"
+  | "generate_speech_stream"
+  | "list_models";
 
 // Such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk, and what the
 // other operations give.
@@ -327,6 +335,22 @@ const CALLS: [name: string, kind: ProviderKind, call: Call, body: string, expect
   ["two parts with audio in one event, the second not base64", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]}}]}\n{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}},{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"A!\"}}]},\"finishReason\":\"STOP\"}]}", "audio parse"],
   ["an error object in a body that is not JSON", "openai_compatible", "generate_speech", "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"},\"x\":NaN}", "parse"],
   ["an error object in a body", "openai_compatible", "generate_speech", "{\"error\":{\"type\":\"server_error\",\"message\":\"m\"}}", "transient 500 server_error: m"],
+  ["more vectors than inputs", "openai", "embed", "{\"model\":\"m\",\"data\":[{\"index\":0,\"embedding\":[1]},{\"index\":1,\"embedding\":[1]}]}", "parse"],
+  ["a number over the range of a vector's type", "openai", "embed", "{\"model\":\"m\",\"data\":[{\"index\":0,\"embedding\":[1e39]}]}", "parse"],
+  ["a base64 vector that holds no number", "openai", "embed", "{\"model\":\"m\",\"data\":[{\"index\":0,\"embedding\":\"AADAfw==\"}]}", "parse"],
+  ["a word that starts before the recording", "openai_compatible", "transcribe", "{\"text\":\"a\",\"words\":[{\"word\":\"a\",\"start\":-1,\"end\":1}]}", "parse"],
+  ["a word whose time is a string", "openai_compatible", "transcribe", "{\"text\":\"a\",\"words\":[{\"word\":\"a\",\"start\":\"0\",\"end\":1}]}", "parse"],
+  ["an entry without an id", "openai", "list_models", "{\"data\":[{\"id\":\"a\"},{\"object\":\"model\"}]}", "parse"],
+  ["an entry without an id", "openai_compatible", "list_models", "{\"data\":[{\"id\":\"a\"},{\"object\":\"model\"}]}", "parse"],
+  ["an entry without an id", "openrouter", "list_models", "{\"data\":[{\"id\":\"a\"},{\"name\":\"b\"}]}", "parse"],
+  ["an entry without an id", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\"},{\"display_name\":\"b\"}],\"has_more\":false}", "parse"],
+  ["an entry without an id", "gemini", "list_models", "{\"models\":[{\"name\":\"models/a\"},{\"displayName\":\"b\"}]}", "parse"],
+  ["an entry without an id", "system_one", "list_models", "{\"models\":[{\"name\":\"a\"},{\"description\":\"b\"}]}", "parse"],
+  ["an entry whose id is empty", "openai", "list_models", "{\"data\":[{\"id\":\"\"}]}", "parse"],
+  ["a fact of another type", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\",\"display_name\":3,\"max_input_tokens\":\"many\"}],\"has_more\":false}", "ok a:-"],
+  ["one of the two booleans of the input", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\",\"capabilities\":{\"image_input\":{\"supported\":true}}}],\"has_more\":false}", "ok a:-"],
+  ["a further page without a place to start", "anthropic", "list_models", "{\"data\":[{\"id\":\"a\"}],\"has_more\":true,\"last_id\":\"\"}", "parse"],
+  ["a kind of data with a name of its own", "openrouter", "list_models", "{\"data\":[{\"id\":\"a\",\"architecture\":{\"input_modalities\":[\"text\",\"file\",\"smell\"]}}]}", "ok a:text+document+smell"],
 ];
 
 /** The kinds of a stream's chunks, then its error; a `message_delta` that carries counts says so. */
@@ -349,6 +373,13 @@ function run(provider: Provider, call: Call): Promise<string> {
   switch (call) {
     case "chunks":
       return describeChunks(provider.chat!.dispatchStream(request));
+    case "list_models":
+      return provider
+        .listModels()
+        .then(
+          (models) => ["ok", ...models.map((m) => `${m.id}:${m.input_modalities?.join("+") ?? "-"}`)].join(" "),
+          describeError,
+        );
     case "embed":
       return outcome(provider.embedder!.embed({ model: "m", inputs: ["a"] }));
     case "transcribe":

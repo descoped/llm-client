@@ -1566,6 +1566,11 @@ async def _execute_wire_scenario(
     co = sc.get("client_options") or {}
     cancel_after_ms: int | None = co.get("cancel_after_ms")
     opts = ClientOptions(
+        connect_timeout=(
+            co["connect_timeout_ms"] / 1000.0
+            if "connect_timeout_ms" in co
+            else ClientOptions().connect_timeout
+        ),
         unary_deadline=(
             co["unary_deadline_ms"] / 1000.0
             if "unary_deadline_ms" in co

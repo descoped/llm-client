@@ -39,15 +39,16 @@ declares an `https://` `$id` so cross-schema `$ref` links resolve locally withou
 | [`provider-profile.schema.json`](../../spec/schemas/provider-profile.schema.json) | Validates `ProviderProfile` objects and defines `ProviderKind`, `ProviderAuthMode`, `ReasoningEffort`, `ReasoningField`, `ChatCapability`, and `ModelSpec`. |
 | [`streaming-chunk.schema.json`](../../spec/schemas/streaming-chunk.schema.json) | Validates `StreamingChunk` objects and defines `Citation`, `FinishReason`, `SafetyCategory`, `TokenUsage`, and `UpstreamRoute`. |
 | [`tck-manifest.schema.json`](../../spec/schemas/tck-manifest.schema.json) | Validates `tck/manifest.json` suite entries and defines the `TckReport` shape emitted by each language runner. |
+| [`tck-rules.schema.json`](../../spec/schemas/tck-rules.schema.json) | Validates `tck/rules.json`, the map from each rule of the specification to its cases and tests. |
 | [`tck-wire-scenario.schema.json`](../../spec/schemas/tck-wire-scenario.schema.json) | Validates every `tck/wire/*.json` suite, referencing `provider-profile.schema.json` for provider kinds and capabilities and `streaming-chunk.schema.json` for expected chunks and usage. |
 
 `just check` runs `just tck-validate`, which invokes `tck/verify_parity.py`. The verifier checks that every schema in
 `spec/schemas/` is valid JSON declaring Draft 2020-12 and an `https://` `$id`.
 
 When Python's `jsonschema` package is installed, `tck/verify_parity.py` checks every schema with
-`Draft202012Validator.check_schema`, registers them locally, and validates `tck/manifest.json` and every
-`tck/wire/*.json` file against them. CI installs `jsonschema` and passes `--require-jsonschema` so schema validation
-cannot be skipped.
+`Draft202012Validator.check_schema`, registers them locally, and validates `tck/manifest.json`,
+`tck/rules.json` and every `tck/wire/*.json` file against them. CI installs `jsonschema` and passes
+`--require-jsonschema` so schema validation cannot be skipped.
 
 ```sh
 just tck-validate

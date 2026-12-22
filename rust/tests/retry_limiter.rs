@@ -663,3 +663,67 @@ fn an_http_date_is_read_by_its_date_and_strictly() {
         assert_eq!(hint(date), None, "{date}");
     }
 }
+
+/// `call_id` counts the calls of one provider from 1; a second provider on the same observer starts at 1 again
+/// (spec §6.5).
+#[tokio::test]
+async fn call_ids_count_from_one_for_each_provider() {
+    let observer = Arc::new(Attempts::default());
+    for _ in 0..2 {
+        let provider = unreachable_provider(ClientOptions {
+            observer: Some(observer.clone()),
+            ..ClientOptions::default()
+        });
+        let chat = provider.chat().unwrap();
+        for _ in 0..2 {
+            assert!(
+                chat.dispatch(request(), &CancellationToken::new())
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    let ids: Vec<u64> = observer
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| e.call_id)
+        .collect();
+    assert_eq!(ids, [1, 2, 1, 2]);
+}
+
+/// The tokens of a retry that never runs, here because the call was cancelled in its wait, stay taken (spec §6.2.3).
+#[tokio::test]
+async fn a_cancelled_retry_keeps_the_tokens_it_took() {
+    let hour = Duration::from_secs(3600);
+    let params = RetryParams {
+        backoff_base: hour,
+        backoff_ceiling: hour,
+        ..RetryParams::default()
+    };
+    let budget = RetryBudgetParams {
+        capacity: 10,
+        retry_cost: 4,
+        ..RetryBudgetParams::default()
+    };
+    let policy = Arc::new(ResilientRetry::new(params, hour * 10, budget).unwrap());
+    let provider = unreachable_provider(ClientOptions {
+        retry_policy: policy.clone(),
+        unary_deadline: hour * 10,
+        ..ClientOptions::default()
+    });
+    let cancel = CancellationToken::new();
+    let chat = provider.chat().unwrap();
+    let (result, ()) = tokio::join!(chat.dispatch(request(), &cancel), async {
+        while policy.budget_tokens() == 10 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        cancel.cancel();
+    });
+    assert!(
+        matches!(result, Err(LlmProviderError::Cancelled)),
+        "{result:?}"
+    );
+    assert_eq!(policy.budget_tokens(), 6);
+}

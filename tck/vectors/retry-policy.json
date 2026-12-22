@@ -1981,6 +1981,122 @@
       "now_epoch_s": 1797712923,
       "body": "{\"error\": {\"code\": 429, \"message\": \"Rate limit exceeded\", \"metadata\": {\"error_type\": \"rate_limit_exceeded\"}}}",
       "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/construct-negative-max-retries",
+      "description": "A negative max_retries is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "max_retries": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-backoff-base",
+      "description": "A negative backoff_base is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "backoff_base_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-backoff-ceiling",
+      "description": "A negative backoff_ceiling is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "backoff_ceiling_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-max-retry-after",
+      "description": "A negative max_retry_after is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "max_retry_after_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-max-elapsed",
+      "description": "A negative max_elapsed is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "max_elapsed_ms": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-budget-retry-cost",
+      "description": "A negative budget_retry_cost is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "budget_retry_cost": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-negative-budget-success-credit",
+      "description": "A negative budget_success_credit is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "budget_success_credit": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-empty-none",
+      "description": "An empty value is no hint",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": ""
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-plus-none",
+      "description": "A sign is not in the grammar of delay-seconds (RFC 9110 section 10.2.3), so this is no hint",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "+5"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-without-unit-none",
+      "description": "A retryDelay without its s is not the JSON form of a Duration, so it is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"39\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-negative-none",
+      "description": "A negative retryDelay is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"-1s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-over-range-none",
+      "description": "A retryDelay over the range of a Duration (315576000000 s) is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"315576000001s\"}]}}",
+      "expected_ms": null
     }
   ]
 }

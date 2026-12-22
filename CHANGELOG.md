@@ -89,6 +89,10 @@ All notable changes to `descoped/llm-client` are documented here.
   name has, an `xn--` label that is not the Punycode of a name (`xn--a`), and a path with a broken percent escape or a
   character that must be percent-encoded are `invalid_base_url`. Each was accepted in some languages and refused in
   others. A label longer than 63 characters or a name longer than 253 is refused too.
+- **TCK:** `tck/rules.json` maps every paragraph, list item, table row and code block of the specification to what
+  holds its rules: cases, unit tests in every language, or the reason why neither can. `tck/verify_parity.py` fails on
+  text that is new or changed, on a rule that nothing holds and on a case that no rule asks for. The rules that had no
+  case have one, or a unit test in every language.
 - **The specification is at 0.3:** [`spec/v0.3.md`](spec/v0.3.md) replaces `spec/v0.1.md`, and the `$id`s of the JSON
   schemas and the `spec_version` of the shared cases follow it. It takes up everything under Unreleased, and its rules
   are the ones the shared cases and all five languages are checked against.

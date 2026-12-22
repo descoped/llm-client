@@ -42,4 +42,6 @@
      "not_applicable": []
    }
    ```
+   `tck/rules.json` maps every block of `spec/v0.3.md` to the cases or unit tests that hold its rules; the gate fails on a changed block, a rule nothing holds, and a case no rule asks for.
+
    `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .` checks that every `spec/schemas/*.schema.json` declares Draft 2020-12 and an `$id`, that the manifest and its files are consistent (ids, counts, no orphans), that vector suites are well-formed, that wire scenarios have the required structure (including `exchanges: []` zero-network pre-flight scenarios), and the cassette digests. Installing `jsonschema` (or passing `--require-jsonschema`, as CI does) additionally validates `tck/manifest.json` and every `tck/wire/*.json` file against their Draft 2020-12 schemas; without it that step is skipped. Passing `--reports <files...>` additionally enforces **100% scenario ID coverage with zero failures** across every reported language. A case a language cannot express (its types or HTTP library refuse the input) is listed with its reason under `not_applicable` in `tck/manifest.json`; the report must list exactly the same cases.

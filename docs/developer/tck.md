@@ -89,7 +89,7 @@ completes, it writes `tck-report-<lang>.json` at the repository root in the `Tck
 
 `tck/verify_parity.py` validates `spec/schemas/*.schema.json`, verifies that every file under `tck/vectors/` and
 `tck/wire/` is registered with matching IDs, and recomputes all JCS cassette digests. When `jsonschema` is installed,
-it also validates `tck/manifest.json` and every `tck/wire/*.json` file against Draft 2020-12 schemas;
+it also validates `tck/manifest.json`, `tck/rules.json` and every `tck/wire/*.json` file against Draft 2020-12 schemas;
 `--require-jsonschema` makes a missing package an error. Invoked with `--reports`, any failed, missing, or unknown case
 ID exits non-zero.
 
@@ -97,6 +97,24 @@ Cases that cannot be expressed in a language (for example, Rust lacks an explici
 rejects line breaks at construction) are listed under `not_applicable` in `tck/manifest.json` with the affected
 languages and reason. Runners report those cases under `not_applicable` rather than `passed`, and the parity gate fails
 on any mismatch.
+
+## Rules and their cases
+
+`tck/rules.json` ties the specification to the tests in both directions. It lists every block of `spec/v0.3.md` (a
+paragraph line, a list item, a table row or a code block) with a digest of its text, and under it the rules the block
+states. Each rule quotes the specification and names what holds it:
+
+| Field | Meaning |
+| --- | --- |
+| `cases` | Case IDs of `tck/manifest.json`. |
+| `tests` | Groups of unit tests, for a rule whose input no fixture can carry. A group has a test in every language, or `why` says which language needs none. |
+| `reason` | Why neither can hold the rule, such as a statement about scope. |
+
+A block without `rules` explains or defines something and states no rule of its own.
+
+`tck/verify_parity.py` fails when the text of a block changes, and prints the line and the new digest. Read the changed
+text, give each new rule a case, and then update the block's entry. The verifier also fails when a case or a test the
+map names is gone, and when no rule asks for a case: such a case enforces something the specification does not say.
 
 ## Running the suite
 
@@ -132,7 +150,7 @@ case belongs in the TCK when all four criteria hold; otherwise it belongs in a l
 To add a case:
 
 1. Add the case to the matching suite in `tck/vectors/*.json` or `tck/wire/*.json` with a unique case ID.
-2. Register the case ID in the same suite entry in `tck/manifest.json`.
+2. Register the case ID in the same suite entry in `tck/manifest.json`, and under its rule in `tck/rules.json`.
 3. Run `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema` to check manifest
    alignment and Draft 2020-12 schema conformance.
 4. Implement the behaviour and runner support in Rust first, then TypeScript, Python, Java, and Go. Run `just check` to

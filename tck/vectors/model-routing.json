@@ -78,6 +78,33 @@
         "streaming"
       ],
       "supported_reasoning": []
+    },
+    {
+      "provider": "system_one",
+      "id": "laya-2",
+      "aliases": [],
+      "context_window": 32000,
+      "max_output": 1,
+      "capabilities": [],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "system_one",
+      "id": "～-m",
+      "aliases": [],
+      "context_window": 32000,
+      "max_output": 1,
+      "capabilities": [],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "system_one",
+      "id": "😀-m",
+      "aliases": [],
+      "context_window": 32000,
+      "max_output": 1,
+      "capabilities": [],
+      "supported_reasoning": []
     }
   ],
   "cases": [
@@ -355,6 +382,60 @@
         { "id": "gemini-main", "kind": "gemini", "serves": [] }
       ],
       "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/routing/system-one-has-its-own-catalog-key",
+      "description": "A system_one profile serves the models cataloged under system_one, and no model of another key",
+      "model": "laya-2",
+      "profiles": [
+        {
+          "id": "decider",
+          "kind": "system_one",
+          "serves": []
+        },
+        {
+          "id": "openai-main",
+          "kind": "openai",
+          "serves": []
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "profile_id": "decider",
+        "canonical_model": "laya-2"
+      }
+    },
+    {
+      "id": "vectors/routing/refuse-ambiguous-routes-sorts-by-code-point",
+      "description": "The start-up check takes ids by code point: U+FF5E comes before U+1F600, which UTF-16 code unit order would reverse",
+      "operation": "refuse_ambiguous_routes",
+      "profiles": [
+        {
+          "id": "decider-b",
+          "kind": "system_one",
+          "serves": [
+            "～-m",
+            "😀-m"
+          ]
+        },
+        {
+          "id": "decider-a",
+          "kind": "system_one",
+          "serves": [
+            "～-m",
+            "😀-m"
+          ]
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "ambiguous_provider",
+        "model": "～-m",
+        "profiles": [
+          "decider-a",
+          "decider-b"
+        ]
+      }
     }
   ]
 }

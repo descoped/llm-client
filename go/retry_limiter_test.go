@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -652,5 +654,82 @@ func TestAnHTTPDateIsReadByItsDateAndStrictly(t *testing.T) {
 		if got, ok := hint(date); ok {
 			t.Errorf("%s: got %v, want no hint", date, got)
 		}
+	}
+}
+
+// A server that takes the connection and never answers the TLS handshake: ConnectTimeout ends the call, long before
+// the deadline, as the phase of a unary call and of a stream (spec §6.1).
+func TestConnectTimeoutEndsAStalledHandshake(t *testing.T) {
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	opts := DefaultClientOptions()
+	opts.ConnectTimeout = 100 * time.Millisecond
+	baseURL := "https://" + server.Addr().String()
+	provider, err := OpenAICompatible(baseURL, "k", WithClientOptions(opts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	_, unary := chatOf(t, provider).Dispatch(t.Context(), pingRequest())
+	_, stream := chatOf(t, provider).DispatchStream(t.Context(), pingRequest())
+	for phase, got := range map[UpstreamTimeoutPhase]error{
+		TimeoutPhaseRequestDeadline:  unary,
+		TimeoutPhaseAwaitingResponse: stream,
+	} {
+		var pe *LlmProviderError
+		if !errors.As(got, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != phase {
+			t.Errorf("got %v, want upstream_timeout %s", got, phase)
+		}
+	}
+}
+
+// CallID counts the calls of one provider from 1; a second provider on the same observer starts at 1 again
+// (spec §6.5).
+func TestCallIDsCountFromOneForEachProvider(t *testing.T) {
+	observer := &recordingObserver{}
+	opts := DefaultClientOptions()
+	opts.Observer = observer
+	for range 2 {
+		chat := chatOf(t, unreachableProvider(t, opts))
+		for range 2 {
+			if _, err := chat.Dispatch(t.Context(), pingRequest()); err == nil {
+				t.Fatal("nothing listens on port 1")
+			}
+		}
+	}
+	var ids []uint64
+	for _, event := range observer.attempts {
+		ids = append(ids, uint64(event.CallID))
+	}
+	if want := []uint64{1, 2, 1, 2}; !slices.Equal(ids, want) {
+		t.Fatalf("call ids %v, want %v", ids, want)
+	}
+}
+
+// The tokens of a retry that never runs, here because the call was cancelled in its wait, stay taken (spec §6.2.3).
+func TestCancelledRetryKeepsTheTokensItTook(t *testing.T) {
+	params := DefaultRetryParams()
+	params.BackoffBase, params.BackoffCeiling = time.Hour, time.Hour
+	policy, err := NewResilientRetry(params, 10*time.Hour, RetryBudgetParams{Capacity: 10, RetryCost: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultClientOptions()
+	opts.RetryPolicy, opts.UnaryDeadline = policy, 10*time.Hour
+	chat := chatOf(t, unreachableProvider(t, opts))
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for policy.BudgetTokens() == 10 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+	_, err = chat.Dispatch(ctx, pingRequest())
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindCancelled || policy.BudgetTokens() != 6 {
+		t.Fatalf("got %v with %d tokens left, want cancelled with 6", err, policy.BudgetTokens())
 	}
 }

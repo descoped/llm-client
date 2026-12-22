@@ -202,3 +202,17 @@ async def test_a_recorder_refuses_with_the_error_of_its_provider(refused: LlmReq
             with pytest.raises(LlmProviderError) as exc:
                 await chat.dispatch(refused, cancel)
             assert exc.value.kind == kind
+
+
+async def test_a_refused_provider_option_is_named_without_its_value() -> None:
+    """Spec §7, provider options."""
+    options = {"messages": [{"content": "s3cret"}]}
+    request = LlmRequest("m", [Message.user("hi")], 16, provider_options=options)
+    async with openai_compatible("http://127.0.0.1:1") as provider:
+        chat = provider.chat()
+        assert chat is not None
+        with pytest.raises(LlmProviderError) as info:
+            await chat.dispatch(request)
+    assert info.value.kind == "configuration"
+    assert "messages" in str(info.value)
+    assert "s3cret" not in str(info.value) + repr(info.value)

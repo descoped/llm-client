@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import math
+import socket
 from typing import Any
 
 import pytest
 
 from descoped_llm_client import (
     AimdParams,
+    ApiKeyCredential,
     ClientOptions,
     LlmProviderError,
+    LlmRequest,
+    Message,
+    ProfileError,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
     RateLimitRetry,
     ResilientRetry,
+    UpstreamTimeoutErrorDetail,
+    UpstreamTimeoutPhase,
+    create_provider,
+    openai_compatible,
 )
-from descoped_llm_client.error import ConfigurationErrorDetail
+from descoped_llm_client.adapters._call_body import form_call_body
+from descoped_llm_client.error import ConfigurationErrorDetail, InsecureBaseUrlErrorDetail
 
 
 @pytest.mark.parametrize(
@@ -169,3 +182,74 @@ def test_adapter_refusing_an_observer_leaves_no_unwiped_secret(
     provider_cls(profile=profile, credential=ApiKeyCredential("sk-test"), options=ClientOptions())
     assert len(clones) == 1
     assert not clones[0].is_closed
+
+
+@pytest.mark.parametrize(
+    ("kind", "more"),
+    [
+        (
+            "openai",
+            "prompt_caching web_search code_execution file_search mcp tool_search computer_use",
+        ),
+        ("openai_compatible", ""),
+        (
+            "gemini",
+            "prompt_caching web_search web_fetch code_execution file_search mcp computer_use",
+        ),
+        (
+            "anthropic",
+            "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use",
+        ),
+        ("openrouter", "web_search web_fetch"),
+    ],
+)
+async def test_every_kind_advertises_its_own_capabilities(kind: str, more: str) -> None:
+    """What the chat of each kind advertises when the caller says nothing (spec §2.5)."""
+    base_url = "http://127.0.0.1:1" if kind == "openai_compatible" else None
+    params = ProviderProfileParams(id="p", kind=ProviderKind(kind), base_url=base_url)
+    async with create_provider(ProviderProfile.create(params), ApiKeyCredential("k")) as provider:
+        chat = provider.chat()
+        assert chat is not None
+        every = "streaming tool_use structured_outputs multi_turn_reasoning"
+        assert {c.value for c in chat.capabilities()} == {*every.split(), *more.split()}
+
+
+def test_an_insecure_base_url_is_named_in_its_error() -> None:
+    """The error names the address as the caller wrote it (spec §2.3)."""
+    url = "http://Models.example.com/v1/"
+    with pytest.raises(ProfileError) as info:
+        ProviderProfile.create(
+            ProviderProfileParams(id="p", kind=ProviderKind.OPENAI_COMPATIBLE, base_url=url)
+        )
+    assert info.value.detail == InsecureBaseUrlErrorDetail(url=url)
+
+
+def test_every_form_has_a_random_boundary() -> None:
+    """At least 128 random bits in letters and digits, new for every form (spec §7.3)."""
+    one, two = (
+        form_call_body([("model", "m")], [], None).content_type.split("boundary=")[1]
+        for _ in range(2)
+    )
+    assert one != two
+    assert len(one) >= 32
+    assert one.isascii()
+    assert one.isalnum()
+
+
+async def test_connect_timeout_ends_a_stalled_handshake() -> None:
+    """A server that takes the connection and never answers the TLS handshake (spec §6.1)."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        base_url = f"https://127.0.0.1:{server.getsockname()[1]}"
+        options = ClientOptions(connect_timeout=0.1)
+        async with openai_compatible(base_url, api_key="k", options=options) as provider:
+            chat = provider.chat()
+            assert chat is not None
+            request = LlmRequest("m", [Message.user("hi")], 16)
+            with pytest.raises(LlmProviderError) as unary:
+                await chat.dispatch(request)
+            with pytest.raises(LlmProviderError) as stream:
+                async for _ in await chat.dispatch_stream(request):
+                    pass
+    phase = UpstreamTimeoutPhase
+    assert unary.value.detail == UpstreamTimeoutErrorDetail(phase.REQUEST_DEADLINE)
+    assert stream.value.detail == UpstreamTimeoutErrorDetail(phase.AWAITING_RESPONSE)

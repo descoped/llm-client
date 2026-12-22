@@ -46,7 +46,7 @@ func jsonFloat(m map[string]any, key string) (float64, bool) {
 }
 
 func durationMsField(m map[string]any, key string) (time.Duration, bool) {
-	v, ok := jsonUint64(m, key)
+	v, ok := jsonInt(m, key)
 	return time.Duration(v) * time.Millisecond, ok
 }
 
@@ -70,8 +70,8 @@ func jsonInt(m map[string]any, key string) (int, bool) {
 // buildShippedPolicy is a shipped policy from its TCK form: kind, durations in _ms, and random fixing r.
 func buildShippedPolicy(params map[string]any) (RetryPolicy, error) {
 	retry := DefaultRetryParams()
-	if v, ok := jsonUint64(params, "max_retries"); ok {
-		retry.MaxRetries = int(v)
+	if v, ok := jsonInt(params, "max_retries"); ok {
+		retry.MaxRetries = v
 	}
 	if d, ok := durationMsField(params, "backoff_base_ms"); ok {
 		retry.BackoffBase = d
@@ -369,8 +369,8 @@ func tckAimdParams(v map[string]any) AimdParams {
 		"min_limit":     &params.MinLimit,
 		"max_limit":     &params.MaxLimit,
 	} {
-		if n, ok := jsonUint64(v, name); ok {
-			*field = int(n)
+		if n, ok := jsonInt(v, name); ok {
+			*field = n
 		}
 	}
 	if f, ok := jsonFloat(v, "decrease_factor"); ok {

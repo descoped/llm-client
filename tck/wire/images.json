@@ -24,6 +24,7 @@
             "method": "POST",
             "path": "/v1/images/generations",
             "required_headers": {
+              "content-type": "application/json",
               "authorization": "Bearer sk-tck-openai"
             },
             "body": {
@@ -4196,6 +4197,520 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-request-deadline",
+      "description": "An image call whose answer is later than unary_deadline is upstream_timeout",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 500
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "background": "opaque",
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN",
+                  "encrypted_edit_state": "Z0FBQUFB",
+                  "generation_id": "b6c88bef"
+                }
+              ],
+              "model": "gpt-image-2.5-flare-2026-09-08",
+              "output_format": "png",
+              "quality": "low",
+              "size": "1024x1024",
+              "usage": {
+                "input_tokens": 12,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 12
+                },
+                "output_tokens": 196,
+                "output_tokens_details": {
+                  "image_tokens": 196,
+                  "text_tokens": 0
+                },
+                "total_tokens": 208
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "upstream_timeout",
+          "phase": "request_deadline"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-cancel-in-flight",
+      "description": "An image call cancelled while it waits for the answer is cancelled, and the events say so",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 500
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "background": "opaque",
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN",
+                  "encrypted_edit_state": "Z0FBQUFB",
+                  "generation_id": "b6c88bef"
+                }
+              ],
+              "model": "gpt-image-2.5-flare-2026-09-08",
+              "output_format": "png",
+              "quality": "low",
+              "size": "1024x1024",
+              "usage": {
+                "input_tokens": 12,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 12
+                },
+                "output_tokens": 196,
+                "output_tokens_details": {
+                  "image_tokens": 196,
+                  "text_tokens": 0
+                },
+                "total_tokens": 208
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "generate_image",
+              "attempt": 1
+            }
+          ],
+          "call_end": {
+            "operation": "generate_image",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-cancelled-before-closed",
+      "description": "An image call that is cancelled and whose provider is closed is cancelled",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 0,
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/images/recording-limiter-429-then-200",
+      "description": "An image call is retried after a 429 rate limit, and the limiter admits and releases each attempt once",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached",
+                "type": "requests",
+                "param": null,
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "background": "opaque",
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN",
+                  "encrypted_edit_state": "Z0FBQUFB",
+                  "generation_id": "b6c88bef"
+                }
+              ],
+              "model": "gpt-image-2.5-flare-2026-09-08",
+              "output_format": "png",
+              "quality": "low",
+              "size": "1024x1024",
+              "usage": {
+                "input_tokens": 12,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 12
+                },
+                "output_tokens": 196,
+                "output_tokens_details": {
+                  "image_tokens": 196,
+                  "text_tokens": 0
+                },
+                "total_tokens": 208
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ],
+          "model": "gpt-image-2.5-flare-2026-09-08",
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 196
+          }
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "generate_image",
+              "provider": "openai-image",
+              "provider_kind": "openai",
+              "model": "gpt-image-2.5-flare"
+            }
+          },
+          {
+            "release": {
+              "http_status": 429,
+              "error": {
+                "kind": "rate_limited",
+                "reason": "rate"
+              },
+              "retry_after_ms": 1,
+              "usage": false
+            }
+          },
+          {
+            "acquire": {
+              "operation": "generate_image",
+              "provider": "openai-image",
+              "provider_kind": "openai",
+              "model": "gpt-image-2.5-flare"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/images/err-401-repeats-the-key",
+      "description": "An image call refused with a 401 that repeats the key is status, with the key redacted, and is sent once",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Incorrect API key provided: sk-tck-openai.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "invalid_api_key"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "invalid_api_key: Incorrect API key provided: <redacted:api_key>."
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-500-not-retried",
+      "description": "An image call that fails with a 500 is transient and is sent once",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server had an error while processing your request. Sorry about that!",
+                "type": "server_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "The server had an error while processing your request. Sorry about that!"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-200-html",
+      "description": "An image call answered by a gateway with a page and status 200 is parse",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/html"
+            },
+            "body_text": "<html><body>Sign in to continue</body></html>"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-200-empty-body",
+      "description": "An image call answered with status 200 and no body is parse",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": ""
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-provider-options-stream",
+      "description": "provider_options may not turn on streaming",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white",
+        "provider_options": {
+          "stream": true
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
         }
       }
     }

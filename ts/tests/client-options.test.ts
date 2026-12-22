@@ -196,3 +196,25 @@ describe("observer on a concrete adapter", () => {
     ).not.toThrow();
   });
 });
+
+// What the chat of each kind advertises when the caller says nothing (spec §2.5).
+it.each([
+  ["openai", ["prompt_caching", "web_search", "code_execution", "file_search", "mcp", "tool_search", "computer_use"]],
+  ["openai_compatible", []],
+  ["gemini", ["prompt_caching", "web_search", "web_fetch", "code_execution", "file_search", "mcp", "computer_use"]],
+  ["anthropic", ["prompt_caching", "web_search", "web_fetch", "code_execution", "mcp", "tool_search", "computer_use"]],
+  ["openrouter", ["web_search", "web_fetch"]],
+] as const)("%s advertises its own capabilities", (kind, more) => {
+  const base_url = kind === "openai_compatible" ? { base_url: "http://127.0.0.1:1" } : {};
+  using provider = createProvider(ProviderProfile.create({ id: "p", kind, ...base_url }), ProviderCredential.apiKey("k"));
+  const every = ["streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"];
+  expect([...provider.chat!.capabilities()].sort()).toEqual([...every, ...more].sort());
+});
+
+// The refusal of a plain http:// address names the address as the caller wrote it (spec §2.3).
+it("names an insecure base_url in its error", () => {
+  const base_url = "http://Models.example.com/v1/";
+  expect(() => ProviderProfile.create({ id: "p", kind: "openai_compatible", base_url })).toThrow(
+    expect.objectContaining({ error: { kind: "insecure_base_url", url: base_url } }),
+  );
+});

@@ -2027,6 +2027,9 @@ async function executeWireScenario(
   }
   const opts: ClientOptions = {
     ...(chatCapabilitiesOverride !== undefined ? { chatCapabilitiesOverride } : {}),
+    ...(typeof co?.["connect_timeout_ms"] === "number"
+      ? { connectTimeoutMs: co["connect_timeout_ms"] }
+      : {}),
     ...(typeof co?.["unary_deadline_ms"] === "number"
       ? { unaryDeadlineMs: co["unary_deadline_ms"] }
       : {}),

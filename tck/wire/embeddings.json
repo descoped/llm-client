@@ -193,6 +193,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/embeddings",
+            "required_headers": { "content-type": "application/json" },
             "body": {
               "model": "text-embedding-3-small",
               "input": [
@@ -3138,6 +3139,352 @@
               "content-type": "application/json"
             },
             "body_text": "{\"id\": \"gen-emb-2\", \"object\": \"list\", \"data\": [{\"object\": \"a\\ud800b\", \"index\": 0, \"embedding\": [0.5, -0.25]}], \"model\": \"mistral-embed-2312\", \"usage\": {\"prompt_tokens\": 3, \"total_tokens\": 3}, \"provider\": \"Mistral\"}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-request-deadline",
+      "description": "An embedding call whose answer is later than unary_deadline is upstream_timeout",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 500
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "upstream_timeout",
+          "phase": "request_deadline"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-cancel-in-flight",
+      "description": "An embedding call cancelled while it waits for the answer is cancelled, and the events say so",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 500
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "object": "embedding",
+                  "index": 0,
+                  "embedding": "AAAAPwAAgL4="
+                }
+              ],
+              "model": "text-embedding-3-small",
+              "usage": {
+                "prompt_tokens": 1,
+                "total_tokens": 1
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "embed",
+              "attempt": 1
+            }
+          ],
+          "call_end": {
+            "operation": "embed",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-cancelled-before-closed",
+      "description": "An embedding call that is cancelled and whose provider is closed is cancelled",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 0,
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-401-repeats-the-key",
+      "description": "An embedding call refused with a 401 that repeats the key is status, with the key redacted, and is sent once",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Incorrect API key provided: sk-tck-openai.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "invalid_api_key"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "invalid_api_key: Incorrect API key provided: <redacted:api_key>."
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-500-not-retried",
+      "description": "An embedding call that fails with a 500 is transient and is sent once",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server had an error while processing your request. Sorry about that!",
+                "type": "server_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "The server had an error while processing your request. Sorry about that!"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-200-html",
+      "description": "An embedding call answered by a gateway with a page and status 200 is parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/html"
+            },
+            "body_text": "<html><body>Sign in to continue</body></html>"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-200-empty-body",
+      "description": "An embedding call answered with status 200 and no body is parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a"
+        ],
+        "dimensions": 2
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": ""
           }
         }
       ],

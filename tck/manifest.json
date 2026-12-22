@@ -95,7 +95,16 @@
         "vectors/credential/accept-absent-system-one-loopback",
         "vectors/credential/accept-system-one-api-key",
         "vectors/credential/accept-system-one-oauth-bearer",
-        "vectors/credential/reject-system-one-gcp-adc"
+        "vectors/credential/reject-system-one-gcp-adc",
+        "vectors/credential/reject-empty-api-key",
+        "vectors/credential/reject-empty-oauth-bearer",
+        "vectors/credential/reject-empty-gcp-adc-access-token",
+        "vectors/credential/reject-gcp-adc-project-empty",
+        "vectors/credential/reject-gcp-adc-project-leading-hyphen",
+        "vectors/credential/reject-gcp-adc-location-64-characters",
+        "vectors/client-options/reject-multiline-openrouter-referer",
+        "vectors/client-options/reject-blank-openrouter-title",
+        "vectors/client-options/reject-non-ascii-openrouter-title"
       ]
     },
     {
@@ -131,7 +140,9 @@
         "vectors/routing/one-key-many-models-google",
         "vectors/routing/refuse-ambiguous-routes-fails-on-first-sorted",
         "vectors/routing/refuse-ambiguous-routes-alias-of-another-model",
-        "vectors/routing/refuse-ambiguous-routes-allows-unserved"
+        "vectors/routing/refuse-ambiguous-routes-allows-unserved",
+        "vectors/routing/system-one-has-its-own-catalog-key",
+        "vectors/routing/refuse-ambiguous-routes-sorts-by-code-point"
       ]
     },
     {
@@ -286,7 +297,22 @@
         "vectors/profile/err-invalid-base-url-idna-label-cut-short",
         "vectors/profile/err-invalid-base-url-idna-label-out-of-range",
         "vectors/profile/err-invalid-base-url-idna-label-not-a-digit",
-        "vectors/profile/valid-idna-labels"
+        "vectors/profile/valid-idna-labels",
+        "vectors/profile/valid-null-optional-fields",
+        "vectors/profile/err-wrong-type-id",
+        "vectors/profile/err-wrong-type-kind",
+        "vectors/profile/err-wrong-type-base-url",
+        "vectors/profile/err-wrong-type-api-version",
+        "vectors/profile/err-wrong-type-deployment",
+        "vectors/profile/err-wrong-type-serves",
+        "vectors/profile/err-wrong-type-serves-entry",
+        "vectors/profile/err-wrong-type-default-model",
+        "vectors/profile/err-wrong-type-default-reasoning",
+        "vectors/profile/valid-port-1",
+        "vectors/profile/err-port-65536",
+        "vectors/profile/valid-scheme-in-capitals",
+        "vectors/profile/err-http-in-capitals-not-loopback",
+        "vectors/profile/valid-empty-port"
       ]
     },
     {
@@ -397,7 +423,8 @@
         "vectors/request/err-web-search-max-uses-above-bound",
         "vectors/request/err-web-fetch-max-uses-above-bound",
         "vectors/request/err-web-fetch-max-content-tokens-above-bound",
-        "vectors/request/err-file-search-max-results-above-bound"
+        "vectors/request/err-file-search-max-results-above-bound",
+        "vectors/request/err-max-tokens-negative"
       ]
     },
     {
@@ -463,7 +490,9 @@
         "vectors/limiter/transient-only-frees",
         "vectors/limiter/default-starts-at-max-limit",
         "vectors/limiter/construct-max-limit-below-default-initial",
-        "vectors/limiter/construct-limit-one-below-default-min"
+        "vectors/limiter/construct-limit-one-below-default-min",
+        "vectors/limiter/construct-negative-max-pause",
+        "vectors/limiter/construct-negative-max-queue-wait"
       ]
     },
     {
@@ -569,7 +598,19 @@
         "vectors/retry/hint-openrouter-free-model-reset",
         "vectors/retry/hint-openrouter-new-account-reset",
         "vectors/retry/hint-openrouter-reset-passed-none",
-        "vectors/retry/hint-openrouter-no-reset-none"
+        "vectors/retry/hint-openrouter-no-reset-none",
+        "vectors/retry/construct-negative-max-retries",
+        "vectors/retry/construct-negative-backoff-base",
+        "vectors/retry/construct-negative-backoff-ceiling",
+        "vectors/retry/construct-negative-max-retry-after",
+        "vectors/retry/construct-negative-max-elapsed",
+        "vectors/retry/construct-negative-budget-retry-cost",
+        "vectors/retry/construct-negative-budget-success-credit",
+        "vectors/retry/hint-retry-after-empty-none",
+        "vectors/retry/hint-retry-after-plus-none",
+        "vectors/retry/hint-gemini-retry-info-without-unit-none",
+        "vectors/retry/hint-gemini-retry-info-negative-none",
+        "vectors/retry/hint-gemini-retry-info-over-range-none"
       ]
     },
     {
@@ -911,7 +952,8 @@
         "vectors/decisions/err-openai-probability-above-one",
         "vectors/decisions/err-openai-confidence-negative",
         "vectors/decisions/err-openai-score-above-top-level",
-        "vectors/decisions/err-openai-repeated-key"
+        "vectors/decisions/err-openai-repeated-key",
+        "vectors/decisions/parse-openai-truncated-is-a-vendor-field"
       ]
     },
     {
@@ -1007,7 +1049,11 @@
         "wire/anthropic/err-stream-text-lone-surrogate",
         "wire/anthropic/err-stream-server-tool-input-lone-surrogate",
         "wire/anthropic/err-unary-body-not-utf8",
-        "wire/anthropic/err-unary-text-lone-surrogate"
+        "wire/anthropic/err-unary-text-lone-surrogate",
+        "wire/anthropic/err-401-repeats-the-oauth-token",
+        "wire/anthropic/err-400-repeats-the-mcp-token",
+        "wire/anthropic/stop-reason-schema-enforcement-failed",
+        "wire/anthropic/err-context-exceeded-input-too-long"
       ]
     },
     {
@@ -1092,7 +1138,16 @@
         "wire/decisions/err-system-one-lone-surrogate",
         "wire/decisions/err-openai-body-not-utf8",
         "wire/decisions/err-openai-lone-surrogate",
-        "wire/decisions/err-list-models-body-not-utf8"
+        "wire/decisions/err-list-models-body-not-utf8",
+        "wire/decisions/err-request-deadline",
+        "wire/decisions/err-cancel-in-flight",
+        "wire/decisions/err-cancelled-before-closed",
+        "wire/decisions/recording-limiter-429-then-200",
+        "wire/decisions/err-401-repeats-the-key",
+        "wire/decisions/err-200-html",
+        "wire/decisions/err-200-empty-body",
+        "wire/decisions/err-body-over-32mib",
+        "wire/decisions/err-provider-options-stream"
       ]
     },
     {
@@ -1155,7 +1210,14 @@
         "wire/embeddings/err-provider-options-stream",
         "wire/embeddings/err-body-not-utf8",
         "wire/embeddings/err-lone-surrogate",
-        "wire/embeddings/err-lone-surrogate-in-a-vector-entry"
+        "wire/embeddings/err-lone-surrogate-in-a-vector-entry",
+        "wire/embeddings/err-request-deadline",
+        "wire/embeddings/err-cancel-in-flight",
+        "wire/embeddings/err-cancelled-before-closed",
+        "wire/embeddings/err-401-repeats-the-key",
+        "wire/embeddings/err-500-not-retried",
+        "wire/embeddings/err-200-html",
+        "wire/embeddings/err-200-empty-body"
       ]
     },
     {
@@ -1262,7 +1324,14 @@
         "wire/gemini/err-stream-function-args-lone-surrogate",
         "wire/gemini/err-unary-function-args-lone-surrogate",
         "wire/gemini/err-unary-body-not-utf8",
-        "wire/gemini/err-unary-text-lone-surrogate"
+        "wire/gemini/err-unary-text-lone-surrogate",
+        "wire/gemini/err-stream-401-repeats-the-gcp-token",
+        "wire/gemini/vertex-unary",
+        "wire/gemini/vertex-global-location",
+        "wire/gemini/path-segment-reserved-characters",
+        "wire/gemini/unary-without-model-version",
+        "wire/gemini/unary-picture-without-code-execution",
+        "wire/gemini/unary-empty-thought-signature"
       ]
     },
     {
@@ -1300,7 +1369,20 @@
         "wire/list-models/err-gemini-body-not-utf8",
         "wire/list-models/err-gemini-lone-surrogate",
         "wire/list-models/err-anthropic-body-not-utf8",
-        "wire/list-models/err-anthropic-lone-surrogate"
+        "wire/list-models/err-anthropic-lone-surrogate",
+        "wire/list-models/err-request-deadline",
+        "wire/list-models/err-cancel-in-flight",
+        "wire/list-models/err-cancelled-before-closed",
+        "wire/list-models/recording-limiter-429-then-200",
+        "wire/list-models/err-401-repeats-the-key",
+        "wire/list-models/err-500-not-retried",
+        "wire/list-models/err-200-html",
+        "wire/list-models/err-200-empty-body",
+        "wire/list-models/err-body-over-32mib",
+        "wire/list-models/scripted-policy-context",
+        "wire/list-models/anthropic-twenty-pages",
+        "wire/list-models/gemini-oauth-bearer",
+        "wire/list-models/err-elapsed-runs-over-all-pages"
       ]
     },
     {
@@ -1410,7 +1492,19 @@
         "wire/openai-chat/err-stream-401-repeats-the-key",
         "wire/openai-chat/err-stream-error-event-repeats-the-key",
         "wire/openai-chat/err-closed-while-reading-error-that-repeats-the-key",
-        "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key"
+        "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key",
+        "wire/openai-chat/stream-awaiting-response-starts-at-send",
+        "wire/openai-chat/stream-scripted-policy-asked-about-a-timeout",
+        "wire/openai-chat/err-stream-error-body-truncated",
+        "wire/openai-chat/azure-streaming",
+        "wire/openai-chat/azure-deployment-reserved-characters",
+        "wire/openai-chat/finish-reason-function-call",
+        "wire/openai-chat/err-200-html",
+        "wire/openai-chat/err-200-empty-body",
+        "wire/openai-chat/unary-body-at-cap",
+        "wire/openai-chat/unary-tool-args-repeated-key",
+        "wire/openai-chat/unary-tool-args-number-underflows",
+        "wire/openai-chat/err-named-tool-not-among-the-tools"
       ]
     },
     {
@@ -1581,7 +1675,18 @@
         "wire/openai-responses/err-computer-use-lone-surrogate-unary",
         "wire/openai-responses/err-unary-body-not-utf8",
         "wire/openai-responses/err-unary-text-lone-surrogate",
-        "wire/openai-responses/err-stream-text-lone-surrogate"
+        "wire/openai-responses/err-stream-text-lone-surrogate",
+        "wire/openai-responses/err-deadline-during-retry-sleep",
+        "wire/openai-responses/err-deadline-while-waiting-in-limiter",
+        "wire/openai-responses/err-cancel-while-error-body-is-read",
+        "wire/openai-responses/recording-limiter-parse-error-after-2xx",
+        "wire/openai-responses/recording-limiter-cancelled",
+        "wire/openai-responses/resilient-no-retry-after-unary-2xx",
+        "wire/openai-responses/unary-incomplete-reasoning-deadline",
+        "wire/openai-responses/unary-incomplete-without-details",
+        "wire/openai-responses/request-tool-defer-loading-off",
+        "wire/openai-responses/base-url-with-a-path",
+        "wire/openai-responses/head-later-than-connect-timeout"
       ]
     },
     {
@@ -1643,7 +1748,9 @@
         "wire/openrouter/tool-result-with-media",
         "wire/openrouter/web-search-and-fetch-unary",
         "wire/openrouter/web-search-stream",
-        "wire/openrouter/provider-options"
+        "wire/openrouter/provider-options",
+        "wire/openrouter/request-required-tool",
+        "wire/openrouter/request-auto-tool"
       ]
     },
     {
@@ -1787,7 +1894,11 @@
         "wire/preflight/err-capability-unsupported-tool-search",
         "wire/preflight/err-tool-search-on-openrouter",
         "wire/preflight/err-tool-search-without-wire-form-despite-override",
-        "wire/preflight/err-mcp-authorization-closed"
+        "wire/preflight/err-mcp-authorization-closed",
+        "wire/preflight/err-anthropic-tool-use-in-system-message",
+        "wire/preflight/err-openai-tool-use-in-system-message",
+        "wire/preflight/err-gemini-tool-use-in-system-message",
+        "wire/preflight/err-compat-tool-use-in-system-message"
       ]
     },
     {
@@ -1873,7 +1984,19 @@
         "wire/speech/err-stream-closed-provider-while-reading-refused-body",
         "wire/speech/err-gemini-body-not-utf8",
         "wire/speech/err-gemini-lone-surrogate",
-        "wire/speech/err-stream-gemini-lone-surrogate"
+        "wire/speech/err-stream-gemini-lone-surrogate",
+        "wire/speech/err-request-deadline",
+        "wire/speech/err-cancel-in-flight",
+        "wire/speech/err-cancelled-before-closed",
+        "wire/speech/recording-limiter-429-then-200",
+        "wire/speech/err-401-repeats-the-key",
+        "wire/speech/err-500-not-retried",
+        "wire/speech/err-provider-options-stream",
+        "wire/speech/err-stream-compat-awaiting-response",
+        "wire/speech/stream-compat-outlasts-unary-deadline",
+        "wire/speech/err-stream-compat-cancel-mid-stream",
+        "wire/speech/err-body-over-256mib",
+        "wire/speech/stream-compat-json-error-typed-as-audio"
       ]
     },
     {
@@ -1963,7 +2086,16 @@
         "wire/transcription/err-provider-options-line-break-in-name",
         "wire/transcription/err-provider-options-empty-name",
         "wire/transcription/err-body-not-utf8",
-        "wire/transcription/err-lone-surrogate"
+        "wire/transcription/err-lone-surrogate",
+        "wire/transcription/err-request-deadline",
+        "wire/transcription/err-cancel-in-flight",
+        "wire/transcription/err-cancelled-before-closed",
+        "wire/transcription/recording-limiter-429-then-200",
+        "wire/transcription/err-401-repeats-the-key",
+        "wire/transcription/err-500-not-retried",
+        "wire/transcription/err-200-html",
+        "wire/transcription/err-200-empty-body",
+        "wire/transcription/err-body-over-32mib"
       ]
     },
     {
@@ -2048,7 +2180,16 @@
         "wire/images/err-compat-image-url",
         "wire/images/err-compat-edit-provider-options-replace-the-image",
         "wire/images/err-body-not-utf8",
-        "wire/images/err-lone-surrogate"
+        "wire/images/err-lone-surrogate",
+        "wire/images/err-request-deadline",
+        "wire/images/err-cancel-in-flight",
+        "wire/images/err-cancelled-before-closed",
+        "wire/images/recording-limiter-429-then-200",
+        "wire/images/err-401-repeats-the-key",
+        "wire/images/err-500-not-retried",
+        "wire/images/err-200-html",
+        "wire/images/err-200-empty-body",
+        "wire/images/err-provider-options-stream"
       ]
     }
   ],
@@ -2057,6 +2198,51 @@
       "case": "vectors/retry/construct-resilient-budget-negative",
       "languages": ["rust"],
       "reason": "The budget parameters are unsigned integers, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-max-retries",
+      "languages": ["rust"],
+      "reason": "The parameter is an unsigned integer, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-backoff-base",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-backoff-ceiling",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-max-retry-after",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-max-elapsed",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-budget-retry-cost",
+      "languages": ["rust"],
+      "reason": "The parameter is an unsigned integer, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/retry/construct-negative-budget-success-credit",
+      "languages": ["rust"],
+      "reason": "The parameter is an unsigned integer, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/limiter/construct-negative-max-pause",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/limiter/construct-negative-max-queue-wait",
+      "languages": ["rust"],
+      "reason": "A Duration has no sign, so a negative one does not compile"
     },
     {
       "case": "vectors/safe-headers/del-and-control-rendered",
