@@ -130,8 +130,8 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Go:** the text of a `filtered` error names the reason (`request filtered: recitation`). It said
   `request filtered: {}`.
 - **Java:** a cancellation is no longer lost when a wait begins in the same instant: a listener that
-  `CancellationToken.onCancel` registers while another thread cancels always runs. The call could wait for its whole
-  retry delay.
+  `CancellationToken.onCancel` registers while another thread cancels always runs, and runs once. The call could wait
+  for its whole retry delay.
 - **Java:** `phase` of `ContentBlock.Text` and `StreamingChunk.TextDelta` is declared `@Nullable`, so Kotlin reads it
   as `String?`.
 - **Python:** a duration, a sampling value or a speech speed that no double can hold is refused with `configuration`,

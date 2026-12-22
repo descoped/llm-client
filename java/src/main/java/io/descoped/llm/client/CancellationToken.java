@@ -52,6 +52,10 @@ public final class CancellationToken {
         }
         if (cancelled.compareAndSet(false, true)) {
             for (Runnable listener : listeners) {
+                // Whoever removes a listener runs it: onCancel does so for one that comes after this snapshot.
+                if (!listeners.remove(listener)) {
+                    continue;
+                }
                 try {
                     listener.run();
                 } catch (RuntimeException _) {

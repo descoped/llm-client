@@ -51,7 +51,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -777,9 +776,9 @@ final class RetryLimiterTest {
         assertEquals(6, policy.budgetTokens());
     }
 
-    /** A listener registered while another thread cancels runs, whichever comes first: a wait ends on it. */
+    /** A listener registered while another thread cancels runs once, whichever comes first: a wait ends on it. */
     @Test
-    void aListenerRegisteredDuringACancelRuns() throws Exception {
+    void aListenerRegisteredDuringACancelRunsOnce() throws Exception {
         int rounds = 200_000;
         CancellationToken[] tokens = new CancellationToken[rounds];
         for (int i = 0; i < rounds; i++) {
@@ -797,14 +796,14 @@ final class RetryLimiterTest {
                                         tokens[i].cancel();
                                     }
                                 });
-        AtomicBoolean[] heardBy = new AtomicBoolean[rounds];
+        AtomicInteger[] runs = new AtomicInteger[rounds];
         for (int i = 0; i < rounds; i++) {
-            AtomicBoolean heard = new AtomicBoolean();
+            AtomicInteger ran = new AtomicInteger();
             round.set(i);
-            tokens[i].onCancel(() -> heard.set(true));
-            heardBy[i] = heard;
+            tokens[i].onCancel(ran::incrementAndGet);
+            runs[i] = ran;
         }
         canceller.join();
-        assertEquals(0, Arrays.stream(heardBy).filter(heard -> !heard.get()).count());
+        assertEquals(0, Arrays.stream(runs).filter(ran -> ran.get() != 1).count());
     }
 }
