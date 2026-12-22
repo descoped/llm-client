@@ -1255,7 +1255,7 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
 
   const choices = root["choices"];
   const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
-  const rawFinishReason = asString(choice?.["finish_reason"]);
+  const rawFinishReason = asNonEmptyString(choice?.["finish_reason"]);
   const msg = asRecord(choice?.["message"]);
   const content = msg === undefined ? [] : chatMessageContent(msg, rawFinishReason, isOpenRouter);
   const sawRefusal = msg !== undefined && asNonEmptyString(msg["refusal"]) !== undefined;
@@ -1593,7 +1593,7 @@ class ChatStreamTranslator {
     if (delta !== undefined) {
       this.#delta(delta, chunks);
     }
-    const frStr = asString(choice["finish_reason"]);
+    const frStr = asNonEmptyString(choice["finish_reason"]);
     if (frStr !== undefined) {
       this.#finish(frStr, chunks);
     }

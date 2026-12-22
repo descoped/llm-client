@@ -51,6 +51,214 @@
       "expected": { "ok": false }
     },
     {
+      "id": "vectors/request/err-unknown-key-on-request",
+      "description": "An unknown key on the request itself is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "max_token": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-message",
+      "description": "An unknown key on a message is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ],
+            "name": "x"
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-text",
+      "description": "An unknown key on a text block is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello",
+                "extra": 1
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-tool-use",
+      "description": "An unknown key on a tool_use block is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "c1",
+                "name": "get_weather",
+                "input": {},
+                "extra": 1
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-tool-result",
+      "description": "An unknown key on a tool_result block is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "c1",
+                "name": "get_weather",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "c1",
+                "output": "ok",
+                "is_error": false,
+                "extra": 1
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-tool-definition",
+      "description": "An unknown key on a tool definition is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {}
+            },
+            "extra": 1
+          }
+        ]
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-sampling",
+      "description": "An unknown key on sampling is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "sampling": {
+          "temprature": 0.5
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
       "id": "vectors/request/err-unknown-key-on-tool-choice-none",
       "description": "tool_choice of kind none with a stray key is refused",
       "request": {

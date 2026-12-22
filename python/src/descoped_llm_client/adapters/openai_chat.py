@@ -25,6 +25,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     media_url,
+    non_empty_str,
     parse_openai_error,
     parse_openai_models_list,
     read_answer,
@@ -1206,7 +1207,7 @@ def _is_json_object(raw: str) -> bool:
 _ENDS_MID_CALL = ("length", "content_filter")
 
 
-def _map_chat_finish_reason(raw: Any) -> FinishReason:
+def _map_chat_finish_reason(raw: str | None) -> FinishReason:
     if raw is None or raw == "stop":
         return FinishReasonEndTurn()
     if raw == "length":
@@ -1215,9 +1216,7 @@ def _map_chat_finish_reason(raw: Any) -> FinishReason:
         return FinishReasonToolUse()
     if raw == "content_filter":
         return FinishReasonFiltered(reason=SafetyCategorySafety())
-    if isinstance(raw, str):
-        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=raw))
-    return FinishReasonEndTurn()
+    return FinishReasonFiltered(reason=SafetyCategoryOther(reason=raw))
 
 
 def _first_choice(val: dict[str, Any]) -> dict[str, Any] | None:
@@ -1331,7 +1330,7 @@ def _parse_chat_body(
     is_openrouter: bool,
 ) -> LlmResponse:
     choice = _first_choice(val)
-    raw_fr = choice.get("finish_reason") if choice is not None else None
+    raw_fr = non_empty_str(choice.get("finish_reason")) if choice is not None else None
     msg = choice.get("message") if choice is not None else None
     content: list[ContentBlock] = []
     saw_refusal = False
@@ -1535,8 +1534,8 @@ class _ChatStreamTranslator:
             delta = choice.get("delta")
             if isinstance(delta, dict):
                 chunks.extend(self._delta(delta))
-            raw_fr = choice.get("finish_reason")
-            if isinstance(raw_fr, str):
+            raw_fr = non_empty_str(choice.get("finish_reason"))
+            if raw_fr is not None:
                 chunks.extend(self._finish(raw_fr))
 
         usage_val = val.get("usage")
