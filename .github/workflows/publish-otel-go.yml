@@ -114,7 +114,8 @@ jobs:
             # Built as a dependent builds it: without the replace, against that client.
             cp -R "$GITHUB_WORKSPACE/otel/go" as-dependent
             go -C as-dependent mod edit -dropreplace github.com/descoped/llm-client/go
-            GOFLAGS=-mod=mod go -C as-dependent build ./...
+            GOFLAGS=-mod=mod go -C as-dependent build ./... ||
+              { [ "$DRY_RUN" = true ] && echo "::warning::the module does not build with $client: a real release stops here"; }
           elif [ "$DRY_RUN" = true ]; then
             echo "::warning::$client is not on proxy.golang.org yet: a release stops here until publish-go.yml has tagged it"
           else

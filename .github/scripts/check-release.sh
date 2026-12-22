@@ -119,7 +119,8 @@ floor otel/java/pom.xml \
   "$(sed -n 's/.*<llm-client.version>\(.*\)<\/llm-client.version>.*/\1/p' otel/java/pom.xml)" "$client_floor"
 floor otel/go/go.mod \
   "$(awk '$1 == "github.com/descoped/llm-client/go" && $2 ~ /^v/ { print $2; exit }' otel/go/go.mod)" "v$client_floor"
-# The lowest client has every name the observers use. Go's observer states them as llmclient.<Name>, and the five
+# The lowest client has every name the observers use. Go's observer states them as llmclient.<Name>
+# and the fields it reads as event.<Name>, and the five
 # observers name the same operations and provider kinds, so its names stand for all. A floor that is the release itself
 # has no tag yet and is the client beside the packages, which CI tests them with.
 if [[ "$client_floor" != "$version" ]]; then
@@ -127,7 +128,7 @@ if [[ "$client_floor" != "$version" ]]; then
     fail "the tag v$client_floor is not in this clone: fetch the tags"
   else
     lowest="$(git grep -hwoE '[A-Z][A-Za-z0-9]*' "v$client_floor" -- 'go/*.go' ':!go/*_test.go' | sort -u)"
-    used="$(command grep -oE 'llmclient\.[A-Z][A-Za-z0-9]*' otel/go/observer.go | sed 's/^llmclient\.//' | sort -u)"
+    used="$(command grep -oE '(llmclient|event)\.[A-Z][A-Za-z0-9]*' otel/go/observer.go | sed 's/^.*\.//' | sort -u)"
     missing="$(comm -23 <(echo "$used") <(echo "$lowest") | tr '\n' ' ')"
     [[ -z "$missing" ]] ||
       fail "the OpenTelemetry observers use names the client $client_floor lacks: ${missing% }. Raise client_floor"
